@@ -58,6 +58,9 @@ public class UrlDownloader {
         *SSLCertificate client_cert;
         *SSLPrivateKey client_key;
 
+        #! the connection manager options of the TLS client options of HttpClientIo::HttpClientTlsOptions (qore#9130)
+        hash<auto> tls_mgr_opts = {};
+
         #! True if the code that created the downloader is restricted from the file system (qore#6980): its downloads
         #! cannot write files (the \c output and \c output_dir options, or the default output file)
         bool creator_fs_restricted;
@@ -84,10 +87,17 @@ public class UrlDownloader {
     #! Creates the object
     /** @param opts the options for downloads
 
-        @throw DOWNLOAD-ERROR an option is invalid
+        @throw DOWNLOAD-ERROR an option is invalid; a TLS client option (see @ref urldownloadertls) is named, but not
+        its value
         @throw DOWNLOAD-IO-ERROR the client certificate or key cannot be read
-        @throw PERMISSION-DENIED the \c client_cert option is given and the calling code is restricted from the
-        @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access())
+        @throw PERMISSION-DENIED the \c client_cert, \c ssl_cert_path or \c ssl_key_path option is given and the
+        calling code is restricted from the
+        @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain (see @ref Util::check_creator_file_access()), or
+        the \c ca_file, \c ca_path, \c ssl_ca_file or \c ssl_ca_path option is given and the calling code is
+        restricted from it (see @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()"), as an
+        @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" that is created with CA
+        certificate locations refuses it
         @note The paths of the options are the creator's: a downloader whose creator is restricted from the file system
         writes no files (only the \c "-" output to a stream), also for the code that it is lent to, and the
         downloader of a creator that may use the file system writes its files for any code that it is lent to
@@ -112,6 +122,37 @@ public class UrlDownloader {
         if (self.opts.client_key && !self.opts.client_cert) {
             throw "DOWNLOAD-ERROR", "a client key requires a client certificate";
         }
+        # the TLS client options by their standard names, checked (qore#9130)
+        hash<auto> tls = HttpClientIo::http_client_tls_client_options(self.opts, True, "DOWNLOAD-ERROR");
+        # the client certificate is given by the options of one kind only: any of client_cert and client_key with
+        # any of the ssl_cert_* and ssl_key_* options is refused, as the key or certificate of a mixed pair would be
+        # dropped (qore#9130)
+        list<string> cert_opts = ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+            "ssl_key_der", "ssl_key_password");
+        foreach hash<auto> i in ({"ca_file": ("ssl_ca_file",), "ca_path": ("ssl_ca_path",),
+                "client_cert": cert_opts, "client_key": cert_opts}.pairIterator()) {
+            if (!self.opts{i.key}) {
+                continue;
+            }
+            foreach string opt in (i.value) {
+                if (exists tls{opt}) {
+                    throw "DOWNLOAD-ERROR", sprintf("the %y and %y options cannot be given together", i.key, opt);
+                }
+            }
+        }
+        # the CA certificate locations are refused to code restricted from the file system when the downloader is
+        # created, with the check that a connection manager makes when it is created (as for OneRecordClient), not
+        # only when the first download creates one (qore#9130)
+        foreach string opt in (("ca_file", "ca_path", "ssl_ca_file", "ssl_ca_path")) {
+            if (self.opts{opt} && SandboxManager::isLentToRestricted(DOM_FILESYSTEM)) {
+                throw "PERMISSION-DENIED", sprintf("the %s option cannot be used: the calling code may not give an "
+                    "HTTP client connection manager CA certificate locations, as it is restricted from the "
+                    "FILESYSTEM functional domain", opt);
+            }
+        }
+        if (tls.ssl_cert_path || tls.ssl_key_path) {
+            check_creator_file_access("the ssl_cert_path and ssl_key_path options");
+        }
         # the paths of the options are the creator's (qore#6980)
         creator_fs_restricted = SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
         if (self.opts.client_cert) {
@@ -122,6 +163,14 @@ public class UrlDownloader {
                 client_key = new SSLPrivateKey(self.opts.client_key
                     ? ReadOnlyFile::readTextFile(self.opts.client_key)
                     : cert_pem);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "DOWNLOAD-IO-ERROR", sprintf("cannot load the client certificate: %s: %s", ex.err, ex.desc);
+            }
+        }
+        if (tls) {
+            # the client certificate and key are read now; an error names the option, not the location (qore#9124)
+            try {
+                tls_mgr_opts = ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(tls);
             } catch (hash<ExceptionInfo> ex) {
                 throw "DOWNLOAD-IO-ERROR", sprintf("cannot load the client certificate: %s: %s", ex.err, ex.desc);
             }
@@ -155,10 +204,10 @@ public class UrlDownloader {
         @return the result of the download
 
         @throw DOWNLOAD-* one of the error codes in @ref UrlDownloadErrors, with a @ref UrlDownloadResult hash as
-        the exception argument, whose \c cause key has the original exception: \c PERMISSION-DENIED for an output
-        file of a downloader whose creator is restricted from the file system, and for a local file (a \c file://
-        URL) that the calling code may not read, also when a connection name gives it (the URL of a connection that
-        the caller names is the caller's input)
+        the exception argument, whose URLs have any password masked and whose \c cause key has the original
+        exception: \c PERMISSION-DENIED for an output file of a downloader whose creator is restricted from the file
+        system, and for a local file (a \c file:// URL) that the calling code may not read, also when a connection
+        name gives it (the URL of a connection that the caller names is the caller's input)
 
         @throw DOWNLOAD-ERROR also for an \c ftp or \c ftps URL of code restricted from the network (see
             @ref sandbox_caller_domains, <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
@@ -174,16 +223,17 @@ public class UrlDownloader {
             dl_scope = new CancellationScope(NOTHING, "download cancelled");
         } catch (hash<ExceptionInfo> ex) {
             res.cause = ex;
-            throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s", get_masked_url(url), ex.err,
-                ex.desc), res;
+            throw "DOWNLOAD-ERROR", sprintf("%s: the download cannot start: %s: %s",
+                get_masked_url(url), ex.err, ex.desc), getExceptionArg(res);
         }
         {
             AutoLock al(m);
             if (cancelled) {
-                throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled", get_masked_url(url)), res;
+                throw "DOWNLOAD-CANCELLED", sprintf("%s: the download was cancelled",
+                    get_masked_url(url)), getExceptionArg(res);
             }
             if (tid) {
-                throw "DOWNLOAD-ERROR", "a download is already in progress", res;
+                throw "DOWNLOAD-ERROR", "a download is already in progress", getExceptionArg(res);
             }
             tid = gettid();
             scope = dl_scope;
@@ -224,7 +274,7 @@ public class UrlDownloader {
                 err.desc = "the download was cancelled";
             }
             res.cause = err;
-            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), res;
+            throw code, sprintf("%s: %s", get_masked_url(url), err.desc), getExceptionArg(res);
         }
         return res;
     }
@@ -441,8 +491,9 @@ public class UrlDownloader {
         if (opts.user) {
             hdrs.Authorization = "Basic " + make_base64_string(opts.user);
         } else if (exists info.username) {
-            hdrs.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", decode_url(info.username),
-                decode_url(info.password ?? "")));
+            # the user information of a URL is percent-decoded with the rules of HTTPClient (qore#9200)
+            hdrs.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", decode_url_userinfo(info.username),
+                decode_url_userinfo(info.password, True) ?? ""));
         }
         if (opts.headers) {
             hdrs += opts.headers;
@@ -694,6 +745,14 @@ public class UrlDownloader {
             mopts.ssl_verify_mode = SSL_VERIFY_NONE;
             mopts.accept_all_certs = True;
         }
+        # the TLS client options by their standard names: ssl_verify_mode or ssl_verify_cert replaces the
+        # verification mode of the verify option, and a true accept_all_certs accepts any certificate; a false
+        # accept_all_certs is not in tls_mgr_opts (http_client_tls_manager_options()), so it overrides nothing
+        # (qore#9130)
+        if (exists tls_mgr_opts.ssl_verify_mode || exists tls_mgr_opts.accept_all_certs) {
+            mopts.accept_all_certs = False;
+        }
+        mopts += tls_mgr_opts;
         if (proxy) {
             mopts.proxy_url = proxy;
         }
@@ -704,14 +763,19 @@ public class UrlDownloader {
     private:internal static string getConnectionUrl(string name) {
         (*string conn_name, *string path) = (name =~ x/^([^\/]+)(\/.*)?$/);
         if (!conn_name) {
-            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name", name);
+            throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL or a connection name",
+                get_masked_url(name));
         }
         AbstractConnection conn;
         try {
             conn = get_connection(conn_name);
         } catch (hash<ExceptionInfo> ex) {
+            # the error of get_connection() gives the name, part of a URL that parse_url() refuses
+            if (!parseURL(name)) {
+                throw "DOWNLOAD-URL-ERROR", "\"<masked>\" is not a URL, and no connection with this name can be found";
+            }
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL, and no connection with this name can be found: "
-                "%s", name, ex.desc);
+                "%s", get_masked_url(name), ex.desc);
         }
         string url = conn.getRealUrl(conn.url, conn.getConnectionSchemeInfo(), "");
         if (path) {
@@ -721,17 +785,42 @@ public class UrlDownloader {
         return url;
     }
 
+    #! Returns the result of a download for the argument of its exception: its URLs have any password masked
+    /** The URLs are the caller's, and the argument of an exception is given in logs as its message is (qore#8912)
+    */
+    private:internal static hash<UrlDownloadResult> getExceptionArg(hash<UrlDownloadResult> res) {
+        res.url = get_masked_url(res.url);
+        if (exists res.effective_url) {
+            res.effective_url = get_masked_url(res.effective_url);
+        }
+        return res;
+    }
+
     #! Returns a URL without its user information
+    /** The user information is removed as @ref Qore::parse_url() "parse_url()" read it in \a info, which the user
+        name and the password of the request are taken from: it ends at the last \c "@" before the end of the
+        authority, so a raw \c "@" in the user name or the password is removed with it (qore#8827)
+
+        @throw DOWNLOAD-URL-ERROR the user information is not found where the parser read it; the message gives no
+        form of the URL
+    */
     private:internal static string getUrlWithoutUserInfo(string url, hash<UrlInfo> info) {
         if (!exists info.username && !exists info.password) {
             return url;
         }
         # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
+        *list<*string> parts;
         try {
-            return regex_subst(url, "^([^:]+://)[^@/]*@", "$1");
+            parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*:\/\/)(.*)$/s);
         } catch () {
             return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
         }
+        # parse_url() returns the user name and the password as given in the URL (it does not decode them)
+        string user_info = (info.username ?? "") + (exists info.password ? ":" + info.password : "") + "@";
+        if (!parts || !parts[1].startsWith(user_info)) {
+            throw "DOWNLOAD-URL-ERROR", "the user information of the URL is not where the URL parser read it";
+        }
+        return parts[0] + parts[1].substr(user_info.length());
     }
 }
 

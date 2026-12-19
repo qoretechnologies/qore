@@ -237,6 +237,13 @@ typedef std::vector<int> sig_vec_t;
 */
 #define _QORE_HAS_QCF_CONDITIONAL_ACCESS 1
 
+//! QoreClass::setVariantCallableObjectCheck() is available
+/** The check of a variant with QCF_CONDITIONAL_ACCESS can get the object that the call is made for (qore#8566)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_VARIANT_CALLABLE_OBJECT_CHECK 1
+
 // composite flags
 
 //! the call yields a value and has no side effects the caller need care about; discarding the result is almost certainly an error
@@ -537,10 +544,20 @@ static inline bool qore_ispunct(unsigned char c) { return std::ispunct(c) != 0; 
 static inline bool qore_isspace(unsigned char c) { return std::isspace(c) != 0; }
 static inline bool qore_isupper(unsigned char c) { return std::isupper(c) != 0; }
 static inline bool qore_isxdigit(unsigned char c) { return std::isxdigit(c) != 0; }
+//! returns the lower-case form of a character as the C library's tolower() gives it in the LC_CTYPE locale
+/** @note depends on the locale (ex: in tr_TR.ISO-8859-9, 'I' is lowered to 0xFD); use qore_ascii_tolower() (see
+    qore/common.h) for protocol tokens and identifiers, which are compared as ASCII
+*/
 static inline char qore_tolower(unsigned char c) { return static_cast<char>(std::tolower(c)); }
+//! returns the upper-case form of a character as the C library's toupper() gives it in the LC_CTYPE locale
+/** @note depends on the locale; use qore_ascii_toupper() (see qore/common.h) for protocol tokens and identifiers
+*/
 static inline char qore_toupper(unsigned char c) { return static_cast<char>(std::toupper(c)); }
 
 //! convert a string to lower-case in place
+/** @note uses qore_tolower(), so the result depends on the LC_CTYPE locale; protocol tokens and identifiers are
+    lowered with qore_ascii_tolower() and compared with qore_ascii_strcasecmp() (see qore/common.h)
+*/
 static inline void strtolower(char* str) {
    while (*(str)) {
       (*str) = qore_tolower(*str);
@@ -549,6 +566,9 @@ static inline void strtolower(char* str) {
 }
 
 //! convert a string to upper-case in place
+/** @note uses qore_toupper(), so the result depends on the LC_CTYPE locale; use qore_ascii_toupper() (see
+    qore/common.h) for protocol tokens and identifiers
+*/
 static inline char* strtoupper(char* str) {
    char* p = str;
    while (*(p)) {
@@ -794,6 +814,10 @@ DLLEXPORT const char* tz_get_region_name(const AbstractQoreZoneInfo* tz);
 #define QORE_OPT_UNIX_FILEMGT            "unix file management"
 //! options: deterministic garbage collection
 #define QORE_OPT_DETERMINISTIC_GC        "deterministic GC"
+//! option: code restricted from files, the network or external processes is refused uncontrolled APIs (qore#7832)
+/** @since %Qore 3.0
+*/
+#define QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES "uncontrolled API restriction classes"
 //! option: round() function available
 #define QORE_OPT_FUNC_ROUND              "round()"
 //! option: timegm() function available
@@ -826,6 +850,14 @@ DLLEXPORT const char* tz_get_region_name(const AbstractQoreZoneInfo* tz);
 #define QORE_OPT_FUNC_ZSTD               "zstd()"
 //! option: lz4() compression function available
 #define QORE_OPT_FUNC_LZ4                "lz4()"
+//! option: TLS certificate pinning available (Socket::setSslPinnedCertificate(), the ssl_pinned_cert options)
+/** @since %Qore 3.0
+*/
+#define QORE_OPT_SSL_PINNED_CERT         "ssl pinned certificate"
+//! option: per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource
+/** @since %Qore 3.0
+*/
+#define QORE_OPT_DATASOURCE_TRANSACTION_ID "datasource transaction id"
 
 //! option type feature
 #define QO_OPTION     0
@@ -877,9 +909,9 @@ DLLEXPORT int q_move_from_standard_descriptor_intern(int fd);
 
     @par Example:
     @code{.cpp}
-int fd = q_move_from_standard_descriptor(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+int fd = q_move_from_standard_descriptor(::open(path, O_RDONLY | O_CLOEXEC));
 if (fd < 0) {
-    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+    return xsink->raiseErrnoException("MY-MODULE-OPEN-ERROR", errno, "cannot open '%s'", path);
 }
     @endcode
 
@@ -892,6 +924,36 @@ static inline int q_move_from_standard_descriptor(int fd) {
     }
     return q_move_from_standard_descriptor_intern(fd);
 }
+
+#ifndef _Q_WINDOWS
+//! Creates a socket for a module's own use: close-on-exec from its creation on, never on a standard descriptor number
+/** Where the system has \c SOCK_CLOEXEC, the flag is set when the socket is created; elsewhere (macOS) right after
+    \c socket(), within the close-on-exec window of the library, which fork() and the library's own program starts
+    wait for, so that no program that they start inherits the socket.  A module that calls \c socket() and then sets
+    the flag with \c fcntl() leaves a window in which a program that another thread starts inherits the socket.  The
+    socket is moved off the standard descriptor numbers as with q_move_from_standard_descriptor().  See
+    @ref interruptible_io_descriptors.
+
+    @param family the address family (\c AF_INET, \c AF_INET6, \c AF_UNIX, ...)
+    @param type the socket type (\c SOCK_STREAM, \c SOCK_DGRAM, ...)
+    @param protocol the protocol, or 0
+
+    @return the socket, or -1 with errno set and nothing open
+
+    @par Example:
+    @code{.cpp}
+int fd = q_socket_cloexec(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+if (fd < 0) {
+    return xsink->raiseErrnoException("MY-MODULE-SOCKET-ERROR", errno, "cannot create a socket");
+}
+    @endcode
+
+    @note POSIX only
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int q_socket_cloexec(int family, int type, int protocol);
+#endif
 
 //! list of qore options
 DLLEXPORT extern const qore_option_s* qore_option_list;
@@ -1083,7 +1145,9 @@ DLLEXPORT int q_realpath(const QoreString& path, QoreString& rv, ExceptionSink* 
 
     The exception raised has the given error code, \c EINVAL as its argument, and a description like:
     <tt>hostname "evil.example\x00.trusted.example" contains a NUL character at byte offset 12; hostnames cannot
-    contain NUL characters</tt>; the string is shown escaped, with at most its first 64 characters.
+    contain NUL characters</tt>; the string is shown escaped, with at most its first 64 characters.  This is the
+    description for every caller of this function, also for sandboxed code; only a path checked with q_check_path()
+    gets a description without the string for restricted code (see there).
 
     @param str the string, which need not be NUL-terminated
     @param len the byte length of the string
@@ -1121,8 +1185,12 @@ DLLEXPORT int q_check_no_nul(const char* str, size_t len);
     @ref QoreSandboxManager "sandbox" check, so that the sandbox and the operating system never see a path cut at a
     NUL character.
 
-    The exception raised has the given error code, a description showing the path (escaped, at most 64 characters)
-    and the byte offset of the NUL character, and \c EINVAL as its argument.
+    The exception raised has the given error code and \c EINVAL as its argument.  Its description shows the path
+    (escaped, at most 64 characters) and the byte offset of the NUL character, as q_check_no_nul() does, unless the
+    calling code is sandboxed, acts for sandboxed code or is restricted from external information
+    (\c PO_NO_EXTERNAL_INFO), or the messages are restricted: then the description is
+    <tt>path contains a NUL character; paths cannot contain NUL characters</tt>, without the path and the offset, as
+    the messages about paths for such code name no host directories that the code did not give.
 
     @param path the path, which need not be NUL-terminated
     @param len the byte length of the path
@@ -1246,7 +1314,12 @@ DLLEXPORT bool q_libqore_initalized();
 DLLEXPORT bool q_libqore_shutdown();
 
 //! returns true if the Qore library is exiting without a shutdown
-/** @since %Qore 0.9.5
+/** A thread of another runtime that has registered with q_register_foreign_thread() can rely on this check only as a
+    hint: exit() sets the flag when it begins, with the same lock that refuses registrations until it has decided how
+    to end the process, and it counts a thread that registered before then, in which case it ends the process with
+    \c _Exit(), runs no static destructors, and accepts registrations again; otherwise they stay refused (qore#8294)
+
+    @since %Qore 0.9.5
  */
 DLLEXPORT bool q_libqore_exiting();
 

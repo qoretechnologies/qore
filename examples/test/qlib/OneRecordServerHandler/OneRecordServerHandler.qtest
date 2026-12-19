@@ -17,6 +17,7 @@
 %requires OneRecordClient
 %requires OneRecordServerHandler
 %requires Util
+%requires ../../RefusedQuicPort.qm
 %exec-class OneRecordTest
 
 #! Receives notifications delivered to subscriber callback URLs
@@ -113,6 +114,7 @@ class OneRecordTest inherits QUnit::Test {
         addTestCase("negative validation test", \negativeValidationTest());
         addTestCase("method not allowed test", \methodNotAllowedTest());
         addTestCase("notification delivery test", \notificationDeliveryTest());
+        addTestCase("notification refused callback URL test", \notificationRefusedUrlTest());
         addTestCase("notification delivery sandbox test", \notificationDeliverySandboxTest());
         addTestCase("notification delivery pooled connection sandbox test",
             \notificationDeliveryPooledConnectionSandboxTest());
@@ -594,18 +596,40 @@ class OneRecordTest inherits QUnit::Test {
         assertEq(201, result.headers.status_code);
     }
 
+    #! a callback URL that parse_url() refuses does not stop the delivery to the other subscribers, and its error is
+    #! logged without its user information (qore#8959)
+    notificationRefusedUrlTest() {
+        string user = "us" + get_random_string(12);
+        string pw = "pw" + get_random_string(12);
+        string host = (callback_url =~ x/^http:\/\/(.*)$/)[0];
+        string type = CARGO_NS + "NotifyDeliveryRefusedUrl";
+        # a URL whose text before the "://" is not a valid scheme, subscribed before a valid one
+        subscribeToType(type, "my" + "_x" + ":" + "//" + user + ":" + pw + "@" + host + "/cb/refused");
+        subscribeToType(type, callback_url + "/cb/after-refused");
+        client.createLogisticsObject({"@type": type});
+        hash<auto> req = callback.requests.get(10000);
+        assertEq("/cb/after-refused", req.path, "the valid callback is notified");
+        string msg = log_capture.waitForMessage("Notification delivery failed: PARSE-URL-ERROR");
+        foreach string s in ((user, pw, user.lwr(), pw.lwr())) {
+            assertEq(-1, msg.find(s), "the log gives no user information");
+        }
+        # nor any other part of the URL
+        assertEq(-1, msg.find(host), "the log gives no host");
+        assertEq(-1, msg.find("/cb/refused"), "the log gives no path");
+    }
+
     #! notifications are delivered to the callback URLs of matching subscriptions; failures are logged
     notificationDeliveryTest() {
         # the path and query of the callback URL are requested, and user information is sent as basic
-        # authentication
+        # authentication, percent-decoded (qore#9200)
         string type = CARGO_NS + "NotifyDeliveryOk";
-        subscribeToType(type, replace(callback_url, "http://", "http://user:pass@") + "/cb/ok?x=1");
+        subscribeToType(type, replace(callback_url, "http://", "http://user:p%40ss@") + "/cb/ok?x=1");
         string object_uri = client.createLogisticsObject({"@type": type}).headers.location;
         hash<auto> req = callback.requests.get(10000);
         assertEq("POST", req.method);
         assertEq("/cb/ok?x=1", req.path);
         assertEq(MimeTypeOneRecord, trim((req.content_type.split(";"))[0]));
-        assertEq("Basic " + make_base64_string("user:pass"), req.authorization);
+        assertEq("Basic " + make_base64_string("user:p@ss"), req.authorization);
         assertEq("api:Notification", req.body."@type");
         assertEq(object_uri, req.body."api:hasTopic");
         assertEq("api:" + OneRecordNotificationEventType::LogisticsObjectCreated,
@@ -631,8 +655,10 @@ class OneRecordTest inherits QUnit::Test {
         assertRegex("HTTP status code 500", log_capture.waitForMessage("Notification delivery failed.*/cb/fail"));
 
         # a connection failure is logged
+        RefusedTcpPort refused();
+        on_exit refused.close();
         type = CARGO_NS + "NotifyDeliveryRefused";
-        string refused_url = sprintf("http://localhost:%d/refused", get_free_port());
+        string refused_url = sprintf("http://127.0.0.1:%d/refused", refused.port);
         subscribeToType(type, refused_url);
         client.createLogisticsObject({"@type": type});
         assertRegex("HTTPCLIENT-CONNECT-ERROR", log_capture.waitForMessage("Notification delivery failed.*/refused"));
@@ -649,7 +675,9 @@ class OneRecordTest inherits QUnit::Test {
         string allow_type = CARGO_NS + "NotifySandboxAllow";
         # the denied caller's callback is on a fresh port never contacted before, so the delivery must open a new
         # connection, which its network sandbox refuses; the allowed caller uses the running callback receiver
-        string deny_url = sprintf("http://localhost:%d/cb/sbdeny", get_free_port());
+        RefusedTcpPort deny_refused();
+        on_exit deny_refused.close();
+        string deny_url = sprintf("http://127.0.0.1:%d/cb/sbdeny", deny_refused.port);
         subscribeToType(deny_type, deny_url);
         subscribeToType(allow_type, callback_url + "/cb/sballow");
 
@@ -755,10 +783,10 @@ auto sub create(object handler, string body) {
         # Verify URL scheme registration
         # The schemes are registered in module init, just verify they exist
         hash<auto> scheme_info = OneRecordConnection::ConnectionScheme;
-        assertTrue(exists scheme_info.schemes."1r", "1r scheme registered");
-        assertTrue(exists scheme_info.schemes."1rs", "1rs scheme registered");
+        assertTrue(exists scheme_info.schemes."onerecord", "onerecord scheme registered");
+        assertTrue(exists scheme_info.schemes."onerecords", "onerecords scheme registered");
         assertEq("ONE Record connection", scheme_info.display_name);
-        foreach string registered_scheme in ("1r", "1rs") {
+        foreach string registered_scheme in ("onerecord", "onerecords") {
             assertEq(scheme_info.display_name,
                 ConnectionProvider::ConnectionSchemeCache::getSchemeEx(registered_scheme).display_name);
         }

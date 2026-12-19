@@ -36,8 +36,8 @@
           "message": "ポーリング対象のファイルに一致させるために使用するポーリングマスク"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "使用するポーリングマスク。`regex` が `true` の場合は正規表現として扱われ、それ以外の場合は glob マスクとなります"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "使用するポーリングマスク。`regex` が `true` の場合は正規表現として扱われ、それ以外の場合は glob マスクとなります。glob マスクではバックスラッシュはリテラル文字として扱われ、`*` はドットで始まるファイル（ドットファイル）にも一致します。"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

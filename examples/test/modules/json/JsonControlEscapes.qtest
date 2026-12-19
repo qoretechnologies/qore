@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - iconv conversion of JSON output to UTF-16, UTF-32, UCS-2, UCS-4 and EBCDIC
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%disable-warning deprecated
+
+%requires qore >= 2.0
+%requires json
+%requires QUnit
+%requires ../../EncodingCapability.qm
+
+%exec-class JsonControlEscapesTest
+
+#! make_json() writes control characters with the escapes of RFC 8259 only, in every output encoding (qore#9494)
+/** BEL and VT were written as \c "\a" and \c "\v", which are not JSON escapes, and in an output encoding whose
+    characters are all longer than one byte (UTF-16, UTF-32, UCS-2, UCS-4) the JSON was written as single-byte text, so
+    it was not valid in its encoding, and its control characters were not escaped.
+*/
+public class JsonControlEscapesTest inherits QUnit::Test {
+    private {
+        # the escapes that RFC 8259 allows after a backslash
+        const JsonEscapes = ("\"": True, "\\": True, "/": True, "b": True, "f": True, "n": True, "r": True,
+            "t": True, "u": True);
+
+        # output encodings that are compatible with ASCII (written as they were) and ones that are not (written in UTF-8
+        # and converted: the wide encodings, EBCDIC, the stateful encodings and the double-byte encodings whose second
+        # bytes can be ASCII characters), with text of characters beyond ASCII that each one has
+        const Encodings = (
+            "UTF-8": "äé€😀",
+            "ISO-8859-1": "äé",
+            "US-ASCII": "",
+            "UTF-16": "äé€😀",
+            "UTF-16LE": "äé€😀",
+            "UTF-16BE": "äé€😀",
+            "UTF-32": "äé€😀",
+            "UTF-32LE": "äé€😀",
+            "UTF-32BE": "äé€😀",
+            "UCS-2LE": "äé€",
+            "UCS-2BE": "äé€",
+            "UCS-4": "äé€😀",
+            "IBM037": "",
+            # "ソ" is 83 5C in CP932: its second byte is a backslash
+            "CP932": "ソ表",
+            "GBK": "中文",
+            "BIG5": "中文",
+            "ISO-2022-JP": "ソ表",
+            "UTF-7": "äé€"
+        );
+    }
+
+    constructor() : Test("JsonControlEscapesTest", "1.0") {
+        addTestCase("BEL and VT are written as \\u escapes", \belAndVt());
+        addTestCase("every control character has an RFC 8259 escape", \everyControlCharacter());
+        addTestCase("output encodings", \outputEncodings());
+        addTestCase("the deprecated functions", \deprecatedFunctions());
+        set_return_value(main());
+    }
+
+    belAndVt() {
+        assertEq("\"\\u0007\"", make_json("\x07"));
+        assertEq("\"\\u000b\"", make_json("\x0b"));
+        assertEq("\"a\\u0007b\\u000bc\"", make_json("a\x07" + "b\x0b" + "c"));
+        assertEq("{\"\\u0007\":\"\\u000b\"}", make_json({"\x07": "\x0b"}));
+        assertEq("a\x07" + "b\x0b" + "c", parse_json(make_json("a\x07" + "b\x0b" + "c")));
+    }
+
+    everyControlCharacter() {
+        string all;
+        for (int c = 0; c < 32; ++c) {
+            all += chr(c);
+            string j = make_json(chr(c));
+            checkRfc(j, sprintf("control character %d", c));
+            assertEq(chr(c), parse_json(j), sprintf("control character %d round trip", c));
+        }
+        string j = make_json(all);
+        checkRfc(j, "all control characters");
+        assertEq(all, parse_json(j));
+    }
+
+    outputEncodings() {
+        string controls;
+        for (int c = 0; c < 32; ++c) {
+            controls += chr(c);
+        }
+        foreach hash<auto> i in (Encodings.pairIterator()) {
+            string enc = i.key;
+            # an encoding that the iconv library of the platform cannot encode the text in (EBCDIC, GBK and Big5 with
+            # musl) is left out, as is one whose backslash is another character there (a JSON escape cannot be written)
+            if (encoding_cannot_encode(enc, "A\\" + i.value)
+                || convert_encoding(convert_encoding("\\", enc), "UTF-8") != "\\") {
+                continue;
+            }
+            string text = "a\"b\\c/" + controls + i.value + "z";
+            # a hash key cannot have a NUL character
+            hash<auto> v = {
+                "k" + controls[1..]: (text, 1, True, NOTHING, 1.5, {"n\x07": text}),
+            };
+            foreach int flags in ((JGF_NONE, JGF_ADD_FORMATTING)) {
+                string what = sprintf("%s, flags %d", enc, flags);
+                string ref = make_json(v, flags);
+                checkRfc(ref, what);
+                string j = make_json(v, flags, enc);
+                assertEq(convert_encoding("", enc).encoding(), j.encoding(), what + ": encoding");
+                # the output is the UTF-8 JSON in the encoding: it is valid in it (or the conversion raises an error)
+                assertEq(ref, convert_encoding(j, "UTF-8"), what + ": text");
+                assertEq(v, parse_json(j), what + ": round trip");
+            }
+        }
+    }
+
+    deprecatedFunctions() {
+        string s = "a\x07" + "b\x0b" + "c";
+        assertEq("\"a\\u0007b\\u000bc\"", convert_encoding(makeJSONString(s, "UTF-16LE"), "UTF-8"));
+        assertEq("\"a\\u0007b\\u000bc\"", convert_encoding(makeFormattedJSONString(s, "UTF-32BE"), "UTF-8"));
+        assertEq(s, parse_json(makeJSONString(s, "UTF-16BE")));
+    }
+
+    # checks that the UTF-8 JSON has no raw control character and that every escape in it is one of RFC 8259
+    private checkRfc(string j, string what) {
+        assertEq(NOTHING, (j =~ x/([\x00-\x09\x0b-\x1f])/)[0], what + ": no raw control character");
+        # a line break is written only as formatting, outside strings
+        *list<string> esc = (j =~ x/\\(.)/g);
+        foreach string e in (esc) {
+            assertTrue(JsonEscapes{e} ?? False, sprintf("%s: escape \\%s", what, e));
+        }
+    }
+}

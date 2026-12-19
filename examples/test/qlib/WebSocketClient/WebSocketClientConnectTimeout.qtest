@@ -14,6 +14,7 @@
 %requires HttpClientIo
 %requires WebSocketClient
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %try-module process >= 2.2
 %define NoProcess
@@ -279,7 +280,9 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the attempt is held with a test hook of a debug build");
         }
-        int refused_port = getRefusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
         Counter attempts();
         setDeadlineHook(attempts);
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
@@ -301,7 +304,9 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the attempt is held with a test hook of a debug build");
         }
-        int refused_port = getRefusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
         Counter attempts();
         setDeadlineHook(attempts);
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
@@ -329,7 +334,9 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the retry acquire is held with a test hook of a debug build");
         }
-        int refused_port = getRefusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
         Counter acquires();
         setBeforeAcquireDeadlineHook(acquires);
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
@@ -377,7 +384,9 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the retry acquire is held with a test hook of a debug build");
         }
-        int refused_port = getRefusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
         Counter acquires();
         setBeforeAcquireDeadlineHook(acquires);
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
@@ -404,7 +413,9 @@ class WebSocketClientConnectTimeoutTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the retry acquire is held with a test hook of a debug build");
         }
-        int refused_port = getRefusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int refused_port = refused.port;
         Counter acquires();
         setBeforeAcquireDeadlineHook(acquires);
         on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetBeforeAcquireHook");
@@ -597,15 +608,6 @@ string sub setCreationClaimedHook() {
             assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("setCreationClaimedHook"),
                 "a Program without process control (creation-claimed hook)");
         }
-    }
-
-    #! returns a port of the local host that refuses connections
-    private int getRefusedPort() {
-        Socket s();
-        s.bind("127.0.0.1:0");
-        int port = s.getSocketInfo().port;
-        s.close();
-        return port;
     }
 
     #! sets the test hook of the connection manager that holds a failed attempt until the deadline of its request

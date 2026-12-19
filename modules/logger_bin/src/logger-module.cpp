@@ -288,4 +288,5 @@ static void logger_module_delete() {
     LoggerNS.clear(nullptr);
     QoreLoggerLevel::del();
     QoreLoggerEvent::del();
+    QoreLoggerLayoutPattern::del();
 }

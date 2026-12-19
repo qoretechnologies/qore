@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket connections and background output delivery
 
 /*  QoreReplWebSocket.qtest Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
@@ -26,6 +27,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 
 %requires json
@@ -71,6 +73,8 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         addTestCase("Ping/Pong", \testPingPong());
         addTestCase("Authentication callback", \testAuthCallback());
         addTestCase("Max connections", \testMaxConnections());
+        addTestCase("Program output stays in its WebSocket session", \testOutput());
+        addTestCase("Sandboxed server of the documentation", \testDocumentedSandboxedServer());
         addTestCase("Thread messages", \testThreadMessages());
         addTestCase("Activity subscription", \testActivity());
         addTestCase("AsyncAPI schema", \testAsyncApiSchema());
@@ -93,7 +97,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         };
         server = new HttpServer(http_opts);
         server.setHandler("repl", "/ws/repl", NOTHING, wsHandler);
-        port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit {
             server.stop();
             delete server;
@@ -107,6 +111,9 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         # Test default values
         QoreReplWebSocketHandler h();
+        assertEq(256, h.getMaxQueueSize());
+        QoreReplWebSocketHandler limited(NOTHING, {"max_queue_size": 5});
+        assertEq(5, limited.getMaxQueueSize());
         assertEq(0, h.getMaxConnections(), "Default max connections should be 0");
         assertFalse(exists h.getReplOptions(), "Default REPL options should be NOTHING");
 
@@ -116,6 +123,10 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
 
         h.setReplOptions({"parse_options": PO_NEW_STYLE});
         assertTrue(exists h.getReplOptions(), "REPL options should be set");
+
+        assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", sub () {
+            h.setReplOptions({"program": new Program(PO_NEW_STYLE)});
+        });
 
         # Test invalid options
         assertThrows("WEBSOCKETHANDLER-OPTION-ERROR", sub () {
@@ -131,7 +142,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         Queue msgs();
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
 
@@ -160,7 +171,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         Queue msgs();
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
 
@@ -196,7 +207,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         Queue msgs();
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
 
@@ -244,7 +255,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         Queue msgs();
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
 
@@ -288,7 +299,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         Queue msgs();
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
 
@@ -334,7 +345,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         checkModule();
         Queue msgs();
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
 
@@ -363,7 +374,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
             },
         });
 
-        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "localhost", "service": 0};
+        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         int authPort = server.addListener(linfo).port;
         server.setHandler("auth-repl", "/ws/auth-repl", NOTHING, authHandler);
 
@@ -371,7 +382,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         bool connected = False;
         try {
             WebSocketClient badClient(sub (*data msg) {}, {
-                "url": "ws://localhost:" + authPort + "/ws/auth-repl",
+                "url": "ws://127.0.0.1:" + authPort + "/ws/auth-repl",
                 "logger": logger,
             });
             badClient.connect();
@@ -385,7 +396,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         # Try with correct auth header - should succeed
         Queue msgs();
         WebSocketClient goodClient(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + authPort + "/ws/auth-repl",
+            "url": "ws://127.0.0.1:" + authPort + "/ws/auth-repl",
             "logger": logger,
         });
         goodClient.connect({"hdr": {"X-API-Key": "secret123"}});
@@ -399,6 +410,51 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         goodClient.disconnect();
     }
 
+    #! the sandboxed server of the module's documentation (qorerepl_websocket_sandbox): the parse options are given
+    #! to each connection's REPL with the repl_options handler option
+    testDocumentedSandboxedServer() {
+        checkModule();
+        int sandbox_options = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS;
+        QoreReplWebSocketHandler handler(NOTHING, {"repl_options": {"parse_options": sandbox_options}});
+        HttpServer srv();
+        on_exit srv.stop();
+        srv.setHandler("repl", "/ws/repl", NOTHING, handler);
+        int sport = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        Queue msgs();
+        WebSocketClient wsc(sub (*data msg) { if (exists msg) { msgs.push(msg); } }, {
+            "url": "ws://127.0.0.1:" + sport + "/ws/repl",
+            "logger": logger,
+        });
+        wsc.connect();
+        on_exit wsc.disconnect();
+        assertEq("session", parse_json(msgs.get(5s)).type);
+
+        wsc.send(make_json({"type": "eval", "id": "s1", "code": "1 + 1"}));
+        hash<auto> res = until(msgs, "result", bool sub (hash<auto> msg) { return msg.id == "s1"; }).last();
+        # a result is sent formatted
+        assertEq("2", res.value, "the sandboxed REPL evaluates code");
+
+        wsc.send(make_json({"type": "eval", "id": "s2", "code": sprintf("ReadOnlyFile::readTextFile(%y)",
+            get_script_path())}));
+        hash<auto> err = until(msgs, "error", bool sub (hash<auto> msg) { return msg.id == "s2"; }).last();
+        assertEq("INVALID-METHOD", err.error, "the sandboxed REPL cannot use the file system");
+
+        # /reset over the connection: the new Program has the same restrictions
+        wsc.send(make_json({"type": "command", "command": "/reset"}));
+        list<hash<auto>> got = until(msgs, "result", bool sub (hash<auto> msg) {
+            return msg.value == "Program state reset";
+        });
+        assertTrue(got.size() > 0, "/reset succeeds over the connection");
+        wsc.send(make_json({"type": "eval", "id": "s3", "code": sprintf("ReadOnlyFile::readTextFile(%y)",
+            get_script_path())}));
+        err = until(msgs, "error", bool sub (hash<auto> msg) { return msg.id == "s3"; }).last();
+        assertEq("INVALID-METHOD", err.error, "the REPL cannot use the file system after /reset");
+        wsc.send(make_json({"type": "eval", "id": "s4", "code": "1 + 2"}));
+        res = until(msgs, "result", bool sub (hash<auto> msg) { return msg.id == "s4"; }).last();
+        assertEq("3", res.value, "the REPL evaluates code after /reset");
+    }
+
     testMaxConnections() {
         checkModule();
         # Create handler with max 1 connection
@@ -407,14 +463,16 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
             "max_connections": 1,
         });
 
-        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "localhost", "service": 0};
+        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         int limitPort = server.addListener(linfo).port;
-        server.setHandler("limit-repl", "/ws/limit-repl", NOTHING, limitHandler);
+        # A foreign connection must not consume the handler's only slot.
+        string limit_path = "/ws/limit-repl-" + TestConnectionCount::makeToken();
+        server.setHandler("limit-repl", limit_path, NOTHING, limitHandler);
 
         # First connection should succeed
         Queue msgs1();
         WebSocketClient client1(sub (*data msg) { msgs1.push(msg); }, {
-            "url": "ws://localhost:" + limitPort + "/ws/limit-repl",
+            "url": "ws://127.0.0.1:" + limitPort + limit_path,
             "logger": logger,
         });
         client1.connect();
@@ -425,7 +483,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
         bool got_error = False;
         try {
             WebSocketClient client2(sub (*data msg) {}, {
-                "url": "ws://localhost:" + limitPort + "/ws/limit-repl",
+                "url": "ws://127.0.0.1:" + limitPort + limit_path,
                 "logger": logger,
             });
             client2.connect();
@@ -451,7 +509,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
 
         Queue msgs3();
         WebSocketClient client3(sub (*data msg) { msgs3.push(msg); }, {
-            "url": "ws://localhost:" + limitPort + "/ws/limit-repl",
+            "url": "ws://127.0.0.1:" + limitPort + limit_path,
             "logger": logger,
         });
         client3.connect();
@@ -462,7 +520,7 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
     #! connects a client and consumes the session and prompt messages; returns the client
     private WebSocketClient connectClient(Queue msgs) {
         WebSocketClient wsc(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + port + "/ws/repl",
+            "url": "ws://127.0.0.1:" + port + "/ws/repl",
             "logger": logger,
         });
         wsc.connect();
@@ -481,6 +539,34 @@ public class QoreReplWebSocketTest inherits QUnit::Test {
                 return rv;
             }
         }
+    }
+
+    testOutput() {
+        checkModule();
+        Queue a();
+        Queue b();
+        WebSocketClient first = connectClient(a);
+        on_exit first.disconnect();
+        WebSocketClient second = connectClient(b);
+        on_exit second.disconnect();
+
+        first.send(make_json({"type": "eval", "id": "a", "code": "print(\"left\"); stderr.write(\"left-err\");"}));
+        second.send(make_json({"type": "eval", "id": "b",
+            "code": "background sub () { printf(\"right\"); }();"}));
+        list<hash<auto>> events = until(b, "thread", bool sub (hash<auto> msg) { return msg.event == "finished"; });
+        assertEq(("right",), (map $1.text, events, $1.type == "output"));
+        assertEq(("stdout",), (map $1.stream, events, $1.type == "output"));
+        hash<auto> out = until(a, "output").last();
+        assertEq("stdout", out.stream);
+        assertEq("left", out.text);
+        out = until(a, "output").last();
+        assertEq("stderr", out.stream);
+        assertEq("left-err", out.text);
+
+        first.send(make_json({"type": "command", "command": "/reset"}));
+        until(a, "programReplaced");
+        first.send(make_json({"type": "eval", "id": "c", "code": "stdout.write(\"new\");"}));
+        assertEq("new", until(a, "output").last().text);
     }
 
     testThreadMessages() {

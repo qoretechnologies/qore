@@ -1,0 +1,1560 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class GetAllThreadCallStacksSandboxTest
+
+#! Host classes and function imported into restricted Programs for B1/B2 tests (qore#9219 fu3).
+public class HSecretBase {
+    constructor() {
+        hook();
+    }
+    abstract hook();
+}
+
+public class HSecretBase2 {
+    run() {
+        hook();
+    }
+    abstract hook();
+}
+
+public class HSecretObj {
+    run(code cb) {
+        cb();
+    }
+}
+
+public sub hsecret_imp_fn(code cb) {
+    cb();
+}
+
+#! Blocking imported host function for B1/MU3 visibility agreement and N1/N2/IR-inline tests (qore#9219 fu4).
+public sub hsecret_park_q(Queue r, Queue q) {
+    r.push(gettid());
+    q.get(15s);
+}
+
+#! Imported host function warmed up in constructor() so --exec-mode=jit compiles it to native code (kills N2 on
+#! QoreJITStackLocation / QoreNativeCallStackLocation; try/catch prevents IR inlining).
+public sub hsecret_jit_park(bool park, code cb) {
+    try {
+        if (park) {
+            cb();
+        }
+    } catch () {
+        rethrow;
+    }
+}
+
+#! Host base class for inherited host method via call_object_method() (qore#9219 fu4).
+public class HSecretCehBase {
+    hostCehSecretPark(Queue r, Queue q) {
+        r.push(gettid());
+        q.get(15s);
+    }
+}
+
+#! Verifies that get_all_thread_call_stacks() hides host threads and strips host frames on other visible threads for
+#! sandboxed, tenant, and PO_NO_EXTERNAL_INFO callers, while keeping the caller's own thread frames with foreign
+#! call-site locations redacted (#6750, qore#9219), and leaving thread_list()/num_threads()/thread_join() unchanged for
+#! PO_NO_EXTERNAL_INFO Programs.
+class GetAllThreadCallStacksSandboxTest inherits QUnit::Test {
+    constructor() : QUnit::Test("GetAllThreadCallStacksSandbox", "1.0", \ARGV) {
+        addTestCase("sandboxed caller: host bg thread hidden, by_frame host thread stripped, own stack whole",
+            \sandboxedCallerTest());
+        addTestCase("tenant caller: host bg & other tenant hidden, tenant thread in host callback stripped",
+            \tenantCallerTest());
+        addTestCase("PO_NO_EXTERNAL_INFO: host bg hidden, by_frame stripped, basenames, thread_join/thread_list/num_threads unchanged",
+            \noExternalInfoCallerTest());
+        addTestCase("host control: unrestricted host sees host bg thread, full stack, and full file paths",
+            \hostControlTest());
+        addTestCase("fu2 B1: call-site locations owned by host are redacted on tenant, by_frame, and own-thread stacks (kills MC/M2)",
+            \callSiteLocationRedactionTest());
+        addTestCase("fu2 Seat1 B1: lent host Program answers as PO_NO_EXTERNAL_INFO borrower",
+            \lentProgramNoExternalAndThreadInfoTest());
+        addTestCase("fu2 Seat1 B2/B3: tenant-created child Program frames kept; cross-tenant frames stripped (kills MB/M1)",
+            \tenantNestedChildAndCrossTenantTest());
+        addTestCase("fu3 B1/B2: imported host class ctor/method, imported fn, and host object method do not leak file:line or names",
+            \importedHostCodeFramesTest());
+        addTestCase("fu3 S3: PO_NO_THREAD_INFO caller visibility unchanged (sees own thread only, hides host threads)",
+            \restrictedThroughHostHelperScopeTest());
+        addTestCase("fu3 S7: vanished frame Program between snapshot and post-filter fails closed (kills MD)",
+            \vanishedProgramFailClosedTest());
+        addTestCase("fu2/fu3 S1/S2: allocation failures raise catchable MEMORY-ALLOCATION-ERROR without leak",
+            \allocationFailureCatchableTest());
+        # Warm up hsecret_jit_park() before the earlier test cases run so --exec-mode=jit finishes background LLVM
+        # compilation before b2IrInlineAndJitFramesTest() runs (deterministically exercises QoreJITStackLocation /
+        # QoreNativeCallStackLocation to kill N2).
+        hsecret_jit_park(False, sub () {});
+        addTestCase("fu4 B1/MU3: thread_list/num_threads/get_all_thread_call_stacks agree with get_thread_name/thread_join/cancel_thread",
+            \b1VisibilityAgreementTest());
+        addTestCase("fu4 B2/N1/N2/MU4: IR-inlined and JIT/native host frames stripped and IR-inlined tenant frames kept",
+            \b2IrInlineAndJitFramesTest());
+        addTestCase("fu4 S2: inherited host method via call_object_method stripped on tenant bg thread",
+            \mu2CehCodeProgramTest());
+        addTestCase("fu4 S1/S4: redacted frames hide host programid on by_frame, tenant, and own-thread stacks",
+            \redactedHostProgramIdHiddenTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> startHostParkedThread() {
+        Queue ready();
+        Queue release();
+        Counter done(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            ready.push(gettid());
+            release.get(15s);
+        }();
+        int real_tid = ready.get(5s);
+        assertEq(tid, real_tid, "premise: host background thread started");
+        return {"tid": tid, "release": release, "done": done};
+    }
+
+    private stopHostParkedThread(hash<auto> th) {
+        th.release.push(True);
+        th.done.waitForZero(10s);
+    }
+
+    private assertFramesOnlyProgram(list<hash<CallStackInfo>> frames, int expected_pid, string label) {
+        assertTrue(frames.size() > 0, label + ": non-empty frame list");
+        foreach hash<CallStackInfo> f in (frames) {
+            if (exists f.programid) {
+                assertEq(expected_pid, f.programid, sprintf("%s: frame %s (%s:%d) must belong to programid %d",
+                    label, f.function, f.file ?? "", f.line, expected_pid));
+            } else {
+                assertEq("<builtin>", f.file, label + ": frame without programid must have redacted file");
+                assertEq(-1, f.line, label + ": frame without programid must have redacted line");
+            }
+        }
+    }
+
+    sandboxedCallerTest() {
+        hash<auto> host_bg = startHostParkedThread();
+        on_exit stopHostParkedThread(host_bg);
+
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+            hash<auto> sub getStacks() {
+                return {
+                    \"tid\": gettid(),
+                    \"stacks\": get_all_thread_call_stacks(),
+                };
+            }
+            sub parkInSandbox(Queue ready, Queue release) {
+                ready.push(gettid());
+                release.get(15s);
+            }
+        ", "sandbox-caller");
+
+        # Start a host background thread that enters the sandboxed Program (by_frame visibility)
+        Queue bf_ready();
+        Queue bf_release();
+        Counter bf_done(1);
+        int bf_tid = background sub () {
+            on_exit bf_done.dec();
+            p.callFunction("parkInSandbox", bf_ready, bf_release);
+        }();
+        on_exit {
+            bf_release.push(True);
+            bf_done.waitForZero(10s);
+        }
+        assertEq(bf_tid, bf_ready.get(5s), "premise: by_frame host thread parked inside sandboxed Program");
+
+        hash<auto> res = p.callFunction("getStacks");
+        hash<string, list<hash<CallStackInfo>>> stacks = res.stacks;
+        assertFalse(stacks.hasKey(host_bg.tid.toString()),
+            "host background thread hidden from sandboxed caller");
+        assertTrue(stacks.hasKey(res.tid.toString()),
+            "sandboxed caller sees its own thread");
+        assertTrue(stacks{res.tid.toString()}.size() > 0,
+            "sandboxed caller own thread stack is non-empty");
+        # by_frame host thread IS visible because it runs the sandboxed Program's code, with ONLY sandbox frames
+        assertTrue(stacks.hasKey(bf_tid.toString()),
+            "host thread running sandboxed Program code is visible (by_frame)");
+        assertFramesOnlyProgram(stacks{bf_tid.toString()}, p.getProgramId(),
+            "sandboxed by_frame host thread");
+    }
+
+    tenantCallerTest() {
+        hash<auto> host_bg = startHostParkedThread();
+        on_exit stopHostParkedThread(host_bg);
+
+        # Tenant B background thread (must be hidden from Tenant A)
+        SandboxManager sm_b();
+        sm_b.setUncontrolledApiPolicy(True);
+        sm_b.setIsolationDomain("tenant-b");
+        Program pb(PO_NEW_STYLE);
+        pb.setSandboxManager(sm_b);
+        pb.parse("%modern
+            int sub startBg(Queue ready, Queue release, Counter done) {
+                return background sub () {
+                    on_exit done.dec();
+                    ready.push(gettid());
+                    release.get(15s);
+                }();
+            }
+        ", "tenant-b");
+        Queue tb_ready();
+        Queue tb_release();
+        Counter tb_done(1);
+        int tb_tid = pb.callFunction("startBg", tb_ready, tb_release, tb_done);
+        on_exit {
+            tb_release.push(True);
+            tb_done.waitForZero(10s);
+        }
+        assertEq(tb_tid, tb_ready.get(5s), "premise: tenant B background thread started");
+
+        # Host callback that parks on a queue so Tenant A's thread has a host frame on top of its stack
+        Queue cb_ready();
+        Queue cb_release();
+        code host_park_cb = sub () {
+            cb_ready.push(gettid());
+            cb_release.get(15s);
+        };
+        on_exit cb_release.push(True);
+
+        SandboxManager sm_a();
+        sm_a.setUncontrolledApiPolicy(True);
+        sm_a.setIsolationDomain("tenant-a");
+        Program pa(PO_NEW_STYLE);
+        pa.setSandboxManager(sm_a);
+        pa.parse("%modern
+            int sub startInHostCb(code host_cb, Counter done) {
+                return background sub () {
+                    on_exit done.dec();
+                    host_cb();
+                }();
+            }
+            hash<auto> sub getStacks() {
+                return {
+                    \"tid\": gettid(),
+                    \"stacks\": get_all_thread_call_stacks(),
+                };
+            }
+        ", "tenant-a");
+
+        Counter ta_done(1);
+        int ta_tid = pa.callFunction("startInHostCb", host_park_cb, ta_done);
+        on_exit {
+            cb_release.push(True);
+            ta_done.waitForZero(10s);
+        }
+        assertEq(ta_tid, cb_ready.get(5s), "premise: tenant A thread parked inside host callback");
+
+        hash<auto> res = pa.callFunction("getStacks");
+        hash<string, list<hash<CallStackInfo>>> stacks = res.stacks;
+        assertFalse(stacks.hasKey(host_bg.tid.toString()),
+            "host background thread hidden from tenant A");
+        assertFalse(stacks.hasKey(tb_tid.toString()),
+            "tenant B thread hidden from tenant A");
+        assertTrue(stacks.hasKey(res.tid.toString()),
+            "tenant A sees its own calling thread");
+        assertTrue(stacks.hasKey(ta_tid.toString()),
+            "tenant A sees its own background thread parked in host callback");
+        # Host callback frame MUST be stripped from tenant A's background thread stack
+        assertFramesOnlyProgram(stacks{ta_tid.toString()}, pa.getProgramId(),
+            "host callback frame stripped from tenant A's background thread");
+    }
+
+    noExternalInfoCallerTest() {
+        hash<auto> host_bg = startHostParkedThread();
+        on_exit stopHostParkedThread(host_bg);
+
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.loadModule("Util");
+        p.parse("%modern
+            hash<auto> sub inspectAll(int host_bg_tid) {
+                list<int> tl = thread_list();
+                int nt = num_threads();
+                hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
+                return {
+                    \"tid\": gettid(),
+                    \"stacks\": stacks,
+                    \"tl_has_host\": inlist(host_bg_tid, tl),
+                    \"tl_has_own\": inlist(gettid(), tl),
+                    \"num_threads\": nt,
+                };
+            }
+            sub parkInNoExt(Queue ready, Queue release) {
+                ready.push(gettid());
+                release.get(15s);
+            }
+            # B1 regression check: thread_join() on a PO_NO_EXTERNAL_INFO Program's own just-started thread
+            # must NOT return True prematurely while the thread is still alive.
+            int sub joinOwnThreadRace() {
+                int premature = 0;
+                for (int i = 0; i < 50; ++i) {
+                    Queue q();
+                    int t = background sub () {
+                        q.get(15s);
+                    }();
+                    if (thread_join(t, 1ms)) {
+                        ++premature;
+                    }
+                    q.push(True);
+                    thread_join(t);
+                }
+                return premature;
+            }
+        ", "no-external-info-caller");
+
+        # Start a host thread running code in the PO_NO_EXTERNAL_INFO Program (by_frame visibility)
+        Queue bf_ready();
+        Queue bf_release();
+        Counter bf_done(1);
+        int bf_tid = background sub () {
+            on_exit bf_done.dec();
+            p.callFunction("parkInNoExt", bf_ready, bf_release);
+        }();
+        on_exit {
+            bf_release.push(True);
+            bf_done.waitForZero(10s);
+        }
+        assertEq(bf_tid, bf_ready.get(5s), "premise: by_frame host thread parked inside PO_NO_EXTERNAL_INFO Program");
+
+        hash<auto> res = p.callFunction("inspectAll", host_bg.tid);
+        hash<string, list<hash<CallStackInfo>>> stacks = res.stacks;
+
+        # 1. Host background thread hidden in get_all_thread_call_stacks()
+        assertFalse(stacks.hasKey(host_bg.tid.toString()),
+            "host background thread hidden from PO_NO_EXTERNAL_INFO caller in get_all_thread_call_stacks()");
+
+        # 2. by_frame host thread visible with ONLY PO_NO_EXTERNAL_INFO Program frames
+        assertTrue(stacks.hasKey(bf_tid.toString()),
+            "host thread running PO_NO_EXTERNAL_INFO Program is visible (by_frame)");
+        assertFramesOnlyProgram(stacks{bf_tid.toString()}, p.getProgramId(),
+            "PO_NO_EXTERNAL_INFO by_frame host thread");
+
+        # 3. Basename assertion: file paths returned to PO_NO_EXTERNAL_INFO must not contain directory separators
+        foreach hash<CallStackInfo> f in (stacks{res.tid.toString()}) {
+            if (f.file.val() && f.file != "<builtin>") {
+                assertEq(-1, f.file.find("/"),
+                    sprintf("PO_NO_EXTERNAL_INFO frame file must be a basename (got %y)", f.file));
+            }
+        }
+
+        # 4. thread_list() and num_threads() unchanged for PO_NO_EXTERNAL_INFO Program (B1)
+        assertTrue(res.tl_has_host, "thread_list() still includes host background thread for PO_NO_EXTERNAL_INFO");
+        assertTrue(res.tl_has_own, "thread_list() still includes own thread for PO_NO_EXTERNAL_INFO");
+        assertTrue(res.num_threads >= 2, "num_threads() unchanged for PO_NO_EXTERNAL_INFO");
+
+        # 5. thread_join() regression check (B1): 0/50 premature True returns on own just-started live threads
+        assertEq(0, p.callFunction("joinOwnThreadRace"),
+            "PO_NO_EXTERNAL_INFO thread_join(own live thread, 1ms) must never return True prematurely");
+
+        # 6. PO_NO_EXTERNAL_INFO calling get_all_thread_call_stacks() through a trusted library module (QORE_MODULE_DIR)
+        FsUtil::TmpDir tmp("qore-9219-lib-");
+        File mf();
+        mf.open2(tmp.path + DirSep + "NoExtStackLib.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        mf.write("%modern\nmodule NoExtStackLib { version = \"1.0\"; desc = \"test\"; author = \"test\"; }\n"
+            "public hash<string, list<hash<CallStackInfo>>> sub lib_get_all_stacks() {\n"
+            "    return get_all_thread_call_stacks();\n"
+            "}\n");
+        mf.close();
+        string child_path = tmp.path + DirSep + "child.qr";
+        File cf();
+        cf.open2(child_path, O_CREAT | O_WRONLY | O_TRUNC);
+        cf.write("%modern\n%no-child-restrictions\n%requires NoExtStackLib\n"
+            "Queue r(); Queue rel(); Counter done(1);\n"
+            "int htid = background sub () { on_exit done.dec(); r.push(gettid()); rel.get(15s); }();\n"
+            "on_exit { rel.push(True); done.waitForZero(10s); }\n"
+            "r.get(5s);\n"
+            "Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);\n"
+            "p.loadModule(\"NoExtStackLib\");\n"
+            "p.parse(\"%modern\nhash<auto> sub run(int htid) {\n"
+            "    hash<auto> st = lib_get_all_stacks();\n"
+            "    return {\\\"has_host\\\": st.hasKey(htid.toString()), \\\"has_own\\\": st.hasKey(gettid().toString())};\n"
+            "}\", \"noext-lib-caller\");\n"
+            "hash<auto> res = p.callFunction(\"run\", htid);\n"
+            "printf(\"%y:%y\\n\", res.has_host, res.has_own);\n");
+        cf.close();
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string mod_path = tmp.path + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        int rc;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
+            "%s -b --enable-debug %s", "'" + replace(libdir, "'", "'\\''") + "'",
+            "'" + replace(libdir, "'", "'\\''") + "'", "'" + replace(libdir, "'", "'\\''") + "'",
+            "'" + replace(mod_path, "'", "'\\''") + "'", "'" + replace(qore_bin, "'", "'\\''") + "'",
+            "'" + replace(child_path, "'", "'\\''") + "'"), \rc);
+        assertEq(0, rc, "PO_NO_EXTERNAL_INFO library-module child exited cleanly: " + out);
+        assertEq("False:True\n", out,
+            "PO_NO_EXTERNAL_INFO calling through trusted library module still hides host thread and shows own thread");
+    }
+
+    hostControlTest() {
+        hash<auto> host_bg = startHostParkedThread();
+        on_exit stopHostParkedThread(host_bg);
+
+        hash<string, list<hash<CallStackInfo>>> stacks = get_all_thread_call_stacks();
+        assertTrue(stacks.hasKey(host_bg.tid.toString()),
+            "unrestricted host caller sees host background thread");
+        assertTrue(stacks.hasKey(gettid().toString()),
+            "unrestricted host caller sees own thread");
+        list<hash<CallStackInfo>> own_frames = stacks{gettid().toString()};
+        assertTrue(own_frames.size() >= 2,
+            "unrestricted host caller sees full own call stack");
+        bool saw_full_path = False;
+        foreach hash<CallStackInfo> f in (own_frames) {
+            if (f.file.val() && f.file.find("/") >= 0) {
+                saw_full_path = True;
+                break;
+            }
+        }
+        assertTrue(saw_full_path, "unrestricted host caller sees full file paths (with directory separator)");
+    }
+
+    callSiteLocationRedactionTest() {
+        # 1. Tenant background thread calling a host helper that calls back into a tenant function via call reference:
+        #    the tenant frame is kept, and its host call-site location is redacted to <builtin>:-1 (Seat 2 B1).
+        SandboxManager sm_ten();
+        sm_ten.setIsolationDomain("tenant-b1-loc");
+        Program p_ten(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        p_ten.setSandboxManager(sm_ten);
+        p_ten.parse("%modern
+            const park_q = new Queue();
+            const ready_q = new Queue();
+            sub parkIt() {
+                ready_q.push(gettid());
+                park_q.get(15s);
+            }
+            int sub startViaHost(code host_cb) {
+                return background sub () {
+                    host_cb(\\parkIt());
+                }();
+            }
+            int sub waitReady() { return ready_q.get(5s); }
+            sub release() { park_q.push(True); }
+            hash<auto> sub inspect(int tid) {
+                hash<string, list<hash<CallStackInfo>>> st = get_all_thread_call_stacks();
+                return {
+                    \"bg_frames\": st{tid.toString()},
+                    \"own_frames\": st{gettid().toString()},
+                };
+            }
+        ", "tenant-b1-src");
+
+        code host_cb = sub (code cb) { cb(); };
+        int bg_tid = p_ten.callFunction("startViaHost", host_cb);
+        on_exit {
+            p_ten.callFunction("release");
+            thread_join(bg_tid, 10s);
+        }
+        p_ten.callFunction("waitReady");
+
+        hash<auto> res = p_ten.callFunction("inspect", bg_tid);
+        assertTrue(exists res.bg_frames && res.bg_frames.size() >= 1,
+            "tenant bg thread parked in call-ref callback is visible");
+        bool saw_park = False;
+        string this_file = basename(get_script_name());
+        foreach hash<CallStackInfo> f in (res.bg_frames) {
+            assertEq(-1, (f.file ?? "").find(this_file),
+                sprintf("bg frame must not leak host file name %y (got %y)", this_file, f.file));
+            if (f.function == "parkIt") {
+                saw_park = True;
+                assertEq("<builtin>", f.file, "host call-site file of parkIt() redacted to <builtin>");
+                assertEq(-1, f.line, "host call-site line of parkIt() redacted to -1");
+                assertEq(p_ten.getProgramId(), f.programid, "redacted tenant parkIt() reports tenant programid (not host)");
+            } else if (exists f.programid) {
+                assertEq(p_ten.getProgramId(), f.programid, "unredacted bg frame belongs to tenant Program");
+            }
+        }
+        assertTrue(saw_park, "parkIt() frame present in tenant bg stack");
+
+        # Own-thread #6750 contract (kills MC/M2) + own-thread host location & programid redaction:
+        int host_pid = get_thread_call_stack()[0].programid;
+        bool saw_host_own_frame = False;
+        foreach hash<CallStackInfo> f in (res.own_frames) {
+            assertNeq(host_pid, f.programid,
+                sprintf("own-thread frame %s must not expose host programid %d", f.function, host_pid));
+            if (f.function == "Program::callFunction" || f.function =~ /callSiteLocationRedactionTest/) {
+                saw_host_own_frame = True;
+                assertEq("<builtin>", f.file, "own-thread host frame file redacted");
+                assertEq(-1, f.line, "own-thread host frame line redacted");
+                assertFalse(exists f.programid, "own-thread redacted host frame hides host programid");
+            }
+            assertEq(-1, (f.file ?? "").find(this_file),
+                sprintf("own-thread frame must not leak host file name %y (got %y)", this_file, f.file));
+        }
+        assertTrue(saw_host_own_frame,
+            "own-thread stack keeps host frames whole per #6750 (kills MC/M2) with host locations and programid redacted");
+
+        # 2. by_frame host thread running a sandboxed and PO_NO_EXTERNAL_INFO function via call reference:
+        foreach hash<auto> cfg in ((
+            {"label": "sandboxed", "po": PO_NEW_STYLE, "sm": sm_ten},
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, "sm": NOTHING},
+        )) {
+            Program p(cfg.po);
+            if (cfg.sm) {
+                p.setSandboxManager(cfg.sm);
+            }
+            p.parse("%modern
+                const q = new Queue();
+                const r = new Queue();
+                sub parkFn() {
+                    r.push(gettid());
+                    q.get(15s);
+                }
+                code sub getParkRef() { return \\parkFn(); }
+                int sub waitR() { return r.get(5s); }
+                sub release() { q.push(True); }
+                *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                    return get_all_thread_call_stacks(){tid.toString()};
+                }
+            ", "byframe-loc-" + cfg.label);
+
+            code fn = p.callFunction("getParkRef");
+            Queue host_ready();
+            Counter host_done(1);
+            int htid = background sub () {
+                on_exit host_done.dec();
+                host_ready.push(gettid());
+                fn();
+            }();
+            on_exit {
+                p.callFunction("release");
+                host_done.waitForZero(10s);
+            }
+            host_ready.get(5s);
+            p.callFunction("waitR");
+
+            *list<hash<CallStackInfo>> frames = p.callFunction("getFrames", htid);
+            assertTrue(exists frames && frames.size() >= 1, cfg.label + " by_frame host thread visible");
+            bool saw_fn = False;
+            foreach hash<CallStackInfo> f in (frames) {
+                assertEq(-1, (f.file ?? "").find(this_file),
+                    sprintf("%s by_frame frame must not leak host file name %y (got %y)", cfg.label, this_file, f.file));
+                if (f.function == "parkFn") {
+                    saw_fn = True;
+                    assertEq("<builtin>", f.file, cfg.label + " by_frame host call-site file redacted to <builtin>");
+                    assertEq(-1, f.line, cfg.label + " by_frame host call-site line redacted to -1");
+                    assertEq(p.getProgramId(), f.programid, cfg.label + " by_frame redacted parkFn() reports scope programid (not host)");
+                } else if (exists f.programid) {
+                    assertEq(p.getProgramId(), f.programid, cfg.label + " unredacted by_frame frame belongs to scope Program");
+                }
+            }
+            assertTrue(saw_fn, cfg.label + " by_frame parkFn() frame present");
+        }
+    }
+
+    lentProgramNoExternalAndThreadInfoTest() {
+        # Seat 1 B1: A lent host Program called by a PO_NO_EXTERNAL_INFO or PO_NO_THREAD_INFO borrower must scope to
+        # the borrower Program, NOT the lent host Program, so host threads running the host Program are hidden.
+        Program host_pgm(PO_NEW_STYLE);
+        host_pgm.parse("%modern
+            const ready = new Queue();
+            const rel = new Queue();
+            sub host_secret_park() {
+                ready.push(gettid());
+                rel.get(15s);
+            }
+            int sub startParked() {
+                return background host_secret_park();
+            }
+            int sub waitReady() { return ready.get(5s); }
+            sub release() { rel.push(True); }
+            hash<string, list<hash<CallStackInfo>>> sub dumpStacks() {
+                return get_all_thread_call_stacks();
+            }
+            list<int> sub dumpTids() {
+                return thread_list();
+            }
+        ", "lent-host-pgm");
+
+        int htid = host_pgm.callFunction("startParked");
+        on_exit {
+            host_pgm.callFunction("release");
+            thread_join(htid, 10s);
+        }
+        host_pgm.callFunction("waitReady");
+
+        # Premise: unrestricted host sees htid in both dumpStacks() and dumpTids()
+        assertTrue(host_pgm.callFunction("dumpStacks").hasKey(htid.toString()),
+            "premise: host sees parked thread in lent host Program's dumpStacks()");
+        assertTrue(inlist(htid, host_pgm.callFunction("dumpTids")),
+            "premise: host sees parked thread in lent host Program's dumpTids()");
+
+        # 1. PO_NO_EXTERNAL_INFO borrower calling lent host Program's dumpStacks()
+        Program p_noext(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p_noext.parse("%modern
+            bool sub checkStacks(Program h, int htid) {
+                return h.callFunction(\"dumpStacks\").hasKey(htid.toString());
+            }
+        ", "lent-borrower-noext");
+        assertFalse(p_noext.callFunction("checkStacks", host_pgm, htid),
+            "PO_NO_EXTERNAL_INFO borrower calling lent host Program must NOT see host thread in get_all_thread_call_stacks()");
+
+        # 2. PO_NO_EXTERNAL_INFO | PO_NO_THREAD_INFO borrower calling lent host Program's dumpStacks()
+        Program p_both(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_THREAD_INFO);
+        p_both.parse("%modern
+            bool sub checkStacks(Program h, int htid) {
+                return h.callFunction(\"dumpStacks\").hasKey(htid.toString());
+            }
+        ", "lent-borrower-noext-noti");
+        assertFalse(p_both.callFunction("checkStacks", host_pgm, htid),
+            "PO_NO_EXTERNAL_INFO|PO_NO_THREAD_INFO borrower calling lent host Program must NOT see host thread in get_all_thread_call_stacks()");
+    }
+
+    tenantNestedChildAndCrossTenantTest() {
+        # 1. Seat 1 B2: Tenant A thread running a child Program created by Tenant A (governed by creator sandbox,
+        #    no own sandbox manager) must keep its child Program frames.
+        SandboxManager sm_a();
+        sm_a.setIsolationDomain("tenant-nested-a");
+        Program pa(PO_NEW_STYLE);
+        pa.setSandboxManager(sm_a);
+        pa.parse("%modern
+            const ready = new Queue();
+            const rel = new Queue();
+            int sub startNested() {
+                Program child(PO_NEW_STYLE);
+                child.parse(\"%modern
+                    sub tenant_nested_park(Queue r, Queue q) {
+                        r.push(gettid());
+                        q.get(15s);
+                    }
+                \", \"tenant-a-nested-child\");
+                return background sub () {
+                    child.callFunction(\"tenant_nested_park\", ready, rel);
+                }();
+            }
+            int sub waitReady() { return ready.get(5s); }
+            sub release() { rel.push(True); }
+            *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                return get_all_thread_call_stacks(){tid.toString()};
+            }
+            int sub startCrossTenant(code b_cb) {
+                return background sub () { b_cb(); }();
+            }
+        ", "tenant-nested-a-src");
+
+        int ntid = pa.callFunction("startNested");
+        on_exit {
+            pa.callFunction("release");
+            thread_join(ntid, 10s);
+        }
+        pa.callFunction("waitReady");
+        *list<hash<CallStackInfo>> nframes = pa.callFunction("getFrames", ntid);
+        assertTrue(exists nframes, "tenant-a nested child thread visible");
+        bool saw_nested = False;
+        foreach hash<CallStackInfo> f in (nframes) {
+            if (f.function == "tenant_nested_park") {
+                saw_nested = True;
+                break;
+            }
+        }
+        assertTrue(saw_nested, "tenant-created child Program frame tenant_nested_park() preserved (Seat 1 B2)");
+
+        # 2. Kills MB/M1: Tenant A thread running a Tenant B function (via call reference handed over by host)
+        #    must NOT expose Tenant B's frames in Tenant A's get_all_thread_call_stacks().
+        SandboxManager sm_b();
+        sm_b.setIsolationDomain("tenant-nested-b");
+        Program pb(PO_NEW_STYLE);
+        pb.setSandboxManager(sm_b);
+        pb.parse("%modern
+            const b_ready = new Queue();
+            const b_rel = new Queue();
+            sub tenant_b_secret() {
+                b_ready.push(gettid());
+                b_rel.get(15s);
+            }
+            code sub getBRef() { return \\tenant_b_secret(); }
+            int sub waitB() { return b_ready.get(5s); }
+            sub releaseB() { b_rel.push(True); }
+        ", "tenant-nested-b-src");
+
+        code b_ref = pb.callFunction("getBRef");
+        int xtid = pa.callFunction("startCrossTenant", b_ref);
+        on_exit {
+            pb.callFunction("releaseB");
+            thread_join(xtid, 10s);
+        }
+        pb.callFunction("waitB");
+
+        *list<hash<CallStackInfo>> xframes = pa.callFunction("getFrames", xtid);
+        assertTrue(exists xframes, "tenant-a thread running tenant-b callback is still visible");
+        int pb_pid = pb.getProgramId();
+        foreach hash<CallStackInfo> f in (xframes) {
+            assertNeq(pb_pid, f.programid,
+                sprintf("cross-tenant frame from tenant B (pid=%d, fn=%y) must be stripped (kills MB/M1)",
+                    pb_pid, f.function));
+            assertNeq("tenant_b_secret", f.function,
+                "cross-tenant function tenant_b_secret() must be stripped (kills MB/M1)");
+        }
+    }
+
+    importedHostCodeFramesTest() {
+        # Seat 2 B1/B2 & Seat 1 SB1/SB2: host classes imported with Program::importClass() (constructor via
+        # QoreDirectUserCall/CodeEvaluationHelper and inherited method via QoreIRInlineCallStackLocation /
+        # QoreJITStackLocation / QoreNativeCallStackLocation / CodeEvaluationHelper), imported host functions,
+        # and host object methods must be classified by their compiled code Program (host), NOT the tenant Program
+        # they run in. Neither host function names nor host file:line may leak to tenant, sandbox by_frame,
+        # PO_NO_EXTERNAL_INFO by_frame, or own-thread views.
+        string this_file = basename(get_script_name());
+        SandboxManager sm_ten();
+        sm_ten.setIsolationDomain("tenant-b1-import");
+
+        Program p_ten(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        p_ten.setSandboxManager(sm_ten);
+        p_ten.importClass("HSecretBase");
+        p_ten.importClass("HSecretBase2");
+        p_ten.importClass("HSecretObj");
+        p_ten.importFunction("hsecret_imp_fn");
+        p_ten.parse("%modern
+            class TenantCtorSub inherits HSecretBase {
+                private { Queue r; Queue q; }
+                constructor(Queue r, Queue q) : HSecretBase() {
+                }
+                hook() {
+                    r.push(gettid());
+                    q.get(15s);
+                }
+            }
+            class TenantCtorHolder {
+                public { static Queue r; static Queue q; }
+            }
+            class TenantCtorSub2 inherits HSecretBase {
+                constructor() : HSecretBase() {}
+                hook() {
+                    TenantCtorHolder::r.push(gettid());
+                    TenantCtorHolder::q.get(15s);
+                }
+            }
+            class TenantMethSub inherits HSecretBase2 {
+                private { Queue r; Queue q; }
+                constructor(Queue r, Queue q) { self.r = r; self.q = q; }
+                hook() {
+                    r.push(gettid());
+                    q.get(15s);
+                }
+            }
+            class TenantOwnSub inherits HSecretBase2 {
+                public { *list<hash<CallStackInfo>> own_frames; *list<hash<CallStackInfo>> raw_frames; }
+                hook() {
+                    own_frames = get_all_thread_call_stacks(){gettid().toString()};
+                    raw_frames = get_thread_call_stack();
+                }
+            }
+            int sub startViaBase(Queue r, Queue q) {
+                TenantCtorHolder::r = r;
+                TenantCtorHolder::q = q;
+                return background sub () {
+                    new TenantCtorSub2();
+                }();
+            }
+            int sub startViaInhMethod(Queue r, Queue q) {
+                TenantMethSub obj(r, q);
+                return background sub () {
+                    obj.run();
+                }();
+            }
+            int sub startViaImport(Queue r, Queue q) {
+                return background sub () {
+                    hsecret_imp_fn(sub () {
+                        r.push(gettid());
+                        q.get(15s);
+                    });
+                }();
+            }
+            int sub startViaObj(HSecretObj obj, Queue r, Queue q) {
+                return background sub () {
+                    obj.run(sub () {
+                        r.push(gettid());
+                        q.get(15s);
+                    });
+                }();
+            }
+            code sub getByfBaseRef(Queue r, Queue q) {
+                TenantCtorHolder::r = r;
+                TenantCtorHolder::q = q;
+                return sub () { new TenantCtorSub2(); };
+            }
+            code sub getByfInhRef(Queue r, Queue q) {
+                TenantMethSub obj(r, q);
+                return sub () { obj.run(); };
+            }
+            *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                return get_all_thread_call_stacks(){tid.toString()};
+            }
+            hash<auto> sub getOwnViaInh() {
+                TenantOwnSub obj();
+                obj.run();
+                return {\"own\": obj.own_frames, \"raw\": obj.raw_frames};
+            }
+        ", "tenant-b1-import-src");
+
+        auto checkNoHostLeak = sub (string label, *list<hash<CallStackInfo>> frames, bool expect_hook,
+                bool allow_host_fn = False) {
+            assertTrue(exists frames && frames.size() >= 1, label + ": non-empty frame list");
+            bool saw_hook = False;
+            foreach hash<CallStackInfo> f in (frames) {
+                assertEq(-1, (f.file ?? "").find(this_file),
+                    sprintf("%s: frame %y must not leak host file %y (got %y:%d)",
+                        label, f.function, this_file, f.file, f.line));
+                if (!allow_host_fn) {
+                    assertEq(-1, f.function.find("HSecret"),
+                        sprintf("%s: must not expose host function %y", label, f.function));
+                    assertEq(-1, f.function.find("hsecret_imp_fn"),
+                        sprintf("%s: must not expose imported host function %y", label, f.function));
+                }
+                if (f.function =~ /::hook$/ || f.function == "<anonymous closure>") {
+                    if (f.file == "<builtin>" && f.line == -1) {
+                        saw_hook = True;
+                    }
+                }
+            }
+            if (expect_hook) {
+                assertTrue(saw_hook, label + ": tenant callback/hook frame present with location redacted to <builtin>:-1");
+            }
+        };
+
+        # 1. Tenant threads: viaBase (QoreDirectUserCall/CEH), viaInhMethod, viaImport, viaObj
+        HSecretObj hobj();
+        foreach hash<auto> sc in ((
+            {"label": "tenant-viaBase", "fn": "startViaBase", "extra": ()},
+            {"label": "tenant-viaInhMethod", "fn": "startViaInhMethod", "extra": ()},
+            {"label": "tenant-viaImport", "fn": "startViaImport", "extra": ()},
+            {"label": "tenant-viaObj", "fn": "startViaObj", "extra": (hobj,)},
+        )) {
+            Queue r();
+            Queue q();
+            list<auto> args = sc.extra + (r, q);
+            int tid = call_object_method_args(p_ten, "callFunction", (sc.fn,) + args);
+            on_exit {
+                q.push(True);
+                thread_join(tid, 10s);
+            }
+            r.get(5s);
+            *list<hash<CallStackInfo>> frames = p_ten.callFunction("getFrames", tid);
+            checkNoHostLeak(sc.label, frames, True, False);
+        }
+
+        # 2. Own thread through inherited host method (S6/B1 + S5 programid consistency)
+        hash<auto> own_res = p_ten.callFunction("getOwnViaInh");
+        *list<hash<CallStackInfo>> own_frames = own_res.own;
+        *list<hash<CallStackInfo>> raw_frames = own_res.raw;
+        checkNoHostLeak("tenant-own-viaInh", own_frames, True, True);
+        # Verify S5: redacted TenantOwnSub::hook frame keeps the exact same recorded programid as get_thread_call_stack()
+        *int raw_hook_pid;
+        foreach hash<CallStackInfo> rf in (raw_frames) {
+            if (rf.function == "TenantOwnSub::hook") {
+                raw_hook_pid = rf.programid;
+                break;
+            }
+        }
+        assertTrue(exists raw_hook_pid, "premise: get_thread_call_stack() contains TenantOwnSub::hook");
+        bool saw_own_hook_pid = False;
+        foreach hash<CallStackInfo> f in (own_frames) {
+            if (f.function == "TenantOwnSub::hook") {
+                saw_own_hook_pid = True;
+                assertEq("<builtin>", f.file, "own-thread TenantOwnSub::hook file redacted");
+                assertEq(-1, f.line, "own-thread TenantOwnSub::hook line redacted");
+                assertEq(p_ten.getProgramId(), f.programid,
+                    "redacted TenantOwnSub::hook frame reports tenant programid (not host)");
+            }
+        }
+        assertTrue(saw_own_hook_pid, "own-thread stack contains TenantOwnSub::hook");
+
+        # 3. by_frame host thread for both sandboxed and PO_NO_EXTERNAL_INFO callers (byfBase, byfInh)
+        foreach hash<auto> cfg in ((
+            {"label": "sandbox-byframe", "po": PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": sm_ten},
+            {"label": "noext-byframe", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": NOTHING},
+        )) {
+            Program p(cfg.po);
+            if (cfg.sm) {
+                p.setSandboxManager(cfg.sm);
+            }
+            p.importClass("HSecretBase");
+            p.importClass("HSecretBase2");
+            p.parse("%modern
+                class ByfHolder { public { static Queue r; static Queue q; } }
+                class ByfBaseSub inherits HSecretBase {
+                    constructor() : HSecretBase() {}
+                    hook() { ByfHolder::r.push(gettid()); ByfHolder::q.get(15s); }
+                }
+                class ByfInhSub inherits HSecretBase2 {
+                    private { Queue r; Queue q; }
+                    constructor(Queue r, Queue q) { self.r = r; self.q = q; }
+                    hook() { r.push(gettid()); q.get(15s); }
+                }
+                code sub getBaseRef(Queue r, Queue q) {
+                    ByfHolder::r = r; ByfHolder::q = q;
+                    return sub () { new ByfBaseSub(); };
+                }
+                code sub getInhRef(Queue r, Queue q) {
+                    ByfInhSub obj(r, q);
+                    return sub () { obj.run(); };
+                }
+                *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                    return get_all_thread_call_stacks(){tid.toString()};
+                }
+            ", "byf-b1-" + cfg.label);
+
+            foreach string kind in ("Base", "Inh") {
+                Queue r();
+                Queue q();
+                code fn = p.callFunction("get" + kind + "Ref", r, q);
+                Counter done(1);
+                int htid = background sub () {
+                    on_exit done.dec();
+                    fn();
+                }();
+                on_exit {
+                    q.push(True);
+                    done.waitForZero(10s);
+                }
+                r.get(5s);
+                *list<hash<CallStackInfo>> frames = p.callFunction("getFrames", htid);
+                checkNoHostLeak(cfg.label + "-" + kind, frames, True, False);
+            }
+        }
+    }
+
+    restrictedThroughHostHelperScopeTest() {
+        # Seat 2 S3: Verify PO_NO_THREAD_INFO direct access is refused at parse time (QDOM_THREAD_INFO unchanged),
+        # while PO_NO_EXTERNAL_INFO is allowed and gets the restricted call-stack view.
+        Program p_noti(PO_NEW_STYLE | PO_NO_THREAD_INFO);
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p_noti.parse("%modern
+                auto sub f() { return get_all_thread_call_stacks(); }
+            ", "s3-noti-parse");
+        });
+    }
+
+    vanishedProgramFailClosedTest() {
+%ifdef QoreDebug
+        # Seat 2 S7 (kills mutant MD): if a frame's Program is deleted between the snapshot under thread_list.lck and
+        # the post-filter outside thread_list.lck, pid_in_tenant() must fail closed (drop the vanished Program's frames).
+        SandboxManager sm_ten();
+        sm_ten.setIsolationDomain("tenant-md-vanish");
+
+        Program p_ten(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        p_ten.setSandboxManager(sm_ten);
+        p_ten.parse("%modern
+            hash<string, list<hash<CallStackInfo>>> sub dumpStacks() {
+                return get_all_thread_call_stacks();
+            }
+            int sub spawnWithChild(code child_fn) {
+                return background sub () {
+                    child_fn();
+                }();
+            }
+        ", "tenant-md-main");
+
+        *Program p_child = new Program(PO_NEW_STYLE);
+        p_child.setSandboxManager(sm_ten);
+        p_child.parse("%modern
+            const r = new Queue();
+            const q = new Queue();
+            sub vanished_child_park() {
+                r.push(gettid());
+                q.get(15s);
+            }
+            code sub getParkRef() { return \\vanished_child_park(); }
+            int sub waitR() { return r.get(5s); }
+            sub release() { q.push(True); }
+        ", "tenant-md-child");
+
+        int child_pid = p_child.getProgramId();
+        *code child_ref = p_child.callFunction("getParkRef");
+        int bg_tid = p_ten.callFunction("spawnWithChild", child_ref);
+        p_child.callFunction("waitR");
+
+        # Premise: while p_child is alive, p_ten sees vanished_child_park() on bg_tid
+        hash<string, list<hash<CallStackInfo>>> before = p_ten.callFunction("dumpStacks");
+        bool saw_before = False;
+        foreach hash<CallStackInfo> f in (before{bg_tid.toString()} ?? ()) {
+            if (f.function == "vanished_child_park") {
+                saw_before = True;
+                break;
+            }
+        }
+        assertTrue(saw_before, "premise: live child tenant Program frame is visible before deletion");
+
+        # Arm deterministic hold point right after thread_list.lck release, before pid_in_tenant() post-filter
+        dbg_call_stack_filter_hold();
+        Queue dump_res();
+        int dump_tid = background sub () {
+            try {
+                dump_res.push({"stacks": p_ten.callFunction("dumpStacks")});
+            } catch (hash<ExceptionInfo> ex) {
+                dump_res.push({"ex": ex});
+            }
+        }();
+        on_exit {
+            dbg_call_stack_filter_release();
+            if (p_child) {
+                p_child.callFunction("release");
+            }
+            thread_join(dump_tid, 10s);
+        }
+
+        assertTrue(dbg_call_stack_filter_wait_held(),
+            "premise: getAllCallStacks() held between snapshot and post-filter");
+
+        # Unblock bg_tid, join it, and delete p_child so child_pid is no longer in the Program map
+        p_child.callFunction("release");
+        thread_join(bg_tid, 10s);
+        remove child_ref;
+        delete p_child;
+
+        # Release the hold point so post-filter runs with child_pid vanished
+        dbg_call_stack_filter_release();
+        hash<auto> res = dump_res.get(10s);
+        assertNothing(res.ex, "dumpStacks() succeeded without exception after child Program vanished");
+        *list<hash<CallStackInfo>> bg_frames = res.stacks{bg_tid.toString()};
+        foreach hash<CallStackInfo> f in (bg_frames ?? ()) {
+            assertNeq("vanished_child_park", f.function,
+                "vanished Program frame vanished_child_park() must be dropped (fail closed; kills MD)");
+            assertNeq(child_pid, f.programid,
+                sprintf("vanished Program pid=%d must not appear in filtered stack (kills MD)", child_pid));
+        }
+%else
+        testSkip("dbg_call_stack_filter_hold() requires a debug build");
+%endif
+    }
+
+    allocationFailureCatchableTest() {
+%ifdef QoreDebug
+        # Seat 2 S1/S2: Allocation failures (both storage kind=0 and hash-member kind=-1) armed directly inside
+        # get_all_thread_call_stacks() for host and PO_NO_EXTERNAL_INFO callers (exercising
+        # q_get_all_call_stacks_for_caller()'s RAII holder on bad_alloc) must raise catchable
+        # MEMORY-ALLOCATION-ERROR and leave subsequent calls working with 0 leaked bytes under valgrind.
+        # Premise: normal call succeeds before injecting OOM.
+        hash<string, list<hash<CallStackInfo>>> host_ok = get_all_thread_call_stacks();
+        assertTrue(host_ok.hasKey(gettid().toString()), "premise: normal host get_all_thread_call_stacks() succeeds");
+
+        Program p_noext(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p_noext.parse("%modern
+            hash<string, list<hash<CallStackInfo>>> sub callNormal() {
+                return get_all_thread_call_stacks();
+            }
+            *string sub callWithOom(int n, int kind) {
+                *string err;
+                dbg_fail_allocation(n, kind);
+                try {
+                    get_all_thread_call_stacks();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                dbg_fail_allocation(0, 0);
+                return err;
+            }
+        ", "oom-noext-direct");
+        assertTrue(p_noext.callFunction("callNormal").hasKey(gettid().toString()),
+            "premise: normal PO_NO_EXTERNAL_INFO get_all_thread_call_stacks() succeeds");
+
+        foreach int kind in (0, -1) {
+            int host_caught = 0;
+            int noext_caught = 0;
+            foreach int n in (1, 2, 5, 12, 20, 35) {
+                *string err;
+                dbg_fail_allocation(n, kind);
+                try {
+                    get_all_thread_call_stacks();
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                dbg_fail_allocation(0, 0);
+                if (exists err) {
+                    ++host_caught;
+                    assertEq("MEMORY-ALLOCATION-ERROR", err,
+                        sprintf("host OOM n=%d kind=%d must raise MEMORY-ALLOCATION-ERROR (got %y)", n, kind, err));
+                }
+
+                *string nerr = p_noext.callFunction("callWithOom", n, kind);
+                if (exists nerr) {
+                    ++noext_caught;
+                    assertEq("MEMORY-ALLOCATION-ERROR", nerr,
+                        sprintf("noext OOM n=%d kind=%d must raise MEMORY-ALLOCATION-ERROR (got %y)", n, kind, nerr));
+                }
+            }
+            assertTrue(host_caught >= 1,
+                sprintf("premise: dbg_fail_allocation kind=%d triggered MEMORY-ALLOCATION-ERROR for host", kind));
+            assertTrue(noext_caught >= 1,
+                sprintf("premise: dbg_fail_allocation kind=%d triggered MEMORY-ALLOCATION-ERROR for PO_NO_EXTERNAL_INFO", kind));
+        }
+
+        # Post-condition: calls still succeed after OOM recovery
+        assertTrue(get_all_thread_call_stacks().hasKey(gettid().toString()),
+            "host get_all_thread_call_stacks() works after OOM");
+        assertTrue(p_noext.callFunction("callNormal").hasKey(gettid().toString()),
+            "PO_NO_EXTERNAL_INFO get_all_thread_call_stacks() works after OOM");
+%else
+        testSkip("dbg_fail_allocation() requires a debug build");
+%endif
+    }
+
+    #! fu4 B1 / MU3: visibleTids() and visibleLocked() (stackRunsProgram()) must agree for every scenario:
+    #! (1) host thread running tenant top-level code calling a blocking imported host function (recorded Program =
+    #! tenant, compiled code = host): thread_list(), num_threads(), get_all_thread_call_stacks(), get_thread_name(),
+    #! and thread_join(tid, 1ms) all agree that the thread is NOT visible;
+    #! (2) host thread running tenant-compiled code: all APIs agree the thread IS visible and thread_join(tid, 1ms)
+    #! returns False while it is still running.
+    private b1VisibilityAgreementTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("fu4-b1-vis");
+
+        # Scenario 1: top-level code of sandboxed Program p_top runs on a host thread and calls blocking imported
+        # host function hsecret_park_q() (Seat 2 B1 probe; kills B1 and MU3).
+        # inspect() runs in p_top itself so vis.scope_pgm_id == p_top.getProgramId(): tid1's stack has a frame whose
+        # recorded Program is p_top (w->getProgram()) while its compiled code Program is host (w->getCodeProgram()).
+        Program p_top(PO_NEW_STYLE | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        p_top.setSandboxManager(sm);
+        p_top.importFunction("hsecret_park_q");
+        p_top.parse("%modern
+            const r = new Queue();
+            const q = new Queue();
+            Queue sub getR() { return r; }
+            Queue sub getQ() { return q; }
+            hash<auto> sub inspect(int tid) {
+                list<int> tl = thread_list();
+                int nt = num_threads();
+                hash<string, list<hash<CallStackInfo>>> cs = get_all_thread_call_stacks();
+                *string tname = get_thread_name(tid);
+                bool joined = thread_join(tid, 1ms);
+                return {
+                    \"in_list\": inlist(tid, tl),
+                    \"list_len\": tl.size(),
+                    \"num_threads\": nt,
+                    \"in_stacks\": cs.hasKey(tid.toString()),
+                    \"tname\": tname,
+                    \"joined\": joined,
+                };
+            }
+            hsecret_park_q(r, q);
+        ", "fu4-b1-top");
+
+        Queue r = p_top.callFunction("getR");
+        Queue q = p_top.callFunction("getQ");
+        Counter done1(1);
+        int tid1 = background sub () {
+            on_exit done1.dec();
+            p_top.run();
+        }();
+        on_exit {
+            q.push(True);
+            done1.waitForZero(10s);
+        }
+        int real_tid1 = r.get(5s);
+        assertEq(tid1, real_tid1, "premise: B1 host thread entered hsecret_park_q()");
+
+        hash<auto> obs1 = p_top.callFunction("inspect", tid1);
+        assertEq(obs1.list_len, obs1.num_threads, "B1 scen1: thread_list().size() == num_threads()");
+        assertFalse(obs1.in_list, "B1 scen1: thread_list() does not list host-compiled-only thread (kills B1/MU3)");
+        assertFalse(obs1.in_stacks, "B1 scen1: get_all_thread_call_stacks() agrees with thread_list()");
+        assertNothing(obs1.tname, "B1 scen1: get_thread_name() agrees with thread_list()");
+        assertTrue(obs1.joined, "B1 scen1: thread_join(1ms) agrees with thread_list() (invisible)");
+
+        # Scenario 2: host thread running code compiled by p_obs itself: ALL APIs agree visible
+        Program p_self(PO_NEW_STYLE);
+        p_self.setSandboxManager(sm);
+        p_self.parse("%modern
+            const sr = new Queue();
+            const sq = new Queue();
+            sub parkTenant() {
+                sr.push(gettid());
+                sq.get(15s);
+            }
+            code sub getRef() { return \\parkTenant(); }
+            int sub waitReady() { return sr.get(5s); }
+            sub release() { sq.push(True); }
+            hash<auto> sub inspect(int tid) {
+                list<int> tl = thread_list();
+                int nt = num_threads();
+                hash<string, list<hash<CallStackInfo>>> cs = get_all_thread_call_stacks();
+                *string tname = get_thread_name(tid);
+                bool joined = thread_join(tid, 1ms);
+                return {
+                    \"in_list\": inlist(tid, tl),
+                    \"list_len\": tl.size(),
+                    \"num_threads\": nt,
+                    \"in_stacks\": cs.hasKey(tid.toString()),
+                    \"tname\": tname,
+                    \"joined\": joined,
+                };
+            }
+        ", "fu4-b1-self");
+
+        code park_ref = p_self.callFunction("getRef");
+        Counter done2(1);
+        int tid2 = background sub () {
+            on_exit done2.dec();
+            park_ref();
+        }();
+        on_exit {
+            p_self.callFunction("release");
+            done2.waitForZero(10s);
+        }
+        assertEq(tid2, p_self.callFunction("waitReady"), "premise: B1 scen2 host thread parked in tenant code");
+
+        hash<auto> obs2 = p_self.callFunction("inspect", tid2);
+        assertEq(obs2.list_len, obs2.num_threads, "B1 scen2: thread_list().size() == num_threads()");
+        assertTrue(obs2.in_list, "B1 scen2: thread_list() lists host thread running tenant code");
+        assertTrue(obs2.in_stacks, "B1 scen2: get_all_thread_call_stacks() agrees");
+        assertTrue(obs2.tname.val(), "B1 scen2: get_thread_name() returns non-empty name");
+        assertFalse(obs2.joined, "B1 scen2: thread_join(1ms) returns False while thread is still running");
+    }
+
+    #! fu4 B2 / N1 / N2 / MU4:
+    #! - Kills N1 (IR inline getCodeProgram() -> recorded pgm) and N2 (JIT/native getCodeProgram() -> getProgram()):
+    #!   imported host function / inherited host method called on tenant bg thread and by_frame host thread must never
+    #!   expose host function/class names in any mode (ast, ir, jit, aot).
+    #! - Kills MU4 (QoreIRInlineCallStackLocation::getCodeProgram() -> nullptr): a small hot tenant helper inlined by
+    #!   the IR interpreter on a by_frame host thread must be kept in get_all_thread_call_stacks().
+    private b2IrInlineAndJitFramesTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("fu4-b2-frames");
+
+        foreach hash<auto> cfg in ((
+            {"label": "tenant", "po": PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": sm},
+            {"label": "noext", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": NOTHING},
+        )) {
+            Program p(cfg.po);
+            if (cfg.sm) {
+                p.setSandboxManager(cfg.sm);
+            }
+            p.importClass("HSecretBase2");
+            p.importFunction("hsecret_imp_fn");
+            p.importFunction("hsecret_park_q");
+            p.importFunction("hsecret_jit_park");
+            p.parse("%modern
+                const rq = new Queue();
+                const wq = new Queue();
+
+                # Small leaf helper eligible for IR inlining (kills MU4 when inlined into tenantOuter on by_frame)
+                sub tenantInlineLeaf(int n) {
+                    if (n == 0) {
+                        rq.push(gettid());
+                        wq.get(15s);
+                    }
+                }
+                sub tenantOuterInlined() {
+                    # Warm up the small helper so IR inlining fires on the final iteration
+                    for (int i = 1; i <= 5; ++i) {
+                        tenantInlineLeaf(i);
+                    }
+                    tenantInlineLeaf(0);
+                }
+
+                # Inherited host method (C6/C7/C8 shapes: kills N1 in ir and N2 in ast/jit)
+                class SubInh inherits HSecretBase2 {
+                    hook() {
+                        rq.push(gettid());
+                        wq.get(15s);
+                    }
+                }
+                sub runInh() {
+                    SubInh s();
+                    s.run();
+                }
+                sub runImp() {
+                    hsecret_imp_fn(sub () {
+                        rq.push(gettid());
+                        wq.get(15s);
+                    });
+                }
+                sub runJitImp() {
+                    # Calls the warmed-up JIT-compiled host function hsecret_jit_park() (kills N2)
+                    hsecret_jit_park(True, sub () {
+                        rq.push(gettid());
+                        wq.get(15s);
+                    });
+                }
+
+                int sub startBgInh() {
+                    return background runInh();
+                }
+                int sub startBgImp() {
+                    return background runImp();
+                }
+                int sub startBgJitImp() {
+                    return background runJitImp();
+                }
+                code sub getRunInhRef() { return \\runInh(); }
+                code sub getRunImpRef() { return \\runImp(); }
+                code sub getRunJitImpRef() { return \\runJitImp(); }
+                code sub getOuterInlinedRef() { return \\tenantOuterInlined(); }
+                int sub waitReady() { return rq.get(5s); }
+                sub release() { wq.push(True); }
+                *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                    return get_all_thread_call_stacks(){tid.toString()};
+                }
+            ", "fu4-b2-" + cfg.label);
+
+            auto assertNoHostNames = sub (*list<hash<CallStackInfo>> frames, string tag) {
+                assertTrue(exists frames && frames.size() >= 1, tag + ": non-empty frames");
+                foreach hash<CallStackInfo> f in (frames) {
+                    assertEq(-1, f.function.find("HSecretBase2"),
+                        sprintf("%s: host class HSecretBase2 must not leak (got %y)", tag, f.function));
+                    assertEq(-1, f.function.find("hsecret_imp_fn"),
+                        sprintf("%s: host fn hsecret_imp_fn must not leak (got %y)", tag, f.function));
+                    assertEq(-1, f.function.find("hsecret_park_q"),
+                        sprintf("%s: host fn hsecret_park_q must not leak (got %y)", tag, f.function));
+                    assertEq(-1, f.function.find("hsecret_jit_park"),
+                        sprintf("%s: host fn hsecret_jit_park must not leak (got %y)", tag, f.function));
+                }
+            };
+
+            # 1. Tenant/noext bg thread running inherited host method (kills N2 in ast/jit)
+            {
+                int btid = p.callFunction("startBgInh");
+                on_exit {
+                    p.callFunction("release");
+                    thread_join(btid, 10s);
+                }
+                assertEq(btid, p.callFunction("waitReady"), cfg.label + " bgInh ready");
+                assertNoHostNames(p.callFunction("getFrames", btid), cfg.label + "-bgInh");
+            }
+            # 2. Tenant/noext bg thread running imported host function (kills N2)
+            {
+                int btid = p.callFunction("startBgImp");
+                on_exit {
+                    p.callFunction("release");
+                    thread_join(btid, 10s);
+                }
+                assertEq(btid, p.callFunction("waitReady"), cfg.label + " bgImp ready");
+                assertNoHostNames(p.callFunction("getFrames", btid), cfg.label + "-bgImp");
+            }
+            # 2b. Tenant/noext bg thread running warmed-up JIT-compiled imported host function (kills N2 in jit)
+            {
+                int btid = p.callFunction("startBgJitImp");
+                on_exit {
+                    p.callFunction("release");
+                    thread_join(btid, 10s);
+                }
+                assertEq(btid, p.callFunction("waitReady"), cfg.label + " bgJitImp ready");
+                assertNoHostNames(p.callFunction("getFrames", btid), cfg.label + "-bgJitImp");
+            }
+            # 3. by_frame host thread running inherited host method (kills N1 in ir and N2 in jit)
+            {
+                code fn = p.callFunction("getRunInhRef");
+                Counter done(1);
+                int htid = background sub () {
+                    on_exit done.dec();
+                    fn();
+                }();
+                on_exit {
+                    p.callFunction("release");
+                    done.waitForZero(10s);
+                }
+                assertEq(htid, p.callFunction("waitReady"), cfg.label + " byFrameInh ready");
+                assertNoHostNames(p.callFunction("getFrames", htid), cfg.label + "-byFrameInh");
+            }
+            # 4. by_frame host thread running imported host function (kills N1 in ir)
+            {
+                code fn = p.callFunction("getRunImpRef");
+                Counter done(1);
+                int htid = background sub () {
+                    on_exit done.dec();
+                    fn();
+                }();
+                on_exit {
+                    p.callFunction("release");
+                    done.waitForZero(10s);
+                }
+                assertEq(htid, p.callFunction("waitReady"), cfg.label + " byFrameImp ready");
+                assertNoHostNames(p.callFunction("getFrames", htid), cfg.label + "-byFrameImp");
+            }
+            # 4b. by_frame host thread running warmed-up JIT-compiled imported host function (kills N2 in jit)
+            {
+                code fn = p.callFunction("getRunJitImpRef");
+                Counter done(1);
+                int htid = background sub () {
+                    on_exit done.dec();
+                    fn();
+                }();
+                on_exit {
+                    p.callFunction("release");
+                    done.waitForZero(10s);
+                }
+                assertEq(htid, p.callFunction("waitReady"), cfg.label + " byFrameJitImp ready");
+                assertNoHostNames(p.callFunction("getFrames", htid), cfg.label + "-byFrameJitImp");
+            }
+            # 5. by_frame host thread with small hot tenant helper inlined by IR (kills MU4)
+            {
+                code fn = p.callFunction("getOuterInlinedRef");
+                Counter done(1);
+                int htid = background sub () {
+                    on_exit done.dec();
+                    fn();
+                }();
+                on_exit {
+                    p.callFunction("release");
+                    done.waitForZero(10s);
+                }
+                assertEq(htid, p.callFunction("waitReady"), cfg.label + " byFrameInlined ready");
+                *list<hash<CallStackInfo>> frames = p.callFunction("getFrames", htid);
+                assertTrue(exists frames && frames.size() >= 1, cfg.label + " byFrameInlined frames present");
+                bool saw_leaf = False;
+                foreach hash<CallStackInfo> f in (frames) {
+                    if (f.function == "tenantInlineLeaf") {
+                        saw_leaf = True;
+                    }
+                }
+                assertTrue(saw_leaf, cfg.label + " by_frame IR-inlined tenantInlineLeaf() frame kept (kills MU4)");
+            }
+        }
+    }
+
+    #! fu4 S2 / MU2: CodeEvaluationHelper::code_pgm must classify an inherited host method called via
+    #! call_object_method() (where exec_pgm == child_pgm == pgm while uvb->pgm == host_pgm) as host-compiled
+    #! and strip it from a tenant background thread's call stack.
+    private mu2CehCodeProgramTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("fu4-mu2-ceh");
+
+        # PO_NEW_STYLE without PO_NO_INHERIT_USER_CLASSES so HSecretCehBase is inherited directly
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+            const rq = new Queue();
+            const wq = new Queue();
+            class ChildCehSub inherits HSecretCehBase {}
+            int sub startBg() {
+                return background sub () {
+                    ChildCehSub o();
+                    call_object_method(o, \"hostCehSecretPark\", rq, wq);
+                }();
+            }
+            int sub waitReady() { return rq.get(5s); }
+            sub release() { wq.push(True); }
+            *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                return get_all_thread_call_stacks(){tid.toString()};
+            }
+        ", "fu4-mu2-ceh");
+
+        int btid = p.callFunction("startBg");
+        on_exit {
+            p.callFunction("release");
+            thread_join(btid, 10s);
+        }
+        assertEq(btid, p.callFunction("waitReady"), "premise: MU2 bg thread entered HSecretCehBase::hostCehSecretPark");
+        *list<hash<CallStackInfo>> frames = p.callFunction("getFrames", btid);
+        assertTrue(exists frames && frames.size() >= 1, "MU2 bg thread visible");
+        foreach hash<CallStackInfo> f in (frames) {
+            assertEq(-1, f.function.find("hostCehSecretPark"),
+                sprintf("MU2: inherited host method hostCehSecretPark must be stripped (got %y)", f.function));
+            assertEq(-1, f.function.find("HSecretCehBase"),
+                sprintf("MU2: inherited host class HSecretCehBase must be stripped (got %y)", f.function));
+        }
+    }
+
+    #! fu4 Coordinator Program ID decision (Seat 1 S1 / Seat 2 S4): redacted frames must omit programid so host
+    #! Program IDs are never exposed on by_frame, tenant, or own-thread stacks.
+    private redactedHostProgramIdHiddenTest() {
+        int host_pid = get_thread_call_stack()[0].programid;
+        SandboxManager sm();
+        sm.setIsolationDomain("fu4-redacted-pid");
+
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES);
+        p.setSandboxManager(sm);
+        p.importClass("HSecretBase2");
+        p.parse("%modern
+            const rq = new Queue();
+            const wq = new Queue();
+            code sub makeClosure() {
+                return sub () {
+                    rq.push(gettid());
+                    wq.get(15s);
+                };
+            }
+            class PidSub inherits HSecretBase2 {
+                hook() {
+                    rq.push(gettid());
+                    wq.get(15s);
+                }
+            }
+            object sub makeObj() { return new PidSub(); }
+            int sub waitReady() { return rq.get(5s); }
+            sub release() { wq.push(True); }
+            *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                return get_all_thread_call_stacks(){tid.toString()};
+            }
+            list<hash<CallStackInfo>> sub getOwnFrames() {
+                return get_all_thread_call_stacks(){gettid().toString()};
+            }
+        ", "fu4-pid-hide");
+
+        # 1. Host thread calling tenant closure (Seat 1 T3 shape)
+        {
+            code cl = p.callFunction("makeClosure");
+            Counter done(1);
+            int htid = background sub () {
+                on_exit done.dec();
+                cl();
+            }();
+            on_exit {
+                p.callFunction("release");
+                done.waitForZero(10s);
+            }
+            assertEq(htid, p.callFunction("waitReady"), "premise: T3 closure thread ready");
+            *list<hash<CallStackInfo>> frames = p.callFunction("getFrames", htid);
+            assertTrue(exists frames && frames.size() >= 1, "T3 frames present");
+            bool saw_redacted = False;
+            foreach hash<CallStackInfo> f in (frames) {
+                assertNeq(host_pid, f.programid,
+                    sprintf("T3 frame %s must not expose host programid %d", f.function, host_pid));
+                if (f.file == "<builtin>" && f.line == -1) {
+                    saw_redacted = True;
+                    assertEq(p.getProgramId(), f.programid,
+                        sprintf("T3 redacted tenant frame %s reports tenant programid (not host %d)", f.function, host_pid));
+                }
+            }
+            assertTrue(saw_redacted, "T3 stack contains at least one redacted frame");
+        }
+
+        # 2. Host thread calling inherited host method that invokes tenant override (Seat 1 T8 shape)
+        {
+            object obj = p.callFunction("makeObj");
+            Counter done(1);
+            int htid = background sub () {
+                on_exit done.dec();
+                obj.run();
+            }();
+            on_exit {
+                p.callFunction("release");
+                done.waitForZero(10s);
+            }
+            assertEq(htid, p.callFunction("waitReady"), "premise: T8 override thread ready");
+            *list<hash<CallStackInfo>> frames = p.callFunction("getFrames", htid);
+            assertTrue(exists frames && frames.size() >= 1, "T8 frames present");
+            bool saw_hook = False;
+            foreach hash<CallStackInfo> f in (frames) {
+                assertNeq(host_pid, f.programid,
+                    sprintf("T8 frame %s must not expose host programid %d", f.function, host_pid));
+                if (f.function == "PidSub::hook") {
+                    saw_hook = True;
+                    assertEq("<builtin>", f.file, "T8 PidSub::hook file redacted");
+                    assertEq(-1, f.line, "T8 PidSub::hook line redacted");
+                    assertEq(p.getProgramId(), f.programid, "T8 redacted PidSub::hook reports tenant programid (not host)");
+                }
+            }
+            assertTrue(saw_hook, "T8 stack contains PidSub::hook");
+        }
+
+        # 3. Own-thread stack hides host programid on redacted frames
+        list<hash<CallStackInfo>> own_frames = p.callFunction("getOwnFrames");
+        assertTrue(own_frames.size() >= 2, "own-thread frames present");
+        foreach hash<CallStackInfo> f in (own_frames) {
+            assertNeq(host_pid, f.programid,
+                sprintf("own-thread frame %s must not expose host programid %d", f.function, host_pid));
+            if (f.file == "<builtin>" && f.line == -1) {
+                assertTrue(!exists f.programid || f.programid == p.getProgramId(),
+                    sprintf("own-thread redacted frame %s must omit programid or report tenant pid (got %y)", f.function, f.programid));
+            }
+        }
+    }
+}

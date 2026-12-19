@@ -26,6 +26,52 @@ on nothing waits for a foreign thread, and nothing destroys data that it uses:
 - When a Program was left, `qore_cleanup()` returns before it frees the library's own data (the types, the system
   namespace, the thread data): the foreign thread can use them.
 
+## exit()
+
+`exit()` (`qore_exit_process()`) calls libc `exit()`, which runs the static destructors, only if the calling thread is
+the only thread counted by the thread list (`QoreThreadList::getNumThreads()`); otherwise it ends the process with
+`_Exit()`. A thread that is not counted (a foreign thread that registers, or the signal thread, TID 0) must therefore
+be counted by the decision or kept out of the library from then on (qore#8294):
+
+- A TID requested by a thread that is not counted (`q_register_foreign_thread()`, `q_reserve_foreign_thread_id()`, a
+  thread started by such a thread) is allocated through the exit admission gate (`qore_get_admitted_tid()` in
+  `lib/thread.cpp`): its lock is held across the allocation, and `exit()` closes the gate under that lock before it
+  counts the threads (`QoreThreadList::beginExit()`, which sets `qore_exiting` and reads the count under the lock of
+  the list). Every such TID is allocated and counted, which makes `exit()` end the process with `_Exit()`, or refused.
+- `qore_exiting` is set under the gate's lock when it is closed, so a refused thread sees `q_libqore_exiting()`
+  return true.
+- If `exit()` ends the process with `_Exit()`, which runs no static destructor (other threads counted, `exit()` called
+  by the signal thread, external workers or finishing threads), it opens the gate again: threads of other runtimes
+  register and run until the end of the process, as before `exit()` began (a module such as the jni module may run
+  Qore code then without checking the registration). If it calls libc `exit()`, the gate is closed for good before the
+  process-end callbacks run, so that another `exit()` (by a thread started in a callback) cannot open it again.
+- The gate and `thread_list` are never destroyed (`QoreNeverDestroyed`, qore#8458), so a thread that arrives while or
+  after libc `exit()` runs the static destructors finds live locks and is refused by the gate. `q_start_thread()`,
+  `qore_run_exit_hooks()` and `~QoreProgramHelper()` check `q_thread_refused_at_exit()` first, before they touch
+  the reaper, the sandbox state, the exit hook registry or the thread counters.
+- A foreign thread releases its TID (`q_deregister_foreign_thread()`, `q_release_reserved_foreign_thread_id()`) with
+  `join_lck` held across the release and the wakeup of the joiners, and `beginExit()` takes `join_lck` too (before the
+  lock of the list). A release that `exit()` does not count has then ended its use of the library: the thread runs its
+  cleanup functions and `qore_thread_cleanup()` before the release.
+- The library's own code that registers a thread with `QoreForeignThreadHelper` before it runs Qore code (the exit
+  hooks, `qore_run_exit_hooks()`; the end of the main Program, `~QoreProgramHelper()`) checks for a refusal (the helper
+  is false and the thread has no data) and then does nothing: the exit hooks are left registered and not run, and
+  the Program is left as it is, as the process is ending.
+- Limit: a thread that is not counted and that passed those checks before the gate closed is not synchronized with
+  the rest of the exit (it can be in `qore_close_exit_hooks()` while libc `exit()` runs); a thread started or a TID
+  reserved by the thread that calls `exit()`, in a process-end callback, is not counted either.
+
+Relaxed atomics without the gate were not enough: each side stores one variable and then loads the other, and
+store-load reordering lets both miss the other's store; a thread could also register in the window after the count
+was read. A TID that another counted thread allocates during the exit cannot change the decision (that thread already
+makes the count higher than one), and is not refused; a thread started by the thread that calls `exit()` (in a
+process-end callback) is not counted by the decision. `q_libqore_exiting()` stays a relaxed load: a module's check
+after its registration is a hint, not part of the decision.
+
+`exit-registration-race.qtest` holds each side at its critical section with `dbg_exit_registration_race()`, and checks
+the exit hooks and Program teardown on a refused thread, and a
+registration admitted again on the `_Exit()` path.
+
 ## What is not cleaned up
 
 At the end of a process with such a thread, the destructors of the objects in the Programs that were left do not run,
@@ -33,6 +79,10 @@ and their memory is not freed. A leak checker (valgrind) can report the values t
 once the library is not torn down, for a Program of a module.
 
 ## Limits
+
+- After `q_deregister_foreign_thread()` has returned, the thread-local destructors of a foreign thread (of libqore and
+  the libraries it uses) run when the thread ends, which the library does not wait for; `exit()` can run the static
+  destructors meanwhile.
 
 - A foreign thread that is blocked in Qore code outside any Program (a module API called directly) is not tracked: the
   library is torn down under it as before.

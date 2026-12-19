@@ -105,7 +105,7 @@ public class CustomerIoSegmentsDataProvider inherits CustomerIoDataProviderBase 
             params.page_size = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         auto response = doGet("/segments", params);
         list<hash<auto>> records = response.segments ?? ();

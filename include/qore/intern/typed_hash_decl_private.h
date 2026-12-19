@@ -40,6 +40,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -48,6 +49,13 @@ class typed_hash_decl_private;
 
 //! the number of runtime hashdecls that exist now (qore#2152)
 DLLLOCAL extern std::atomic<uint64_t> qore_runtime_hashdecl_count;
+
+//! the counter of the runtime hashdecls that a Program created and that exist now, or nullptr for no Program (qore#8764)
+/** The counter belongs to the Program and is shared with each of its runtime hashdecls, which outlive the Program when
+    a value keeps one, so there is no process-wide registry to lock (nor to make fork-safe): the count is an atomic
+    that the Program and its hashdecls keep alive
+*/
+DLLLOCAL std::shared_ptr<std::atomic<uint64_t>> qore_program_runtime_hashdecl_counter(QoreProgram* pgm);
 class NamedScope;
 
 DLLLOCAL const typed_hash_decl_private* parse_get_hashdecl_type_param_context();
@@ -156,9 +164,12 @@ friend class TypedHashDecl;
 friend class QoreTombstoneBuilder;
 public:
     //! creates a hashdecl declared in the current Program, which is its source Program
+    /** A thread unknown to Qore, on which a binary module can make an instance of a generic hashdecl (which then sets
+        its source Program itself), has none (qore#8866)
+    */
     DLLLOCAL typed_hash_decl_private(const QoreProgramLocation* loc) : loc(loc), orig(this) {
         assignModule();
-        setSourceProgram(getProgram());
+        setSourceProgram(qore_thread_current_program_if_any());
     }
 
     DLLLOCAL typed_hash_decl_private(const QoreProgramLocation* loc, const char* n, const char* p,
@@ -175,6 +186,9 @@ public:
         assert(!refs.reference_count());
         if (runtime_decl) {
             --qore_runtime_hashdecl_count;
+            if (runtime_pgm_count) {
+                --*runtime_pgm_count;
+            }
         }
         // the parent and the source that it held without a reference as a member of a group are referenced again, as
         // they are released below (qore#8817)
@@ -187,6 +201,9 @@ public:
         delete typeInfo;
         delete orNothingTypeInfo;
         delete parse_parent;
+        if (retired_paths.empty()) {
+            delete location_path.load(std::memory_order_relaxed);
+        }
         // the declarations named by this hashdecl's member types are no longer kept for it (issue #5790)
         qore_type_owner_destroyed(&type_owner);
         // last, after the source, which names them as well (qore#7533)
@@ -268,10 +285,6 @@ public:
     DLLLOCAL void getTypeOwnerModuleSignatureNames(std::vector<QoreTypeOwner*>& names) const {
     }
 
-    //! The namespace of the declaration (QoreTypeOwner::getTypeOwnerNamespace(), qore#7680)
-    DLLLOCAL const qore_ns_private* getTypeOwnerNamespace() const {
-        return ns;
-    }
 
     //! The parent and the source of a copy
     DLLLOCAL void getTypeOwnerHeldRefs(std::vector<QoreTypeOwner*>& refs) const {
@@ -313,7 +326,7 @@ public:
         if (runtime_decl || other.runtime_decl) {
             return false;
         }
-        if (name != other.name || path != other.path || members.size() != other.members.size())
+        if (name != other.name || strcmp(getPath(), other.getPath()) || members.size() != other.members.size())
             return false;
 
         for (HashDeclMemberMap::const_iterator ti = members.member_list.begin(),
@@ -345,8 +358,18 @@ public:
         return pub;
     }
 
+    //! Returns true if the hashdecl is exported when the Program it belongs to is imported as a module
+    /** A public hashdecl that the Program inherited from its parent is not, as an inherited class is not (qore#9051)
+    */
     DLLLOCAL bool isUserPublic() const {
-        return pub && !sys;
+        return pub && !sys && !inherited;
+    }
+
+    //! Marks the hashdecl as copied into its Program from the Program's parent, which then does not export it
+    /** Set on the list's own copy before the Program can be used (qore#9051)
+    */
+    DLLLOCAL void setInherited() {
+        inherited = true;
     }
 
     DLLLOCAL void setPublic() {
@@ -403,6 +426,12 @@ public:
 
     DLLLOCAL int parseInitHashDeclInitialization(const QoreProgramLocation* loc, QoreParseContext& parse_context,
             QoreParseListNode* args, bool& runtime_check) const;
+
+    //! Records an instantiation of the hashdecl in an expression that may not use user code, if a member of the
+    //! hashdecl or of a parent has an initializer that is code (qore#9207)
+    /** Initializes the hashdecl first, so that an initializer that its initialization folds to a value is one
+    */
+    DLLLOCAL void parseRecordUserCode(QoreParseContext& parse_context) const;
 
     DLLLOCAL int parseCheckHashDeclInitialization(const QoreProgramLocation* loc, const QoreTypeInfo* expTypeInfo,
             QoreValue exp, const char* context_action, bool& runtime_check, bool strict_check = true) const;
@@ -671,8 +700,37 @@ public:
     }
 
     DLLLOCAL const char* getPath() const {
-        return path.c_str();
+        if (!dynamic_path_frozen.load(std::memory_order_acquire)) {
+            uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+            if (path_generation.load(std::memory_order_acquire) != cur_gen) {
+                refreshParameterizedPath();
+            }
+        }
+        const std::string* loc = location_path.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : path.c_str();
     }
+
+    //! Returns the dynamically refreshed type-info path for a parameterized hashdecl, or nullptr if unchanged / non-parameterized (qore#8847)
+    DLLLOCAL const char* getDynamicTypeInfoPath(bool or_nothing) const {
+        if (!parameterized_base) {
+            return nullptr;
+        }
+        if (!dynamic_path_frozen.load(std::memory_order_acquire)) {
+            uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+            if (path_generation.load(std::memory_order_acquire) != cur_gen) {
+                refreshParameterizedPath();
+            }
+        }
+        const std::string* loc = (or_nothing ? or_nothing_type_info_path : type_info_path)
+            .load(std::memory_order_acquire);
+        return loc ? loc->c_str() : nullptr;
+    }
+
+    //! Sets the located path on this hashdecl and its type info once its namespace takes its location (qore#8847)
+    DLLLOCAL void setLocationPath(const std::string& ns_path);
+
+    //! Freezes dynamic path refresh before the generic base or a type argument can be destroyed (qore#8847)
+    DLLLOCAL void freezeDynamicPath() const;
 
     DLLLOCAL const TypedHashDecl* getHashDecl() const {
         return thd;
@@ -759,6 +817,11 @@ public:
     */
     DLLLOCAL void markRuntime() {
         assert(!runtime_decl && !members.size());
+        // the Program whose code creates the hashdecl is the one that the count of the Program is kept for
+        runtime_pgm_count = qore_program_runtime_hashdecl_counter(qore_thread_current_program_if_any());
+        if (runtime_pgm_count) {
+            ++*runtime_pgm_count;
+        }
         runtime_decl = true;
         from_module.clear();
         ++qore_runtime_hashdecl_count;
@@ -835,46 +898,63 @@ public:
         return members.find(name);
     }
 
+    //! Sets the namespace of the hashdecl and of the concrete declarations of a generic hashdecl, which share it
+    //! (see ns_cell)
     DLLLOCAL void setNamespace(qore_ns_private* n) {
-        ns = n;
-        // C++ modules may instantiate a generic before attaching it to a namespace. Namespace
-        // publication (under parse ownership) must bind every cached instance as one operation;
-        // cancellation cannot leave only part of the declaration family attached.
-        if (parameterized_base) {
-            // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
-            return;
-        }
-        std::lock_guard<std::mutex> lock(cacheLock());
-        for (auto& i : parameterized_hashdecl_cache) {
-            get(*i.second)->setNamespace(n);
+        std::lock_guard<std::mutex> al(nsLock());
+        ns_cell->ns.store(n, std::memory_order_release);
+    }
+
+    //! Returns the namespace of the hashdecl, or nullptr, for code that keeps it alive
+    /** The parser, which holds the parse lock of the Program that owns the namespace, or code that runs in that
+        Program; any other code uses withNamespaceLocked() or enterNamespace() (qore#8591)
+    */
+    DLLLOCAL const qore_ns_private* getNamespace() const {
+        return ns_cell->ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns true if the hashdecl has a namespace; the namespace is not dereferenced
+    DLLLOCAL bool hasNamespace() const {
+        return ns_cell->ns.load(std::memory_order_acquire);
+    }
+
+    //! Returns the ID of the Program that owns the namespace of the hashdecl, read under the lock that
+    //! namespaceDeleted() takes, or 0 if it has none or one that no Program owns (qore#8866)
+    DLLLOCAL qore_program_id_t getNamespaceProgramId() const {
+        return qore_type_owner_program_id(this);
+    }
+
+    //! Calls \a f with the namespace of the hashdecl, if any, under the lock that namespaceDeleted() takes before the
+    //! namespace is destroyed; for code that needs only the namespace's path, its Program or its wrapper (qore#8591)
+    /** \a f takes no lock
+    */
+    template <typename F>
+    DLLLOCAL void withNamespaceLocked(F f) const {
+        std::lock_guard<std::mutex> al(nsLock());
+        if (const qore_ns_private* n = ns_cell->ns.load(std::memory_order_relaxed)) {
+            f(*n);
         }
     }
 
-    DLLLOCAL const qore_ns_private* getNamespace() const {
-        return ns;
-    }
+    //! Returns the namespace of the hashdecl, which the caller can dereference while \a h is in scope, or nullptr if
+    //! it has none or if the Program that owns it has been deleted (see QoreNamespaceEntry::enterDeclNamespace(),
+    //! qore#8591)
+    DLLLOCAL qore_ns_private* enterNamespace(QoreNamespaceEntry& h) const;
 
     //! Invalidates the parent-namespace back-pointer when that namespace is destroyed
     /** A hashdecl can outlive its namespace exactly as a class can (a hash<T> value keeps the
         hashdecl alive while the declaring Program's namespace tree is destroyed), so the
-        back-pointer must be cleared rather than left dangling.
+        back-pointer must be cleared rather than left dangling.  It is cleared under the lock under which the readers
+        in other threads read it (withNamespaceLocked(), enterNamespace()), and for the concrete declarations of a
+        generic hashdecl too, which share it (qore#8591).
 
         @param n the namespace being destroyed; only cleared if the back-pointer points at it
     */
     DLLLOCAL void namespaceDeleted(const qore_ns_private* n) {
-        if (ns == n) {
-            ns = nullptr;
-        }
-        // Concrete generic declarations are owned by this cache, not by HashDeclList. They can
-        // also survive in hash values after namespace teardown. Cleanup must finish even when
-        // the Program has been cancelled, so this traversal is deliberately not cancellable.
-        if (parameterized_base) {
-            // a concrete declaration holds no cache, and its lock is a stripe that its generic's loop below holds
-            return;
-        }
-        std::lock_guard<std::mutex> lock(cacheLock());
-        for (auto& i : parameterized_hashdecl_cache) {
-            get(*i.second)->namespaceDeleted(n);
+        qore_decl_ns_clear_lock(nsLock(), name.c_str());
+        std::lock_guard<std::mutex> al(nsLock(), std::adopt_lock);
+        if (ns_cell->ns.load(std::memory_order_relaxed) == n) {
+            ns_cell->ns.store(nullptr, std::memory_order_release);
         }
     }
 
@@ -889,6 +969,12 @@ public:
     DLLLOCAL void setSourceProgram(QoreProgram* pgm) {
         src_pgm = pgm;
         src_pgm_id = pgm ? pgm->getProgramId() : 0;
+    }
+
+    //! returns the Program that declared the hashdecl, or nullptr (see setSourceProgram()); valid only while it is kept
+    //! (enterSourceProgram())
+    DLLLOCAL QoreProgram* getSourceProgram() const {
+        return src_pgm;
     }
 
     //! Enters the Program that declared the hashdecl, so that it is not deleted while its member initializers run
@@ -1098,7 +1184,9 @@ public:
             qore_live_parameterized_hashdecls.fetch_sub(1, std::memory_order_relaxed);
         }
         for (auto& i : parameterized_hashdecl_cache) {
-            typed_hash_decl_private::get(*i.second)->deref();
+            typed_hash_decl_private* ipriv = typed_hash_decl_private::get(*i.second);
+            ipriv->freezeDynamicPath();
+            ipriv->deref();
         }
         parameterized_hashdecl_cache.clear();
     }
@@ -1150,9 +1238,42 @@ protected:
     const QoreProgramLocation* loc;
     std::string name;
     std::string path;
+    mutable std::atomic<const std::string*> location_path{nullptr};
+    //! Guards dynamic path refresh for cached parameterized hashdecl instances (leaf lock; DAG-ordered outer -> inner)
+    mutable std::mutex path_lock;
+    //! Owns every dynamically published path string for a parameterized instance so prior const char* views stay valid
+    mutable std::vector<std::unique_ptr<std::string>> retired_paths;
+    mutable std::atomic<uint64_t> path_generation{0};
+    mutable std::atomic<const std::string*> type_info_path{nullptr};
+    mutable std::atomic<const std::string*> or_nothing_type_info_path{nullptr};
+    //! True unless this is a live cached parameterized instance; frozen before base or any type arg can be destroyed
+    mutable std::atomic<bool> dynamic_path_frozen{true};
+
+    //! Recomputes and publishes the located path of a live parameterized instance when qore_decl_location_generation advances
+    DLLLOCAL void refreshParameterizedPath() const;
     TypedHashDecl* thd = nullptr;
-    // parent namespace
-    qore_ns_private* ns = nullptr;
+
+    //! The namespace of a hashdecl, which the concrete declarations of a generic hashdecl share with it (qore#8591)
+    struct NamespaceCell {
+        //! the namespace; written under the lock of the cell (nsLock())
+        std::atomic<qore_ns_private*> ns{nullptr};
+    };
+    //! the parent namespace, shared by a generic hashdecl and its concrete declarations, which can outlive it
+    /** A hashdecl can outlive its namespace (a hash<T> value or a Program that imported it keeps it while the namespace
+        tree of its Program is destroyed), and other threads read it then: it is written under nsLock(), by
+        setNamespace() and by namespaceDeleted(), which the root namespace of the Program calls before the tree is
+        destroyed, and dereferenced in other threads only through withNamespaceLocked() and enterNamespace(), like the
+        namespace of a class (qore#8155, qore#8591).  A concrete declaration shares the cell of its generic hashdecl
+        (getParameterizedHashDecl()), so that the namespace of every declaration of the family is set and cleared at
+        once, without taking the lock of each under cacheLock(), which must not take another lock; a copy has its own.
+    */
+    std::shared_ptr<NamespaceCell> ns_cell = std::make_shared<NamespaceCell>();
+
+    //! the lock of the namespace (ns_cell): the data lock stripe of its cell (qore_class_data_lock()), shared by a
+    //! generic hashdecl and its concrete declarations
+    DLLLOCAL std::mutex& nsLock() const {
+        return qore_class_data_lock(ns_cell.get());
+    }
     // the module that defined this class, if any
     std::string from_module;
 
@@ -1163,6 +1284,8 @@ protected:
     QoreProgram* src_pgm = nullptr;
     //! the ID of \a src_pgm, which tells it from a later Program at the same address
     qore_program_id_t src_pgm_id = 0;
+    //! the count of the Program whose code created a runtime hashdecl, which the hashdecl keeps alive (qore#8764)
+    std::shared_ptr<std::atomic<uint64_t>> runtime_pgm_count;
     //! true once the initializers have found that \a src_pgm has module lifetime; never cleared
     mutable std::atomic<bool> src_pgm_module_lifetime{false};
     //! the cached result of hasCodeInit(): -1 if not yet computed, 0 or 1
@@ -1319,6 +1442,9 @@ protected:
 
     bool pub = false;
     bool sys = false;
+    //! true for a public user hashdecl that a Program inherited from its parent, which it does not export
+    //! (qore#9051); not copied: a copy is marked by the list that makes it (HashDeclList's copy constructor)
+    bool inherited = false;
     //! true for a hashdecl created at runtime from field metadata: unnamed (in no namespace), immutable once sealed
     //! (qore#2152)
     bool runtime_decl = false;
@@ -1393,10 +1519,43 @@ protected:
             ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
 
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, ExceptionSink* xsink) const;
+    //! returns true if the thread runs in the Program that declared the hashdecl with its options
+    DLLLOCAL bool inSourceProgram() const;
+    //! returns true if a member initializer that is code is evaluated for a member for which \a has_member returns
+    //! false
+    template <typename HasMember>
+    DLLLOCAL bool codeInitNeeded(HasMember has_member) const;
+    //! runs \a init, which initializes the hashdecl's own members (not those of its parents), in the Program that
+    //! declared the hashdecl
+    /** For a hash that the code of another Program creates: the member initializers that are code are the code of the
+        Program that declared the hashdecl (qore#9153), as those of a class are the class's
+        (qore_class_private::initMembersInDeclaringPrograms())
+    */
+    template <typename Init>
+    DLLLOCAL int runInSourceProgram(ExceptionSink* xsink, Init init) const;
+    //! initializes the hashdecl's own members (not those of its parents) of the temporary hash \a h in place
+    DLLLOCAL int initMembersInPlace(QoreHashNode* h, ExceptionSink* xsink, bool values_prechecked) const;
+    //! initializes the hashdecl's own members (not those of its parents)
+    template <bool Lexical>
+    DLLLOCAL int initMembersImpl(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
+            ExceptionSink* xsink, LexicalSemanticPolicy policy) const;
     DLLLOCAL int initHashIntern(QoreHashNode* h, const QoreHashNode* init, const QoreHashNode* overrides,
             ExceptionSink* xsink) const;
     DLLLOCAL int initHashInternInPlace(QoreHashNode* h, ExceptionSink* xsink,
             bool values_prechecked) const;
 };
+
+#ifdef DEBUG
+//! The test hook called when a new instance \a inst of the generic hashdecl \a base has been made, with \a refs_taken
+//! true if it took its references because its base is mortal, before it is published (qore#8866)
+/** The base can be marked mortal (added to a Program at run time) while the hook runs: the instance then takes its
+    references after it is published (debug builds only)
+*/
+typedef void (*qore_dbg_hashdecl_instance_hook_t)(const typed_hash_decl_private* base,
+        const typed_hash_decl_private* inst, bool refs_taken);
+
+//! Sets the test hook called when a new instance of a generic hashdecl has been made, or none (qore#8866)
+DLLLOCAL void qore_dbg_set_hashdecl_instance_hook(qore_dbg_hashdecl_instance_hook_t hook);
+#endif
 
 #endif

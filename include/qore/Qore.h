@@ -313,6 +313,11 @@ DLLEXPORT int64 qore_get_module_cleanup_timeout();
 //! qore#8753)
 #define _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS 1
 
+//! defined when QoreClass::setConstructorRunsBaseClassConstructors() and QoreObject::execBaseClassConstructors() are
+//! available: the builtin constructor of a class can run the constructors of its base classes itself, with arguments
+//! (since %Qore 3.0; qore#8874)
+#define _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS 1
+
 //! the least default grace period of the work that the module cleanup hands over to other threads, in milliseconds
 #define QORE_DEFAULT_MODULE_CLEANUP_HANDOVER_GRACE_MS 5000
 

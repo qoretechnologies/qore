@@ -1,0 +1,277 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires Connect
+%requires HttpClientIo
+
+%try-module grpc
+%define NoGrpc
+%endtry
+
+%exec-class ConnectHandlerRestrictedTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! A Connect handler of a restricted Program: the trusted code of its class gets the code of the server's I/O of its
+#! requests with HttpServerValueAccess, as its own context has none of it (qore#9161)
+/** The streaming paths of HTTP/2 and HTTP/3 need the server's I/O code of the request: the raw request that the
+    server's dispatch makes current gives it, matched by the handler and the ID of the request.  The handler's
+    preprocessRequest() puts code of its own for the server's I/O in its copy of the context: the server keeps its
+    own, and never calls the tenant's
+*/
+class ConnectHandlerRestrictedTest inherits QUnit::Test {
+    public {
+        #! the tenant's handler: a subclass of ConnectHandler with a server stream, a datagram exchange, a unary
+        #! method, and (with the grpc module) a gRPC call that it hands to GrpcProtocolAdapter with itself
+        const TenantSource = "%modern
+%requires Connect
+%requires HttpServerUtil
+
+# the number of the calls of the tenant's code that the server must never call
+class Calls {
+    public {
+        static Counter called();
+    }
+}
+
+int sub called() {
+    return Calls::called.getCount();
+}
+
+class TenantConnectHandler inherits Connect::ConnectHandler {
+    # the tenant's copy of the context gets code of its own for the server's I/O, which the server never takes over
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        code c = sub (...) { Calls::called.inc(); };
+        cx.'header-info'.tenant = 1;
+        foreach string key in ('io_wake', 'send_stream_data', 'register_stream_listener') {
+            cx.'header-info'{key} = c;
+        }
+    }
+
+    constructor() {
+        registerUnary('Test', 'Echo', auto sub (auto request, hash<auto> metadata) {
+            return request;
+        });
+        registerServerStream('Test', 'Numbers',
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                for (int i = 0; i < request.count; ++i) {
+                    stream.write({'index': i});
+                }
+            });
+        registerDatagramBidi('Sensor', 'Exchange',
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                while (*auto msg = stream.read(5s)) {
+                    stream.send({'echo': msg});
+                }
+            });
+    }
+%ifdef Grpc
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (Connect::GrpcDetection::isGrpcRequest(hdr)) {
+            return Connect::GrpcProtocolAdapter::handleGrpcRequest(s, cx, hdr, body,
+                <Connect::ConnectServerMethodInfo>{
+                    'service': 'Test',
+                    'method': 'Echo',
+                    'path': '/Test/Echo',
+                    'handler': auto sub (auto request, hash<auto> metadata) { return request; },
+                    'rpc_type': Connect::CONNECT_RPC_UNARY,
+                }, new Connect::JsonConnectCodec(), NOTHING, self);
+        }
+        return ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+%endif
+}
+
+Connect::ConnectHandler sub get_handler() {
+    return new TenantConnectHandler();
+}
+";
+
+        # Self-signed test certificate (localhost, RSA 2048)
+        const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+        const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+    }
+
+    private {
+        Program tenant;
+        HttpServer server;
+        int port;
+        bool h3;
+    }
+
+    constructor() : QUnit::Test("Connect: a handler of restricted code", "1.0", \ARGV) {
+        addTestCase("a unary call", \unaryTest());
+        addTestCase("a server stream over HTTP/2 and HTTP/3", \serverStreamTest());
+        addTestCase("a datagram exchange over HTTP/3", \datagramTest());
+        addTestCase("a gRPC call over HTTP/2", \grpcTest());
+
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+%ifndef NoGrpc
+        p.define("Grpc", True);
+%endif
+        p.parse(TenantSource, "tenant");
+        tenant = p;
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+            "quic_headers_only": True,
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("connect", p.callFunction("get_handler"));
+        server.waitForAsyncIo();
+        try {
+            port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": True,
+            }).port;
+            h3 = True;
+        } catch (hash<ExceptionInfo> ex) {
+            port = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+            }).port;
+        }
+        server.waitForAsyncIo();
+        set_return_value(main());
+    }
+
+    private string url() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    private Connect::ConnectClient client(string protocol) {
+        return new Connect::ConnectClient(url(), NOTHING,
+            <Connect::ConnectClientOptions>{"protocol": protocol, "accept_all_certs": True});
+    }
+
+    unaryTest() {
+        foreach string protocol in ("h2", "h3") {
+            if (protocol == "h3" && !h3) {
+                continue;
+            }
+            Connect::ConnectClient c = client(protocol);
+            on_exit c.shutdown();
+            assertEq({"a": 1}, c.call("Test", "Echo", {"a": 1}), protocol);
+            assertEq(0, tenant.callFunction("called"), protocol + ": the server never calls the tenant's code");
+        }
+    }
+
+    #! the server stream uses the server's I/O code of the request (io_wake; on HTTP/3 the stream's send)
+    serverStreamTest() {
+        foreach string protocol in ("h2", "h3") {
+            if (protocol == "h3" && !h3) {
+                continue;
+            }
+            Connect::ConnectClient c = client(protocol);
+            on_exit c.shutdown();
+            Connect::ConnectClientStream stream = c.serverStream("Test", "Numbers", {"count": 3});
+            list<auto> msgs();
+            while (*auto msg = stream.read()) {
+                msgs += msg;
+            }
+            assertEq((0, 1, 2), (map $1.index, msgs), protocol);
+            assertNothing(stream.finish().error, protocol);
+            assertEq(0, tenant.callFunction("called"), protocol + ": the server never calls the tenant's code");
+        }
+    }
+
+    #! the datagram exchange needs the server's I/O code of the request (send_stream_data and io_wake), which the
+    #! handler's own context does not have
+    datagramTest() {
+        if (!h3) {
+            testSkip("HTTP/3 not available");
+        }
+        Connect::ConnectClient c = client("h3");
+        on_exit c.shutdown();
+        Connect::ConnectDatagramStream dg = c.datagramBidi("Sensor", "Exchange");
+        on_exit dg.close();
+        dg.send({"reading": 1});
+        *auto reply = dg.read(HangGuard);
+        assertEq({"reading": 1}, reply.echo);
+        assertEq(0, tenant.callFunction("called"), "the server never calls the tenant's code");
+    }
+
+    #! a gRPC call that the handler hands to GrpcProtocolAdapter with itself: the adapter reads the server's I/O code
+    #! of the request with HttpServerValueAccess
+    grpcTest() {
+%ifdef NoGrpc
+        testSkip("the grpc module is not available");
+%endif
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+        });
+        on_exit delete mgr;
+        Connect::JsonConnectCodec codec();
+        hash<auto> resp = mgr.request(url(), "POST", "/Test/Echo", {"Content-Type": "application/grpc+json"},
+            Connect::ConnectHelper::frameMessage(codec.serialize({"a": 1})));
+        assertEq(200, resp.status_code, "status");
+        binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
+        list<hash<Connect::ConnectFrameInfo>> frames = Connect::ConnectHelper::unframeMessages(body);
+        assertEq({"a": 1}, codec.deserialize(frames[0].data), "the response message");
+        assertEq(0, tenant.callFunction("called"), "the server never calls the tenant's code");
+    }
+}

@@ -164,13 +164,15 @@ public class JsonFileReadDataProvider inherits DataProvider::AbstractDataProvide
 
     #! Returns the data provider name
     string getName() {
-        return path ?? "jsonread";
+        # the location is given with any password masked (qore#9022)
+        return path ? get_masked_url(path) : "jsonread";
     }
 
     #! Returns the data provider description
     *string getDesc() {
         if (path) {
-            return sprintf("JSON file data provider for file: %s", path);
+            # the location is given with any password masked (qore#9022)
+            return sprintf("JSON file data provider for file: %s", get_masked_url(path));
         }
         return "JSON file data provider";
     }

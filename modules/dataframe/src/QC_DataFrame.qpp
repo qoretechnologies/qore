@@ -746,19 +746,19 @@ DataFrame DataFrame::slice(int start, int end) [flags=RET_VALUE_ONLY] {
 
 //! Extracts numeric columns as a matrix for ML algorithms
 /** @param columns optional list of column names (default: all numeric columns)
-    @return list of row lists (list<list<float>>); null values become NaN
+    @return list of row lists; null values become NaN
 
     The output format is compatible with ML module's fitMatrix() method.
 
     @par Example:
     @code{.py}
-    list<auto> matrix = df.toMatrix(("feature1", "feature2"));
+    list<list<float>> matrix = df.toMatrix(("feature1", "feature2"));
     model.fitMatrix(matrix, df.toVector("target"));
     @endcode
 
     @throw DATAFRAME-ERROR if a specified column is not numeric
 */
-list<auto> DataFrame::toMatrix(*list<string> columns) [flags=RET_VALUE_ONLY] {
+list<list<float>> DataFrame::toMatrix(*list<string> columns) [flags=RET_VALUE_ONLY] {
     return df->toMatrix(columns, xsink);
 }
 
@@ -768,12 +768,12 @@ list<auto> DataFrame::toMatrix(*list<string> columns) [flags=RET_VALUE_ONLY] {
 
     @par Example:
     @code{.py}
-    list<auto> target = df.toVector("price");
+    list<float> target = df.toVector("price");
     @endcode
 
     @throw DATAFRAME-ERROR if the column is not numeric
 */
-list<auto> DataFrame::toVector(string column) [flags=RET_VALUE_ONLY] {
+list<float> DataFrame::toVector(string column) [flags=RET_VALUE_ONLY] {
     return df->toVector(dataFrameStdString(column), xsink);
 }
 
@@ -1467,7 +1467,8 @@ static DataFrame DataFrame::readCSV(string path, *hash<CsvOptions> options) [dom
     @endcode
 
     A regular file is replaced atomically: the data is written to a new temporary file in the directory of the file,
-    which is synced to the disk and then renamed over the file only when it was written completely.  On any error (an
+    which is synced to the disk (unless the \c sync option is \c False) and then renamed over the file only when it
+    was written completely.  On any error (an
     exception, a failed write such as a full disk or a file size limit, a cancellation of the thread) the temporary
     file is removed, a regular file that exists at the path is left unchanged, and no file is created.  Therefore:
     - the directory of the file must be writable by the process, also to replace an existing file; an existing file
@@ -1542,7 +1543,7 @@ nothing DataFrame::writeCSV(string path, *hash<CsvOptions> options) [dom=FILESYS
 
     @throw DATAFRAME-DB-ERROR if the query fails or returns unexpected results
 */
-static DataFrame DataFrame::fromQuery(object ds, string sql, *list<auto> bind_args) [dom=DATABASE; flags=RET_VALUE_ONLY] {
+static DataFrame DataFrame::fromQuery(object ds, string sql, *list<auto> bind_args) [dom=DATABASE] {
     if (qore_check_cancel(xsink, "executing query for DataFrame")) {
         return QoreValue();
     }
@@ -1884,8 +1885,8 @@ static DataFrame DataFrame::readParquet(string path, *hash<ParquetReadOptions> o
     @endcode
 
     A regular file is replaced atomically, as by @ref Qore::DataFrame::DataFrame::writeCSV() "DataFrame::writeCSV()":
-    the data is written to a new temporary file in the directory of the file, which is synced to the disk and then
-    renamed over the file only when it was written completely.  On any error (an exception, an error of Arrow or
+    the data is written to a new temporary file in the directory of the file, which is synced to the disk (unless the
+    \c sync option is \c False) and then renamed over the file only when it was written completely.  On any error (an exception, an error of Arrow or
     Parquet, a failed write such as a full disk or a file size limit) the temporary file is removed, a regular file
     that exists at the path is left unchanged, and no file is created.  The conditions of writeCSV() apply: the
     directory of the file must be writable by the process, an existing file that the process cannot write is not

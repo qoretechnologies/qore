@@ -1,0 +1,411 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) WebSocket connections and async I/O delivery
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An exception of an incoming extension transform fails the connection and ends neither the round that drains the
+# frames received nor the connection's thread (qore#8791):
+# - a payload that cannot be decompressed (a corrupt permessage-deflate payload) fails it with 1007 (RFC 6455
+#   sections 7.1.7 and 7.4.1)
+# - any other exception of a transform fails it with 1011 (RFC 6455 section 7.4.1)
+# The frames received before the failing one, in the same read, are delivered; the frames after it are not
+# processed.  The server writes the frames in one piece, so that the client's decoder queues them all for one
+# notification of the data's arrival (see WebSocketClientRawCallbackError.qtest).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires AsyncSocketIo
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketClientExtensionTransformErrorTest
+
+#! a hang guard only, never a timing assertion: an event that does not happen never arrives
+const HangGuard = 30s;
+
+#! the heartbeat interval of the server and of the client in seconds: far longer than the hang guard, so that no ping
+#! or pong is data that a frame left behind is delivered with
+const HeartbeatInterval = 3600;
+
+#! the decompressed message for which the test extension raises an exception
+const FailingMessage = "boom";
+
+#! A permessage-deflate extension that fails for one decompressed message
+class FailingDeflateExtension inherits PerMessageDeflateExtension {
+    data transformIncoming(data msg, hash<auto> ctx) {
+        data result = PerMessageDeflateExtension::transformIncoming(msg, ctx);
+        if (result == FailingMessage) {
+            throw "TEST-EXTENSION-ERROR", "the extension fails";
+        }
+        return result;
+    }
+
+    #! the client negotiates a clone of the extension offered: of this class, with the default configuration
+    AbstractWebSocketExtension clone() {
+        return new FailingDeflateExtension();
+    }
+}
+
+#! Sends the frames that the client asks for in one piece
+class FrameConnection inherits WebSocketConnection {
+    private {
+        FrameHandler h;
+        *string conn_id;
+    }
+
+    constructor(FrameHandler handler, *string id) : WebSocketConnection(handler) {
+        h = handler;
+        conn_id = id;
+    }
+
+    gotMessage(string msg) {
+        binary frames = binary();
+        switch (msg) {
+            # a frame with RSV1 set whose payload is not a deflate stream, between two valid frames
+            case "corrupt":
+                frames = ws_encode_message("one") + corruptFrame() + ws_encode_message("after");
+                break;
+            # a valid compressed message, for which the client's extension raises an exception
+            case "throw":
+                frames = ws_encode_message("one") + compressedFrame(FailingMessage) + ws_encode_message("after");
+                break;
+            # a valid compressed message, which no extension fails for
+            case "compressed":
+                frames = compressedFrame("fine") + ws_encode_message("after");
+                break;
+            # a corrupt payload that is the last frame of the read
+            case "corrupt-last":
+                frames = ws_encode_message("one") + corruptFrame();
+                break;
+        }
+        *AsyncSocketIo::AbstractStreamContext ctx = getStreamContext();
+        if (ctx) {
+            ctx.sendData(frames);
+        } else {
+            sendEncoded(frames);
+        }
+    }
+
+    private binary corruptFrame() {
+        # the first byte is a final block of the reserved type
+        return ws_encode_message(<ffffffffff>, WSOP_Text, NOTHING, True, WS_RSV1);
+    }
+
+    private binary compressedFrame(string msg) {
+        return ws_encode_message(deflate_raw(msg), WSOP_Text, NOTHING, True, WS_RSV1);
+    }
+
+    connectionClosed() {
+        h.recordClosed(conn_id, getCloseCode());
+    }
+}
+
+class FrameHandler inherits WebSocketHandler {
+    private {
+        Mutex lck();
+        # per-connection close-code queues keyed by X-Test-Conn header so one connection's delayed
+        # connectionClosed() can never be observed by another test case (qore#9109)
+        hash<string, Queue> closed_by_conn = {};
+        # Signal when the callback enters the gate and when it has queued the close code.
+        hash<string, hash<auto>> close_gates = {};
+        list<hash<auto>> unexpected_closed = ();
+    }
+
+    constructor() : WebSocketHandler(NOTHING, {
+        "extensions": ("permessage-deflate",),
+        "heartbeat": HeartbeatInterval,
+        "close_timeout": HangGuard,
+    }) {
+    }
+
+    Queue registerConnection(string conn_id) {
+        Queue q();
+        AutoLock al(lck);
+        closed_by_conn{conn_id} = q;
+        return q;
+    }
+
+    hash<auto> installCloseGate(string conn_id) {
+        hash<auto> gate = {"entered": new Queue(), "release": new Queue(), "queued": new Queue()};
+        AutoLock al(lck);
+        close_gates{conn_id} = gate;
+        return gate;
+    }
+
+    recordClosed(*string conn_id, int code) {
+        *hash<auto> gate;
+        *Queue q;
+        {
+            AutoLock al(lck);
+            if (exists conn_id) {
+                gate = remove close_gates{conn_id};
+                q = closed_by_conn{conn_id};
+            }
+            if (!q) {
+                push unexpected_closed, {"conn_id": conn_id, "code": code};
+            }
+        }
+        if (gate) {
+            gate.entered.push(True);
+            gate.release.get(HangGuard);
+        }
+        if (q) {
+            q.push(code);
+            if (gate) {
+                gate.queued.push(True);
+            }
+        }
+    }
+
+    list<hash<auto>> getUnexpectedClosed() {
+        AutoLock al(lck);
+        return unexpected_closed;
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new FrameConnection(self, hdr."x-test-conn");
+    }
+
+    logError(string fmt) {
+    }
+}
+
+#! Records the errors that the client logs
+class ClientErrors inherits LoggerAppenderWithLayout {
+    private {
+        list<string> errors = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("extension-errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        AutoLock al(lck);
+        push errors, params;
+    }
+
+    list<string> getErrors() {
+        AutoLock al(lck);
+        return errors;
+    }
+}
+
+class WebSocketClientExtensionTransformErrorTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        FrameHandler handler();
+        int port;
+        int next_conn_id = 0;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientExtensionTransformError", "1.0") {
+        foreach string ver in (("1.1", "2.0", "3.0")) {
+            addTestCase(sprintf("HTTP/%s: a corrupt compressed payload fails the connection with 1007", ver),
+                \testCorruptPayload(), ver);
+            addTestCase(sprintf("HTTP/%s: an exception of an extension fails the connection with 1011", ver),
+                \testExtensionException(), ver);
+            addTestCase(sprintf("HTTP/%s: a corrupt compressed payload that ends the read", ver),
+                \testCorruptLast(), ver);
+            addTestCase(sprintf("HTTP/%s: a compressed message that the extension processes is delivered", ver),
+                \testCompressedOk(), ver);
+        }
+        foreach hash<auto> pair in (({"prev": "1.1", "next": "2.0"}, {"prev": "2.0", "next": "3.0"})) {
+            addTestCase(sprintf("HTTP/%s -> HTTP/%s: delayed prior teardown does not corrupt next close code",
+                pair.prev, pair.next), \testDelayedPriorTeardown(), pair);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "localhost",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! A payload that does not decompress fails the connection with 1007; the frame before it is delivered, the frame
+    #! after it is not processed
+    testCorruptPayload(string ver) {
+        Client c = connect(ver, False);
+        on_exit c.disconnect();
+
+        c.wsc.send("corrupt");
+        assertEq("one", c.events.get(HangGuard), "the frame before the failing one is delivered");
+        checkFailed(c, WSCC_InvalidData, "WEBSOCKET-EXTENSION-ERROR");
+    }
+
+    #! An exception that is not about the data fails the connection with 1011
+    testExtensionException(string ver) {
+        Client c = connect(ver, True);
+        on_exit c.disconnect();
+
+        c.wsc.send("throw");
+        assertEq("one", c.events.get(HangGuard), "the frame before the failing one is delivered");
+        checkFailed(c, WSCC_InternalServerError, "TEST-EXTENSION-ERROR");
+    }
+
+    #! The failing frame is the last of the read: nothing follows it, and the connection fails all the same
+    testCorruptLast(string ver) {
+        Client c = connect(ver, False);
+        on_exit c.disconnect();
+
+        c.wsc.send("corrupt-last");
+        assertEq("one", c.events.get(HangGuard), "the frame before the failing one is delivered");
+        checkFailed(c, WSCC_InvalidData, "WEBSOCKET-EXTENSION-ERROR");
+    }
+
+    #! A message that the extension processes is delivered, the connection stays open
+    testCompressedOk(string ver) {
+        Client c = connect(ver, True);
+        {
+            on_exit c.disconnect();
+
+            c.wsc.send("compressed");
+            assertEq("fine", c.events.get(HangGuard), "the compressed message is decompressed");
+            assertEq("after", c.events.get(HangGuard), "the message after it is delivered");
+            assertTrue(c.wsc.isOpen(), "the connection is open");
+            assertEq((), c.log.getErrors(), "no error is logged");
+            assertEq(0, c.events.size(), "no other event");
+        }
+        # disconnect() returns once the wire close handshake finishes, before server connectionClosed() is
+        # guaranteed to have run; wait for the server-side close and verify it received 1001 (qore#9109)
+        assertEq(WSCC_GoingAway, c.server_closed.get(HangGuard), "the client disconnected (going away)");
+        assertEq((), handler.getUnexpectedClosed(), "no unexpected server connection close");
+    }
+
+    #! Deterministically holds the prior compressed-ok connection's server connectionClosed() across a protocol
+    #! switch so its 1001 fires while the next corrupt-payload test runs (qore#9109)
+    testDelayedPriorTeardown(hash<auto> pair) {
+        if ((pair.prev == "3.0" || pair.next == "3.0") && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        Client prev = connect(pair.prev, True);
+        on_exit prev.disconnect();
+        hash<auto> gate = handler.installCloseGate(prev.conn_id);
+        bool gate_released = False;
+        on_exit if (!gate_released) {
+            gate.release.push(True);
+        }
+
+        prev.wsc.send("compressed");
+        assertEq("fine", prev.events.get(HangGuard), "prior compressed message is decompressed");
+        assertEq("after", prev.events.get(HangGuard), "prior message after it is delivered");
+        # disconnect() completes while server-side connectionClosed() is still held at the gate
+        prev.disconnect();
+        assertTrue(gate.entered.get(HangGuard), "prior connectionClosed() is in flight after disconnect()");
+
+        Client cur = connect(pair.next, False);
+        on_exit cur.disconnect();
+
+        # Leave 1001 at the front of the prior queue. A shared queue would deliver it instead of 1007 below.
+        gate.release.push(True);
+        gate_released = True;
+        assertTrue(gate.queued.get(HangGuard), "the prior close code is queued");
+
+        cur.wsc.send("corrupt");
+        assertEq("one", cur.events.get(HangGuard), "the frame before the failing one is delivered");
+        checkFailed(cur, WSCC_InvalidData, "WEBSOCKET-EXTENSION-ERROR");
+        assertEq(WSCC_GoingAway, prev.server_closed.get(HangGuard), "prior connection records 1001 on its own queue");
+    }
+
+    #! Checks that the connection failed with the code given, with the event of its end as the last event
+    private checkFailed(Client c, int code, string err) {
+        auto e = c.events.get(HangGuard);
+        assertEq(Type::Hash, e.type(), "the callback gets no message after the failing one: the connection ends");
+        assertEq(code, e.closed, "the client reports the close code");
+        assertEq(code, c.server_closed.get(HangGuard), "the client closes the connection with the code");
+        assertEq(0, c.events.size(), "no later frame is processed");
+        assertFalse(c.wsc.isOpen(), "the connection is closed");
+        list<string> errs = c.log.getErrors();
+        assertEq(1, errs.size(), sprintf("the failure is logged once: %y", errs));
+        assertRegex("an extension failed to process a message received", errs[0], "the log says what failed");
+        assertRegex(err, errs[0], "the log has the exception");
+        assertEq((), handler.getUnexpectedClosed(), "no unexpected server connection close");
+    }
+
+    private Client connect(string ver, bool failing) {
+        if (ver == "3.0" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+        string conn_id = sprintf("conn-%d-%s", ++next_conn_id, ver);
+        Queue server_closed = handler.registerConnection(conn_id);
+        Client c(port, ver, failing, conn_id, server_closed);
+        c.wsc.connect({"hdr": {"X-Test-Conn": conn_id}});
+        if (ver == "2.0" && !c.wsc.isHttp2()) {
+            testSkip("HTTP/2 was not negotiated");
+        }
+        assertEq(ver == "3.0", c.wsc.isHttp3(), "the connection uses the HTTP version");
+        return c;
+    }
+}
+
+#! A client that records its events: each message, and the end of the connection as a hash with its close code
+class Client {
+    public {
+        WebSocketClient wsc;
+        ClientErrors log();
+        Queue events();
+        string conn_id;
+        Queue server_closed;
+    }
+
+    constructor(int port, string ver, bool failing, string id, Queue closed_q) {
+        conn_id = id;
+        server_closed = closed_q;
+        Logger logger("extension-client", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        wsc = new WebSocketClient(\gotEvent(), {
+            "url": sprintf("wss://localhost:%d", port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+            # no ping during a case (see HeartbeatInterval)
+            "heartbeat": HeartbeatInterval * 1000,
+            "logger": logger,
+            "extensions": (failing ? cast<AbstractWebSocketExtension>(new FailingDeflateExtension())
+                : new PerMessageDeflateExtension(),),
+        });
+    }
+
+    disconnect() {
+        try {
+            wsc.disconnect();
+        } catch () {
+        }
+    }
+
+    private gotEvent(*data msg) {
+        if (exists msg) {
+            events.push(msg.typeCode() == NT_BINARY ? msg.toString() : msg);
+        } else {
+            events.push({"closed": wsc.getCloseCode(), "reason": wsc.getCloseReason()});
+        }
+    }
+}

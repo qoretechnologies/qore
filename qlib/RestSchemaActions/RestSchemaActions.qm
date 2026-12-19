@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.14
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3
 %requires(reexport) RestClient

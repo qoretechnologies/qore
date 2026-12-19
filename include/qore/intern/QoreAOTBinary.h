@@ -933,6 +933,18 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! closure's synchronized gate, deprecated flag, and deprecation message (qore#8236), and its CLASSES records mark its
 //! deprecated classes (QORE_AOT_CLASS_DEPRECATED, qore#8172)
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
+//! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
+//! QoreParseObjectUseRecorder, qore#8987)
+/** Read only if QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED is set too.  The record's layout is unchanged and no
+    format version is needed: a reader ignores the member-flags bits that it does not know, and a reader that knows
+    them takes an image whose writer did not set QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED as one whose members'
+    initialization expressions all need an object
+*/
+constexpr uint8_t QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT = 0x02;
+//! Member-flags bit of an instance member of a CLASSES record: the writer recorded whether the initialization
+//! expression needs an object in QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT (qore#8987)
+constexpr uint8_t QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED = 0x04;
 //! First format version whose function variant flags record each variant's public flag (see v25 above).
 constexpr uint16_t QORE_AOT_VARIANT_PUBLIC_VERSION = 25;
 //! Variant-flags bit of FUNCTIONS and METHODS records (QORE_AOT_FEAT_METHOD_SYNC): the variant is synchronized
@@ -6209,12 +6221,14 @@ void qore_aot_normalize_parse_ref_lvalue(QoreValue& inner);
     @param param_name parameter name for diagnostics
     @param error receives a detailed failure reason when serialization fails
     @param parent_locals optional parent local-slot metadata for closure defaults
+    @param const_reverse_map optional constant reverse map override (defaults to writer.const_reverse_map)
     @return true if the payload was serialized without fallback, false otherwise
 */
 bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreValue& v,
         const char* owner_kind, const char* owner_name, const char* param_name,
         std::string* error = nullptr,
-        const std::vector<AOTLocalSlotId>* parent_locals = nullptr);
+        const std::vector<AOTLocalSlotId>* parent_locals = nullptr,
+        const AOTConstantReverseMap* const_reverse_map = nullptr);
 
 //! Read one expression from inline closure/handler IR binary data
 //! @param rdr binary reader for reading data

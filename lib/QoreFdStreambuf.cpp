@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include <qore/QoreFdStreambuf.h>
+#include "qore/intern/QoreOpenFlags.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -107,7 +108,7 @@ bool QoreFdStreambuf::open(const char* path, int flags, mode_t mode) {
         return false;
     }
 
-    int acc = flags & O_ACCMODE;
+    int acc = flags & QORE_OPEN_ACCESS_MODE;
     if (acc != O_RDONLY && acc != O_WRONLY) {
         // single-direction stream: accept only O_RDONLY or O_WRONLY (reject O_RDWR and invalid access modes such as
         // O_WRONLY | O_RDWR) before open(2) so nothing is created or truncated
@@ -410,10 +411,10 @@ QoreFdOStream::QoreFdOStream(const std::string& path, int flags, mode_t mode) : 
 QoreFdOStream::~QoreFdOStream() = default;
 
 void QoreFdOStream::open(const char* path, int flags, mode_t mode) {
-    if ((flags & O_ACCMODE) != O_WRONLY) {
+    if ((flags & QORE_OPEN_ACCESS_MODE) != O_WRONLY) {
         // refuse any access mode other than O_WRONLY (e.g. O_RDONLY, O_RDWR, O_WRONLY|O_RDWR) before ::open() so
         // O_CREAT|O_TRUNC cannot create or truncate the target
-        buf.open(path, (flags & ~O_ACCMODE) | O_RDWR, mode);
+        buf.open(path, (flags & ~QORE_OPEN_ACCESS_MODE) | O_RDWR, mode);
         setstate(std::ios_base::failbit);
         return;
     }

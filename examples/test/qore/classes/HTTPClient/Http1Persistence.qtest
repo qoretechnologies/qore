@@ -1,7 +1,9 @@
 #!/usr/bin/env qore
 # Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %exec-class Http1PersistenceTest
 
@@ -30,7 +32,7 @@ class Http1PersistenceTest inherits QUnit::Test {
             completed.push(result);
         }
         try {
-            first = listener.accept(20s);
+            first = TestConnectionCount::acceptOwn(listener, 20s);
             if (!first) {
                 throw "TEST-TIMEOUT", "first HTTP connection was not established";
             }
@@ -57,7 +59,7 @@ class Http1PersistenceTest inherits QUnit::Test {
                     throw "TEST-CONNECTION-REUSED", "client reused a nonpersistent connection";
                 }
                 first.close();
-                second = listener.accept(20s);
+                second = TestConnectionCount::acceptOwn(listener, 20s);
                 if (!second) {
                     throw "TEST-TIMEOUT", "replacement HTTP connection was not established";
                 }

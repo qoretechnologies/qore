@@ -1,0 +1,48 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# InitPrivate.qm - test module: the module's init is a call reference to a static method that takes a call reference to
+# a private static method of its class (qore#9237)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module InitPrivate {
+    version = "1.0";
+    desc = "test module whose init takes a call reference to a private static method";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    init = \InitPrivate::Setup::init();
+    del = \InitPrivate::Setup::del();
+}
+
+#! The public definitions of the test module
+public namespace InitPrivate {
+#! The module's initialization and deletion
+public class Setup {
+    private:internal {
+        #! what the module's initialization recorded
+        static list<string> log = ();
+    }
+
+    #! The module's initialization
+    static init() {
+        # a call reference to a private static method of the class can only be taken in the context of the class
+        code c = \Setup::target();
+        push log, call_function(c, "init");
+    }
+
+    #! The module's deletion
+    static del() {
+        printf("del\n");
+    }
+
+    #! Returns what the module's initialization recorded
+    static list<string> getLog() {
+        return log;
+    }
+
+    private static string target(string what) {
+        return what + ": private";
+    }
+}
+}

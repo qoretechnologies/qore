@@ -1485,11 +1485,11 @@ public:
     //! Writes the rest of the file, syncs and closes it, and renames it over the target
     /** @return 0 for success, -1 if an exception was raised, and the target is then unchanged
     */
-    DLLLOCAL int commit(ExceptionSink* xsink) {
+    DLLLOCAL int commit(ExceptionSink* xsink, bool sync) {
         if (flushBuf()) {
             return check(xsink);
         }
-        return file.commit(xsink);
+        return file.commit(xsink, sync);
     }
 
 protected:
@@ -1690,6 +1690,7 @@ void QoreDataFrame::writeCSV(const std::string& path,
     // Parse options
     char sep = ',';
     char quote_char = '"';
+    bool sync = true;
     if (options) {
         QoreValue v = options->getKeyValue("separator");
         std::string s;
@@ -1699,6 +1700,10 @@ void QoreDataFrame::writeCSV(const std::string& path,
         v = options->getKeyValue("quote_char");
         if (getDataFrameString(v, s) && !s.empty()) {
             quote_char = s[0];
+        }
+        v = options->getKeyValue("sync");
+        if (!v.isNullOrNothing()) {
+            sync = v.getAsBool();
         }
     }
 
@@ -1823,9 +1828,9 @@ void QoreDataFrame::writeCSV(const std::string& path,
         file << "\n";
     }
 
-    // the rest of the file is written, synced and closed, and it replaces the target
+    // the rest of the file is written, synced (unless the sync option is False) and closed, and it replaces the target
     file.flush();
-    out.commit(xsink);
+    out.commit(xsink, sync);
 }
 
 } // namespace QoreDataFrameNS

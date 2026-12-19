@@ -283,6 +283,54 @@
           "source": "The Kerberos HTTP service principal",
           "message": "Kerberos HTTP サービスプリンシパル"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.desc": {
+          "source": "A list of names of further headers carrying credentials, matched without regard to case; stripped on cross-origin redirects and redacted in connection information and diagnostics like `Authorization`, `Cookie` and the headers whose names contain `token`, `secret`, `api-key`, `apikey`, `password` or `auth`",
+          "message": "認証情報を含む追加のヘッダー名のリスト（大文字と小文字を区別せずに照合）。`Authorization`、`Cookie`、および名前に `token`、`secret`、`api-key`、`apikey`、`password`、`auth` を含むヘッダーと同様に、クロスオリジンのリダイレクトでは削除され、接続情報と診断情報ではマスクされます"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.display_name": {
+          "source": "Sensitive headers",
+          "message": "機密ヘッダー"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c2Vuc2l0aXZlX2hlYWRlcnM.short_desc": {
+          "source": "Additional credential-bearing header names",
+          "message": "認証情報を含む追加のヘッダー名"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "PEM形式(文字列)の1つ以上のCA証明書、またはDER形式(バイナリ)の1つのCA証明書。設定すると、サーバーの証明書はシステムのデフォルトのCA証明書の代わりにこれらのCA証明書に対して検証されます。`ssl_ca_file`と併用すると、両方の証明書に対して検証されます。`ssl_ca_path`または`ssl_trust_store`とは組み合わせられません。空の値は未設定として扱われます"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "CA証明書データ"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "サーバーの検証に使用するCA証明書データ"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "PEM形式の1つ以上のCA証明書を含むファイルの場所。設定すると、サーバーの証明書はシステムのデフォルトのCA証明書の代わりにこれらのCA証明書に対して検証されます。`FileLocationHandler`で処理されるため、単純なパスまたは登録済みの任意のスキーム(`file://`、`http(s)://`、`sftp://`など)を指定できます。空の値は未設定として扱われます"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
+          "source": "CA certificate file",
+          "message": "CA 証明書ファイル"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.short_desc": {
+          "source": "A file with the CA certificates that the server is verified against",
+          "message": "サーバーの検証に使用する CA 証明書を含むファイル"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.desc": {
+          "source": "The path of a directory with CA certificates in PEM format named by the hash of their subject names; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
+          "message": "サブジェクト名のハッシュで名前が付けられた PEM 形式の CA 証明書を含むディレクトリのパス。設定すると、サーバーの証明書はシステムの既定の CA 証明書の代わりにこれらの CA 証明書で検証されます"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.display_name": {
+          "source": "CA certificate directory",
+          "message": "CA 証明書ディレクトリ"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX3BhdGg.short_desc": {
+          "source": "A directory with the CA certificates that the server is verified against",
+          "message": "サーバーの検証に使用する CA 証明書を含むディレクトリ"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NlcnRfZGF0YQ.desc": {
           "source": "The X.509 certificate data in PEM format (string) or in DER format (binary); if this option is set, then `ssl_cert_path` is ignored",
           "message": "PEM形式（文字列）またはDER形式（バイナリ）のX.509証明書データ；このオプションが設定されている場合、`ssl_cert_path` は無視されます"
@@ -354,6 +402,18 @@
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3Bpbm5lZF9jZXJ0.short_desc": {
           "source": "The certificate pinned for the server",
           "message": "サーバー用に固定された証明書"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.desc": {
+          "source": "An `SSLTrustStore` object: the server's certificate is verified against its CA certificates instead of the CA certificate files and the default CA certificates of the system; it implies `ssl_verify_cert` unless that option is `False`",
+          "message": "`SSLTrustStore` オブジェクト。サーバーの証明書は、CA 証明書ファイルとシステムの既定の CA 証明書の代わりに、このオブジェクトの CA 証明書で検証されます。`ssl_verify_cert` が `False` でない限り、`ssl_verify_cert` を暗黙に指定します"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.display_name": {
+          "source": "Trust store",
+          "message": "トラストストア"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3RydXN0X3N0b3Jl.short_desc": {
+          "source": "An in-memory trust store that the server is verified against",
+          "message": "サーバーの検証に使用するメモリ内のトラストストア"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX3ZlcmlmeV9jZXJ0.desc": {
           "source": "If `True`, the certificate chain and the host name of the server are verified; if `False`, the server is not verified; if not set, the process-wide TLS verification mode applies, which verifies the server by default",
@@ -440,8 +500,8 @@
           "message": "true の場合、URL は事前エンコードされているとみなされます"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.desc": {
-          "source": "The HTTP proxy URL to use",
-          "message": "使用する HTTP プロキシ URL"
+          "source": "The HTTP proxy URL to use; it can carry a user name and a password, so the option is not shown in the information of the connection without passwords",
+          "message": "使用する HTTP プロキシ URL。ユーザー名とパスワードを含む場合があるため、このオプションはパスワードを含まない接続情報には表示されません"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.cHJveHk.display_name": {
           "source": "HTTP proxy",

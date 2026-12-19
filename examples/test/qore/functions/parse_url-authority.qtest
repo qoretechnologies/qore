@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ParseUrlAuthorityTest
+
+class ParseUrlAuthorityTest inherits QUnit::Test {
+    public {
+        #! URLs accepted with identical RFC 3986 authority parsing (issues #8827, #9068)
+        const AcceptedCases = (
+            # N1: "/" ends the authority; "@" in path with no ":" before it
+            ("http://a.example/p@b.example", {"protocol": "http", "host": "a.example", "path": "/p@b.example"}),
+            # N12: userinfo before the end of the authority, "@" in path
+            ("http://user@a.example/p@b.example", {"protocol": "http", "username": "user", "host": "a.example",
+                "path": "/p@b.example"}),
+            ("http://user:pass@a.example", {"protocol": "http", "username": "user", "password": "pass",
+                "host": "a.example"}),
+            # N14/N15: userinfo is the part of the authority before its last "@"
+            ("http://user:p@ss@a.example/x@b.example", {"protocol": "http", "username": "user",
+                "password": "p@ss", "host": "a.example", "path": "/x@b.example"}),
+            ("http://u@x:p@ss@a.example:81?y@b.example", {"protocol": "http", "username": "u@x",
+                "password": "p@ss", "host": "a.example", "port": 81, "path": "?y@b.example"}),
+            # N20: IPv6 host with userinfo and "@" in path
+            ("http://u:p@[::1]:8080/a@b.example", {"protocol": "http", "username": "u", "password": "p",
+                "host": "::1", "port": 8080, "path": "/a@b.example"}),
+        );
+
+        #! Ambiguous URLs refused fail-closed under #8827 fu7 (PARSE-URL-ERROR "ambiguous authority")
+        const RefusedCases = (
+            # N2-N4: "/" before "@" with ":" before "@"
+            "http://a.example/p?r=x:y@b.example",
+            "http://a.example/x:y@b.example:81/z",
+            "http://a.example:8080/p?r=x:y@b.example:81",
+            # N5-N8: "?" before "@"
+            "http://a.example?r=x:y@b.example",
+            "http://a.example?x@b.example:81/y",
+            "http://a.example:8080?x@b.example:81",
+            "http://a.example?x@b.example/y",
+            # N9-N10, N13: "#" before "@"
+            "http://a.example#f:x@b.example",
+            "http://a.example:8080#x@b.example:81/y",
+            "http://user:pass@a.example#x@b.example",
+            # N11: userinfo + ":" and "@" in query
+            "http://user:pass@a.example:81/p?q=x:y@b.example",
+            # N16-N19, N21: IPv6 with ambiguous authority delimiters before "@"
+            "http://[::1]:8080/p?r=x:y@[::2]:81",
+            "http://[::1]/p@b.example:81",
+            "http://[::1]?x@[::2]:81",
+            "http://[::1]:8080#x@[::2]:81",
+            "http://u:p@ss@[::1]:8080?a@[::2]:81",
+            # N22-N23, N25: without a scheme (":" before "/" and "@")
+            "user:pass@site:1001/p?x@b.example:2",
+            "a.example/p?x:y@b.example:81",
+            "c:/dir/a@b.example",
+        );
+    }
+
+    constructor() : Test("ParseUrlAuthorityTest", "1.0", \ARGV) {
+        addTestCase("parse_url() accepted cases", \parseUrlAcceptedTest());
+        addTestCase("parseURL() accepted cases", \parseURLAcceptedTest());
+        addTestCase("parse_url() and parseURL() refused ambiguous cases", \refusedAmbiguousTest());
+        addTestCase("brackets kept", \keepBracketsTest());
+        addTestCase("encoded user information", \encodedTest());
+        addTestCase("text after the authority in a port", \portTest());
+        addTestCase("masked passwords on refused URLs", \maskTest());
+        set_return_value(main());
+    }
+
+    parseUrlAcceptedTest() {
+        foreach list<auto> c in (AcceptedCases) {
+            assertEq(c[1], parse_url(c[0]), c[0]);
+            assertEq(c[1], parse_url(c[0], 0), c[0]);
+        }
+    }
+
+    parseURLAcceptedTest() {
+        foreach list<auto> c in (AcceptedCases) {
+            assertEq(c[1], parseURL(c[0]), c[0]);
+        }
+    }
+
+    refusedAmbiguousTest() {
+        foreach string url in (RefusedCases) {
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(), (url,), url);
+            assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(), (url, 0), url);
+            assertNothing(parseURL(url), url);
+        }
+    }
+
+    keepBracketsTest() {
+        assertEq({"protocol": "http", "host": "[::1]", "port": 8080, "path": "/p@b.example"},
+            parse_url("http://[::1]:8080/p@b.example", True));
+        assertEq({"protocol": "http", "host": "[::1]", "port": 8080, "path": "/p@b.example"},
+            parse_url("http://[::1]:8080/p@b.example", QURL_KEEP_BRACKETS));
+    }
+
+    #! user information with the delimiters of the authority is given percent-encoded
+    encodedTest() {
+        string url = "http://u%40x:p%2F%3F%23%40w@a.example:81/p?q=x@b.example";
+        assertEq({"protocol": "http", "username": "u@x", "password": "p/?#@w", "host": "a.example", "port": 81,
+            "path": "/p?q=x@b.example"}, parse_url(url, QURL_DECODE));
+        assertEq({"protocol": "http", "username": "u%40x", "password": "p%2F%3F%23%40w", "host": "a.example",
+            "port": 81, "path": "/p?q=x@b.example"}, parse_url(url));
+    }
+
+    #! invalid port / ambiguous authority combinations are refused
+    portTest() {
+        assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(), "http://a.example:8x/p?x@b.example:81");
+        assertNothing(parseURL("http://a.example:8x/p?x@b.example:81"));
+        assertThrows("PARSE-URL-ERROR", \parse_url(), "http://[::1]:8x?x@[::2]:81");
+    }
+
+    #! refused URLs never leak secret credentials in parse_url() errors or get_masked_url()
+    maskTest() {
+        string secret = "pw-" + get_random_string(12);
+        foreach string url in ("smtp://u:" + secret + "?x@a.example:587", "http://u:" + secret + "#x@a.example",
+                "http://u:" + secret + "/x@a.example/p") {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find(secret), url);
+            assertEq(-1, get_masked_url(url).find(secret), url);
+        }
+    }
+
+    private *hash<ExceptionInfo> getException(code c, list<auto> args) {
+        try {
+            call_function_args(c, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private static string get_random_string(int len) {
+        string rv;
+        for (int i = 0; i < len; ++i) {
+            rv += chr(ord("a") + rand() % 26);
+        }
+        return rv;
+    }
+}

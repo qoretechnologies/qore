@@ -1,0 +1,527 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the pings of REST connections to a ping URL of another origin, with the verification opt-outs and the CA file of the connection
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A verification opt-out, a pinned certificate and a client certificate of a REST client apply only to the origin
+    of the client: the ping of a REST connection whose ping_path is the URL of another origin verifies that server,
+    so that the token of the connection is never sent to a server that is not verified (qore#9124).  Every ping path
+    is checked (the blocking ping with RestClientIo and with the synchronous fallback, the non-blocking ping with
+    RestClientIo and the synchronous RestPingPollOperation) with a ping server whose certificate is issued by a CA of
+    its own, which the process does not trust: the ping is refused without reaching the server, and reaches it with
+    the CA file of the server.
+
+    The synchronous fallback of AbstractRestConnection::startPollConnect() is taken only when RestClientIo cannot be
+    loaded, which it can in this process: its RestPingPollOperation is created here directly, with the client of
+    the connection, as the fallback creates it (as the other tests of the operation do).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires FsUtil
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires RestSchemaActions
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class OtherOriginPingTest
+
+#! Answers every request; counts the requests of the ping path, with their Authorization header, and of the token path
+class PingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+        Counter token_hits();
+        *string ping_auth;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /^\/?token/) {
+            token_hits.inc();
+            return makeResponse(200, make_json({"access_token": "new-token", "token_type": "Bearer",
+                "expires_in": 3600}), {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.path =~ /^\/?ping/) {
+            ping_auth = hdr.authorization;
+            hits.inc();
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A REST connection that cannot load RestClientIo: its blocking ping uses the synchronous client
+class SyncOnlyRestConnection inherits RestConnection {
+    constructor(string name, string description, string url, hash<auto> attributes, hash<auto> options)
+            : RestConnection(name, description, url, attributes, options) {
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        throw "LOAD-MODULE-ERROR", "RestClientIo is not available to this connection";
+    }
+}
+
+#! A RestClient whose copyWithUrl() is overridden, as a subclass does to check the URL or to copy its own state
+/** \c mode: \c "base": the copy of RestClient::copyWithUrl(); \c "none": a copy that does not use it; \c "twice":
+    the second of two copies made with it; \c "first": the first of two copies made with it; \c "other": another
+    client after a copy made with it
+*/
+class CountingRestClient inherits RestClient {
+    public {
+        int copies;
+        string mode = "base";
+    }
+
+    constructor(hash<auto> opts, bool do_not_connect) : RestClient(opts, do_not_connect) {
+    }
+
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        ++copies;
+        switch (mode) {
+            case "base":
+                return RestClient::copyWithUrl(new_url);
+            case "twice":
+                RestClient::copyWithUrl(new_url);
+                return RestClient::copyWithUrl(new_url);
+            case "first": {
+                RestClient::AbstractRestClient rv = RestClient::copyWithUrl(new_url);
+                RestClient::copyWithUrl(new_url);
+                return rv;
+            }
+            case "other":
+                RestClient::copyWithUrl(new_url);
+                # tls-options: none - a client that copyForOtherOrigin() refuses
+                return new RestClient(getConstructorOptions() + {"url": new_url}, True);
+        }
+        # tls-options: none - a copy that does not use RestClient::copyWithUrl(), which copyForOtherOrigin() refuses
+        return new RestClient({"url": new_url}, True);
+    }
+}
+
+#! A RestClientIo whose copyWithUrl() is overridden, as a subclass does to check the URL or to copy its own state
+/** \c mode: as for CountingRestClient
+*/
+class CountingRestClientIo inherits RestClientIo {
+    public {
+        int copies;
+        string mode = "base";
+    }
+
+    constructor(hash<auto> opts, *HttpClientConnectionManager mgr) : RestClientIo(opts, mgr) {
+    }
+
+    RestClient::AbstractRestClient copyWithUrl(string new_url) {
+        ++copies;
+        switch (mode) {
+            case "base":
+                return RestClientIo::copyWithUrl(new_url);
+            case "twice":
+                RestClientIo::copyWithUrl(new_url);
+                return RestClientIo::copyWithUrl(new_url);
+            case "first": {
+                RestClient::AbstractRestClient rv = RestClientIo::copyWithUrl(new_url);
+                RestClientIo::copyWithUrl(new_url);
+                return rv;
+            }
+            case "other":
+                RestClientIo::copyWithUrl(new_url);
+                # tls-options: none - a client that copyForOtherOrigin() refuses
+                return new RestClientIo(getConstructorOptions() + {"url": new_url}, getConnectionManager());
+        }
+        # tls-options: none - a copy that does not use RestClientIo::copyWithUrl(), which copyForOtherOrigin() refuses
+        return new RestClientIo({"url": new_url});
+    }
+}
+
+class OtherOriginPingTest inherits QUnit::Test {
+    public {
+        #! the errors of a TLS handshake that the server refuses
+        const HandshakeRefused = "alert|certificate required|handshake failure|Broken pipe|reset by peer"
+            "|unexpected eof";
+    }
+
+    private {
+        #! the API server of the connections
+        *TlsClientOptionsServer api;
+        #! the ping server, on another origin, with a certificate of another CA
+        *TlsClientOptionsServer png;
+        PingHandler api_handler();
+        PingHandler ping_handler();
+    }
+
+    constructor() : QUnit::Test("other origin ping", "1.0") {
+        addTestCase("the blocking ping with RestClientIo", \blockingAsync());
+        addTestCase("the blocking ping with the synchronous client", \blockingSync());
+        addTestCase("the non-blocking ping with RestClientIo", \pollAsync());
+        addTestCase("the non-blocking ping with the synchronous client", \pollSync());
+        addTestCase("a ping URL on the origin of the connection keeps the opt-out", \sameOrigin());
+        addTestCase("the client certificate of a connection is not presented to another origin", \connectionCert());
+        addTestCase("the token of a ping to another origin is refreshed on the origin of the connection",
+            \tokenRefresh());
+        addTestCase("copyForOtherOrigin() verifies another origin for every opt-out", \copyOptOuts());
+        addTestCase("the client certificate is not presented to another origin", \clientCert());
+        addTestCase("copyForOtherOrigin() makes the copy with the copyWithUrl() of a subclass", \subclassCopy());
+        addTestCase("a host that a response chose is verified", \hostRouter());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            api = new TlsClientOptionsServer(api_handler, MimeTypeJson);
+            png = new TlsClientOptionsServer(ping_handler, MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete api;
+        delete png;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the TLS options of a connection that apply only to its own origin: an opt-out and the pin of its server
+    private list<hash<auto>> originBound() {
+        return ({"ssl_verify_cert": False}, {"ssl_pinned_cert": api.pki.localhost_cert});
+    }
+
+    #! the options of a connection to the API server whose ping URL is on the ping server
+    private hash<auto> pingOptions(hash<auto> tls) {
+        return tls + {
+            "ping_method": "GET",
+            "ping_path": png.url + "/ping",
+            "token": "ping-token",
+        };
+    }
+
+    #! Checks that the ping fails in the TLS handshake with the ping server, which it does not reach
+    private refused(code call, string what) {
+        int hits = ping_handler.hits.getCount();
+        # the failure is checked outside the try block, whose regular expression could match its message
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            string msg = sprintf("%s: %s: %s", what, ex.err, ex.desc);
+            assertRegex("certificate verify failed", ex.desc + " " + (ex.arg.desc ?? ""), msg);
+        }
+        assertFalse(reached, what + ": the ping was made to an unverified server");
+        assertEq(hits, ping_handler.hits.getCount(), what + ": the ping server was not reached");
+    }
+
+    #! Checks that the ping reaches the ping server with the token of the connection
+    private accepted(code call, string what, string token = "ping-token") {
+        int hits = ping_handler.hits.getCount();
+        remove ping_handler.ping_auth;
+        call();
+        assertEq(hits + 1, ping_handler.hits.getCount(), what + ": the ping server was reached");
+        assertEq("Bearer " + token, ping_handler.ping_auth, what + ": the ping has the token of the connection");
+    }
+
+    #! Checks that the server refuses the TLS handshake of a client without a client certificate
+    private handshakeRefused(code call, string what) {
+        int hits = ping_handler.hits.getCount();
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex(HandshakeRefused, ex.desc + " " + (ex.arg.desc ?? ""),
+                sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+        assertFalse(reached, what + ": the server accepted the client");
+        assertEq(hits, ping_handler.hits.getCount(), what + ": the server was not reached");
+    }
+
+    private auto runPoll(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 30s);
+        }
+        assertTrue(op.goalReached());
+        return op.getOutput();
+    }
+
+    #! the four pings of a connection with the given options: blocking and non-blocking, RestClientIo and RestClient
+    private hash<string, code> pings() {
+        return {
+            "blocking RestClientIo": sub (hash<auto> opts) {
+                RestConnection conn("ping", "", api.url, {"monitor": False}, opts);
+                conn.ping(True);
+            },
+            "blocking RestClient": sub (hash<auto> opts) {
+                SyncOnlyRestConnection conn("ping", "", api.url, {"monitor": False}, opts);
+                conn.ping(True);
+            },
+            "non-blocking RestClientIo": sub (hash<auto> opts) {
+                RestConnection conn("ping", "", api.url, {"monitor": False}, opts);
+                AbstractPollOperation op = conn.startPollConnect();
+                assertTrue(op instanceof RestClientIoPingPollOperation, "premise: the RestClientIo ping");
+                runPoll(op);
+            },
+            "non-blocking RestClient": sub (hash<auto> opts) {
+                RestConnection conn("ping", "", api.url, {"monitor": False}, opts);
+                RestClient rc = conn.get(False);
+                on_exit rc.close();
+                # created as AbstractRestConnection::startPollConnect() creates it when RestClientIo cannot be loaded
+                RestPingPollOperation op(conn, rc, conn.getRealOptions());
+                runPoll(op);
+            },
+        };
+    }
+
+    #! Checks a ping of every TLS option of the origin of the connection, without and with the CA file of the ping
+    #! server
+    private checkPing(string what) {
+        code ping = pings(){what};
+        foreach hash<auto> tls in (originBound()) {
+            string w = sprintf("%s: %y", what, tls.firstKey());
+            refused(sub () { ping(pingOptions(tls)); }, w);
+            accepted(sub () { ping(pingOptions(tls + {"ssl_ca_file": png.pki.ca_file})); },
+                w + " with the CA file of the ping server");
+        }
+    }
+
+    blockingAsync() {
+        checkPki();
+        checkPing("blocking RestClientIo");
+    }
+
+    blockingSync() {
+        checkPki();
+        checkPing("blocking RestClient");
+    }
+
+    pollAsync() {
+        checkPki();
+        checkPing("non-blocking RestClientIo");
+    }
+
+    pollSync() {
+        checkPki();
+        checkPing("non-blocking RestClient");
+    }
+
+    #! a ping URL on the origin of the connection keeps its opt-out and its pin: the API server, whose CA is not
+    #! trusted, is reached
+    sameOrigin() {
+        checkPki();
+        foreach hash<auto> tls in (originBound()) {
+            hash<auto> opts = tls + {
+                "ping_method": "GET",
+                "ping_path": api.url + "/ping",
+                "token": "ping-token",
+            };
+            foreach hash<auto> i in (pings().pairIterator()) {
+                string what = sprintf("%s: %y", i.key, tls.firstKey());
+                int hits = api_handler.hits.getCount();
+                remove api_handler.ping_auth;
+                i.value(opts);
+                assertEq(hits + 1, api_handler.hits.getCount(), what);
+                assertEq("Bearer ping-token", api_handler.ping_auth, what);
+            }
+        }
+    }
+
+    #! the client certificate of a connection is not presented to the ping server of another origin, which requires
+    #! one and refuses the handshake
+    connectionCert() {
+        checkPki();
+        # the CA certificates of both servers: the synchronous client connects to the API server when it is created
+        TmpDir tmp("other-origin-ping-");
+        string ca_file = tmp.path + "/ca.pem";
+        {
+            File f();
+            f.open2(ca_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(api.pki.ca_pem + png.pki.ca_pem);
+            f.close();
+        }
+        hash<auto> opts = {
+            "ssl_cert_data": png.client_cert,
+            "ssl_key_data": png.client_key,
+            "ssl_ca_file": ca_file,
+            "ping_method": "GET",
+            "ping_path": png.mtls_url + "/ping",
+            "token": "ping-token",
+        };
+        foreach hash<auto> i in (pings().pairIterator()) {
+            handshakeRefused(sub () { i.value(opts); }, i.key);
+        }
+    }
+
+    #! a token in its refresh window is refreshed on the token endpoint of the origin of the connection, with the
+    #! opt-out of the connection, and the ping to another origin, which is verified, has the new token
+    tokenRefresh() {
+        checkPki();
+        foreach hash<auto> tls in (originBound()) {
+            hash<auto> opts = pingOptions(tls + {"ssl_ca_file": png.pki.ca_file}) + {
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_client_id": "client",
+                "oauth2_client_secret": "client-secret",
+                "oauth2_token_url": api.url + "/token",
+                "oauth2_token_expiry": now_us() - 1h,
+                "oauth2_auto_refresh": True,
+            };
+            foreach hash<auto> i in (pings().pairIterator()) {
+                string what = sprintf("%s: %y", i.key, tls.firstKey());
+                int token_hits = api_handler.token_hits.getCount();
+                accepted(sub () { i.value(opts); }, what, "new-token");
+                assertEq(token_hits + 1, api_handler.token_hits.getCount(), what + ": the token was refreshed");
+            }
+        }
+    }
+
+    #! copyForOtherOrigin() of a client with an opt-out or a pin verifies another origin with the trust options of the
+    #! client, and keeps the opt-out on the origin of the client
+    copyOptOuts() {
+        checkPki();
+        # RestClient takes the opt-out of HTTPClient (ssl_verify_cert) only
+        foreach hash<auto> tls in (({"ssl_verify_cert": False}, {"ssl_verify_cert": "no"},
+                {"ssl_pinned_cert": api.pki.localhost_cert})) {
+            string what = sprintf("RestClient: %y", tls);
+            {
+                RestClient rc({"url": api.url, "token": "ping-token"} + tls, True);
+                RestClient other = rc.copyForOtherOrigin(png.url);
+                refused(sub () { other.get("/ping"); }, what);
+                # the origin of the client keeps the opt-out
+                RestClient same = rc.copyForOtherOrigin(api.url + "/a");
+                assertEq(True, same.get("/x").body.ok, what + ": own origin");
+            }
+            RestClient rc({"url": api.url, "token": "ping-token", "ssl_ca_file": png.pki.ca_file} + tls, True);
+            RestClient other = rc.copyForOtherOrigin(png.url);
+            accepted(sub () { other.get("/ping"); }, what + " with the CA file of the ping server");
+        }
+        foreach hash<auto> tls in (({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}, {"ssl_pinned_cert": api.pki.localhost_cert})) {
+            string what = sprintf("RestClientIo: %y", tls);
+            {
+                RestClientIo rcio({"url": api.url, "token": "ping-token"} + tls);
+                on_exit rcio.close();
+                RestClientIo other = rcio.copyForOtherOrigin(png.url);
+                refused(sub () { other.restGet("/ping"); }, what);
+                # the origin of the client keeps the opt-out, with the manager of the client
+                RestClientIo same = rcio.copyForOtherOrigin(api.url + "/a");
+                assertTrue(same.getConnectionManager() == rcio.getConnectionManager(), what + ": the same manager");
+                assertEq(True, same.restGet("/x").body.ok, what + ": own origin");
+            }
+            RestClientIo rcio({"url": api.url, "token": "ping-token", "ssl_ca_file": png.pki.ca_file} + tls);
+            on_exit rcio.close();
+            RestClientIo other = rcio.copyForOtherOrigin(png.url);
+            accepted(sub () { other.restGet("/ping"); }, what + " with the CA file of the ping server");
+        }
+    }
+
+    #! copyForOtherOrigin() does not give a client certificate to another origin, which copyWithUrl() does
+    clientCert() {
+        checkPki();
+        hash<auto> opts = {
+            "url": api.url,
+            "ssl_cert_data": png.client_cert,
+            "ssl_key_data": png.client_key,
+            "ssl_ca_file": png.pki.ca_file,
+        };
+        string ping_url = png.mtls_url;
+        {
+            RestClient rc(opts, True);
+            # premise: copyWithUrl() keeps the client certificate, which the ping server requires
+            RestClient same = rc.copyWithUrl(ping_url);
+            assertEq(True, same.get("/x").body.ok, "RestClient: copyWithUrl()");
+            RestClient other = rc.copyForOtherOrigin(ping_url);
+            handshakeRefused(sub () { other.get("/ping"); }, "RestClient: copyForOtherOrigin()");
+        }
+        {
+            RestClientIo rcio(opts);
+            on_exit rcio.close();
+            RestClientIo same = rcio.copyWithUrl(ping_url);
+            assertEq(True, same.restGet("/x").body.ok, "RestClientIo: copyWithUrl()");
+            RestClientIo other = rcio.copyForOtherOrigin(ping_url);
+            assertTrue(other.getConnectionManager() != rcio.getConnectionManager(), "RestClientIo: another manager");
+            handshakeRefused(sub () { other.restGet("/ping"); }, "RestClientIo: copyForOtherOrigin()");
+        }
+    }
+
+    #! copyForOtherOrigin() makes the copy with the copyWithUrl() of the class of the client, whose override checks the
+    #! URL and copies the state of the subclass, and refuses an override that does not make it with the copyWithUrl()
+    #! of RestClient or RestClientIo, whose copy could keep the opt-out
+    subclassCopy() {
+        checkPki();
+        {
+            CountingRestClient rc({"url": api.url, "token": "ping-token", "ssl_verify_cert": False}, True);
+            RestClient other = rc.copyForOtherOrigin(png.url);
+            assertEq(1, rc.copies, "RestClient: the override made the copy");
+            assertTrue(other instanceof CountingRestClient, "RestClient: the class of the copy");
+            refused(sub () { other.get("/ping"); }, "RestClient subclass");
+            # the same origin
+            rc.copyForOtherOrigin(api.url);
+            assertEq(2, rc.copies, "RestClient: the override made the copy of the same origin");
+            # an override that does not return the copy that the first call of RestClient::copyWithUrl() made
+            foreach string mode in ("none", "twice", "other") {
+                rc.mode = mode;
+                assertThrows("REST-COPY-ERROR", \rc.copyForOtherOrigin(), png.url, "RestClient: " + mode);
+            }
+            rc.mode = "first";
+            refused(sub () { rc.copyForOtherOrigin(png.url).get("/ping"); }, "RestClient subclass: first copy");
+        }
+        {
+            CountingRestClientIo rcio({"url": api.url, "token": "ping-token", "accept_all_certs": True});
+            on_exit rcio.close();
+            RestClientIo other = rcio.copyForOtherOrigin(png.url);
+            assertEq(1, rcio.copies, "RestClientIo: the override made the copy");
+            assertTrue(other instanceof CountingRestClientIo, "RestClientIo: the class of the copy");
+            refused(sub () { other.restGet("/ping"); }, "RestClientIo subclass");
+            rcio.copyForOtherOrigin(api.url);
+            assertEq(2, rcio.copies, "RestClientIo: the override made the copy of the same origin");
+            foreach string mode in ("none", "twice", "other") {
+                rcio.mode = mode;
+                assertThrows("REST-COPY-ERROR", \rcio.copyForOtherOrigin(), png.url, "RestClientIo: " + mode);
+            }
+            rcio.mode = "first";
+            refused(sub () { cast<RestClientIo>(rcio.copyForOtherOrigin(png.url)).restGet("/ping"); },
+                "RestClientIo subclass: first copy");
+        }
+    }
+
+    #! the client of a host that a response chose (RestSchemaHostRouter) is verified: the opt-out and the pin of the
+    #! connection's client apply only to its own origin
+    hostRouter() {
+        checkPki();
+        hash<RestSchemaHostSourceInfo> src = <RestSchemaHostSourceInfo>{
+            "name": "shard",
+            "action": "list-shards",
+            "key_option": "shard",
+            "host_field": "host",
+            "allowed_host_suffixes": "127.0.0.1",
+        };
+        foreach hash<auto> tls in (originBound()) {
+            string what = sprintf("RestSchemaHostRouter: %y", tls.firstKey());
+            {
+                RestClient parent({"url": api.url, "token": "ping-token"} + tls, True);
+                RestSchemaHostRouter router(parent);
+                RestClient client = router.getClient(src, "a", string sub () { return png.url; });
+                refused(sub () { client.get("/ping"); }, what);
+            }
+            {
+                RestClientIo parent({"url": api.url, "token": "ping-token"} + tls);
+                on_exit parent.close();
+                RestSchemaHostRouter router(parent);
+                RestClientIo client = router.getClient(src, "a", string sub () { return png.url; });
+                refused(sub () { client.restGet("/ping"); }, what + ": RestClientIo");
+            }
+            RestClient parent({"url": api.url, "token": "ping-token", "ssl_ca_file": png.pki.ca_file} + tls, True);
+            RestSchemaHostRouter router(parent);
+            RestClient client = router.getClient(src, "a", string sub () { return png.url; });
+            accepted(sub () { client.get("/ping"); }, what + " with the CA file of the ping server");
+        }
+    }
+}

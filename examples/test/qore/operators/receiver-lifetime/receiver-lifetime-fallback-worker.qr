@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# reads the receiver of a method call from a variable that the call's arguments write, in statements whose blocks the
+# search for the uses of the read does not take; run by receiver-lifetime.qtest
+
+/** Each check calls a method of an object that a local variable holds, in a statement whose arguments write the
+    variable, then calls mark(); it prints "name=events" as receiver-lifetime-worker.qr does.
+
+    The arguments have more blocks after the read of the receiver than the search for the uses of the read takes
+    (MaxStatementBlocks), or a loop (map, select, foldl): the IR, the JIT and programs compiled with qcc keep the read
+    until the statement ends, after mark(), while the AST interpreter destroys the object at the write, after the
+    call (see design/temporary-lifetime.md, qore#8730).
+*/
+
+#! the events of the current check
+list<string> ev;
+
+#! a receiver that records its calls and its destruction
+class L {
+    destructor() {
+        push ev, "destroyed";
+    }
+
+    int m(auto x) {
+        push ev, "call";
+        return 1;
+    }
+}
+
+int sub mark() {
+    push ev, "mark";
+    return 0;
+}
+
+L sub make() {
+    return new L();
+}
+
+#! 13 nested ?: in the arguments
+sub many_blocks(bool b) {
+    auto o = make();
+    auto x = o.m(b ? (o = NOTHING) : (b ? 1 : (b ? 2 : (b ? 3 : (b ? 4 : (b ? 5 : (b ? 6 : (b ? 7 : (b ? 8
+        : (b ? 9 : (b ? 10 : (b ? 11 : (b ? 12 : 13))))))))))))) + mark();
+}
+
+#! the receiver is written in the loop of a map, a select or a foldl in the arguments
+sub map_arg() {
+    auto o = make();
+    auto x = o.m(map (o = NOTHING, $1), (1, 2)) + mark();
+}
+
+sub select_arg() {
+    auto o = make();
+    auto x = o.m(select (1, 2), ((o = NOTHING) == NOTHING)) + mark();
+}
+
+sub foldl_arg() {
+    auto o = make();
+    auto x = o.m(foldl $1 + $2 + ((o = NOTHING) ? 1 : 0), (1, 2, 3)) + mark();
+}
+
+const Checks = {
+    "many-blocks": sub () { many_blocks(True); },
+    "map-arg": \map_arg(),
+    "select-arg": \select_arg(),
+    "foldl-arg": \foldl_arg(),
+};
+
+# each check runs twice, as in receiver-lifetime-worker.qr
+for (int round = 0; round < 2; ++round) {
+    string suffix = round ? "-again" : "";
+    foreach hash<auto> i in (Checks.pairIterator()) {
+        ev = ();
+        i.value();
+        printf("%s%s=%s\n", i.key, suffix, foldl $1 + "," + $2, ev);
+    }
+}

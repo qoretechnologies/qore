@@ -435,7 +435,7 @@ int NegotiatingHttpClientConnection::buildAndSubmit(const Http1SslConfig& ssl_co
     if (n <= 0 || (size_t)n >= sizeof(target_str)) {
         xsink->raiseException("HTTPCLIENT-NEGOTIATE-ERROR",
             "connect target host:port string too long: host='%s' port=%d",
-            target_host.c_str(), target_port);
+            qore_msg_text(target_host.c_str()).c_str(), target_port);
         return -1;
     }
 

@@ -1,0 +1,117 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file TestSocketRecv.qm helpers for reading a Socket until the remote end closes the connection
+
+/*  TestSocketRecv.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module TestSocketRecv {
+    version = "1.0";
+    desc    = "Helpers for reading a Socket until the remote end closes the connection";
+    author  = "Qore Technologies, s.r.o.";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace TestSocketRecv {
+    #! Result of recv_until_close_or_error()
+    public hashdecl SocketRecvResult {
+        #! All bytes read before peer close or socket error
+        string data;
+        #! Error code if reading ended with a non-timeout error, or NOTHING on clean EOF
+        *string err;
+    }
+
+    #! Reads a Socket as a string until the remote end closes the connection
+    /** Loops while Socket::isOpen() is True and stops on an empty read (qore#8884).
+
+        @param s the connected socket
+        @param to per-call timeout (hang guard), -1 for no timeout
+        @param size non-positive size argument passed to Socket::recv() (default 0)
+
+        @return all data received before the peer closed the connection
+    */
+    public string sub recv_until_close(Socket s, timeout to = -1, softint size = 0) {
+        string rv = "";
+        while (s.isOpen()) {
+            string chunk = s.recv(size, to);
+            if (chunk.empty()) {
+                break;
+            }
+            rv += chunk;
+        }
+        return rv;
+    }
+
+    #! Reads a Socket as binary data until the remote end closes the connection
+    /** Loops while Socket::isOpen() is True and stops on an empty read (qore#8884).
+
+        @param s the connected socket
+        @param to per-call timeout (hang guard), -1 for no timeout
+        @param size non-positive size argument passed to Socket::recvBinary() (default 0)
+
+        @return all bytes received before the peer closed the connection
+    */
+    public binary sub recv_binary_until_close(Socket s, timeout to = -1, softint size = 0) {
+        binary rv = binary();
+        while (s.isOpen()) {
+            binary chunk = s.recvBinary(size, to);
+            if (!chunk) {
+                break;
+            }
+            rv += chunk;
+        }
+        return rv;
+    }
+
+    #! Reads a Socket as a string until peer close or socket error, preserving all data read before the error
+    /** Rethrows \c SOCKET-TIMEOUT so a hang guard timeout is never masked as "no data".
+
+        @param s the connected socket
+        @param to per-call timeout (hang guard), -1 for no timeout
+        @param size non-positive size argument passed to Socket::recv() (default 0)
+
+        @return @ref SocketRecvResult with all bytes read in \c data and any non-timeout error code in \c err
+    */
+    public hash<SocketRecvResult> sub recv_until_close_or_error(Socket s, timeout to = -1, softint size = 0) {
+        string rv = "";
+        *string err;
+        try {
+            while (s.isOpen()) {
+                string chunk = s.recv(size, to);
+                if (chunk.empty()) {
+                    break;
+                }
+                rv += chunk;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-TIMEOUT") {
+                rethrow;
+            }
+            err = ex.err;
+        }
+        return <SocketRecvResult>{
+            "data": rv,
+            "err": err,
+        };
+    }
+}

@@ -32,7 +32,7 @@
 %requires json
 
 module QoreLlmUtils {
-    version = "1.0.0";
+    version = "1.1";
     desc = "user module providing a pluggable LLM backend abstraction for chat "
         "completions across OpenAI-compatible, vendor-native, and callback LLM providers";
     author = "Qore Technologies, s.r.o.";
@@ -206,6 +206,16 @@ printf("Structured output: %s\n", result.content);
     @endcode
 
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
+
+    @subsection qorellmutils_1_1 QoreLlmUtils Module Version 1.1
+    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector" fails closed on text that it cannot scan
+      (a protected value with a NUL character, text that is not valid in its encoding): no exception quotes the
+      text, and @ref QoreLlmUtils::PromptSecretProtector::redactSensitiveString() "redactSensitiveString()" never
+      raises (<a href="https://github.com/qoretechnologies/qore/issues/9273">issue 9273</a>)
+    - @ref QoreLlmUtils::PromptSecretProtector "PromptSecretProtector" protects a sensitive assignment after or
+      inside the value of another key, masks a protected value that holds another one whole, keeps the encoding and
+      the bytes of the text outside the protected values, and replaces many protected values in a single scan
+      (<a href="https://github.com/qoretechnologies/qore/issues/9273">issue 9273</a>)
 
     @subsection qorellmutils_1_0 QoreLlmUtils Module Version 1.0
     - initial release

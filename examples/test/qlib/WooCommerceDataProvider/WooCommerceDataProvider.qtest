@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP retries against a held loopback TCP port
 
 /*  WooCommerceDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -28,6 +29,7 @@
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
+%requires ../../RefusedQuicPort.qm
 %requires Logger
 %requires DataProvider
 %requires ConnectionProvider
@@ -381,19 +383,20 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeWooCommerceHandler handler();
         server.setHandler("woocommerce", "", NOTHING, handler);
         server.setDefaultHandler("woocommerce", handler);
 
-        string store_url = "http://localhost:" + port + "/shop";
+        string store_url = "http://127.0.0.1:" + port + "/shop";
 
         # a provider created from options uses the async client
-        WooCommerceDataProvider::WooCommerceDataProvider prov({
+        hash<auto> local_options = {
             "store_url": store_url,
             "consumer_key": "ck_test",
             "consumer_secret": "cs_test",
-        });
+        };
+        WooCommerceDataProvider::WooCommerceDataProvider prov(local_options);
         assertTrue(prov.getRestClient() instanceof WooCommerceRestClient::WooCommerceRestClientIo);
 
         # a GET request with query arguments and pagination headers
@@ -469,9 +472,13 @@ public class WooCommerceDataProviderTest inherits QUnit::Test {
         assertEq("shop/wp-json/wc/v3/system_status", handler.requests[0].path);
         assertEq("9.0.0", status.environment.version);
 
-        # a connection error is raised after the retries
-        server.stop();
-        assertThrows("HTTPCLIENT-CONNECT-ERROR", \prov.doGet(), ("products",));
+        # Hold a separate refused port through every retry so no other test can take the endpoint (#9166).
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        WooCommerceDataProvider::WooCommerceDataProvider retry_prov(local_options + {
+            "store_url": "http://127.0.0.1:" + refused.port + "/shop",
+        });
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", \retry_prov.doGet(), ("products",));
     }
 
     #! Connection tests

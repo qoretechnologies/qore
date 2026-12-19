@@ -24,6 +24,8 @@
 
 %modern
 
+%requires ./TestConnectionCount.qm
+
 module ClosingTestServer {
     version = "1.0";
     desc    = "a local TCP server that closes each connection it accepts, for tests of failed connections";
@@ -126,12 +128,16 @@ public namespace ClosingTestServer {
                 } catch (hash<ExceptionInfo> ex) {
                     return;
                 }
+                bool foreign = TestConnectionCount::rejectForeign(s);
                 {
                     m.lock();
                     on_exit m.unlock();
                     if (stopping) {
                         s.close();
                         return;
+                    }
+                    if (foreign) {
+                        continue;
                     }
                     ++connections;
                 }

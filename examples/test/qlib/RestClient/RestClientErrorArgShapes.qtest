@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%requires json
+
+%exec-class RestClientErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl RestErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with a body
+hashdecl RestErrArgBody {
+    string body;
+    hash<auto> headers;
+}
+
+class RestErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! Answers every request with a JSON body
+class RestErrJsonHandler inherits AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, make_json({"a": 1}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A REST client whose processing of the response of an async request fails with the exception given
+class RestErrAsyncClient inherits RestClient::RestClient {
+    public {
+        auto fail_arg;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts) {
+    }
+
+    hash<auto> processAsyncResponse(hash<auto> resp, string method, string path, reference<hash<auto>> info,
+            bool decode_errors) {
+        throw "PROCESS-ERROR", "the response could not be processed", fail_arg;
+    }
+}
+
+#! The errors of the code that a request runs (here a signer) are reported as they are, whatever the type of their
+#! argument (qore#9047)
+/** The request loop read the "body" member of the argument of any exception it caught (decode_errors is on by
+    default), so a hashdecl instance without the member, or an object, replaced the original error with
+    INVALID-MEMBER.
+*/
+class RestClientErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("RestClientErrorArgShapesTest", "1.0") {
+        addTestCase("the error of a signer", \signerError());
+        addTestCase("the error of a signer with the body of a response", \signerBodyError());
+        addTestCase("the error of the processing of an async response", \asyncError());
+        set_return_value(main());
+    }
+
+    private hash<string, auto> shapes() {
+        return {
+            "hashdecl": <RestErrArgOther>{"other": "x"},
+            "hash": {"other": "x"},
+            "object": new RestErrArgObject(),
+            "string": "text",
+            "int": 7,
+            "nothing": NOTHING,
+        };
+    }
+
+    private doRequest(RestClient::RestClient rest, auto arg) {
+        rest.doSignedRequest("X-Sig", sub (hash<auto> h) {
+            throw "SIGNER-ERROR", "the signer failed", arg;
+        }, "GET", "/x");
+    }
+
+    signerError() {
+        RestClient::RestClient rest({"url": "http://127.0.0.1:1"}, True);
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            try {
+                doRequest(rest, i.value);
+                assertTrue(False, "the request should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SIGNER-ERROR", ex.err, i.key);
+                assertRegex("^the signer failed", ex.desc, i.key);
+            }
+        }
+    }
+
+    signerBodyError() {
+        RestClient::RestClient rest({"url": "http://127.0.0.1:1"}, True);
+        # a body that the request loop decodes: a hashdecl instance with the members, and a hash; the original error
+        # is raised with the decoded body added, as for the argument of an HTTP error response
+        foreach auto arg in (<RestErrArgBody>{"body": "{\"a\": 1}", "headers": {"content-type": "application/json"}},
+                {"body": "{\"a\": 1}", "headers": {"content-type": "application/json"}}) {
+            try {
+                doRequest(rest, arg);
+                assertTrue(False, "the request should have failed: " + arg.fullType());
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SIGNER-ERROR", ex.err, arg.fullType());
+                assertEq("{\"a\": 1}", ex.arg.body, arg.fullType());
+                assertEq({"a": 1}, ex.arg.deserialized_body, arg.fullType());
+            }
+        }
+    }
+
+    asyncError() {
+        HttpServer server();
+        server.setHandler("/x", "/x", MimeTypeJson, new RestErrJsonHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        on_exit delete server;
+
+        RestErrAsyncClient rest({"url": "http://127.0.0.1:" + port});
+        foreach hash<auto> i in (shapes().pairIterator()) {
+            rest.fail_arg = i.value;
+            RestRequestPollOperation poller = rest.startPollGet("/x");
+            try {
+                while (*hash<SocketPollInfo> info = poller.continuePoll()) {
+                    Socket::poll((info,), 1s);
+                }
+                assertTrue(False, "the request should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PROCESS-ERROR", ex.err, i.key);
+            }
+        }
+
+        # a body that is decoded, in a hash and in a hashdecl instance with the members of a response
+        foreach auto arg in ({"body": make_json({"a": 1}), "headers": {"content-type": "application/json"}},
+                <RestErrArgBody>{"body": make_json({"a": 1}), "headers": {"content-type": "application/json"}}) {
+            rest.fail_arg = arg;
+            RestRequestPollOperation poller = rest.startPollGet("/x");
+            try {
+                while (*hash<SocketPollInfo> info = poller.continuePoll()) {
+                    Socket::poll((info,), 1s);
+                }
+                assertTrue(False, "the request should have failed: body: " + arg.fullType());
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PROCESS-ERROR", ex.err, arg.fullType());
+                assertEq({"a": 1}, ex.arg.deserialized_body, arg.fullType());
+            }
+        }
+    }
+}

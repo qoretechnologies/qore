@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class SocketPollNonBlockAfterErrorTest
 
@@ -83,11 +84,10 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     connectTest() {
         Socket listener = listen();
         int port = listener.getSocketInfo().port;
-        # a port without a listener: a socket bound to it that does not listen, kept bound so that no other socket
-        # takes the port during the check
-        Socket gone();
-        gone.bind("127.0.0.1:0");
-        int refused = gone.getSocketInfo().port;
+        # a port without a listener: held by RefusedTcpPort for immediate RST on both Linux and macOS
+        RefusedTcpPort gone();
+        on_exit gone.close();
+        int refused = gone.port;
 
         Socket s();
         AbstractPollOperation failed = s.startPollConnect("127.0.0.1:" + refused);
@@ -178,9 +178,9 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     }
 
     failedConnectSuccessorTest() {
-        Socket gone();
-        gone.bind("127.0.0.1:0");
-        int refused = gone.getSocketInfo().port;
+        RefusedTcpPort gone();
+        on_exit gone.close();
+        int refused = gone.port;
         Socket listener = listen();
 
         Socket client();
@@ -256,9 +256,9 @@ class SocketPollNonBlockAfterErrorTest inherits QUnit::Test {
     }
 
     controllerFailedConnectTest() {
-        Socket gone();
-        gone.bind("127.0.0.1:0");
-        int refused = gone.getSocketInfo().port;
+        RefusedTcpPort gone();
+        on_exit gone.close();
+        int refused = gone.port;
         Socket listener = listen();
 
         Socket client();

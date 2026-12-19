@@ -29,6 +29,7 @@
 */
 
 #include "qore_logger.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include "QC_LoggerLevel.h"
 
 QoreLoggerLevel* QoreLoggerLevel::LoggerLevelAll;
@@ -51,11 +52,15 @@ QoreObject* QoreLoggerLevel::LevelError;
 QoreObject* QoreLoggerLevel::LevelFatal;
 QoreObject* QoreLoggerLevel::LevelOff;
 
-QoreLoggerLevel::lsmap_t QoreLoggerLevel::lsmap;
-QoreLoggerLevel::limap_t QoreLoggerLevel::limap;
+static QoreNeverDestroyed<vector_map_t<std::string, QoreObject*>> logger_level_lsmap_storage;
+QoreLoggerLevel::lsmap_t& QoreLoggerLevel::lsmap = logger_level_lsmap_storage.value;
+static QoreNeverDestroyed<vector_map_t<int64, QoreObject*>> logger_level_limap_storage;
+QoreLoggerLevel::limap_t& QoreLoggerLevel::limap = logger_level_limap_storage.value;
 
-QoreLoggerLevel::llsmap_t QoreLoggerLevel::llsmap;
-QoreLoggerLevel::llimap_t QoreLoggerLevel::llimap;
+static QoreNeverDestroyed<vector_map_t<std::string, QoreLoggerLevel*>> logger_level_llsmap_storage;
+QoreLoggerLevel::llsmap_t& QoreLoggerLevel::llsmap = logger_level_llsmap_storage.value;
+static QoreNeverDestroyed<vector_map_t<int64, QoreLoggerLevel*>> logger_level_llimap_storage;
+QoreLoggerLevel::llimap_t& QoreLoggerLevel::llimap = logger_level_llimap_storage.value;
 
 //! Gets level code value
 int64 QoreLoggerLevel::getValue() const {

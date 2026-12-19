@@ -191,13 +191,15 @@ public class YamlDocumentWriteDataProvider inherits DataProvider::AbstractDataPr
 
     #! Returns the provider name
     string getName() {
-        return opts.path ?? "yamlwrite";
+        # the location is given with any password masked (qore#9022)
+        return opts.path ? get_masked_url(opts.path) : "yamlwrite";
     }
 
     #! Returns provider description
     *string getDesc() {
         if (opts.path) {
-            return sprintf("YAML document write provider for file: %s", opts.path);
+            # the location is given with any password masked (qore#9022)
+            return sprintf("YAML document write provider for file: %s", get_masked_url(opts.path));
         } else if (opts.stream) {
             return "YAML document write provider for output stream";
         }

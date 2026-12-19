@@ -36,6 +36,7 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/QoreStatementTemps.h"
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<QoreString> QoreSquareBracketsRangeOperatorNode_op_str_storage("x[m..n] operator expression");
@@ -214,6 +215,8 @@ QoreValue QoreSquareBracketsRangeOperatorNode::evalImpl(RuntimeConfig& rc, bool&
     ValueEvalRefHolder start_index(rc, e[1], xsink);
     if (*xsink)
         return QoreValue();
+    // a start index read from a variable is borrowed, and the stop index can assign the variable (qore#8997)
+    QoreBorrowedValuePin start_pin(start_index, e[2].needsEval());
     ValueEvalRefHolder stop_index(rc, e[2], xsink);
     if (*xsink)
         return QoreValue();
@@ -309,8 +312,13 @@ QoreValue QoreSquareBracketsRangeOperatorNode::slice(const QoreValue& seq_value,
                 return str->substr(start, stop - start + 1, xsink);
             }
 
-            SimpleRefHolder<QoreStringNode> tmp(str->reverse());
-            return tmp->substr(seq_size - start - 1, start - stop + 1, xsink);
+            // a descending range is the reverse of the ascending range of the same offsets, so its encoding is the
+            // one that reverse() gives that part (qore#8762)
+            SimpleRefHolder<QoreStringNode> part(str->substr(stop, start - stop + 1, xsink));
+            if (!part) {
+                return QoreValue();
+            }
+            return part->reverse();
         }
         case NT_BINARY: {
             if (empty) {
@@ -370,6 +378,8 @@ FunctionalOperatorInterface* QoreSquareBracketsRangeOperatorNode::getFunctionalI
     ValueEvalRefHolder start_index(rc, e[1], xsink);
     if (*xsink)
         return nullptr;
+    // a start index read from a variable is borrowed, and the stop index can assign the variable (qore#8997)
+    QoreBorrowedValuePin start_pin(start_index, e[2].needsEval());
     ValueEvalRefHolder stop_index(rc, e[2], xsink);
     if (*xsink)
         return nullptr;

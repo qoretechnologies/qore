@@ -35,12 +35,12 @@
 %requires Util
 
 # need HttpServerUtil module at a minimum in this module
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.7
 
 %modern
 
 module YamlRpcHandler {
-    version = "1.5";
+    version = "1.6";
     desc = "YamlRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,12 @@ http.waitStop();
     @endcode
 
     @section yamlrpchandler_relnotes YamlRpcHandler Release Notes
+
+    @subsection yamlrpchandler_v1_6 YamlRpcHandler v1.6
+    - the method and the log message callback of a restricted %Program get the parameters of a \c GET request
+      without the query parameters that the handler's trusted authenticator declares as credentials of the
+      platform; the parameters of a call in the message body are given unchanged
+      (see @ref httpserverutil_request_credentials; <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
 
     @subsection yamlrpchandler_v1_5 YamlRpcHandler v1.5
     - the log message callback of a restricted %Program gets the request without its credentials, with the keys that
@@ -502,6 +508,21 @@ public namespace YamlRpcHandler {
             return info;
         }
 
+        #! Returns the parameters of the call for code: for the code of a restricted %Program, the named parameters
+        #! of a call from the query of a \c GET request without those with the names of the query parameters that carry
+        #! the credentials of the platform; the parameters of a call in the message body are given as received, as a
+        #! declared name is a query parameter (qore#9161)
+        private:internal auto getParamsForCode(code c, hash<auto> cx, auto params) {
+            # the parameters of a POST request are the message body; those of any other request (a GET request, or a
+            # context without the request's method) are taken as the query's, so that a declared name is withheld
+            # where its origin is not known (fails closed)
+            if (params.typeCode() != NT_HASH || cx.hdr.method === "POST"
+                    || !AbstractHttpRequestHandler::codeIsRestricted(c)) {
+                return params;
+            }
+            return withholdQueryArguments(params);
+        }
+
         final private hash<auto> callMethod(hash cx, auto params) {
             @assert(cx.method);
             string method = cx.method;
@@ -521,9 +542,19 @@ public namespace YamlRpcHandler {
                 cx.cmark = found.cmark;
                 cx.function = found.function;
 
-                *string msg = getLogMessage
-                    ? getLogMessage(getContextForCode(getLogMessage, cx), getMethodInfoForCode(getLogMessage, found),
-                        \params) : NOTHING;
+                *string msg;
+                if (getLogMessage) {
+                    if (AbstractHttpRequestHandler::codeIsRestricted(getLogMessage)) {
+                        # the code of a restricted Program gets the parameters of a GET request without the query
+                        # parameters that carry the credentials of the platform, in a copy (qore#9161)
+                        auto lparams = getParamsForCode(getLogMessage, cx, params);
+                        msg = getLogMessage(getContextForCode(getLogMessage, cx),
+                            getMethodInfoForCode(getLogMessage, found), \lparams);
+                    } else {
+                        msg = getLogMessage(getContextForCode(getLogMessage, cx),
+                            getMethodInfoForCode(getLogMessage, found), \params);
+                    }
+                }
                 if (msg)
                     log(cx, msg);
 
@@ -538,7 +569,7 @@ public namespace YamlRpcHandler {
                                 throw "YAML-RPC-INTERNAL-ERROR", sprintf("unknown internal method: %y", found.function);
                         }
                     } else {
-                        rv = call_function_args(found.function, params);
+                        rv = call_function_args(found.function, getParamsForCode(found.function, cx, params));
                     }
                 } catch (hash<ExceptionInfo> ex) {
                     # issue #2573: provide a more user-friendly error when the argument cannot be matched to the

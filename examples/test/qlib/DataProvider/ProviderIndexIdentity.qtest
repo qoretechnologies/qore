@@ -7,6 +7,7 @@
 %requires FsUtil
 %requires DataProvider
 %requires ProviderIndex
+%requires ../../ProviderIndexTestHelper.qm
 %requires json
 %requires yaml
 %exec-class ProviderIndexIdentityTest
@@ -76,19 +77,25 @@ class ProviderIndexIdentityTest inherits QUnit::Test {
         # the worker's result is its standard output; its standard error, where the module loader warns of an AOT
         # module that is loaded from its source because it is out of date, is only reported with an error
         TmpFile err("provider-index-identity-", ".err");
-        string out = backquote(env(root, zone) + quote(qore_bin) + " " + quote(worker) + " "
+        string out = backquote(env(root, zone) + quote(qore_bin) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " " + quote(worker) + " "
             + quote(module) + " " + quote(mode) + " 2>" + quote(err.path));
+        hash<auto> result;
         try {
-            hash<auto> result = parse_json(out);
+            result = parse_json(out);
             if (result.index_yaml) {
                 # Parse both workers' dates in this process; JSON's local-zone date encoding
                 # is not part of the native YAML index contract.
                 result.index = parse_yaml(result.index_yaml);
             }
-            return result;
         } catch () {
             throw "WORKER-ERROR", out + (ReadOnlyFile::readTextFile(err.path) ?? "");
         }
+        int expected_mode = TestInterpreter::expected_exec_mode(get_script_path());
+        assertEq(expected_mode, result.exec_mode,
+            sprintf("worker child exec mode must match requested mode (expected=%d actual=%y)",
+                expected_mode, result.exec_mode));
+        return result;
     }
 
     private identityTest() {
@@ -133,7 +140,8 @@ class ProviderIndexIdentityTest inherits QUnit::Test {
 
     private unresolvedTest() {
         TmpDir tmp("provider-index-unresolved-");
-        ProviderIndexUtil::setEnvironmentVariable(tmp.path);
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(tmp.path);
+        on_exit restore_index_dir();
         hash<DataProviderIndexInfo> original = <DataProviderIndexInfo>{
             "factorymap": {"preserved": "Original"},
         };

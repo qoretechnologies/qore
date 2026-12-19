@@ -235,10 +235,10 @@ class CheckTest(unittest.TestCase):
     def test_main_exit_codes(self):
         ok = memory_report(10 * GIB, 24 * GIB, [(9 * GIB, 1.0, "a.o")])
         near = memory_report(23 * GIB, 24 * GIB, [(15 * GIB, 1.0, "libqore.cpp.o")])
-        rc, text = self.main(("ubuntu-arm64-clang-debug", ok), ("alpine-arm64-debug", near))
+        rc, text = self.main(("ubuntu-arm64-clang-debug", ok), ("alpine-arm64-release", near))
         self.assertEqual(cbw.WARNINGS_FOUND, rc)
         self.assertIn("ubuntu-arm64-clang-debug: peak 10.0 GiB", text)
-        self.assertRegex(text, r"(?m)^alpine-arm64-debug: peak 23\.0 GiB .*NEAR THE LIMIT")
+        self.assertRegex(text, r"(?m)^alpine-arm64-release: peak 23\.0 GiB .*NEAR THE LIMIT")
         rc, text = self.main(("ubuntu-arm64-clang-debug", ok))
         self.assertEqual(0, rc)
         # a build that was skipped has no report: nothing to check
@@ -315,7 +315,7 @@ class CiConfigTest(unittest.TestCase):
             self.assertTrue(m, job)
             body = m.group("body")
             self.assertIn("test/docker_test/build.sh", body, job)
-            self.assertRegex(body, r"artifacts:\n\s+paths:\n\s+- build/\n", job)
+            self.assertRegex(body, r"artifacts:\n(?:\s+when:.*\n)?\s+paths:\n\s+- build/\n", job)
         check = re.search(r"^check-build-warnings:\n(?P<body>(?:[ \n].*\n)+)", text, re.M).group("body")
         self.assertIn("- compile-memory.txt\n", check)
         for job, _ in cbw.MEMORY_JOBS.values():

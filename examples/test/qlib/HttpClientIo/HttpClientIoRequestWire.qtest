@@ -1,0 +1,322 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 client connections: the bytes of requests that reach a raw TCP server
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests the bytes of HTTP/1.1 requests that HttpClientIo writes, as a raw TCP server receives them: a request
+    whose header fields would make it ambiguous is refused before anything is sent (qore#9020)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpClientIo
+
+%exec-class HttpClientIoRequestWireTest
+
+#! a TCP server that records the bytes of each request, one request on each connection
+class RawCaptureServer {
+    public {
+        int port;
+        #! the bytes of each request received
+        Queue captures();
+    }
+
+    private {
+        Socket listener();
+        Counter running(1);
+        bool stopping;
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    stop() {
+        stopping = True;
+        # wake the accept call
+        Socket s();
+        s.connect("127.0.0.1:" + port, 30s);
+        running.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit running.dec();
+        while (True) {
+            Socket s = listener.accept();
+            if (stopping) {
+                break;
+            }
+            try {
+                serve(s);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client reports any failure
+            }
+            s.close();
+        }
+    }
+
+    #! reads a line ending in CRLF, which is added to the request bytes
+    private static string readLine(Socket s, reference<string> req) {
+        string line;
+        while (line !~ /\r\n\z/) {
+            line += s.recv(1, 30s);
+        }
+        req += line;
+        return line.substr(0, -2);
+    }
+
+    #! serves one request on the connection, which is closed afterwards
+    private serve(Socket s) {
+        string req;
+        # the request line and the header fields
+        while (readLine(s, \req) != "") {
+        }
+        if (req =~ /\r\ntransfer-encoding:[ \t]*chunked/i) {
+            # the chunks, then the trailer section that the last one starts
+            while (True) {
+                int size = hextoint(trim(readLine(s, \req)));
+                if (!size) {
+                    while (readLine(s, \req) != "") {
+                    }
+                    break;
+                }
+                req += s.recv(size, 30s);
+                readLine(s, \req);
+            }
+        } else {
+            *string len = (req =~ x/\r\ncontent-length:[ \t]*([0-9]+)/i)[0];
+            if (len && int(len)) {
+                req += s.recv(int(len), 30s);
+            }
+        }
+        captures.push(req);
+        s.send("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
+    }
+}
+
+public class HttpClientIoRequestWireTest inherits QUnit::Test {
+    private {
+        RawCaptureServer server();
+        string url;
+    }
+
+    constructor() : Test("HttpClientIoRequestWireTest", "1.0") {
+        url = sprintf("http://127.0.0.1:%d", server.port);
+        addTestCase("Host is sent once", \testHost());
+        addTestCase("Host is sent once by the poll operation, HTTPClient and Socket", \testHostBelowClient());
+        addTestCase("trailers cannot start another request", \testTrailers());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    setUp() {
+        # a test case that failed can leave requests that it did not read
+        server.captures.clear();
+    }
+
+    private HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+    }
+
+    #! returns the bytes of the next request that the server received
+    private string nextCapture() {
+        return server.captures.get(30s);
+    }
+
+    #! asserts that a request is refused before anything reaches the server, with an error that names the field
+    private assertRefused(code call, string field, string label) {
+        try {
+            call();
+            fail(label + ": not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-REQUEST-HEADER-ERROR", ex.err, label);
+            assertRegex(field.lwr(), ex.desc.lwr(), label + ": the field is named");
+            assertFalse(ex.desc =~ /zqv/, label + ": no value is given");
+        }
+        assertEq(0, server.captures.size(), label + ": nothing reaches the server");
+    }
+
+    #! returns the number of lines of a request header that have the field
+    private static int countField(string req, string field) {
+        string hdr = req.substr(0, req.find("\r\n\r\n") + 2);
+        string prefix = field.lwr() + ":";
+        return (map $1, hdr.split("\r\n"), $1.lwr().substr(0, prefix.length()) == prefix).size();
+    }
+
+    testHost() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        # RFC 9112 section 3.2: more than one Host field makes the request ambiguous, as servers and proxies that take
+        # the first or the last one send it to different hosts
+        foreach hash<auto> hdr in ({"Host": "zqva.example", "host": "zqvb.example"},
+                {"HOST": "zqva.example", "Host": "zqvb.example"},
+                {"Host": ("zqva.example", "zqvb.example")}, {"host": ()}) {
+            string label = sprintf("%y", hdr);
+            assertRefused(sub () { mgr.request(url, "GET", "/", hdr); }, "host", label + " request()");
+            assertRefused(sub () { mgr.acquireStream(url).request("GET", "/", hdr); }, "host",
+                label + " stream request()");
+            assertRefused(sub () { mgr.requestAsync(url, "GET", "/", hdr).get(30s); }, "host",
+                label + " requestAsync()");
+            assertRefused(sub () { new HttpClientRequestPollOperation(mgr, url + "/", "GET", hdr); }, "host",
+                label + " HttpClientRequestPollOperation");
+        }
+        # one Host field is sent once, as given
+        foreach hash<auto> hdr in ({"Host": "a.example"}, {"host": ("a.example",)}) {
+            assertEq("ok", mgr.request(url, "GET", "/", hdr).body, sprintf("%y", hdr));
+            string req = nextCapture();
+            assertEq(1, countField(req, "host"), sprintf("%y: %y", hdr, req));
+            assertRegex("\r\nhost: a\\.example\r\n", req.lwr(), sprintf("%y", hdr));
+        }
+        # without a Host field, or with one without a value, the client sends its own
+        foreach *hash<auto> hdr in ((NOTHING, {"Host": NOTHING}, {"host": NOTHING, "X-A": NOTHING})) {
+            assertEq("ok", mgr.request(url, "GET", "/", hdr).body, sprintf("%y", hdr));
+            string req = nextCapture();
+            assertEq(1, countField(req, "host"), sprintf("%y: %y", hdr, req));
+            # no field without a value is sent
+            assertEq(0, countField(req, "x-a"), sprintf("%y: %y", hdr, req));
+            assertRegex(sprintf("\r\nhost: 127\\.0\\.0\\.1:%d\r\n", server.port), req.lwr(), sprintf("%y", hdr));
+        }
+    }
+
+    testHostBelowClient() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        # the poll operation, which the client and the C++ connections submit requests to, refuses a Host field given
+        # more than once itself (RFC 9112 section 3.2)
+        HttpClientStreamHandle sh = mgr.acquireStream(url);
+        HttpClientConnection conn = sh.getConnection();
+        # the poll operation takes a request only once its connection is ready
+        assertTrue(conn.waitForReady(30s), "the connection is ready");
+        object op = conn.getPollOperation();
+        foreach hash<auto> hdr in ({"Host": "zqva.example", "host": "zqvb.example"},
+                {"HOST": "zqva.example", "Host": "zqvb.example", "hOST": NOTHING},
+                {"Host": ("zqva.example", "zqvb.example")}, {"host": ()},
+                # no Host value would be written, which would suppress the client's own
+                {"Host": (NOTHING,)}, {"Host": (NOTHING, NOTHING)}, {"Host": {"a": "zqv"}}, {"Host": NULL},
+                # an empty Host would replace the client's own with an empty one
+                {"Host": ""}, {"host": ("",)},
+                # a name that is not a token would be written as given, and read as Host beside the client's own
+                {"Host ": "zqva.example"}, {"Ho:st": "zqva.example"}, {"Host:zqv": "1"}, {"X S": "zqv"}) {
+            string label = sprintf("poll operation %y", hdr);
+            try {
+                op.submitRequest("GET", "/", hdr, NOTHING, new Promise(), 1);
+                fail(label + ": not refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-HEADER-ERROR", ex.err, label);
+                assertRegex("Host|not an HTTP token", ex.desc, label);
+                assertEq(-1, ex.desc.find("zqv"), label + ": no value or name is given");
+            }
+            assertEq(0, server.captures.size(), label + ": nothing reaches the server");
+        }
+        # the connection takes a request after the refusals; a Host field without a value is not sent, and neither
+        # is an element of a list without a value
+        assertEq("ok", sh.request("GET", "/", {"Host": NOTHING, "X-A": ("1", NOTHING)}).body);
+        string req = nextCapture();
+        assertEq(1, countField(req, "host"), req);
+        assertEq(1, countField(req, "x-a"), req);
+        assertRegex("\r\nx-a: 1\r\n", req.lwr());
+        assertRegex(sprintf("\r\nhost: 127\\.0\\.0\\.1:%d\r\n", server.port), req.lwr());
+
+        # HTTPClient sends one Host field for a field without a value and for one given in two cases
+        foreach hash<auto> hdr in ({"Host": NOTHING}, {"Host": "a.example", "host": "b.example"}) {
+            HTTPClient hc({"url": url});
+            hc.send(NOTHING, "GET", "/", hdr);
+            req = nextCapture();
+            assertEq(1, countField(req, "host"), sprintf("HTTPClient %y: %y", hdr, req));
+        }
+
+        # Socket sends no Host field of its own, and a field without a value is not sent
+        Socket s();
+        s.connect("127.0.0.1:" + server.port, 30s);
+        on_exit s.close();
+        s.sendHTTPMessage("GET", "/", "1.1", {"Host": NOTHING});
+        req = nextCapture();
+        assertEq(0, countField(req, "host"), sprintf("Socket: %y", req));
+    }
+
+    #! returns the response body of a stream
+    private string readResponse(HttpClientStreamHandle sh) {
+        string rv;
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (True) {
+            if (microseconds(clock_get_monotonic_us()) > deadline) {
+                fail("timed out reading the response");
+            }
+            auto chunk = sh.readData(5s);
+            if (!exists chunk) {
+                continue;
+            }
+            if (chunk.typeCode() == NT_HASH) {
+                if (chunk.error) {
+                    fail(sprintf("stream error: %y", chunk));
+                }
+                if (chunk.end_stream) {
+                    break;
+                }
+                continue;
+            }
+            rv += chunk.typeCode() == NT_BINARY ? chunk.toString() : chunk;
+        }
+        return rv;
+    }
+
+    testTrailers() {
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        # a CR or LF in a value, or a name that is not a token, would end the trailer section of the chunked body and
+        # start another request on the connection
+        hash<string, string> smuggled = {"X-T": "v\r\n\r\nGET /zqvsmuggled HTTP/1.1\r\nHost: x\r\n"};
+        hash<string, string> name = {"X-T: v\r\n\r\nGET /zqvsmuggled HTTP/1.1\r\nHost": "x"};
+        foreach hash<string, string> trailers in ((smuggled, name)) {
+            HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(url, "POST", "/", NOTHING, True);
+            on_exit sh.cancel();
+            sh.setTrailers({"X-Ok": "1"});
+            foreach code call in ((sub () { sh.setTrailers(trailers); },
+                    sub () { cast<Http1ClientConnection>(sh.getConnection()).setTrailers(trailers); })) {
+                try {
+                    call();
+                    fail("not refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("HTTP(CLIENT-REQUEST)?-HEADER-ERROR", ex.err);
+                    assertEq(-1, get_exception_string(ex).find("zqv"), "no value or name is given");
+                }
+            }
+            # the trailers set before are sent, and the request ends with them
+            sh.sendData("abc", True);
+            assertEq("ok", readResponse(sh));
+            string req = nextCapture();
+            assertEq("3\r\nabc\r\n0\r\nX-Ok: 1\r\n\r\n", req.substr(req.find("\r\n\r\n") + 4));
+        }
+        assertEq(0, server.captures.size(), "no other request reaches the server");
+    }
+}

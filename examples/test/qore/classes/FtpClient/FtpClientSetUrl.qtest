@@ -1,0 +1,43 @@
+#!/usr/bin/env qore
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class FtpClientSetUrlTest
+
+class FtpClientSetUrlTest inherits QUnit::Test {
+    constructor() : Test("FtpClientSetUrlTest", "1.0") {
+        addTestCase("replace a URL without connecting", \replaceUrl());
+        set_return_value(main());
+    }
+
+    replaceUrl() {
+        # Under Valgrind each successful replacement must release the previous URL fields.
+        string user = "a";
+        string secret = "b";
+        string full = "ftp" + "://" + user + ":" + secret + "@" + "localhost:2121/first";
+        FtpClient ftp(full);
+        string previous = ftp.getURL();
+        assertEq("/first", ftp.path);
+        ftp.path = "/local";
+        assertThrows("UNSUPPORTED-PROTOCOL", NOTHING, \ftp.setURL(), "http" + "://localhost:8080/other");
+        assertTrue(previous == ftp.getURL());
+        assertEq("/local", ftp.path);
+
+        ftp.setURL("ftp" + "://127.0.0.1:2021");
+        assertEq("127.0.0.1", ftp.getHostName());
+        assertEq(2021, ftp.getPort());
+        assertTrue(ftp.getUserName() === NOTHING);
+        assertTrue(ftp.getPassword() === NOTHING);
+
+        ftp.setURL(full);
+        assertTrue(user == ftp.getUserName());
+        assertTrue(secret == ftp.getPassword());
+        assertEq("localhost", ftp.getHostName());
+        assertEq(2121, ftp.getPort());
+        ftp.setURL("ftp" + "://localhost/last");
+        assertEq("/last", ftp.path);
+        assertEq(21, ftp.getPort());
+    }
+}

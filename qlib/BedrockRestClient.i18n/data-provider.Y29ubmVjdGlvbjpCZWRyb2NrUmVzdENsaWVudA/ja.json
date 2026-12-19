@@ -4,8 +4,8 @@
     "ja": {
       "messages": {
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.desc": {
-          "source": "A connection to [AWS Bedrock](https://aws.amazon.com/bedrock/) for chat, embeddings, and model-management actions through SigV4-signed REST calls.\n\nThe runtime endpoint is derived from `aws_region`. Authentication uses explicit access keys when supplied, otherwise the standard AWS environment, ECS task-role, or IMDSv2 credential chain. An optional role ARN applies STS AssumeRole after resolving the base credential. The connection ping makes an authenticated, inference-free `ListFoundationModels` request.",
-          "message": "SigV4 署名付き REST 呼び出しを通じて、チャット、埋め込み、モデル管理操作を行うための [AWS Bedrock](https://aws.amazon.com/bedrock/) への接続。\n\n実行時エンドポイントは `aws_region` から導出されます。認証は、指定された明示的なアクセスキーを使用するか、それ以外は標準の AWS 環境、ECS タスクロール、または IMDSv2 認証チェーンを使用します。オプションのロール ARN は、基本認証を解決した後に STS AssumeRole を適用します。接続のピングは、認証済みで推論を伴わない `ListFoundationModels` リクエストです。"
+          "source": "A connection to [AWS Bedrock](https://aws.amazon.com/bedrock/) for chat, embeddings, and model-management actions through SigV4-signed REST calls.\n\nThe runtime endpoint is that of `aws_region` unless the URL names a host. Authentication uses explicit access keys when supplied, otherwise the standard AWS environment, ECS task-role, or IMDSv2 credential chain. An optional role ARN applies STS AssumeRole after resolving the base credential. The connection ping makes an authenticated, inference-free `ListFoundationModels` request.",
+          "message": "SigV4 署名付き REST 呼び出しを通じて、チャット、埋め込み、モデル管理操作を行うための [AWS Bedrock](https://aws.amazon.com/bedrock/) への接続。\n\n実行時エンドポイントは、URL がホストを指定しない限り `aws_region` のものになります。認証は、指定された明示的なアクセスキーを使用するか、それ以外は標準の AWS 環境、ECS タスクロール、または IMDSv2 認証チェーンを使用します。オプションのロール ARN は、基本認証を解決した後に STS AssumeRole を適用します。接続のピングは、認証済みで推論を伴わない `ListFoundationModels` リクエストです。"
         },
         "connection.QmVkcm9ja1Jlc3RDbGllbnQ.scheme.QmVkcm9ja1Jlc3RDb25uZWN0aW9u.display_name": {
           "source": "AWS Bedrock connection",

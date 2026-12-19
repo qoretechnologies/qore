@@ -100,7 +100,7 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
             }
             linear_webhook_id = result.webhookCreate.webhook.id;
             log(LoggerLevel::INFO, "LinearCommentEventDataProvider: registered webhook %y with Linear (ID: %s)",
-                webhook_info.url, linear_webhook_id);
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), linear_webhook_id);
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -161,7 +161,7 @@ public class LinearCommentEventDataProvider inherits LinearDataProviderBase, Dat
                 log(LoggerLevel::INFO, "LinearCommentEventDataProvider: deleted Linear webhook %s", linear_webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "LinearCommentEventDataProvider: error deleting Linear webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove linear_webhook_id;
         }

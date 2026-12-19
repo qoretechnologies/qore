@@ -1,0 +1,472 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - binary module loading and type information paths of relocated hashdecls and enums
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "aotspnprobe" test module (aotspnprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed, so QORE_MODULE_DIR must include the build tree
+# (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+
+%requires aotspnprobe
+%requires reflection
+%requires QUnit
+
+%exec-class ShortPathNsHashDeclEnumTypesTest
+
+#! Tests type paths and error messages of a binary module's hashdecls and enums when its namespace is added elsewhere (qore#8847)
+class ShortPathNsHashDeclEnumTypesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ShortPathNsHashDeclEnumTypesTest", "1.0", \ARGV) {
+        addTestCase("Type::getPathName() for relocated and short-path hashdecls and enums", \typePathNameTest());
+        addTestCase("val.fullType(True) for relocated and short-path hashdecl and enum values", \fulltypeTest());
+        addTestCase("builtin function signature types use module original type info at located path", \builtinSignatureTest());
+        addTestCase("runtime type mismatch diagnostics show located path", \runtimeErrorTest());
+        addTestCase("parse type mismatch diagnostics show located path", \parseErrorTest());
+        addTestCase("derived composite types inherit located path", \derivedTypesTest());
+        addTestCase("second Program loading the module gets the same located type paths", \secondProgramTest());
+        addTestCase("parameterized generic hashdecl args work in both namespace attachment orders",
+            \genericArgAttachmentOrderTest());
+        addTestCase("nested container generic args (list, hash, optional) work in both attachment orders",
+            \nestedContainerGenericArgsTest());
+        addTestCase("union canonical optional prefix is preserved across namespace attachment refresh",
+            \unionCanonicalPrefixRefreshTest());
+        set_return_value(main());
+    }
+
+    typePathNameTest() {
+        # Created at ::SpnQOuter2::X::{Hd,En,Gen}, added below ::Qore
+        assertEq("hash<::Qore::SpnQOuter2::X::Hd>", new Type("hash<Qore::SpnQOuter2::X::Hd>").getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Hd>", new Type("*hash<Qore::SpnQOuter2::X::Hd>").getPathName());
+        assertEq("enum<::Qore::SpnQOuter2::X::En>", new Type("enum<Qore::SpnQOuter2::X::En>").getPathName());
+        assertEq("*enum<::Qore::SpnQOuter2::X::En>", new Type("*enum<Qore::SpnQOuter2::X::En>").getPathName());
+
+        # Generic hashdecl: Gen<int> pre-instantiated in module_init before ns_init, Gen<string> instantiated after
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<int>>",
+            new Type("hash<Qore::SpnQOuter2::X::Gen<int>>").getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Gen<int>>",
+            new Type("*hash<Qore::SpnQOuter2::X::Gen<int>>").getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<string>>",
+            new Type("hash<Qore::SpnQOuter2::X::Gen<string>>").getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Gen<string>>",
+            new Type("*hash<Qore::SpnQOuter2::X::Gen<string>>").getPathName());
+
+        # Short-path creation (::X::Hd / ::X::En) in two sibling parents (::SpnOuter::X and ::SpnOther::X)
+        assertEq("hash<::SpnOuter::X::Hd>", new Type("hash<SpnOuter::X::Hd>").getPathName());
+        assertEq("*hash<::SpnOuter::X::Hd>", new Type("*hash<SpnOuter::X::Hd>").getPathName());
+        assertEq("hash<::SpnOther::X::Hd>", new Type("hash<SpnOther::X::Hd>").getPathName());
+        assertEq("*hash<::SpnOther::X::Hd>", new Type("*hash<SpnOther::X::Hd>").getPathName());
+        assertEq("enum<::SpnOuter::X::En>", new Type("enum<SpnOuter::X::En>").getPathName());
+        assertEq("*enum<::SpnOuter::X::En>", new Type("*enum<SpnOuter::X::En>").getPathName());
+        assertEq("enum<::SpnOther::X::En>", new Type("enum<SpnOther::X::En>").getPathName());
+        assertEq("*enum<::SpnOther::X::En>", new Type("*enum<SpnOther::X::En>").getPathName());
+
+        # Reflection TypedHash::getPathName() and Enum::getPathName() also report the located path
+        assertEq("Qore::SpnQOuter2::X::Hd", TypedHash::forName("Qore::SpnQOuter2::X::Hd").getPathName());
+        assertEq("Qore::SpnQOuter2::X::En", Enum::forName("Qore::SpnQOuter2::X::En").getPathName());
+        assertEq("SpnOuter::X::Hd", TypedHash::forName("SpnOuter::X::Hd").getPathName());
+        assertEq("SpnOther::X::Hd", TypedHash::forName("SpnOther::X::Hd").getPathName());
+    }
+
+    fulltypeTest() {
+        hash<Qore::SpnQOuter2::X::Hd> q2h({"v": 1});
+        enum<Qore::SpnQOuter2::X::En> q2e = Qore::SpnQOuter2::X::En::One;
+        hash<Qore::SpnQOuter2::X::Gen<int>> q2gi({"v": 2});
+        hash<Qore::SpnQOuter2::X::Gen<string>> q2gs({"v": "ok"});
+        hash<SpnOuter::X::Hd> oh({"v": 3});
+        hash<SpnOther::X::Hd> th({"v": 4});
+        enum<SpnOuter::X::En> oe = SpnOuter::X::En::One;
+        enum<SpnOther::X::En> te = SpnOther::X::En::Two;
+
+        assertEq("hash<::Qore::SpnQOuter2::X::Hd>", q2h.fullType(True));
+        assertEq("enum<::Qore::SpnQOuter2::X::En>", q2e.fullType(True));
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<int>>", q2gi.fullType(True));
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<string>>", q2gs.fullType(True));
+        assertEq("hash<::SpnOuter::X::Hd>", oh.fullType(True));
+        assertEq("hash<::SpnOther::X::Hd>", th.fullType(True));
+        assertEq("enum<::SpnOuter::X::En>", oe.fullType(True));
+        assertEq("enum<::SpnOther::X::En>", te.fullType(True));
+    }
+
+    builtinSignatureTest() {
+        # Builtin functions registered in module_init hold the module's ORIGINAL QoreTypeInfo* pointers
+        assertEq("hash<::Qore::SpnQOuter2::X::Hd>",
+            Function::forName("Qore::SpnQOuter2::spn_take_hd").getVariants()[0].getParamTypes()[0].getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Hd>",
+            Function::forName("Qore::SpnQOuter2::spn_take_hd_opt").getVariants()[0].getParamTypes()[0].getPathName());
+        assertEq("enum<::Qore::SpnQOuter2::X::En>",
+            Function::forName("Qore::SpnQOuter2::spn_take_en").getVariants()[0].getParamTypes()[0].getPathName());
+        assertEq("*enum<::Qore::SpnQOuter2::X::En>",
+            Function::forName("Qore::SpnQOuter2::spn_take_en_opt").getVariants()[0].getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<int>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_int").getVariants()[0].getParamTypes()[0].getPathName());
+    }
+
+    runtimeErrorTest() {
+        # Colliding short names between SpnOuter::X::Hd and SpnOther::X::Hd: runtime error must qualify with located paths
+        auto other_hd = new hash<SpnOther::X::Hd>({"v": 1});
+        auto other_en = SpnOther::X::En::One;
+
+        # Through Program-copy type info (Qore function parameter)
+        code take_q2_hd = sub (hash<Qore::SpnQOuter2::X::Hd> h) {};
+        code take_q2_en = sub (enum<Qore::SpnQOuter2::X::En> e) {};
+        code take_outer_hd = sub (hash<SpnOuter::X::Hd> h) {};
+        code take_outer_en = sub (enum<SpnOuter::X::En> e) {};
+
+        # Runtime assignment mismatch (RUNTIME-TYPE-ERROR)
+        bool threw = False;
+        try {
+            hash<Qore::SpnQOuter2::X::Hd> h = other_hd;
+            delete h;
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+            assertRegex("hash<::Qore::SpnQOuter2::X::Hd>.*hash<::SpnOther::X::Hd>", ex.desc);
+        }
+        assertTrue(threw, "assignment to Qore::SpnQOuter2::X::Hd threw");
+
+        threw = False;
+        try {
+            enum<Qore::SpnQOuter2::X::En> e = other_en;
+            delete e;
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+            assertRegex("enum<::Qore::SpnQOuter2::X::En>.*enum<::SpnOther::X::En>", ex.desc);
+        }
+        assertTrue(threw, "assignment to Qore::SpnQOuter2::X::En threw");
+
+        # Closure call mismatch (RUNTIME-OVERLOAD-ERROR)
+        threw = False;
+        try {
+            take_q2_hd(other_hd);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("hash<::Qore::SpnQOuter2::X::Hd>", ex.desc);
+            assertRegex("hash<::SpnOther::X::Hd>", ex.desc);
+        }
+        assertTrue(threw, "take_q2_hd threw");
+
+        threw = False;
+        try {
+            take_q2_en(other_en);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("enum<::Qore::SpnQOuter2::X::En>", ex.desc);
+            assertRegex("enum<::SpnOther::X::En>", ex.desc);
+        }
+        assertTrue(threw, "take_q2_en threw");
+
+        threw = False;
+        try {
+            take_outer_hd(other_hd);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("hash<::SpnOuter::X::Hd>", ex.desc);
+            assertRegex("hash<::SpnOther::X::Hd>", ex.desc);
+        }
+        assertTrue(threw, "take_outer_hd threw");
+
+        threw = False;
+        try {
+            take_outer_en(other_en);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("enum<::SpnOuter::X::En>", ex.desc);
+            assertRegex("enum<::SpnOther::X::En>", ex.desc);
+        }
+        assertTrue(threw, "take_outer_en threw");
+
+        # Through module-original type info (builtin function parameter)
+        threw = False;
+        try {
+            Qore::SpnQOuter2::spn_take_hd(other_hd);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("hash<::Qore::SpnQOuter2::X::Hd>", ex.desc);
+            assertRegex("hash<::SpnOther::X::Hd>", ex.desc);
+        }
+        assertTrue(threw, "spn_take_hd threw");
+
+        threw = False;
+        try {
+            Qore::SpnQOuter2::spn_take_en(other_en);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("enum<::Qore::SpnQOuter2::X::En>", ex.desc);
+            assertRegex("enum<::SpnOther::X::En>", ex.desc);
+        }
+        assertTrue(threw, "spn_take_en threw");
+
+        # Pre-instantiated generic hashdecl through builtin function
+        auto gen_str = new hash<Qore::SpnQOuter2::X::Gen<string>>({"v": "x"});
+        threw = False;
+        try {
+            Qore::SpnQOuter2::spn_take_gen_int(gen_str);
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("RUNTIME-OVERLOAD-ERROR", ex.err);
+            assertRegex("hash<::Qore::SpnQOuter2::X::Gen<int>>", ex.desc);
+            assertRegex("hash<::Qore::SpnQOuter2::X::Gen<string>>", ex.desc);
+        }
+        assertTrue(threw, "spn_take_gen_int threw");
+    }
+
+    parseErrorTest() {
+        # Decoy user hashdecl/enum at the creation path ::SpnQOuter2::X::{Hd,En} vs builtin at ::Qore::SpnQOuter2::X::{Hd,En}
+        Program p1(PO_NEW_STYLE);
+        bool threw = False;
+        try {
+            p1.parse("%requires aotspnprobe
+namespace SpnQOuter2 { namespace X { hashdecl Hd { int v; } } }
+sub take_hd(hash<Qore::SpnQOuter2::X::Hd> h) {}
+sub f() {
+    take_hd(<SpnQOuter2::X::Hd>{\"v\": 1});
+}
+", "parse-hd");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("PARSE-TYPE-ERROR", ex.err);
+            assertRegex("hash<::Qore::SpnQOuter2::X::Hd>", ex.desc);
+            assertRegex("hash<::SpnQOuter2::X::Hd>", ex.desc);
+        }
+        assertTrue(threw, "parse-time hashdecl mismatch threw");
+
+        Program p2(PO_NEW_STYLE);
+        threw = False;
+        try {
+            p2.parse("%requires aotspnprobe
+namespace SpnQOuter2 { namespace X { enum En : int { One = 1 } } }
+sub take_en(enum<Qore::SpnQOuter2::X::En> e) {}
+sub f() {
+    take_en(SpnQOuter2::X::En::One);
+}
+", "parse-en");
+        } catch (hash<ExceptionInfo> ex) {
+            threw = True;
+            assertEq("PARSE-TYPE-ERROR", ex.err);
+            assertRegex("enum<::Qore::SpnQOuter2::X::En>", ex.desc);
+            assertRegex("enum<::SpnQOuter2::X::En>", ex.desc);
+        }
+        assertTrue(threw, "parse-time enum mismatch threw");
+    }
+
+    derivedTypesTest() {
+        assertEq("list<hash<::Qore::SpnQOuter2::X::Hd>>",
+            new Type("list<hash<Qore::SpnQOuter2::X::Hd>>").getPathName());
+        assertEq("hash<string, enum<::Qore::SpnQOuter2::X::En>>",
+            new Type("hash<string, enum<Qore::SpnQOuter2::X::En>>").getPathName());
+        assertEq("list<hash<::SpnOuter::X::Hd>>",
+            new Type("list<hash<SpnOuter::X::Hd>>").getPathName());
+        assertEq("hash<string, enum<::SpnOther::X::En>>",
+            new Type("hash<string, enum<SpnOther::X::En>>").getPathName());
+    }
+
+    secondProgramTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires aotspnprobe
+%requires reflection
+hash<string, string> sub check() {
+    hash<Qore::SpnQOuter2::X::Hd> h({\"v\": 1});
+    enum<Qore::SpnQOuter2::X::En> e = Qore::SpnQOuter2::X::En::One;
+    return {
+        \"hd_type\": new Type(\"hash<Qore::SpnQOuter2::X::Hd>\").getPathName(),
+        \"en_type\": new Type(\"enum<Qore::SpnQOuter2::X::En>\").getPathName(),
+        \"hd_val\": h.fullType(True),
+        \"en_val\": e.fullType(True),
+        \"outer_hd\": new Type(\"hash<SpnOuter::X::Hd>\").getPathName(),
+        \"other_en\": new Type(\"enum<SpnOther::X::En>\").getPathName(),
+    };
+}
+", "second-pgm");
+        hash<string, string> r = p.callFunction("check");
+        assertEq("hash<::Qore::SpnQOuter2::X::Hd>", r.hd_type);
+        assertEq("enum<::Qore::SpnQOuter2::X::En>", r.en_type);
+        assertEq("hash<::Qore::SpnQOuter2::X::Hd>", r.hd_val);
+        assertEq("enum<::Qore::SpnQOuter2::X::En>", r.en_val);
+        assertEq("hash<::SpnOuter::X::Hd>", r.outer_hd);
+        assertEq("enum<::SpnOther::X::En>", r.other_en);
+    }
+
+    genericArgAttachmentOrderTest() {
+        # Both attachment orders must report final located paths in Reflection (non-optional and optional)
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<enum<::SpnOuter::X::En>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_early_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Gen<enum<::SpnOuter::X::En>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_early_en_opt").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<enum<::SpnOther::X::En>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Gen<enum<::SpnOther::X::En>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_en_opt").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<::SpnOuter::X::Hd>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_early_hd").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Gen<hash<::SpnOuter::X::Hd>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_early_hd_opt").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<::SpnOther::X::Hd>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_hd").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("*hash<::Qore::SpnQOuter2::X::Gen<hash<::SpnOther::X::Hd>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_hd_opt").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+
+        # Matching enum args succeed in both early and late attachment orders (via auto so runtime dispatch runs)
+        auto early_en = new hash<Qore::SpnQOuter2::X::Gen<enum<SpnOuter::X::En>>>({"v": SpnOuter::X::En::One});
+        auto late_en = new hash<Qore::SpnQOuter2::X::Gen<enum<SpnOther::X::En>>>({"v": SpnOther::X::En::One});
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<enum<::SpnOuter::X::En>>>", early_en.fullType(True));
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<enum<::SpnOther::X::En>>>", late_en.fullType(True));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_early_en(early_en));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_early_en_opt(early_en));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_en(late_en));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_en_opt(late_en));
+
+        # Sibling same-short-name enum args (::SpnOuter::X::En vs ::SpnOther::X::En) must be rejected in both orders
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_early_en(late_en); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_late_en(early_en); });
+
+        # Matching hashdecl args succeed in both early and late attachment orders
+        auto early_hd = new hash<Qore::SpnQOuter2::X::Gen<hash<SpnOuter::X::Hd>>>(
+            {"v": new hash<SpnOuter::X::Hd>({"v": 1})});
+        auto late_hd = new hash<Qore::SpnQOuter2::X::Gen<hash<SpnOther::X::Hd>>>(
+            {"v": new hash<SpnOther::X::Hd>({"v": 2})});
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<::SpnOuter::X::Hd>>>", early_hd.fullType(True));
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<::SpnOther::X::Hd>>>", late_hd.fullType(True));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_early_hd(early_hd));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_early_hd_opt(early_hd));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_hd(late_hd));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_hd_opt(late_hd));
+
+        # Sibling same-short-name hashdecl args (::SpnOuter::X::Hd vs ::SpnOther::X::Hd) must be rejected in both orders
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_early_hd(late_hd); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_late_hd(early_hd); });
+    }
+
+    nestedContainerGenericArgsTest() {
+        # Prebuilt container types (list, *list, hash<string, ...>, *hash<string, ...>) must report located paths
+        assertEq("list<enum<::SpnOther::X::En>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_prebuilt_list_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<string, hash<::SpnOther::X::Hd>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_prebuilt_hash_hd").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<list<enum<::SpnOuter::X::En>>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_early_list_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<list<enum<::SpnOther::X::En>>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_list_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<string, enum<::SpnOuter::X::En>>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_early_hash_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<string, enum<::SpnOther::X::En>>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_hash_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<*list<*enum<::SpnOther::X::En>>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_opt_list_opt_en").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<*hash<string, *hash<::SpnOther::X::Hd>>>>",
+            Function::forName("Qore::SpnQOuter2::spn_take_gen_late_opt_hash_opt_hd").getVariants()[0]
+                .getParamTypes()[0].getPathName());
+
+        # Matching list<enum> generic args succeed in both early and late orders; siblings rejected
+        auto early_list = new hash<Qore::SpnQOuter2::X::Gen<list<enum<SpnOuter::X::En>>>>(
+            {"v": (SpnOuter::X::En::One,)});
+        auto late_list = new hash<Qore::SpnQOuter2::X::Gen<list<enum<SpnOther::X::En>>>>(
+            {"v": (SpnOther::X::En::One,)});
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<list<enum<::SpnOuter::X::En>>>>", early_list.fullType(True));
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<list<enum<::SpnOther::X::En>>>>", late_list.fullType(True));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_early_list_en(early_list));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_list_en(late_list));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_early_list_en(late_list); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_late_list_en(early_list); });
+
+        # Matching hash<string, enum> generic args succeed in both orders; siblings rejected
+        auto early_hash = new hash<Qore::SpnQOuter2::X::Gen<hash<string, enum<SpnOuter::X::En>>>>(
+            {"v": {"k": SpnOuter::X::En::One}});
+        auto late_hash = new hash<Qore::SpnQOuter2::X::Gen<hash<string, enum<SpnOther::X::En>>>>(
+            {"v": {"k": SpnOther::X::En::One}});
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<string, enum<::SpnOuter::X::En>>>>", early_hash.fullType(True));
+        assertEq("hash<::Qore::SpnQOuter2::X::Gen<hash<string, enum<::SpnOther::X::En>>>>", late_hash.fullType(True));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_early_hash_en(early_hash));
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_hash_en(late_hash));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_early_hash_en(late_hash); });
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { Qore::SpnQOuter2::spn_take_gen_late_hash_en(early_hash); });
+
+        # Optional container & optional element nesting
+        auto opt_list = new hash<Qore::SpnQOuter2::X::Gen<*list<*enum<SpnOther::X::En>>>>(
+            {"v": (SpnOther::X::En::One, NOTHING)});
+        auto wrong_opt_list = new hash<Qore::SpnQOuter2::X::Gen<*list<*enum<SpnOuter::X::En>>>>(
+            {"v": (SpnOuter::X::En::One, NOTHING)});
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_opt_list_opt_en(opt_list));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            Qore::SpnQOuter2::spn_take_gen_late_opt_list_opt_en(wrong_opt_list);
+        });
+
+        auto opt_hash = new hash<Qore::SpnQOuter2::X::Gen<*hash<string, *hash<SpnOther::X::Hd>>>>(
+            {"v": {"k": new hash<SpnOther::X::Hd>({"v": 3}), "n": NOTHING}});
+        auto wrong_opt_hash = new hash<Qore::SpnQOuter2::X::Gen<*hash<string, *hash<SpnOuter::X::Hd>>>>(
+            {"v": {"k": new hash<SpnOuter::X::Hd>({"v": 3}), "n": NOTHING}});
+        assertEq(1, Qore::SpnQOuter2::spn_take_gen_late_opt_hash_opt_hd(opt_hash));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            Qore::SpnQOuter2::spn_take_gen_late_opt_hash_opt_hd(wrong_opt_hash);
+        });
+
+        # Typedef aliases over nested container generic types
+        Program p(PO_NEW_STYLE);
+        p.parse("%requires aotspnprobe
+typedef OtherEnList = list<enum<SpnOther::X::En>>;
+typedef GenOtherEnList = hash<Qore::SpnQOuter2::X::Gen<OtherEnList>>;
+int sub check() {
+    OtherEnList l = (SpnOther::X::En::One,);
+    GenOtherEnList g({\"v\": l});
+    auto a = g;
+    return Qore::SpnQOuter2::spn_take_gen_late_list_en(a);
+}
+", "typedef-nested");
+        assertEq(1, p.callFunction("check"));
+    }
+
+    unionCanonicalPrefixRefreshTest() {
+        # 1. Member-optional union: canonical path has no outer '*'
+        Type t_member_opt("union<*int, string>");
+        # 2. Redundant outer optional on member-optional union: canonical path has no outer '*'
+        Type t_redundant_opt("*union<*int, string>");
+        # 3. Explicitly optional union with required members: canonical path keeps outer '*'
+        Type t_explicit_opt("*union<int, string>");
+        # 4. Unions referencing relocated module enum/hashdecl
+        Type t_mod_member_opt("union<*enum<SpnOther::X::En>, string>");
+        Type t_mod_explicit_opt("*union<enum<SpnOther::X::En>, string>");
+
+        assertEq("union<*int, string>", t_member_opt.getPathName());
+        assertEq("union<*int, string>", t_redundant_opt.getPathName());
+        assertEq("*union<int, string>", t_explicit_opt.getPathName());
+        assertEq("union<*enum<::SpnOther::X::En>, string>", t_mod_member_opt.getPathName());
+        assertEq("*union<enum<::SpnOther::X::En>, string>", t_mod_explicit_opt.getPathName());
+
+        # Trigger unrelated namespace attachment (bumps qore_decl_location_generation -> forces refresh)
+        int n = SpnOuter::spn_stress_new();
+        Program p(PO_NEW_STYLE);
+        SpnOuter::spn_stress_attach(p, n);
+
+        # Every union must preserve its exact canonical outer prefix after refresh
+        assertEq("union<*int, string>", t_member_opt.getPathName());
+        assertEq("union<*int, string>", t_redundant_opt.getPathName());
+        assertEq("*union<int, string>", t_explicit_opt.getPathName());
+        assertEq("union<*enum<::SpnOther::X::En>, string>", t_mod_member_opt.getPathName());
+        assertEq("*union<enum<::SpnOther::X::En>, string>", t_mod_explicit_opt.getPathName());
+    }
+}

@@ -1,0 +1,146 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the clients that a REST client creates for another origin, with the verification opt-outs and the CA file of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A verification opt-out of a client (ssl_verify_cert False, accept_all_certs True, or a ssl_verify_mode without
+    SSL_VERIFY_PEER) applies only to the origin that it is given for: rest_tls_options_for_url(), with which a client
+    gives its TLS options to a client that it creates for another origin (RestClientIo::getTlsOptionsForUrl()), gives
+    that client the trust options and no opt-out, so that the other server is verified (qore#9124).  The client of
+    another origin with a certificate of a CA that the system does not trust is refused, and reached with the CA file
+    of the client; the client's own origin is reached with the opt-out.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class OtherOriginOptOutTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+class OtherOriginOptOutTest inherits QUnit::Test {
+    private {
+        #! the client's own server
+        *TlsClientOptionsServer own;
+        #! the server of another origin, with a certificate of another CA
+        *TlsClientOptionsServer other;
+    }
+
+    constructor() : QUnit::Test("other origin opt-out", "1.0") {
+        addTestCase("an opt-out does not reach another origin", \optOut());
+        addTestCase("another origin is verified with the client's CA file", \caFile());
+        addTestCase("an opt-out does not reach another origin in the tolerant process-wide mode", \tolerantMode());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            own = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+            other = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete own;
+        delete other;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the verification opt-outs
+    private list<hash<auto>> optOuts() {
+        return (
+            {"ssl_verify_cert": False},
+            {"ssl_verify_cert": "no"},
+            {"accept_all_certs": True},
+            {"ssl_verify_mode": SSL_VERIFY_NONE},
+        );
+    }
+
+    #! returns the client that the client creates for the URL, as a provider does
+    private RestClientIo::RestClientIo second(RestClientIo::RestClientIo client, string url) {
+        return new RestClientIo::RestClientIo({"url": url} + client.getTlsOptionsForUrl(url));
+    }
+
+    optOut() {
+        checkPki();
+        checkOptOuts();
+    }
+
+    #! the other origin is verified also when the process-wide mode does not verify servers: the client's opt-out
+    #! turns verification on for it (qore#9124)
+    tolerantMode() {
+        checkPki();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        # premise: a client without a verification setting follows the process-wide mode, also for another origin
+        {
+            RestClientIo::RestClientIo client({"url": own.url});
+            on_exit client.close();
+            RestClientIo::RestClientIo c2 = second(client, other.url);
+            on_exit c2.close();
+            assertEq(True, c2.restGet("/").body.ok, "another origin of a client without a verification setting in the "
+                "tolerant mode");
+        }
+        checkOptOuts();
+    }
+
+    #! checks that the opt-outs apply to the client's own origin and not to another origin
+    private checkOptOuts() {
+        foreach hash<auto> optout in (optOuts()) {
+            string what = sprintf("%y", optout);
+            RestClientIo::RestClientIo client({"url": own.url} + optout);
+            on_exit client.close();
+            # the client's own origin: the opt-out applies
+            assertEq(True, client.restGet("/").body.ok, what + ": own origin");
+            assertEq(True, second(client, own.url + "/other").restGet("/").body.ok, what + ": a client of the own "
+                "origin");
+            # another origin: the opt-out does not apply, and the server is refused
+            RestClientIo::RestClientIo c2 = second(client, other.url);
+            on_exit c2.close();
+            bool reached = False;
+            try {
+                c2.restGet("/");
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("certificate verify failed", ex.desc, what + ": another origin is verified");
+            }
+            assertFalse(reached, what + ": another origin is reached without verification");
+        }
+    }
+
+    caFile() {
+        checkPki();
+        foreach hash<auto> optout in (optOuts()) {
+            string what = sprintf("%y", optout);
+            # the CA file is that of the other server's CA: the own server is reached with the opt-out
+            RestClientIo::RestClientIo client({"url": own.url, "ssl_ca_file": other.pki.ca_file} + optout);
+            on_exit client.close();
+            assertEq(True, client.restGet("/").body.ok, what + ": own origin");
+            RestClientIo::RestClientIo c2 = second(client, other.url);
+            on_exit c2.close();
+            assertEq(True, c2.restGet("/").body.ok, what + ": another origin with the CA file");
+        }
+    }
+}

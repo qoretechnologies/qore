@@ -1,0 +1,33 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Builds an index with worker processes requested in a process whose ProviderIndexUtil module has no MessagePack
+# support, and prints the diagnostics of the build (the argument is the index directory)
+
+%requires DataProvider
+%requires ProviderIndex
+
+printf("MSGPACK:%y\n", ProviderIndexUtil::hasMessagePack());
+hash<ProviderIndexInspectionInfo> inspection = ProviderIndex::inspect(auto sub () {
+    return ProviderIndex::createDataProviderIndex(NOTHING, ARGV[0], <ProviderIndexCreateOptions>{
+        "load_known_factories": False,
+        "load_typescript_actions": False,
+        "workers": 1,
+        "apps": ("QoreTestDiagHealthyApp",),
+    });
+});
+printf("EXCEPTION:%y\n", exists inspection.exception);
+printf("PUBLISHED:%y\n", exists inspection.result.path);
+foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.records) {
+    printf("RECORD:%s|%s|%s|%s\n", record.reason.toString(), record.severity.toString(), record.app ?? "",
+        record.text);
+}
+printf("TOTAL:%d\n", inspection.diagnostics.total);
+printf("RESULT-TOTAL:%d\n", inspection.result.diagnostics.total);
+if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) {
+    File f();
+    f.open2(ENV.QORE_TEST_EXEC_MODE_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    f.write(string(int((new Program(get_parse_options())).getExecMode())));
+    f.close();
+}

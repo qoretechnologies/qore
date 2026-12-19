@@ -1,0 +1,400 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Sandboxed or restricted code cannot create or configure a sandbox with looser resource limits than the sandboxes that
+# govern it (qore#9420): a SandboxManager that it creates (constructor, copy(), createLockdown(), createWebSafe())
+# starts with each limit no looser than its own, and setting a looser limit, or no limit where it has one, raises
+# SANDBOX-ACCESS-ERROR.  Its own limits are the tightest of the limits of its calls into sandboxes and of the sandbox
+# that governs it, also in threads that it starts, in closures that the host calls later and in Programs that it
+# creates.  Code that no sandbox limits, and trusted code (also when sandboxed code calls it), is not capped.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class UntrustedLimitCapsTest
+
+class UntrustedLimitCapsTest inherits QUnit::Test {
+    public {
+        #! the limits of the sandbox that governs the sandboxed code of the test
+        const Caps = {
+            "threads": 3,
+            "wall": 50000,
+            "cpu": 40000,
+            "stack": 2 * 1024 * 1024,
+            "memory": 48 * 1024 * 1024,
+        };
+
+        #! the setter of each limit
+        const Setters = {
+            "threads": "setMaxThreads",
+            "wall": "setWallTimeLimit",
+            "cpu": "setCPUTimeLimit",
+            "stack": "setMaxStackSize",
+            "memory": "setMemoryLimit",
+        };
+
+        #! the code of the sandboxed Programs
+        const CapSource = "%modern
+hash<auto> sub limits(SandboxManager sm) {
+    return {
+        'threads': sm.getMaxThreads(),
+        'wall': sm.getWallTimeLimit(),
+        'cpu': sm.getCPUTimeLimit(),
+        'stack': sm.getMaxStackSize(),
+        'memory': sm.getMemoryLimit(),
+    };
+}
+hash<auto> sub created(string how, *SandboxManager src) {
+    SandboxManager sm;
+    switch (how) {
+        case 'new': sm = new SandboxManager(); break;
+        case 'lockdown': sm = SandboxManager::createLockdown(); break;
+        case 'websafe': sm = SandboxManager::createWebSafe(); break;
+        case 'copy': sm = src.copy(); break;
+    }
+    return limits(sm);
+}
+# sets a limit on a new manager; returns the result and the limit that the manager reports then
+hash<auto> sub set(string method, string key, int value) {
+    SandboxManager sm();
+    string result;
+    try {
+        call_object_method(sm, method, value);
+        result = 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
+    }
+    return {'result': result, 'limit': limits(sm){key}};
+}
+# calls code of the host, then creates a manager
+hash<auto> sub created_after(code host_call) {
+    host_call();
+    return created('new');
+}
+# creates a manager in code of another sandboxed Program
+hash<auto> sub created_in(Program p) {
+    return p.callFunction('created', 'new');
+}
+# creates a manager in code of another sandboxed Program and gives the result to code of the host
+nothing sub created_in_to(Program p, code store) {
+    store(p.callFunction('created', 'new'));
+}
+# creates a manager in a thread that this code starts
+auto sub created_in_thread(string how, *SandboxManager src) {
+    Queue q();
+    background sub () {
+        try {
+            q.push(created(how, src));
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get();
+}
+# sets a limit in a thread that this code starts
+hash<auto> sub set_in_thread(string method, string key, int value) {
+    Queue q();
+    background sub () {
+        q.push(set(method, key, value));
+    }();
+    return q.get();
+}
+# returns a closure that creates a manager, for the host to call later
+code sub creator() {
+    return hash<auto> sub () { return created('new'); };
+}
+# creates a Program, which has no sandbox of its own, and creates a manager in its code
+hash<auto> sub created_in_child(string src) {
+    Program c(PO_NEW_STYLE);
+    c.parse(src, 'child');
+    return c.callFunction('created', 'new');
+}
+# sets a limit on a manager that the host gives; returns the result and the limit that the manager reports then
+hash<auto> sub set_on(SandboxManager sm, string method, string key, int value) {
+    string result;
+    try {
+        call_object_method(sm, method, value);
+        result = 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err;
+    }
+    return {'result': result, 'limit': limits(sm){key}};
+}
+";
+    }
+
+    constructor() : QUnit::Test("UntrustedLimitCapsTest", "1.0", \ARGV) {
+        addTestCase("a sandbox that sandboxed code creates starts with its limits", \newTest());
+        addTestCase("the presets are capped where they are looser", \presetTest());
+        addTestCase("a copy is capped", \copyTest());
+        addTestCase("a looser limit is refused", \setLooserTest());
+        addTestCase("no limit is refused where there is one", \setNoLimitTest());
+        addTestCase("a limit at or below the cap is set", \setTighterTest());
+        addTestCase("only the limits that the sandbox has cap", \partialTest());
+        addTestCase("the tightest limit of the enclosing calls caps", \nestedTest());
+        addTestCase("a limit lowered during the call caps", \loweredTest());
+        addTestCase("restricted code without sandbox limits is not capped", \restrictedTest());
+        addTestCase("trusted code is not capped", \trustedTest());
+        addTestCase("the lockdown preset is capped where the caps are tighter", \lockdownTightTest());
+        addTestCase("the CPU and stack limits of the enclosing calls cap", \nestedCpuStackTest());
+        addTestCase("the limits of an enclosing call that could not be recorded cap", \lostBudgetTest());
+        addTestCase("a thread that sandboxed code starts is capped", \threadTest());
+        addTestCase("a sandboxed closure that the host calls later is capped", \closureTest());
+        addTestCase("a Program that sandboxed code creates is capped", \childProgramTest());
+        addTestCase("a host's sandbox without a limit is capped when sandboxed code sets it", \hostManagerTest());
+        addTestCase("the caller's sandbox caps the code of a Program without a sandbox", \callerSandboxTest());
+        addTestCase("a negative limit is a configuration error, also under a cap", \negativeTest());
+
+        set_return_value(main());
+    }
+
+    #! returns a manager with the given limits
+    private SandboxManager manager(hash<auto> limits = Caps) {
+        SandboxManager sm();
+        foreach hash<auto> i in (limits.pairIterator()) {
+            call_object_method(sm, Setters{i.key}, i.value);
+        }
+        return sm;
+    }
+
+    #! returns a sandboxed Program with the given manager
+    private Program pgm(*SandboxManager sm, int po = 0) {
+        Program p(PO_NEW_STYLE | po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(CapSource, "caps");
+        return p;
+    }
+
+    newTest() {
+        Program p = pgm(manager());
+        assertEq(Caps, p.callFunction("created", "new"));
+    }
+
+    presetTest() {
+        # every limit of the lockdown preset is tighter than the caps: it keeps them
+        Program p = pgm(manager());
+        assertEq({
+            "threads": 1,
+            "wall": 5000,
+            "cpu": 1000,
+            "stack": 1024 * 1024,
+            "memory": 10 * 1024 * 1024,
+        }, p.callFunction("created", "lockdown"));
+        # the web-safe preset has more threads and memory than the caps
+        assertEq({
+            "threads": Caps.threads,
+            "wall": 30000,
+            "cpu": 10000,
+            "stack": 2 * 1024 * 1024,
+            "memory": Caps.memory,
+        }, p.callFunction("created", "websafe"));
+    }
+
+    copyTest() {
+        Program p = pgm(manager());
+        # a manager without limits that the host gives to the sandboxed code
+        assertEq(Caps, p.callFunction("created", "copy", new SandboxManager()));
+        # one with looser and tighter limits
+        SandboxManager mixed = manager({"threads": 2, "wall": 99000, "cpu": 1000, "stack": 0, "memory": 1024});
+        assertEq({"threads": 2, "wall": Caps.wall, "cpu": 1000, "stack": Caps.stack, "memory": 1024},
+            p.callFunction("created", "copy", mixed));
+        # the host's manager is not changed
+        assertEq(99000, mixed.getWallTimeLimit());
+        assertEq(0, mixed.getMaxStackSize());
+    }
+
+    setLooserTest() {
+        Program p = pgm(manager());
+        foreach hash<auto> i in (Setters.pairIterator()) {
+            hash<auto> h = p.callFunction("set", i.value, i.key, Caps{i.key} + 1);
+            assertEq("SANDBOX-ACCESS-ERROR", h.result, i.key);
+            # the new manager keeps its cap
+            assertEq(Caps{i.key}, h.limit, i.key);
+        }
+    }
+
+    setNoLimitTest() {
+        Program p = pgm(manager());
+        foreach hash<auto> i in (Setters.pairIterator()) {
+            hash<auto> h = p.callFunction("set", i.value, i.key, 0);
+            assertEq("SANDBOX-ACCESS-ERROR", h.result, i.key);
+            assertEq(Caps{i.key}, h.limit, i.key);
+        }
+        # a negative thread limit is no limit as well
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set", "setMaxThreads", "threads", -1).result);
+    }
+
+    setTighterTest() {
+        Program p = pgm(manager());
+        foreach hash<auto> i in (Setters.pairIterator()) {
+            assertEq({"result": "set", "limit": Caps{i.key}}, p.callFunction("set", i.value, i.key, Caps{i.key}),
+                i.key);
+            assertEq({"result": "set", "limit": Caps{i.key} - 1},
+                p.callFunction("set", i.value, i.key, Caps{i.key} - 1), i.key);
+        }
+    }
+
+    partialTest() {
+        # a sandbox with only a memory limit
+        Program p = pgm(manager({"memory": Caps.memory}));
+        assertEq({"threads": 0, "wall": 0, "cpu": 0, "stack": 0, "memory": Caps.memory},
+            p.callFunction("created", "new"));
+        assertEq({"result": "set", "limit": 0}, p.callFunction("set", "setWallTimeLimit", "wall", 0));
+        assertEq({"result": "set", "limit": 999999}, p.callFunction("set", "setWallTimeLimit", "wall", 999999));
+        assertEq("SANDBOX-ACCESS-ERROR", p.callFunction("set", "setMemoryLimit", "memory", 0).result);
+    }
+
+    nestedTest() {
+        # the code of b runs in a call of a, whose limits are tighter for memory and wall time, looser for the rest
+        hash<auto> outer = Caps + {"memory": 16 * 1024 * 1024, "wall": 20000, "cpu": 99000};
+        Program a = pgm(manager(outer));
+        Program b = pgm(manager());
+        assertEq(Caps + {"memory": outer.memory, "wall": outer.wall}, a.callFunction("created_in", b));
+        # called directly, b has its own limits
+        assertEq(Caps, b.callFunction("created", "new"));
+    }
+
+    loweredTest() {
+        SandboxManager sm = manager();
+        Program p = pgm(sm);
+        # the host lowers the limits during the call: the call keeps its own, but the code is capped by the new ones
+        code lower = sub () {
+            sm.setMemoryLimit(Caps.memory / 2);
+            sm.setWallTimeLimit(Caps.wall / 2);
+        };
+        assertEq(Caps + {"memory": Caps.memory / 2, "wall": Caps.wall / 2}, p.callFunction("created_after", lower));
+    }
+
+    restrictedTest() {
+        # no sandbox governs this code, but its Program restricts a functional domain
+        Program r = pgm(NOTHING, PO_NO_PROCESS_CONTROL);
+        assertEq({"threads": 0, "wall": 0, "cpu": 0, "stack": 0, "memory": 0}, r.callFunction("created", "new"));
+        assertEq({"result": "set", "limit": 1024 * 1024 * 1024},
+            r.callFunction("set", "setMemoryLimit", "memory", 1024 * 1024 * 1024));
+    }
+
+    callerSandboxTest() {
+        # the code of a Program without a sandbox of its own, restricted, that sandboxed code calls is governed by the
+        # caller's sandbox: its thread limit, which no call budget records, caps the code too
+        Program r = pgm(NOTHING, PO_NO_PROCESS_CONTROL);
+        Program p = pgm(manager());
+        assertEq(Caps, p.callFunction("created_in", r));
+    }
+
+    lockdownTightTest() {
+        # caps tighter than every limit of the lockdown preset (which has 1 thread, the tightest thread limit)
+        hash<auto> tight = {"threads": 1, "wall": 1000, "cpu": 500, "stack": 512 * 1024, "memory": 5 * 1024 * 1024};
+        Program p = pgm(manager(tight));
+        assertEq(tight, p.callFunction("created", "lockdown"));
+        assertEq(tight + {"threads": 1}, p.callFunction("created", "websafe"));
+    }
+
+    nestedCpuStackTest() {
+        # the code of b runs in a call of a, whose CPU and stack limits are tighter, the rest looser
+        hash<auto> outer = Caps + {"cpu": 20000, "stack": 1024 * 1024, "memory": 96 * 1024 * 1024, "wall": 99000};
+        Program a = pgm(manager(outer));
+        Program b = pgm(manager());
+        assertEq(Caps + {"cpu": outer.cpu, "stack": outer.stack}, a.callFunction("created_in", b));
+    }
+
+    lostBudgetTest() {
+        # the hook that makes a budget recording fail exists in debug builds only
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        # the budget of the call of a, which has only a tighter memory limit, cannot be recorded: its limits cap the
+        # code that runs in the call as a recorded budget's do; the call then fails, as a lost budget fails it
+        Program a = pgm(manager({"memory": 16 * 1024 * 1024}));
+        Program b = pgm(manager());
+        *hash<auto> got;
+        code store = sub (hash<auto> h) { got = h; };
+        call_function("dbg_sandbox_fail_next_budgets", 1);
+        on_exit call_function("dbg_sandbox_fail_next_budgets", 0);
+        try {
+            a.callFunction("created_in_to", b, store);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SANDBOX-ERROR", ex.err, ex.desc);
+        }
+        call_function("dbg_sandbox_fail_next_budgets", 0);
+        assertEq(Caps + {"memory": 16 * 1024 * 1024}, got);
+    }
+
+    threadTest() {
+        Program p = pgm(manager());
+        assertEq(Caps, p.callFunction("created_in_thread", "new"));
+        assertEq(Caps, p.callFunction("created_in_thread", "copy", new SandboxManager()));
+        hash<auto> h = p.callFunction("set_in_thread", "setMemoryLimit", "memory", Caps.memory + 1);
+        assertEq({"result": "SANDBOX-ACCESS-ERROR", "limit": Caps.memory}, h);
+        # in a call of an outer sandbox with a tighter memory limit, the thread keeps the call's limit
+        Program a = pgm(manager(Caps + {"memory": 16 * 1024 * 1024}));
+        assertEq(Caps + {"memory": 16 * 1024 * 1024}, a.callFunction("created_in_thread", "new"));
+    }
+
+    closureTest() {
+        Program p = pgm(manager());
+        code c = p.callFunction("creator");
+        # the host calls the sandboxed code's closure outside any call of the Program
+        assertEq(Caps, c());
+    }
+
+    childProgramTest() {
+        Program p = pgm(manager());
+        # the Program that the sandboxed code creates has no sandbox of its own: the sandbox of its creator governs it
+        assertEq(Caps, p.callFunction("created_in_child", CapSource));
+    }
+
+    hostManagerTest() {
+        Program p = pgm(manager());
+        foreach hash<auto> i in (Setters.pairIterator()) {
+            # a manager of the host without the limit (0): a limit above the cap is refused, though tighter than none
+            SandboxManager sm();
+            assertEq({"result": "SANDBOX-ACCESS-ERROR", "limit": 0},
+                p.callFunction("set_on", sm, i.value, i.key, Caps{i.key} + 1), i.key + ": above the cap");
+            # so is no limit, although the manager has none
+            assertEq({"result": "SANDBOX-ACCESS-ERROR", "limit": 0},
+                p.callFunction("set_on", sm, i.value, i.key, 0), i.key + ": none");
+            # one with a looser limit: a value between the cap and its limit is refused
+            SandboxManager loose = manager({i.key: Caps{i.key} * 2});
+            assertEq({"result": "SANDBOX-ACCESS-ERROR", "limit": Caps{i.key} * 2},
+                p.callFunction("set_on", loose, i.value, i.key, Caps{i.key} + 1), i.key + ": between");
+            # the cap itself is set
+            assertEq({"result": "set", "limit": Caps{i.key}},
+                p.callFunction("set_on", sm, i.value, i.key, Caps{i.key}), i.key + ": the cap");
+        }
+    }
+
+    negativeTest() {
+        Program p = pgm(manager());
+        foreach string key in (("wall", "cpu", "stack", "memory")) {
+            assertEq({"result": "SANDBOX-CONFIG-ERROR", "limit": Caps{key}},
+                p.callFunction("set", Setters{key}, key, -1), key);
+        }
+    }
+
+    trustedTest() {
+        # code that no sandbox governs creates and sets what it likes
+        SandboxManager sm();
+        assertEq(0, sm.getMemoryLimit());
+        sm.setMemoryLimit(1024 * 1024 * 1024);
+        assertEq(1024 * 1024 * 1024, sm.getMemoryLimit());
+        sm.setMemoryLimit(0);
+        assertEq(0, sm.getMemoryLimit());
+        # also while a sandboxed call runs: the host's code that the sandboxed code calls is trusted
+        Program p = pgm(manager());
+        code mk = sub () {
+            SandboxManager m();
+            m.setWallTimeLimit(0);
+            m.setMemoryLimit(Caps.memory * 4);
+            assertEq(Caps.memory * 4, m.getMemoryLimit());
+            assertEq(0, m.getMaxThreads());
+        };
+        p.callFunction("created_after", mk);
+    }
+}

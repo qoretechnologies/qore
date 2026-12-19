@@ -60,6 +60,12 @@ struct FastRouteResponseParts {
 };
 
 DLLLOCAL void fast_route_error(ExceptionSink* xsink, const char* fmt, ...);
+//! checks the value of a header of a fast route response as an HTTP header value (see q_check_http_string())
+/** @param what the label of the value in the exception; the value is not shown
+
+    @return 0 if the value can be sent, -1 if not and an \c HTTP-FAST-ROUTE-ERROR exception was raised
+*/
+DLLLOCAL int fast_route_check_header_value(const char* what, const QoreString& value, ExceptionSink* xsink);
 DLLLOCAL bool fast_route_parse_parts(const char* what, QoreValue val, FastRouteResponseParts& parts,
         ExceptionSink* xsink);
 DLLLOCAL std::shared_ptr<const HttpFastResponse> fast_route_build_response(const char* what,

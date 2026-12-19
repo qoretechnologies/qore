@@ -57,52 +57,82 @@ std::vector<FunctionEntry*> FunctionList::getEntriesInDeclarationOrder() const {
 FunctionList::FunctionList(const FunctionList& old, qore_ns_private* ns, const QoreParseOptions& po) {
     bool no_user = static_cast<bool>(po & PO_NO_INHERIT_USER_FUNC_VARIANTS);
     bool no_builtin = static_cast<bool>(po & PO_NO_SYSTEM_FUNC_VARIANTS);
-    for (fl_map_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
-        QoreFunction* f = i->second->getFunction();
-        // all user functions with all of their variants are shared for a debugger
-        if (q_inherit_all_user_code && !f->hasBuiltin()) {
-            if (no_user) {
+    // adds an entry copied from \a old; the Program that the namespace is copied into does not export the public user
+    // functions that it inherited, as it does not export the classes that it inherited (qore#9051): the entry is the
+    // list's own.  The entry is released if it cannot be added
+    auto add_inherited = [this](FunctionEntry* fe, const QoreFunction* f) {
+        fe->inherited = f->hasUserPublic();
+        try {
+            insert(std::make_pair(fe->getName(), fe));
+        } catch (...) {
+            fe->deref();
+            throw;
+        }
+    };
+    // makes an entry that shares the given function with the entry that it is a copy of; the function is referenced
+    // once the entry holds it, so that nothing is left referenced if the entry cannot be made
+    auto new_shared_entry = [ns](const char* name, QoreFunction* f) -> FunctionEntry* {
+        FunctionEntry* fe = new FunctionEntry(name, f, ns);
+        f->ref();
+        return fe;
+    };
+    // the destructor is not called if the constructor throws, so the entries added are released here
+    try {
+        for (fl_map_t::const_iterator i = old.begin(), e = old.end(); i != e; ++i) {
+            QoreFunction* f = i->second->getFunction();
+            // all user functions with all of their variants are shared for a debugger
+            if (q_inherit_all_user_code && !f->hasBuiltin()) {
+                if (no_user) {
+                    continue;
+                }
+                FunctionEntry* fe = new_shared_entry(i->first, f);
+                fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
+                // both entries share the function (qore#7588)
+                fe->setSharesFunction();
+                i->second->setSharesFunction();
+                fe->setDeclSeq(i->second->getDeclSeq());
+                add_inherited(fe, f);
                 continue;
             }
-            f->ref();
-            FunctionEntry* fe = new FunctionEntry(i->first, f, ns);
-            fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
-            // both entries share the function (qore#7588)
-            fe->setSharesFunction();
-            i->second->setSharesFunction();
-            fe->setDeclSeq(i->second->getDeclSeq());
-            insert(std::make_pair(fe->getName(), fe));
-            continue;
-        }
-        if (f->allPrivate()) {
-            continue;
-        }
-        if (!f->hasBuiltin()) {
-            if (no_user || !f->hasUserPublic())
+            if (f->allPrivate()) {
                 continue;
-        } else if (no_builtin && !f->hasUserPublic())
-            continue;
+            }
+            if (!f->hasBuiltin()) {
+                if (no_user || !f->hasUserPublic()) {
+                    continue;
+                }
+            } else if (no_builtin && !f->hasUserPublic()) {
+                continue;
+            }
 
-        // copy by reference if possible
-        FunctionEntry* fe;
-        if (!f->hasPrivate() && (!no_user || !f->hasUser()) && (!no_builtin || !f->hasBuiltin())
-            && (f->getModuleName() || !get_module_context_name())) {
-            QoreFunction* func = i->second->getFunction();
-            func->ref();
-            fe = new FunctionEntry(i->first, func, ns);
-            // a variant that a binary module adds to the function at run time is added to the namespaces that share
-            // it (qore#7540)
-            fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
-            // both entries share the function (qore#7588)
-            fe->setSharesFunction();
-            i->second->setSharesFunction();
-        } else {
-            // otherwise we have to make a new function object with only the desired visible variants
-            // pass po.getLo() until QoreFunction is migrated to QoreParseOptions
-            fe = new FunctionEntry(i->first, new QoreFunction(*f, po.getLo()), ns);
+            // copy by reference if possible
+            FunctionEntry* fe;
+            if (!f->hasPrivate() && (!no_user || !f->hasUser()) && (!no_builtin || !f->hasBuiltin())
+                && (f->getModuleName() || !get_module_context_name())) {
+                fe = new_shared_entry(i->first, f);
+                // a variant that a binary module adds to the function at run time is added to the namespaces that
+                // share it (qore#7540)
+                fe->setSharedUnowned(i->second->isSharedUnowned() || !i->second->getNamespace()->ownedByProgram());
+                // both entries share the function (qore#7588)
+                fe->setSharesFunction();
+                i->second->setSharesFunction();
+            } else {
+                // otherwise we have to make a new function object with only the desired visible variants
+                // pass po.getLo() until QoreFunction is migrated to QoreParseOptions
+                QoreFunction* nf = new QoreFunction(*f, po.getLo());
+                try {
+                    fe = new FunctionEntry(i->first, nf, ns);
+                } catch (...) {
+                    nf->deref();
+                    throw;
+                }
+            }
+            fe->setDeclSeq(i->second->getDeclSeq());
+            add_inherited(fe, f);
         }
-        fe->setDeclSeq(i->second->getDeclSeq());
-        insert(std::make_pair(fe->getName(), fe));
+    } catch (...) {
+        del();
+        throw;
     }
 }
 
@@ -259,6 +289,12 @@ int FunctionList::importSystemFunctions(const FunctionList& src, qore_ns_private
         if (i->second->hasBuiltin()) {
             fl_map_t::const_iterator ci = fl_map_t::find(i->second->getName());
             if (ci != fl_map_t::end() && !ci->second->getFunction()->injected()) {
+                // a function of a binary module that the Program loaded itself, imported from the parent that has
+                // the module too, is the function to import (qore#8863)
+                if (qore_import_is_own_module_definition(i->second->getFunction()->getModuleName(),
+                        ci->second->getFunction()->getModuleName())) {
+                    continue;
+                }
                 xsink->raiseException("IMPORT-SYSTEM-API-ERROR", "cannot import system function %s::%s() due to an " \
                     "existing function without the injection flag set", ns->name.c_str(), ci->second->getName());
                 break;

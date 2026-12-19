@@ -359,7 +359,9 @@ public class DropboxRestClient inherits RestClient::RestClient, DropboxRestClien
         content_lock.lock();
         on_exit content_lock.unlock();
         if (!content) {
-            content = cast<DropboxRestClient>(copyWithUrl(ContentUrl));
+            # the content host is another origin: the TLS opt-out, pin and client certificate of this client apply only to
+            # its own (qore#9124)
+            content = cast<DropboxRestClient>(copyForOtherOrigin(ContentUrl));
         }
         return content;
     }
@@ -427,7 +429,9 @@ public class DropboxRestClientIo inherits RestClientIo::RestClientIo, DropboxRes
         content_lock.lock();
         on_exit content_lock.unlock();
         if (!content) {
-            content = cast<DropboxRestClientIo>(copyWithUrl(ContentUrl));
+            # the content host is another origin: the TLS opt-out, pin and client certificate of this client apply only to
+            # its own (qore#9124)
+            content = cast<DropboxRestClientIo>(copyForOtherOrigin(ContentUrl));
         }
         return content;
     }

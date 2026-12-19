@@ -207,13 +207,15 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
 
     #! Returns the data provider name
     string getName() {
-        return opts.path ?? "ndjson";
+        # the location is given with any password masked (qore#9022)
+        return opts.path ? get_masked_url(opts.path) : "ndjson";
     }
 
     #! Returns the data provider description
     *string getDesc() {
         if (opts.path) {
-            return sprintf("NDJSON data provider for file: %s", opts.path);
+            # the location is given with any password masked (qore#9022)
+            return sprintf("NDJSON data provider for file: %s", get_masked_url(opts.path));
         }
         return "NDJSON data provider";
     }
@@ -251,7 +253,12 @@ public class NdjsonReadDataProvider inherits DataProvider::AbstractDataProvider 
         } else {
             # the path is the creator's input (qore#7806)
             check_creator_file_access("the 'path' option");
-            stream = new FileInputStream(opts.path);
+            try {
+                stream = new FileInputStream(opts.path);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error gives the path with any password masked (qore#9022)
+                rethrow ex.err, maskPathError(ex.desc, opts.path), ex.arg;
+            }
         }
         return new InputStreamNdjsonIterator(stream, getIteratorOptions());
     }

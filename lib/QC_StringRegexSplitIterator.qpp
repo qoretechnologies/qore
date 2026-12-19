@@ -57,10 +57,7 @@ StringRegexSplitIterator::StringRegexSplitIterator(const QoreStringNode* s, cons
 
 StringRegexSplitIterator::StringRegexSplitIterator(const StringRegexSplitIterator& old, ExceptionSink* xsink)
         : subject(old.subject), original(old.original ? old.original->stringRefSelf() : nullptr),
-          regex(old.regex), with_separator(old.with_separator),
-          // Subject is the same memory as `old`'s; if `old` already validated it,
-          // we can skip the first-call rescan in the new iterator too.
-          utf_validated(old.utf_validated) {
+          regex(old.regex), with_separator(old.with_separator) {
     // Fresh iterator; offset / piece_* / m_valid / exhausted default-initialise.
     if (subject) {
         subject->ref();
@@ -84,7 +81,7 @@ StringRegexSplitIterator::~StringRegexSplitIterator() {
 }
 
 bool StringRegexSplitIterator::next(ExceptionSink* xsink) {
-    if (exhausted || !subject || !regex) {
+    if (exhausted || !subject || !regex || !md) {
         m_valid = false;
         if (!exhausted) {
             exhausted = true;
@@ -94,53 +91,40 @@ bool StringRegexSplitIterator::next(ExceptionSink* xsink) {
 
     const size_t src_len = subject->size();
 
-    // If offset is past end, we're done.  Note: unlike byte-split, a regex
-    // match at the very end produces a trailing empty piece by the else
-    // branch below in the previous iteration and sets exhausted.
-    if (search_offset > src_len) {
+    if (!matches) {
+        matches = std::make_unique<QoreRegexGlobalMatch>(regex->getPattern(), subject->c_str(), src_len, md);
+    } else if (matches->isDone()) {
+        // the last separator was an empty match at the end of the subject, which ends the last piece
         exhausted = true;
         m_valid = false;
         return false;
     }
 
-    int rc = qore_pcre2_match(regex->getPattern(),
-        reinterpret_cast<PCRE2_SPTR8>(subject->c_str()),
-        src_len, search_offset,
-        utf_validated ? PCRE2_NO_UTF_CHECK : 0,
-        md, &scan);
-
-    if (rc < 1) {
-        // NOMATCH (or benign PCRE2 error): trailing piece is the rest of
-        // the subject.  Stop after yielding it.
-        if (qore_pcre2_check_match_error(rc, xsink, subject->c_str(), src_len)) {
-            // Unknown error — surface as an exception rather than silently
-            // truncating iteration.
-            assert(*xsink);
-            exhausted = true;
-            m_valid = false;
-            return false;
-        }
+    int rc = matches->next(xsink);
+    if (rc < 0) {
+        // an error, which has raised an exception, rather than silently truncating the iteration
+        assert(*xsink);
+        exhausted = true;
+        m_valid = false;
+        return false;
+    }
+    if (!rc) {
+        // no more separators: the last piece is the rest of the subject
         piece_off = offset;
         piece_len = src_len - offset;
-        offset = src_len + 1;
+        offset = src_len;
         exhausted = true;
         m_valid = true;
         return true;
     }
 
-    // Successful match — subject is verified valid UTF-8; skip rescan
-    // on subsequent pcre2_match calls.
-    utf_validated = true;
-
-    PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+    const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
     size_t match_start = ovector[0];
     size_t match_end = ovector[1];
 
     piece_off = offset;
     piece_len = (with_separator ? match_end : match_start) - offset;
     offset = match_end;
-    search_offset = match_start == match_end ? qore_regex_after_empty_match(subject->c_str(), src_len, match_end)
-                                              : match_end;
     m_valid = true;
     return true;
 }
@@ -160,7 +144,7 @@ QoreValue StringRegexSplitIterator::getValue(ExceptionSink* xsink) {
 }
 
 void StringRegexSplitIterator::reset() {
-    search_offset = 0;
+    matches.reset();
     offset = 0;
     piece_off = 0;
     piece_len = 0;

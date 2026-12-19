@@ -251,6 +251,7 @@ public class Http1ClientConnection inherits HttpClientConnection {
     /** The capacity check is performed atomically inside poll_op.submitRequest()
         under the stream_lock.
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise) {
@@ -300,6 +301,7 @@ public class Http1ClientConnection inherits HttpClientConnection {
 
         @see submitRequestImpl()
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestStreaming(string method, string path, *hash<auto> headers,
             *data body, Channel channel, bool streaming = True,
@@ -425,6 +427,7 @@ public class Http1ClientConnection inherits HttpClientConnection {
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers,
             *data body, Queue queue, *EventNotifier notifier) {

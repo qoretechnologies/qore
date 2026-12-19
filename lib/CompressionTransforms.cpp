@@ -844,16 +844,16 @@ private:
 };
 
 const char* CompressionTransforms::getContentCodingAlgorithm(const char* content_coding) {
-    if (!content_coding || !*content_coding || !strcasecmp(content_coding, "identity")) {
+    if (!content_coding || !*content_coding || !qore_ascii_strcasecmp(content_coding, "identity")) {
         return nullptr;
     }
-    if (!strcasecmp(content_coding, "deflate") || !strcasecmp(content_coding, "x-deflate")) {
+    if (!qore_ascii_strcasecmp(content_coding, "deflate") || !qore_ascii_strcasecmp(content_coding, "x-deflate")) {
         return ALG_ZLIB;
     }
-    if (!strcasecmp(content_coding, "x-gzip")) {
+    if (!qore_ascii_strcasecmp(content_coding, "x-gzip")) {
         return ALG_GZIP;
     }
-    if (!strcasecmp(content_coding, "x-bzip2")) {
+    if (!qore_ascii_strcasecmp(content_coding, "x-bzip2")) {
         return ALG_BZIP2;
     }
     return content_coding;

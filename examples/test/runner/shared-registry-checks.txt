@@ -4,8 +4,6 @@ delegates qlib/AssemblyAiDataProvider/AssemblyAiActions.qc AssemblyAiActions::re
 delegates qlib/AwsTextractDataProvider/AwsTextractOperationDataProvider.qc AwsTextractActions::registerNativeActions
 delegates qlib/BedrockDataProvider/BedrockActions.qc BedrockActions::registerActions
 delegates qlib/BitbucketDataProvider/BitbucketCodecs.qc BitbucketCodecs::register
-delegates qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories
-delegates qlib/DataProvider/DataProvider.qc DataProvider::registerKnownTypes
 module-load qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerLazyValue
 delegates qlib/DbDataProvider/DbDataProvider.qm registerDbVendorApp
 delegates qlib/DeepSeekDataProvider/DeepSeekActions.qc DeepSeekActions::registerActions

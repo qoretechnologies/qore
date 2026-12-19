@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ReceiverLifetimeTest
+
+#! Tests that an object read as a method call's receiver is destroyed when its last reference goes (issue #8730)
+/** In the IR, the JIT and programs compiled with qcc, an object read from a local variable as the receiver of a
+    method call was destroyed at the end of the statement instead of at the later write of the variable when the call
+    also passed the variable as its argument (<tt>o.m(o)</tt> with an untyped variable) or wrote it in its arguments
+    (<tt>o.m(o = NOTHING)</tt>): a call whose arguments can have side effects checks its receiver before and after
+    them, and pins the code of a member that it can call (qore#8419), and the read used by these was held until the
+    end of the statement.  The AST interpreter holds the receiver while the call runs, so the write after the call
+    destroys the object.
+
+    The checks are in receiver-lifetime-worker.qr, which is run in each execution mode, on the IR tier and as a
+    program compiled with qcc at -O0 and -O3; every run must give the results below, which are those of the AST
+    interpreter.  A receiver read from a global variable, a member or through a reference lives until the end of the
+    statement in every mode.  The call can also be in a later block of the statement than the read, where a ?:, ??, && or ||
+    in its arguments merges, also when the call is itself under an && or an || that merges after it.
+
+    The statements of receiver-lifetime-fallback-worker.qr have more blocks than the search for the uses of the read
+    takes, or a loop, in the call's arguments: every mode but the AST interpreter keeps the receiver read until the
+    statement ends there (FallbackExpected), which the test pins so that a change to it is made on purpose.
+*/
+class ReceiverLifetimeTest inherits QUnit::Test {
+    public {
+        #! the events of each check of the worker, which it makes twice (the "-again" checks)
+        const Expected = {
+            "param-auto-arg": "call,destroyed,mark",
+            "param-typed-arg": "call,destroyed,mark",
+            "param-auto-overwrite": "call,destroyed,mark",
+            "param-typed-overwrite": "call,destroyed,mark",
+            "param-object-overwrite": "call,destroyed,mark",
+            "param-resolved-overwrite": "call a,destroyed a,mark,destroyed b",
+            "local-auto-arg": "call,destroyed,mark",
+            "local-call-arg": "call,destroyed,mark",
+            "local-call-overwrite": "call,destroyed,mark",
+            "local-typed-overwrite": "call,destroyed,mark",
+            "local-typed-overwrite-only": "call,destroyed,mark",
+            "local-member-code-overwrite": "call,destroyed,mark",
+            "try-arg": "call,destroyed,mark",
+            "try-overwrite": "call,destroyed,mark",
+            "ref-arg": "call,mark,destroyed,cleared",
+            "ref-overwrite": "call,mark,destroyed,cleared",
+            "global-auto-arg": "call,mark,destroyed",
+            "global-typed-arg": "call,mark,destroyed",
+            "global-auto-overwrite": "call,mark,destroyed",
+            "global-typed-overwrite": "call,mark,destroyed",
+            "member-arg": "call,mark,destroyed",
+            "member-overwrite": "call,mark,destroyed",
+            "typed-member-arg": "call,mark,destroyed",
+            "typed-member-overwrite": "call,mark,destroyed",
+            "throw-overwrite": "destroyed,ARG-ERROR",
+            "throw-in-call": "call,destroyed,CALL-ERROR",
+            # ?:, ??, && and || in the call's arguments: the call is in the block where they merge
+            "ternary-overwrite": "call,destroyed,mark",
+            "ternary-typed-overwrite": "call,destroyed,mark",
+            "coalesce-hash-overwrite": "destroyed,mark",
+            "loop-ternary-overwrite": "call w,destroyed w,mark,call w2,destroyed w2,mark",
+            "and-overwrite": "call,destroyed,mark",
+            "and-skipped": "call,destroyed,mark",
+            "or-overwrite": "call,destroyed,mark",
+            "or-skipped": "call,destroyed,mark",
+            "call-in-branch": "call,destroyed,mark",
+            "call-skipped": "destroyed,mark",
+            # the exception skips the call and the writes: the object lives until the function returns
+            "ternary-throw": "ARG-ERROR,destroyed",
+            "ternary-no-throw": "call,destroyed,mark",
+            # other shapes of calls and statements
+            "member-write-arg": "call,destroyed,mark",
+            "typed-member-write-arg": "call,destroyed,mark",
+            "nested-arg": "n,call,destroyed,mark",
+            "typed-nested-arg": "n,call,destroyed,mark",
+            "nested-overwrite": "n,call,destroyed,mark",
+            "typed-nested-overwrite": "n,call,destroyed,mark",
+            "static-overwrite": "sm,destroyed,mark",
+            "list-contains-overwrite": "destroyed,mark",
+            "delete-arg": "destroyed,OBJECT-ALREADY-DELETED",
+            "for-overwrite": "call f0,destroyed f0,mark,call f1,destroyed f1,mark",
+            "foreach-try-overwrite": "call a,destroyed a,mark,call b,destroyed b,mark",
+            "two-calls": "call,call,destroyed,mark",
+            "if-and-overwrite": "call,destroyed,mark,body",
+            # the call is the right operand of an && or an || that merges after it, and its arguments have a ?:
+            "stmt-guard-ternary": "call,destroyed,mark",
+            "stmt-guard-ternary-kept": "call,mark,destroyed",
+            "stmt-or-guard-ternary": "call,destroyed,mark",
+            "stmt-or-guard-ternary-kept": "call,mark,destroyed",
+            "if-guard-ternary": "call,destroyed,mark,body",
+            "if-guard-ternary-kept": "call,mark,body,destroyed",
+            "while-guard-ternary": "call w,destroyed w,mark,body",
+            "while-cond-ternary": "call w,destroyed w,mark,body,call w2,destroyed w2,mark,body",
+            "nested-ternary-overwrite": "call,destroyed,mark",
+            "nested-calls-ternary-overwrite": "call,call,call,destroyed,mark",
+        };
+
+        #! the events of each check of the fallback worker in the AST interpreter, which destroys the object at the
+        #! write after the call
+        const FallbackAstExpected = {
+            "many-blocks": "call,destroyed,mark",
+            "map-arg": "call,destroyed,mark",
+            "select-arg": "call,destroyed,mark",
+            "foldl-arg": "call,destroyed,mark",
+        };
+
+        #! the events of each check of the fallback worker in the other modes: the statement has more blocks after
+        #! the read than the search for its uses takes, or a loop, and the receiver read lives until the statement
+        #! ends (see design/temporary-lifetime.md)
+        const FallbackExpected = {
+            "many-blocks": "call,mark,destroyed",
+            "map-arg": "call,mark,destroyed",
+            "select-arg": "call,mark,destroyed",
+            "foldl-arg": "call,mark,destroyed",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        #! the output of the AST interpreter, which every other run must give
+        string ast_out;
+    }
+
+    constructor() : QUnit::Test("ReceiverLifetimeTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("IR tier", \testIrTier());
+        addTestCase("compiled program -O0", \testCompiledProgram(), 0);
+        addTestCase("compiled program -O3", \testCompiledProgram(), 3);
+        addTestCase("statements beyond the search's limits", \testFallback());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, getWorker()));
+            checkWorkerOutput(mode, out);
+        }
+    }
+
+    #! every function runs on the IR tier, which the tiered run of ExecModes hardly runs
+    testIrTier() {
+        checkWorkerOutput("ir-tier", ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug "
+            "--exec-mode=tiered %s", libqore_dir, qore_bin, getWorker())));
+    }
+
+    testCompiledProgram(int opt) {
+        checkWorkerOutput(sprintf("aot-O%d", opt), runCompiled(opt, getWorker()));
+    }
+
+    #! the fallback worker's statements keep the receiver read until they end in every mode but the AST interpreter
+    /** The plain tiered mode is not run: whether a function runs on the AST tier there depends on its calls.
+    */
+    testFallback() {
+        string worker = get_script_dir() + DirSep + "receiver-lifetime-fallback-worker.qr";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "tiered") {
+                continue;
+            }
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker));
+            checkResults(mode, out, mode == "ast" ? FallbackAstExpected : FallbackExpected);
+        }
+        checkResults("ir-tier", ExecModeHarness::run_ir_tier(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug "
+            "--exec-mode=tiered %s", libqore_dir, qore_bin, worker)), FallbackExpected);
+        foreach int opt in (0, 3) {
+            checkResults(sprintf("aot-O%d", opt), runCompiled(opt, worker), FallbackExpected);
+        }
+    }
+
+    #! compiles \a worker with qcc at -O\a opt, runs it and returns its output
+    private string runCompiled(int opt, string worker) {
+        TmpDir tmp("qore-receiver-lifetime-");
+        string exe = tmp.path + DirSep + "receiver-lifetime";
+        string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O%d --strip-source -o %s %s 2>&1",
+            libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, worker));
+        assertTrue(is_file(exe), sprintf("compiled program -O%d: %s", opt, compile_out));
+        # the output on stdout followed by the output on stderr, as of the execution modes
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(
+            sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+        assertEq(0, res.rc, sprintf("compiled program -O%d exit code: %s", opt, res.out));
+        return res.out;
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "receiver-lifetime-worker.qr";
+    }
+
+    #! returns the output of the AST interpreter
+    private string getAstOutput() {
+        if (!ast_out) {
+            ast_out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=ast %s",
+                libqore_dir, qore_bin, getWorker()));
+        }
+        return ast_out;
+    }
+
+    #! checks the output of the worker, which must be that of the AST interpreter
+    private checkWorkerOutput(string label, string out) {
+        checkResults(label, out, Expected);
+        assertEq(getAstOutput(), out, label + ": the output of the AST interpreter");
+    }
+
+    #! parses the "name=events" lines printed by a worker and checks them against \a expected_events, each check of
+    #! which runs twice; any other output fails
+    private checkResults(string label, string out, hash<auto> expected_events) {
+        hash<string, string> results = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> parts = (line =~ x/^([-a-z0-9]+)=(.*)$/);
+            if (!parts) {
+                if (line.val()) {
+                    fail(sprintf("%s: unexpected worker output: %y", label, out));
+                }
+                continue;
+            }
+            results{parts[0]} = parts[1];
+        }
+        hash<string, string> expected = {};
+        foreach hash<auto> i in (expected_events.pairIterator()) {
+            expected{i.key} = i.value;
+            expected{i.key + "-again"} = i.value;
+        }
+        assertEq(sort(keys expected), sort(keys results), label + ": checks run");
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", label, i.key));
+        }
+    }
+}

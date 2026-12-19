@@ -1,0 +1,373 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Mime
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+
+%requires json
+
+%exec-class RestClientIoQueryMaskingTest
+
+#! Captures every message logged
+class LogCapture inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    list<string> snapshot() {
+        AutoLock al(m);
+        return messages;
+    }
+}
+
+#! Answers "/missing" requests with 404, holds "/stall" requests until the test ends, and answers the others with a
+#! JSON object
+class QueryHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! "/stall" requests wait until this counter is zero
+        Counter stall(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = (cx.raw_path =~ x/^([^?]*)/)[0];
+        if (path == "/stall") {
+            stall.waitForZero(60s);
+        } else if (path == "/redir404") {
+            # a redirect whose location has a sensitive query value of the server
+            return <HttpResponseInfo>{
+                "code": 302,
+                "hdr": {"Location": "/missing?sig=" + RestClientIoQueryMaskingTest::Sig + "&page=3"},
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": path =~ /^\/missing/ ? 404 : 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"ok": True}),
+        };
+    }
+}
+
+#! The logs and exceptions of RestClientIo and HttpClientIo give request targets with the values of sensitive query
+#! parameters masked, after any URL path mask
+#! A client whose URL is replaced by one that names no host, as its Kerberos service name cannot be derived from it;
+#! the client refuses such a URL, and a URL with a query, when it is created
+class HostlessUrlRestClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    #! returns the target of a Negotiate authentication for the given URL
+    hash<auto> getNegotiateTarget(string hostless_url) {
+        url = hostless_url;
+        return getNegotiateTargetInfo();
+    }
+}
+
+class RestClientIoQueryMaskingTest inherits QUnit::Test {
+    public {
+        # obviously fake values
+        const Token = "fake-token-9001";
+        const Sig = "fake-sig-9001";
+        const Key = "fake-key-9001";
+        const Segment = "fake-seg-9001";
+        const Secrets = (Token, Sig, Key, Segment);
+    }
+
+    private {
+        HttpServer server;
+        QueryHandler handler();
+        string url;
+    }
+
+    constructor() : QUnit::Test("RestClientIoQueryMasking", "1.0") {
+        addTestCase("request logs mask query values", \logsMasked());
+        addTestCase("query values are masked after the URL path mask", \composesWithPathMask());
+        addTestCase("exceptions mask query values", \exceptionsMasked());
+        addTestCase("the inactivity timeout of a request masks query values", \ioTimeoutMasked());
+        addTestCase("HttpClientIo messages mask query values", \httpClientIoMasked());
+        addTestCase("a failed ping masks query values", \pingMasked());
+        addTestCase("the redirects of an exception mask query values", \redirectsMasked());
+        addTestCase("the SSE response timeout masks query values", \sseTimeoutMasked());
+        addTestCase("a failed custom token request masks query values", \customTokenMasked());
+        addTestCase("the Kerberos service name error masks query values", \negotiateTargetMasked());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("q", "", NOTHING, handler);
+        server.setDefaultHandler("q", handler);
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        handler.stall.dec();
+        server.stop();
+    }
+
+    #! The debug messages of RestClientIo and of its connection manager give no sensitive query value
+    logsMasked() {
+        LogCapture log();
+        RestClientIo rest = getClient(log);
+        on_exit rest.close();
+
+        assertEq({"ok": True}, rest.restGet("a?token=" + Token + "&page=2").body);
+        assertEq({"ok": True}, rest.restDoRequestAsync("GET", "b?sig=" + Sig, NOTHING, NOTHING).get().body);
+        # the cancellable request gives the raw response
+        assertEq(200, rest.restDoRequestCancellableAsync("GET", "c?api_key=" + Key, NOTHING,
+            NOTHING).get().status_code);
+
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages);
+        # the targets are logged with their masked values, by RestClientIo and by HttpClientIo
+        foreach string rx in ("restDoRequest\\(\\) GET .*/a\\?token=<masked>&page=2", "Async.*/b\\?sig=<masked>",
+                "Async.*/c\\?api_key=<masked>", "HttpClient.*/a\\?token=<masked>&page=2") {
+            assertTrue((select messages, regex($1, rx)).size() > 0,
+                sprintf("a message matches %y: %N", rx, messages));
+        }
+    }
+
+    #! With a URL path mask, the path is masked first and then the query
+    composesWithPathMask() {
+        LogCapture log();
+        RestClientIo rest = getClient(log);
+        on_exit rest.close();
+        # the callback receives the path as it is, so it can mask by any part of it
+        list<string> seen = ();
+        rest.setUrlPathMask(string sub (string path) {
+            push seen, path;
+            return regex_subst(path, "^/acct/[^/?]+", "/acct/<id>");
+        });
+
+        assertEq("/acct/<id>?token=<masked>&page=2",
+            rest.maskDiagnosticPath("/acct/" + Segment + "?token=" + Token + "&page=2"));
+        assertEq(("/acct/" + Segment + "?token=" + Token + "&page=2",), seen);
+        assertEq({"ok": True}, rest.restGet("acct/" + Segment + "?token=" + Token + "&page=2").body);
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages);
+        assertTrue((select messages, $1 =~ /\/acct\/<id>\?token=<masked>&page=2/).size() > 0,
+            sprintf("the target is logged with its path and query masked: %N", messages));
+
+        # a path mask that fails closes the whole path, with the query
+        rest.setUrlPathMask(string sub (string path) { throw "ERR"; });
+        assertEq("/<masked>", rest.maskDiagnosticPath("/acct/" + Segment + "?token=" + Token));
+    }
+
+    #! The message and the request path and URL of an exception give no sensitive query value
+    exceptionsMasked() {
+        RestClientIo rest = getClient();
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () { rest.restGet("missing?token=" + Token + "&page=2"); });
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq("/missing?token=<masked>&page=2", ex.arg.request_path);
+        assertEq(url + "/missing?token=<masked>&page=2", ex.arg.effective_url);
+        checkNoSecret((ex.desc, make_json(ex.arg - "response_body_raw")));
+    }
+
+    #! The inactivity timeout of a request gives the target with its sensitive query values masked
+    ioTimeoutMasked() {
+        RestClientIo rest = getClient(NOTHING, {"io_timeout": 200ms});
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.restDoRequestAsync("GET", "stall?token=" + Token + "&page=2", NOTHING, NOTHING).get();
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("io_timeout", ex.desc);
+        assertRegex("/stall\\?token=<masked>&page=2", ex.desc);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! The goal of a request of a connection manager, its cancellation and the messages of a response stream give
+    #! no sensitive query value
+    httpClientIoMasked() {
+        LogCapture log();
+        Logger logger("test", LoggerLevel::getLevelDebug());
+        logger.addAppender(log);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "logger": logger,
+        });
+        on_exit mgr.closeAll();
+
+        assertEq(200, mgr.request(url, "GET", "/a?token=" + Token).status_code);
+        # a redirect is logged with the sensitive query values of its location masked
+        assertEq(404, mgr.request(url, "GET", "/redir404?token=" + Token).status_code);
+
+        HttpCancellableFuture f = mgr.requestAsync(url, "GET", "/stall?sig=" + Sig);
+        f.cancel();
+        hash<ExceptionInfo> ex = getException(sub () { f.get(30s); });
+        assertRegex("GET /stall\\?sig=<masked>", ex.desc);
+
+        HttpClientResponseStream stream = mgr.openStream(url + "/a?api_key=" + Key);
+        stream.cancel();
+        hash<ExceptionInfo> sex = getException(sub () { stream.read(); });
+        assertEq("HTTPCLIENT-CANCELLED", sex.err);
+        assertRegex("/a\\?api_key=<masked>", sex.desc);
+        # the effective URL itself is data, not a message, and is not masked
+        assertEq(url + "/a?api_key=" + Key, stream.getEffectiveUrl());
+
+        list<string> messages = log.snapshot();
+        assertTrue((select messages, $1 =~ /\/a\?token=<masked>/).size() > 0,
+            sprintf("the target is logged with its query masked: %N", messages));
+        assertTrue((select messages, $1 =~ /redirect 1\/[0-9]+: 302 -> \/missing\?sig=<masked>&page=3$/).size() > 0,
+            sprintf("the redirect is logged with its location masked: %N", messages));
+        checkNoSecret(messages + (ex.desc, sex.desc));
+    }
+
+    #! The redirects in the argument of a response exception give no sensitive query value, also without a URL path
+    #! mask
+    redirectsMasked() {
+        RestClientIo rest = getClient();
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () { rest.restGet("redir404?token=" + Token + "&page=2"); });
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq(404, ex.arg.status_code);
+        assertEq(1, ex.arg.redirects.size());
+        hash<auto> rd = ex.arg.redirects[0];
+        assertEq(url + "/redir404?token=<masked>&page=2", rd.request_url);
+        assertEq("/missing?sig=<masked>&page=3", rd.location);
+        assertEq(url + "/missing?sig=<masked>&page=3", rd.target_url);
+        assertEq(("/missing?sig=<masked>&page=3",),
+            (map $1.value, rd.headers.pairIterator(), $1.key.lwr() == "location"));
+        checkNoSecret((ex.desc, make_json(ex.arg - "response_body_raw")));
+    }
+
+    #! The timeout of the response of an event stream gives no sensitive query value, nor its request log
+    sseTimeoutMasked() {
+        LogCapture log();
+        RestClientIo rest = getClient(log);
+        on_exit rest.close();
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.restSseReaderWithTimeout("GET", "stall?token=" + Token + "&page=2", NOTHING, NOTHING, 300);
+        });
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err);
+        assertRegex("/stall\\?token=<masked>&page=2", ex.desc);
+        list<string> messages = log.snapshot();
+        checkNoSecret(messages + ex.desc);
+        assertTrue((select messages, $1 =~ /streaming request: GET \/stall\?token=<masked>&page=2/).size() > 0,
+            sprintf("the event stream request is logged with its query masked: %N", messages));
+    }
+
+    #! The error of a custom token request that fails gives no sensitive query value
+    customTokenMasked() {
+        hash<ExceptionInfo> ex = getException(sub () {
+            getClient(NOTHING, {
+                "username": "fake-user",
+                "password": "fake-pass-9001",
+                "custom_token_auth": "body-user-pass",
+                "custom_token_method": "POST",
+                "custom_token_path": "/missing?token=" + Token + "&page=2",
+                "custom_token_location": "body-direct",
+            });
+        });
+        assertRegex("custom token refresh POST /missing\\?token=<masked>&page=2", ex.desc, ex.err);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! The error of a ping that the server refuses gives its path with its sensitive query values masked
+    pingMasked() {
+        RestConnection conn("query-mask", "query-mask", url, {}, {
+            "data": "json",
+            "http_version": "1.1",
+            "ping_method": "GET",
+            "ping_path": "/missing?token=" + Token + "&page=2",
+        });
+        hash<ExceptionInfo> ex = getException(sub () {
+            RestClientIoQueryMaskingTest::runPoller(conn.startPollConnect());
+        });
+        assertEq("REST-PING-ERROR", ex.err);
+        assertRegex("HTTP 404.*\"/missing\\?token=<masked>&page=2\"", ex.desc);
+        checkNoSecret((ex.desc,));
+    }
+
+    #! Runs a poll operation to its end, or for at most 30 s
+    static auto runPoller(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + 30000000;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (op.goalReached()) {
+                break;
+            }
+            int remaining = (microseconds(deadline - clock_get_monotonic_us())).durationMilliseconds();
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", sprintf("poll operation %y did not complete", op.getGoal());
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        return op.getOutput();
+    }
+
+    private RestClientIo getClient(*LogCapture log, *hash<auto> opts) {
+        hash<auto> o = {
+            "url": url,
+            "http_version": "1.1",
+            "max_request_retries": 0,
+        } + opts;
+        if (log) {
+            Logger logger("test", LoggerLevel::getLevelDebug());
+            logger.addAppender(log);
+            o.logger = logger;
+        }
+        return new RestClientIo(o);
+    }
+
+    private checkNoSecret(list<string> texts) {
+        foreach string text in (texts) {
+            foreach string secret in (Secrets) {
+                assertEq(-1, text.find(secret), sprintf("no secret in %y", text));
+            }
+        }
+    }
+
+    #! Returns the exception that a call throws
+    #! the error for a URL that no Kerberos service name can be derived from gives the URL with its password and its
+    #! sensitive query values masked (qore#9001)
+    negotiateTargetMasked() {
+        HostlessUrlRestClientIo rest({"url": url});
+        hash<ExceptionInfo> ex = getException(sub () {
+            rest.getNegotiateTarget("http://user:" + Sig + "@/api?token=" + Token + "&page=2");
+        });
+        assertEq("NEGOTIATE-AUTH-ERROR", ex.err, ex.desc);
+        assertEq("cannot derive Kerberos HTTP service name from URL \"http://user:<masked>@/api?token=<masked>&"
+            "page=2\"", ex.desc);
+        checkNoSecret((sprintf("%s %y", ex.desc, ex.arg),));
+    }
+
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was thrown";
+    }
+}

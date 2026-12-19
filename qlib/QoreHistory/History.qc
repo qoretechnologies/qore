@@ -367,7 +367,8 @@ public class History {
     nothing save(string path) {
         # the path is the caller's (qore#6980)
         check_caller_file_access(sprintf("the history file %y", path));
-        string tmp_path = path + ".tmp." + string(getpid());
+        # a random suffix, not the PID, which is external information that the calling code may not read (qore#9153)
+        string tmp_path = path + ".tmp." + get_random_bytes(8).toHex();
         try {
             {
                 File f();

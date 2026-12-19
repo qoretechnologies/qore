@@ -447,7 +447,10 @@ class I18nGeneratorRecordBase inherits QUnit::Test {
             # absolute, as the tool can run in another directory
             module_path += map (is_dir($1) ? realpath($1) : $1), ENV.QORE_MODULE_DIR.split(PathSep);
         }
-        string env = "QORE_MODULE_DIR=" + shellQuote(module_path.join(PathSep));
+        TmpDir mode_dir("data-provider-i18n-gen-mode-");
+        string mode_path = mode_dir.path + DirSep + "exec-mode.txt";
+        string env = sprintf("QORE_MODULE_DIR=%s QORE_TEST_EXEC_MODE_FILE=%s",
+            shellQuote(module_path.join(PathSep)), shellQuote(mode_path));
         if (build) {
             string ld_path = ENV.LD_LIBRARY_PATH ?? build;
             env += " LD_LIBRARY_PATH=" + shellQuote((map (is_dir($1) ? realpath($1) : $1),
@@ -463,9 +466,17 @@ class I18nGeneratorRecordBase inherits QUnit::Test {
         int rc;
         # --check-tree loads no provider module
         string owner = mode =~ /^--check-tree/ ? "" : "--owner " + owner_module;
-        log = backquote(sprintf("%s%s %s %s -C %s -o %s %s %s 2>&1", cwd ? "cd " + shellQuote(cwd) + " && " : "",
-            env, shellQuote(qore_bin), shellQuote(tool ?? (root + DirSep + "bin/qore-data-provider-i18n")), mode,
+        log = backquote(sprintf("%s%s %s %s -l I18nExecModeProbe %s -C %s -o %s %s %s 2>&1",
+            cwd ? "cd " + shellQuote(cwd) + " && " : "", env, shellQuote(qore_bin),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path(), ("-b",)),
+            shellQuote(tool ?? (root + DirSep + "bin/qore-data-provider-i18n")), mode,
             shellQuote(output), owner, extra ?? ""), \rc);
+        assertTrue(is_file(mode_path), "qore-data-provider-i18n child must report its active exec mode");
+        string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+        string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+        assertEq(expected_mode, actual_mode,
+            sprintf("qore-data-provider-i18n child exec mode must match requested mode (expected=%s actual=%y)",
+                expected_mode, actual_mode));
         return rc;
     }
 

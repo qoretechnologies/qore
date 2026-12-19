@@ -1,0 +1,55 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the fixture runs in child interpreters with explicit modes
+# test-platform: macos - JIT closure entry calling conventions and native scalar arguments
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+
+%exec-class JitRemovedScalarCaptureTest
+
+class JitRemovedScalarCaptureTest inherits QUnit::Test {
+    constructor() : Test("JitRemovedScalarCapture", "1.0", \ARGV) {
+        addTestCase("a sibling closure removes the scalar before the getter runs", \testRemoved());
+        set_return_value(main());
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    testRemoved() {
+        TmpFile script();
+        script.file.write("%modern\n");
+        string expected = "";
+        int n = 0;
+        # A separate function per case lets the JIT batch the getter with its creator. Its first call
+        # must see NOTHING, which cannot be represented by an unboxed capture argument (qore#8304).
+        foreach hash<auto> t in ({"int": "42", "float": "2.5", "bool": "True", "*int": "42"}.pairIterator()) {
+            foreach string op in ("sub () { remove v; }", "sub () { delete v; }", "auto sub () { return remove v; }") {
+                ++n;
+                script.file.write(sprintf("sub probe%d() {
+    %s v = %s;
+    code mutate = %s;
+    code getter = auto sub () { return v; };
+    mutate();
+    printf(\"%%y\\n\", getter());
+}
+probe%d();
+", n, t.key, t.value, op, n));
+                expected += "null\n";
+            }
+        }
+        script.file.close();
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            string cmd = sprintf("QORE_JIT_SYNC_COMPILE=1 %s --exec-mode=%s %s",
+                quote(TestInterpreter::qore_interpreter()), mode, quote(script.path));
+            assertEq(expected, ExecModeHarness::run_stdout(cmd, ExecModeHarness::NativeCheck::Jit), mode);
+        }
+    }
+}

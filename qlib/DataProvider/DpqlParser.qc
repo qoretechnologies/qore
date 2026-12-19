@@ -163,7 +163,7 @@ const hash<string, bool> DpqlDeterministicOperators = {
     structures. It implements a recursive descent parser for the DPQL grammar.
 
     The parser supports:
-    - Comparison operators: ==, !=, <, <=, >, >=
+    - Comparison operators: ==, !=, ===, !==, <, <=, >, >=
     - Logical operators: &&, ||, !
     - Range operators: between X and Y
     - Collection operators: in (val1, val2, ...)
@@ -1241,6 +1241,22 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 skipWhitespace();
                 return <DataProviderExpression>{
                     "exp": DP_SEARCH_OP_NE,
+                    "args": (left, parseAdditiveExpr()),
+                };
+
+            case DPQL_TOK_OP_STRICT_EQ:
+                nextToken();
+                skipWhitespace();
+                return <DataProviderExpression>{
+                    "exp": DP_OP_ABSOLUTE_EQ,
+                    "args": (left, parseAdditiveExpr()),
+                };
+
+            case DPQL_TOK_OP_STRICT_NE:
+                nextToken();
+                skipWhitespace();
+                return <DataProviderExpression>{
+                    "exp": DP_OP_ABSOLUTE_NE,
                     "args": (left, parseAdditiveExpr()),
                 };
 
@@ -2486,10 +2502,20 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             validateFunctionArgTypes(token_name, info, args, arg_tokens);
         }
 
-        return <DataProviderExpression>{
+        hash<DataProviderExpression> rv = <DataProviderExpression>{
             "exp": name,
             "args": args,
         };
+        # arguments that must be written as literals, such as the format string of format, which is never taken from
+        # data: an error for the built-in expression, also when the expressions that can be used do not include it,
+        # as it is the one evaluated then; an expression of the same name defined otherwise has the rules of its
+        # definition: its arguments marked literal (DataProvider 3.18)
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
+            addError(issue.msg + ".", "DPQL-E045",
+                (issue.pos >= 0 && issue.pos < arg_tokens.size()) ? arg_tokens[issue.pos] : name_tok);
+            throw "DPQL-PARSE-ERROR", "An argument that must be written as a literal is not one";
+        }
+        return rv;
     }
 
     #! Parses prefix expression operators such as \c map and \c hash_map

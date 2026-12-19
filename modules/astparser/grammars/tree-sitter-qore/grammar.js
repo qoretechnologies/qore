@@ -250,6 +250,7 @@ module.exports = grammar({
         '%allow-statement-no-effect',
         '%broken-auto-cast',
         '%broken-cast',
+        '%broken-gate-inheritance',
         '%broken-int-assignments',
         '%broken-list-parsing',
         '%broken-list-range',
@@ -956,6 +957,9 @@ module.exports = grammar({
     // A list of declarations: (type1 var1, type2 var2) = expression;
     // with my, our or thread_local, the assignment is optional, and old-style variables may be declared:
     // our (type1 var1, $var2);
+    // "(x, hash<auto> h) = ..." also reads as an assignment to a list of comparisons (x, hash < auto > h), which
+    // cannot be assigned; the dynamic precedence of a typed name makes the declaration win, as in lib/parser.ypp,
+    // and leaves "(a, b) = ..." without types an assignment_expression
     list_assignment: $ => seq(
       choice(
         seq(
@@ -965,7 +969,7 @@ module.exports = grammar({
           ')',
           optional(seq('=', $._expression)),
         ),
-        seq('(', commaSep1(seq(optional($.type), $._declared_name)), ')', '=', $._expression),
+        seq('(', commaSep1(seq(optional(prec.dynamic(2, $.type)), $._declared_name)), ')', '=', $._expression),
       ),
       ';',
     ),

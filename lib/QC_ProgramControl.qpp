@@ -128,7 +128,7 @@ hashdecl StepInTargetInfo {
 
     @since %Qore 0.8.13
  */
-qclass ProgramControl [arg=QoreProgram* p; dom=DEBUGGER];
+qclass ProgramControl [arg=QoreProgram* p; dom=DEBUGGER,EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
 
 //! Throws an exception to prevent objects of this class being created from script
 /**
@@ -237,6 +237,12 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
     // tests hold the creation here to change this Program's options after the check
     qore_dbg_child_program_create_hold();
 #endif
+    // the value of an enum member cannot create a child Program, which copies the code of the parse that is not
+    // committed (qore#9207)
+    if (qore_enum_member_eval_refuses_user_code(xsink, "the creation of a child Program, which would copy the code of "
+            "the parse that is not committed,")) {
+        return QoreValue();
+    }
     QoreProgram* pgm;
     {
         InheritAllUserCodeHelper all_user_code;
@@ -859,7 +865,7 @@ int ProgramControl::findStatementId(string file, int line) [flags=NAMED_ARGS] {
                 " where the program can pause", (int64)line);
         }
         return xsink->raiseException("PROGRAM-STATEMENT-ERROR", "there is no statement on line " QLLD " of \"%s\" "
-            "where the program can pause", (int64)line, file->c_str());
+            "where the program can pause", (int64)line, qore_msg_text(*file).c_str());
     }
     return p->getStatementId(s);
 }

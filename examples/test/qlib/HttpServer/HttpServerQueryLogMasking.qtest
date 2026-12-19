@@ -109,6 +109,11 @@ object sub make_server() {
 const Query = "code=SECRET-code&state=SECRET-state&X-Amz-Signature=SECRET-sig&my_access_token_v2=SECRET-pat"
     "&tenant_ref=PUBLIC-tenant&page=PUBLIC-page";
 
+#! The query as the full mode logs it: the values of the names that http_is_sensitive_key() takes as sensitive are
+#! masked by the server's mask of log messages (qore#9192)
+const FullQuery = "code=<masked>&state=SECRET-state&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
+    "&tenant_ref=PUBLIC-tenant&page=PUBLIC-page";
+
 #! The query as the default mode logs it
 const NameMaskedQuery = "code=<masked>&state=<masked>&X-Amz-Signature=<masked>&my_access_token_v2=<masked>"
     "&tenant_ref=PUBLIC-tenant&page=PUBLIC-page";
@@ -167,7 +172,7 @@ public class HttpServerQueryLogMaskingTest inherits QUnit::Test {
             hash<auto> rv = run(protocol, <HttpServerOptionInfo>{
                 "request_query_log_masking": HttpQueryLogMasking::Full,
             });
-            check(protocol, rv, Query, ());
+            check(protocol, rv, FullQuery, ("SECRET-code", "SECRET-sig", "SECRET-pat"));
         }
     }
 

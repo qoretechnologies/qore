@@ -216,6 +216,9 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
         addTestCase("Test extended tags in generator output", \testExtendedTagsInGenerator());
         addTestCase("Test @content_type parsing", \testContentTypeParsing());
         addTestCase("Test @content_type generator output", \testContentTypeGeneratorOutput());
+        addTestCase("Error responses publish the declared media types and schemas", \testErrorContent());
+        addTestCase("An @error states its JSON body with field lines or a type", \testErrorBody());
+        addTestCase("A source file's @error bodies reach the generated document", \testErrorBodySource());
         addTestCase("Test explicit success response status", \testSuccessStatus());
 
         set_return_value(main());
@@ -1309,6 +1312,160 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx) {}';
         hash<OpenApi3::SchemaBlockInfo> binary_result =
             OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(binary_block);
         assertEq("application/x-bzip2", binary_result.content_type);
+    }
+
+    testErrorContent() {
+        string annotations = "@params\n  - input (string): before the response\n"
+            "@error_content (409 text/html): {\"type\":\"string\"}\n"
+            "  - stray (string): outside the parameter list\n"
+            "@error (409): Conflict\n"
+            "@error_content (409 application/problem+json): {\"type\":\"object\",\"required\":[\"reason\"]}\n"
+            "@error (401): Unauthorized\n"
+            "@error (503): Unavailable\n@error_content (503 text/plain): {}";
+        OpenApi3::OpenApi3SchemaGenerator gen({"title": "Errors", "version": "1"});
+        hash<OpenApi3::SchemaBlockInfo> block = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(annotations);
+        assertEq(("input",), map $1.name, block.params);
+        gen.addMethod("/example", makeMethodInfo("POST", "/example", block));
+        hash<auto> responses = gen.generate().paths."/example".post.responses;
+        assertEq("Conflict", responses."409".description);
+        assertEq({"text/html": {"schema": {"type": "string"}}, "application/problem+json": {
+            "schema": {"type": "object", "required": ("reason",)}}}, responses."409".content);
+        assertEq({"text/plain": {"schema": {}}}, responses."503".content);
+        assertEq({"error": {"type": "string"}, "message": {"type": "string"}},
+            responses."401".content."application/json".schema.properties);
+
+        foreach hash<auto> bad in ({
+            "@error_content (404 text/plain): {}": "has no @error",
+            "@error_content (409 TEXT/HTML): {}": "duplicate",
+            "@error_content (409 text/plain): {broken}": "invalid JSON",
+            "@error_content (409 text/plain): []": "expected a schema object",
+            "@error_content (409): {}": "expected @error_content",
+            "@error (302): Found\n@error_content (302 text/plain): {}": "expected @error_content",
+            "@error_content (409 text/plain):": "expected @error_content",
+        }.pairIterator()) {
+            assertThrows("OPENAPI3-SCHEMA-ERROR", bad.value, \OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(),
+                (annotations + "\n" + bad.key,));
+        }
+    }
+
+    testErrorBody() {
+        # field lines without a type: an inline object, as in qorus#1790's subscription switch
+        string annotations = "@summary Use a workspace\n"
+            "@return (hash<UseInfo>): the workspace\n"
+            "- id (int): the workspace ID\n"
+            "@error (409): the workspace cannot be entered yet (a browser gets an HTML page instead)\n"
+            "- error (string): the machine-readable code\n"
+            "- error_description (*string): what happened, \\\n"
+            "  in words\n"
+            "@error (404, hash<NotFoundError>): no such workspace\n"
+            "  - error (string): the code\n"
+            "  - detail (hash<ErrorDetail>): where\n"
+            "    - path (string): the path\n"
+            "@error (401): Unauthorized\n"
+            "@error (410, string): gone, with a reason\n"
+            "@error (422, hash<KnownError>): declared elsewhere\n"
+            "@error (400, *hash): optional body\n"
+            "- reason (string): why\n"
+            "@error (415): no JSON\n"
+            "- reason (string): why\n"
+            "@error_content (415 text/html): {\"type\":\"string\"}\n"
+            "@perms USE";
+        hash<OpenApi3::SchemaBlockInfo> block = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(annotations);
+        # the field lines of an error are not fields of the return type, and annotations after them still parse
+        assertEq(("id",), map $1.name, block.return_info.fields);
+        assertEq(("USE",), block.perms);
+        assertEq("the workspace cannot be entered yet (a browser gets an HTML page instead)", block.errors."409");
+        assertEq("what happened, in words", block.error_bodies."409".fields[1].description);
+        assertEq((0, 0, 1), map $1.depth, block.error_bodies."404".fields);
+
+        OpenApi3::OpenApi3SchemaGenerator gen({"title": "Error bodies", "version": "1"});
+        # a named type without field lines refers to a schema registered by other means, as for @return
+        gen.registerSchema("KnownError", {"type": "object", "properties": {"code": {"type": "integer"}}});
+        gen.addMethod("/use", makeMethodInfo("GET", "/use", block));
+        hash<auto> doc = gen.generate();
+        hash<auto> responses = doc.paths."/use".get.responses;
+        assertEq({"application/json": {"schema": {"type": "object", "properties": {
+            "error": {"type": "string", "description": "the machine-readable code"},
+            "error_description": {"type": "string", "nullable": True, "description": "what happened, in words"},
+        }}}}, responses."409".content);
+        assertEq({"application/json": {"schema": {"\$ref": "#/components/schemas/NotFoundError"}}},
+            responses."404".content);
+        assertEq({"type": "object", "properties": {
+            "error": {"type": "string", "description": "the code"},
+            "detail": {"\$ref": "#/components/schemas/ErrorDetail", "description": "where"},
+        }}, doc.components.schemas.NotFoundError);
+        assertEq({"type": "object", "properties": {"path": {"type": "string", "description": "the path"}}},
+            doc.components.schemas.ErrorDetail);
+        assertEq({"application/json": {"schema": {"type": "string"}}}, responses."410".content);
+        assertEq({"application/json": {"schema": {"type": "object", "nullable": True, "properties": {
+            "reason": {"type": "string", "description": "why"}}}}}, responses."400".content);
+        assertEq({"application/json": {"schema": {"\$ref": "#/components/schemas/KnownError"}}},
+            responses."422".content);
+        # @error_content gives the other media types of the same status
+        assertEq({"text/html": {"schema": {"type": "string"}}, "application/json": {"schema": {"type": "object",
+            "properties": {"reason": {"type": "string", "description": "why"}}}}}, responses."415".content);
+        # an @error without a type or field lines keeps the default body
+        assertEq({"error": {"type": "string"}, "message": {"type": "string"}},
+            responses."401".content."application/json".schema.properties);
+        # the document with the registered component schemas loads
+        OpenApi3::OpenApi3Schema loaded("", doc);
+        OpenApi3::ResponseObject resp = loaded.paths.match("/use").getOperation("get", "/use").responses.responses."404";
+        assertEq(("error", "detail"), keys resp.schema.properties);
+
+        foreach hash<auto> bad in ({
+            "@error (409): conflict\n- error (string): code\n@error (409): again": "declared again after it has a body",
+            "@error (409, hash<E>): conflict\n@error (409): again": "declared again after it has a body",
+            "@error (409, ): conflict": "has no type",
+            "@error (409, string): conflict\n- error (string): code": "is not a hash",
+            "@error (409): conflict\n- error: no type": "expected a field of @error 409",
+            "@error (409): conflict\n- error (string): code\n"
+                "@error_content (409 application/json): {\"type\":\"object\"}": "and with @error_content",
+        }.pairIterator()) {
+            assertThrows("OPENAPI3-SCHEMA-ERROR", bad.value, \OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(),
+                (bad.key,), bad.key);
+        }
+
+        # a repeated plain @error still only replaces the description
+        hash<OpenApi3::SchemaBlockInfo> twice = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(
+            "@error (500): first\n@error (500): second");
+        assertEq("second", twice.errors."500");
+        assertNothing(twice.error_bodies);
+        # an annotation ends the field lines of an @error
+        hash<OpenApi3::SchemaBlockInfo> ended = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(
+            "@error (409): conflict\n- error (string): code\n@perms USE\n- stray (string): after the annotation");
+        assertEq(("error",), map $1.name, ended.error_bodies."409".fields);
+
+        # field lines under a repeated @error give the body of the status
+        twice = OpenApi3::OpenApi3SchemaTokenizer::parseSchemaBlock(
+            "@error (500): first\n@error (500): second\n- reason (string): why");
+        assertEq("second", twice.errors."500");
+        assertEq(("reason",), map $1.name, twice.error_bodies."500".fields);
+    }
+
+    testErrorBodySource() {
+        string src = "/** @REST GET /use\n"
+            "    @SCHEMA\n"
+            "    @summary Use a workspace\n"
+            "    @error (409): not yet\n"
+            "    - error (string): the code\n"
+            "    - error_description (string): the text\n"
+            "    @ENDSCHEMA\n"
+            "*/\n"
+            "hash<auto> use(hash<auto> cx, *hash<auto> ah) {}\n";
+        list<hash<OpenApi3::RestMethodInfo>> methods = OpenApi3::OpenApi3SchemaTokenizer::parseSourceContent(src);
+        assertEq(1, methods.size());
+        OpenApi3::OpenApi3SchemaGenerator gen({"title": "Source", "version": "1"});
+        gen.addMethods("/ws", methods);
+        hash<auto> doc = gen.generate();
+        hash<auto> schema = doc.paths.firstValue().get.responses."409".content."application/json".schema;
+        assertEq(("error", "error_description"), keys schema.properties);
+        assertEq("object", schema.type);
+        # the generated document loads as an OpenAPI document
+        OpenApi3::OpenApi3Schema loaded("", doc);
+        string path = doc.paths.firstKey();
+        OpenApi3::ResponseObject resp = loaded.paths.match(path).getOperation("get", path).responses
+            .responses."409";
+        assertEq("object", resp.schema.type);
     }
 
     testSuccessStatus() {

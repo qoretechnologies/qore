@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/qore_enum_decl_private.h"
 
 // object takes over ownership of str
 BarewordNode::BarewordNode(const QoreProgramLocation* loc, char *c_str)
@@ -86,8 +87,19 @@ char *BarewordNode::takeString() {
 
 int BarewordNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     //printd(5, "BarewordNode::parseInitImpl() this: %p str: %s\n", this, str);
-    bool found;
+    bool found = false;
     QoreValue n;
+    if (parse_context.enum_ctx) {
+        // in the value of a member of an enum, a bare member name of the enum names its member before any variable
+        // or other constant (qore#9207)
+        n = parse_context.enum_ctx->parseResolveMemberBareword(loc, str, parse_context.typeInfo, found);
+        if (found) {
+            // the value is the member's (an enum value), which needs no parse initialization
+            val = n.refSelf();
+            deref(nullptr);
+            return val.isNothing() ? -1 : 0;
+        }
+    }
     if (parse_context.class_ctx && parse_get_class() != parse_context.class_ctx) {
         QoreParseClassHelper qpch(const_cast<QoreClass*>(parse_context.class_ctx));
         n = qore_root_ns_private::parseResolveBareword(loc, str, parse_context.typeInfo, found);

@@ -394,7 +394,7 @@ step's `exception_target` to the host. It runs on the final IR, after `qore_ir_o
 
 ### 5.8 Validation plan
 
-- **Tests:** debugger-step-flow.qtest (section 9) extended with the break and continue cases, all modes
+- **Tests:** DebuggerStepFlow.qc (section 9) extended with the break and continue cases, all modes
   (ast/ir/jit/tiered plus `run_ir_tier`, except cases that call target code after the attach, which
   `run_ir_tier` rejects as AST-tier calls), with the AST results pinned. Add a spin case (3.1) proving that a
   promoted local is not stale. It needs a thread attach, so assert the invariant `f == 1.5*(total+1)`, not fixed
@@ -457,8 +457,8 @@ The test drafts are in `~/tmp/qdbg/6201/examples/test/qore/debug/debugger-step-f
   - It calls the function once (to compile it), then attaches through `ProgramControl::resolveProgramId()`.
   - It prints `RESULT:<value or err: desc> LOG:<list> STEPS:<list>`. Steps are a line, or "b<line>" for a block
     event.
-- `debugger-step-flow.qtest` (from the 6200 branch) checks the return cases. To add break and continue, add
-  entries to `Cases` and a `testBreak()` / `testContinue()`. The pinned AST values are below.
+- `debugger-step-flow.qtest` (from the 6200 branch, now `DebuggerStepFlow.qc`) checks the return cases. To add break
+  and continue, add entries to `Cases` and a `testBreak()` / `testContinue()`. The pinned AST values are below.
 - Runner scripts: on canoe and spinster, `~/tmp/qdbg/runcases.sh <tree> <casefile> <modes...>` and
   `~/tmp/qdbg/vg.sh` (valgrind). The case files are `~/tmp/qdbg/return-cases.txt`.
 
@@ -684,7 +684,7 @@ functions, native leaves and closures.  Inline methods and static methods have n
 and +10 in its callers): instead, attaching a debugger suspends the eligible inline call states of the call sites
 whose callees belong to the debugged Program (`qore_ir_suspend_inline_states()`, #6473), so that the calls of the IR
 frame made after the attach are made by the call path and take the requests as the AST interpreter;
-`debugger-step-flow.qtest` checks the break and continue in such a callee and its frame.  The suspension only affects
+`DebuggerStepFlow.qc` checks the break and continue in such a callee and its frame.  The suspension only affects
 later calls: a call that was already running inline when the debugger attached, or the one call of a thread that
 loaded the eligible state just before it was suspended (see the inline call-state publication note in QoreIR.h),
 finishes in the caller's IR frame: it is listed on the call stack but has no frame of local variables of its own (the
@@ -707,7 +707,7 @@ to a path block.  If the code of a JIT function did, its compilation fails (the 
 lowering makes such a block unreachable.  The IR-level machinery (the CFG edges, `QoreIRDebugFlowCursor`, the patched passes, the
 lowering of the paths and their serialization) stays for the debug IR of AOT code.
 
-Tests: `debugger-step-flow.qtest` pins how a frame running at attach takes each request in each mode, checks that the
+Tests: `DebuggerStepFlow.qc` pins how a frame running at attach takes each request in each mode, checks that the
 next call matches the AST interpreter in every mode, that the calls of each kind that such a frame makes after the
 attach take the requests, and that the code runs without being compiled again after the debugger detached;
 `DebugFlowPathCode.qtest` checks that code lowered from the parse tree has no path blocks; `AOTDebugIRFlow.qtest`

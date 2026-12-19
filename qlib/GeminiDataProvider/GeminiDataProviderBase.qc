@@ -197,6 +197,8 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         on_error {
             *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -269,7 +271,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method) {
                     case "GET": return rest.restGet(path, hdr);
                     case "POST": return rest.restPost(path, body, hdr);
@@ -295,11 +299,12 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         and \c LocalizedMessage.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        if (ex.arg.body.typeCode() != NT_HASH || ex.arg.body.error.typeCode() != NT_HASH) {
+        if (arg.body.typeCode() != NT_HASH || arg.body.error.typeCode() != NT_HASH) {
             return desc;
         }
-        auto err = ex.arg.body.error;
+        auto err = arg.body.error;
         *string message = DataProvider::DataProviderErrorUtil::firstStringAt(err, ("message",));
         *string status = DataProvider::DataProviderErrorUtil::firstStringAt(err, ("status",));
 
@@ -314,7 +319,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         if (!primary.val()) {
             return desc;
         }
-        if (err.code.typeCode() == NT_INT && err.code != ex.arg.status_code) {
+        if (err.code.typeCode() == NT_INT && err.code != arg.status_code) {
             primary = sprintf("%s (code: %d)", primary, err.code);
         }
         desc += ": " + primary;

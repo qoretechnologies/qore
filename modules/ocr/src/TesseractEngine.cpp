@@ -9,6 +9,7 @@
 */
 
 #include "TesseractEngine.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <qore/QoreSandboxManager.h>
 
@@ -70,7 +71,8 @@ static bool ocr_check_language(const QoreStringNode& language, ExceptionSink* xs
     and are checked like them.  A parameter that names a file, such as \c user_words_file or
     \c tessedit_write_params_to_file, would let the trained data read or write a file the sandbox does not allow.
 */
-static const std::unordered_set<std::string> ocr_sandbox_config_params = {
+static const QoreNeverDestroyed<std::unordered_set<std::string>> ocr_sandbox_config_params_storage(
+    std::initializer_list<std::string>{
     "allow_blob_division",
     "assume_fixed_pitch_char_segment",
     "chop_enable",
@@ -125,7 +127,8 @@ static const std::unordered_set<std::string> ocr_sandbox_config_params = {
     "tosp_old_to_method",
     "tosp_only_small_gaps_for_kern",
     "tosp_use_pre_chopping",
-};
+});
+static const std::unordered_set<std::string>& ocr_sandbox_config_params = ocr_sandbox_config_params_storage.value;
 
 //! The longest language configuration line that trained data loaded by a sandboxed program may have
 /** Tesseract reads a language configuration in pieces of at most \c MAX_PATH - 1 bytes (at least 259 bytes on

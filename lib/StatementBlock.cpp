@@ -213,8 +213,25 @@ QoreParseInitializerTarget* QoreParseInitializerTarget::swapCurrent(QoreParseIni
     return rv;
 }
 
+//! the recorder of the use of an object of the member initialization expression being parsed in the current variable
+//! block of the thread (qore#8987)
+static thread_local QoreParseObjectUseRecorder* parse_object_use_recorder = nullptr;
+
+void QoreParseObjectUseRecorder::parseUse() {
+    if (parse_object_use_recorder) {
+        parse_object_use_recorder->use = true;
+    }
+}
+
+QoreParseObjectUseRecorder* QoreParseObjectUseRecorder::swapCurrent(QoreParseObjectUseRecorder* recorder) {
+    QoreParseObjectUseRecorder* rv = parse_object_use_recorder;
+    parse_object_use_recorder = recorder;
+    return rv;
+}
+
 VariableBlockHelper::VariableBlockHelper() : closure_parse_env(thread_get_closure_parse_env()),
-        initializer_targets(QoreParseInitializerTarget::swapCurrent(nullptr)) {
+        initializer_targets(QoreParseInitializerTarget::swapCurrent(nullptr)),
+        object_use_recorder(QoreParseObjectUseRecorder::swapCurrent(nullptr)) {
    new VNode(0);
    thread_set_closure_parse_env(nullptr);
    //printd(5, "VariableBlockHelper::VariableBlockHelper() this=%p pushed %p\n", this, 0);
@@ -238,6 +255,7 @@ DeclarationParseScopeHelper::~DeclarationParseScopeHelper() {
 }
 
 VariableBlockHelper::~VariableBlockHelper() {
+   QoreParseObjectUseRecorder::swapCurrent(object_use_recorder);
    QoreParseInitializerTarget::swapCurrent(initializer_targets);
    thread_set_closure_parse_env(closure_parse_env);
    std::unique_ptr<VNode> vnode(getVStack());
@@ -271,7 +289,7 @@ StatementBlock::StatementBlock(int sline, int eline, AbstractStatement* s) : Abs
 }
 
 //! the entry of a block, or of the start of a frame's blocks, in the chain of the blocks that the thread runs while a
-//! debugger is attached (ThreadLocalProgramData::dbg_blocks, qore#5566)
+//! debugger is attached (ThreadLocalProgramData::dbg_block_chain, qore#5566)
 /** Nothing is done when no debugger is attached; an entry that cannot be allocated is left out, and a jump to its
     block is then refused
 */
@@ -284,14 +302,11 @@ public:
     //! adds the entry of the block, or of the start of a frame (\a block nullptr)
     DLLLOCAL void push(ThreadLocalProgramData* tlpd, const StatementBlock* block) {
         assert(!this->tlpd);
-        try {
-            tlpd->dbg_blocks.push_back({block, nullptr});
-        } catch (const std::bad_alloc&) {
+        if (!tlpd->dbgPushBlock(block, idx)) {
             return;
         }
         this->tlpd = tlpd;
         this->block = block;
-        idx = tlpd->dbg_blocks.size() - 1;
     }
 
     DLLLOCAL ~DbgBlockChainHelper() {
@@ -302,21 +317,13 @@ public:
 
     //! removes the entry; out of line, as it runs only while a debugger is attached
     DLLLOCAL __attribute__((noinline, cold)) void pop() {
-        if (tlpd->dbg_blocks.size() > idx) {
-            tlpd->dbg_blocks.resize(idx);
-        }
-        // a jump that its frame did not reach (an exception left the frame first) ends with the frame
-        if (tlpd->dbg_jump_target && ((!block && tlpd->dbg_jump_frame == idx) || tlpd->dbg_blocks.empty())) {
-            std::lock_guard<std::mutex> lg(tlpd->dbg_jump_lock);
-            tlpd->dbg_jump_target = nullptr;
-            tlpd->dbg_jump_frame = SIZE_MAX;
-        }
+        tlpd->dbgPopBlock(block, idx);
     }
 
     //! records the statement of the block that runs
     DLLLOCAL void setCurrent(const AbstractStatement* st) {
-        if (tlpd && idx < tlpd->dbg_blocks.size()) {
-            tlpd->dbg_blocks[idx].current = st;
+        if (tlpd) {
+            tlpd->dbgSetCurrentStatement(idx, st);
         }
     }
 
@@ -327,7 +334,7 @@ private:
     ThreadLocalProgramData* tlpd = nullptr;
     //! the block of the entry, or nullptr for the start of a frame (set by push())
     const StatementBlock* block;
-    //! the position of the entry in dbg_blocks (set by push())
+    //! the position of the entry in dbg_block_chain (set by push())
     size_t idx;
 };
 
@@ -667,9 +674,15 @@ int StatementBlock::execInternDebug(RuntimeConfig& rc, QoreValue& return_value, 
     does: their exit handlers run and their loops end; the block that has the target takes the request
 
     @return the target, or nullptr if the request is not for this block (or there is none)
+
+    While the thread is stopped at a step event (ThreadLocalProgramData::dbg_stop_block, which only the thread sets),
+    the code that runs on it is code that the debugger's callback runs, not the frame of the stop: it takes no jump,
+    which is for the frame of the stop (a call of the same function would take it at its return otherwise), and it
+    does not read the request, which the debugger sets in another thread then (qore#9061); the request is read
+    without dbg_jump_lock otherwise, as only the thread changes it then
 */
 const AbstractStatement* StatementBlock::dbgJumpTarget(ThreadLocalProgramData* tlpd, int stmt_rc) {
-    if (stmt_rc != RC_RETURN || !tlpd->dbg_jump_target) {
+    if (stmt_rc != RC_RETURN || tlpd->dbg_stop_block || !tlpd->dbg_jump_target) {
         return nullptr;
     }
     return tlpd->dbgTakeJump(this);
@@ -718,7 +731,7 @@ int StatementBlock::execExitHandlers(RuntimeConfig& rc, int stmt_rc, QoreValue& 
                     if (type == OBE_Error) {
                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                         assert(except);
-                        ex_helper.reset(new CatchExceptionHelper(except));
+                        ex_helper.reset(new CatchExceptionHelper(except, xsink));
                         argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                     }
                     {
@@ -945,6 +958,10 @@ LocalVar* find_local_var(const char* name, bool& in_closure, bool include_top_le
 
         if (!strcmp(vnode->getName(), name)) {
             //printd(5, "find_local_var() %s in_closure: %d\n", name, in_closure);
+            // a reference to self needs an object (qore#8987)
+            if (vnode->lvar->isSelf()) {
+                QoreParseObjectUseRecorder::parseUse();
+            }
             in_closure = !capture_envs.empty();
             for (ClosureParseEnvironment* ce : capture_envs) {
                 ce->add(vnode->lvar);
@@ -992,6 +1009,9 @@ int StatementBlock::parseInitIntern(QoreParseContext& parse_context, statement_l
 }
 
 void StatementBlock::parseCommit(QoreProgram* pgm) {
+    if (!code_pgm && pgm) {
+        code_pgm = pgm;
+    }
     // add block to the list only when no statements inside
     qore_program_private::registerStatement(pgm, this, statement_list.empty());
     for (statement_list_t::iterator i = statement_list.begin(), e = statement_list.end(); i != e; ++i) {
@@ -1030,6 +1050,9 @@ int StatementBlock::parseInitImpl(QoreParseContext& parse_context) {
 
 int StatementBlock::parseInit(UserVariantBase* uvb, const QoreClass* class_ctx) {
     QORE_TRACE("StatementBlock::parseInit");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     VariableBlockHelper vbh;
 
@@ -1063,6 +1086,9 @@ int StatementBlock::parseCheckReturn(const UserVariantBase* uvb) {
 
 int StatementBlock::parseInitMethod(const QoreTypeInfo* typeInfo, UserVariantBase* uvb) {
     QORE_TRACE("StatementBlock::parseInitMethod");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     VariableBlockHelper vbh;
 
@@ -1084,6 +1110,9 @@ int StatementBlock::parseInitMethod(const QoreTypeInfo* typeInfo, UserVariantBas
 int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVariantBase* uvb, BCAList* bcal,
         const QoreClass& cls) {
     QORE_TRACE("StatementBlock::parseInitConstructor");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     BCList* bcl = qore_class_private::getBaseClassList(cls);
 
@@ -1099,10 +1128,36 @@ int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVaria
         // ensure that parse flags are set before initializing
         ParseWarnHelper pwh(pwo);
 
+        // reject duplicate entries for the same base class in one constructor's argument list (qore#9076)
+        assert(QoreTypeInfo::getUniqueReturnClass(typeInfo));
+        std::vector<qore_classid_t> seen_classes;
+        const char* cname = QoreTypeInfo::getUniqueReturnClass(typeInfo)->getName();
         for (auto& i : *bcal) {
-            assert(QoreTypeInfo::getUniqueReturnClass(typeInfo));
-            if (i->parseInit(bcl, QoreTypeInfo::getUniqueReturnClass(typeInfo)->getName()) && !err) {
+            if (i->parseInit(cls) && !err) {
                 err = -1;
+            }
+            if (i->classid) {
+                bool dup = false;
+                for (qore_classid_t seen : seen_classes) {
+                    if (seen == i->classid) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (dup) {
+                    const QoreClass* dup_cls = nullptr;
+                    for (const auto& bc : *bcl) {
+                        if (bc->sclass && bc->sclass->getID() == i->classid) {
+                            dup_cls = bc->sclass;
+                            break;
+                        }
+                    }
+                    parse_error(*i->loc, "duplicate base class %s in constructor base-class argument list of %s",
+                        dup_cls ? dup_cls->getName() : "<unknown>", cname);
+                    err = -1;
+                } else {
+                    seen_classes.push_back(i->classid);
+                }
             }
         }
     }
@@ -1117,6 +1172,9 @@ int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVaria
 
 int StatementBlock::parseInitClosure(UserVariantBase* uvb, UserClosureFunction* cf) {
     QORE_TRACE("StatementBlock::parseInitClosure");
+    if (uvb && uvb->pgm) {
+        code_pgm = uvb->pgm;
+    }
 
     ClosureParseEnvironment cenv(cf->getVList(), cf);
     UserParamListLocalVarHelper ph(uvb, cf->getClassType());

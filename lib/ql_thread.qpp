@@ -99,17 +99,17 @@ struct CallAsyncParams {
 // the call stacks of all threads as the calling code may see them: code restricted from external information is
 // given the file names of the sources only, as their directories are the host's layout (qore#7507)
 static QoreHashNode* q_get_all_call_stacks_for_caller(ExceptionSink* xsink) {
-    QoreHashNode* rv = getAllCallStacks(xsink);
+    ReferenceHolder<QoreHashNode> rv(getAllCallStacks(xsink), xsink);
     if (!rv) {
         return nullptr;
     }
     if (runtime_no_external_info()) {
-        HashIterator i(rv);
+        HashIterator i(*rv);
         while (i.next()) {
             qore_restrict_call_stack_paths_in_place(*i.get().get<QoreListNode>());
         }
     }
-    return rv;
+    return rv.release();
 }
 
 // thread function for call_async
@@ -698,7 +698,13 @@ auto get_thread_data(string key) [flags=RET_VALUE_ONLY,NAMED_ARGS,OWN_PROGRAM_ST
         return QoreValue();
     }
     ReferenceHolder<QoreHashNode> h(get_thread_data_ref(false), xsink);
-    return h ? qore_hash_private::get(**h)->getReferencedKeyValueIntern(tmp.c_str()) : QoreValue();
+    ValueHolder rv(h ? qore_hash_private::get(**h)->getReferencedKeyValueIntern(tmp.c_str()) : QoreValue(), xsink);
+    // the value of an enum member cannot read a call reference, a closure or an object of a user class that other code
+    // stored in the thread's data (qore#9207)
+    if (qore_enum_member_eval_refuses_value(xsink, *rv, "get_thread_data()")) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -720,7 +726,12 @@ hash<auto> th = get_all_thread_data();
 */
 hash<auto> get_all_thread_data() [flags=RET_VALUE_ONLY,OWN_PROGRAM_STATE;dom=THREAD_CONTROL,THREAD_INFO] {
     ReferenceHolder<QoreHashNode> h(get_thread_data_ref(false), xsink);
-    return h ? h->copy() : new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> rv(h ? h->copy() : new QoreHashNode(autoTypeInfo), xsink);
+    // see get_thread_data()
+    if (qore_enum_member_eval_refuses_value(xsink, QoreValue(*rv), "get_all_thread_data()")) {
+        return QoreValue();
+    }
+    return rv.release();
 }
 
 //! Returns the guard of a capability of the current thread, or @ref nothing
@@ -834,10 +845,14 @@ foreach string tid in (cs.keyIterator()) {
 }
     @endcode
 
-    @note code with a restricted view of the process (sandboxed code, and library code that acts for code
-    restricted from thread information) gets only the call stacks of the threads that it may see, and the call stack
-    of a thread that it sees because it runs code of its %Program only with the frames of that code
-    (see @ref sandbox_runtime_introspection)
+    @note code with a restricted view of the process (sandboxed code, tenants, code restricted from external
+    information via @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and library code that acts for code
+    restricted from thread information) gets only the call stacks of the threads that it may see: host background
+    threads are hidden, the call stack of a thread visible because it runs code of its %Program contains only the
+    frames compiled by that %Program (with foreign call-site locations redacted to \c <builtin>:-1), the call stack
+    of another thread of its tenant contains only frames compiled by %Programs belonging to that tenant (with
+    non-tenant call-site locations redacted to \c <builtin>:-1), and the caller's own thread call stack keeps its
+    frames with non-visible call-site locations redacted to \c <builtin>:-1 (see @ref sandbox_runtime_introspection)
 
     @since %Qore 0.8.12 as a replacement for deprecated camel-case getAllThreadCallStacks()
 */

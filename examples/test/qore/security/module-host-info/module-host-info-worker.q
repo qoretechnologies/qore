@@ -63,7 +63,7 @@ const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 const HostSecretKeys = ("conns", "conn", "conn_hash", "ds_hash", "ds_string", "conn_unknown", "ds_unknown");
 
 #! the results of the subclasses of the modules' classes, which sandboxed code does not declare (qore#6843)
-const SubclassKeys = ("es_host", "os_host", "telnet_env", "telnet_term", "telnet_display", "mcp_pid", "a2a_pid");
+const SubclassKeys = ("es_host", "os_host", "telnet_env", "telnet_term", "telnet_display", "a2a_pid");
 
 list<string> results = ();
 
@@ -191,7 +191,6 @@ hash<auto> may_read = {
     "ds_string": ds,
     "conn_unknown": "CONNECTION-ERROR: names the module",
     "ds_unknown": "DATASOURCE-ERROR: names the module",
-    "mcp_pid": True,
     "a2a_pid": True,
     "repl_pwd": cwd,
     "repl_cd": "Changed to: " + cwd,
@@ -259,7 +258,6 @@ hash<auto> may_not_read = may_read + {
     # name it (qore#6844)
     "conn_unknown": "CONNECTION-ERROR",
     "ds_unknown": "DATASOURCE-ERROR",
-    "mcp_pid": False,
     "a2a_pid": False,
     "repl_pwd": "REPL-ERROR",
     "repl_cd": "Changed directory",
@@ -380,8 +378,8 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
             r.file_eff_virtual = eff =~ /\/qore-cwd-[a-z0-9]+-[0-9]+\// && eff.find(cwd) < 0;
             delete r.file_eff;
         }
-        # the task IDs: whether they contain the PID (an error as it is)
-        r.mcp_pid = r.mcp_id =~ /^task-/ ? r.mcp_id.find("-" + pid + "-") >= 0 : r.mcp_id;
+        # the task IDs: whether they contain the PID (an error as it is); the MCP task IDs are random, with no
+        # information about the host, for all code (qore#9327)
         r.a2a_pid = r.a2a_id =~ /^task-/ ? r.a2a_id.find("-" + pid + "-") >= 0 : r.a2a_id;
         foreach string k in (("errpage", "lent_errpage")) {
             if (r{k}.typeCode() == NT_STRING && r{k} =~ /^<html>/) {
@@ -400,6 +398,8 @@ foreach hash<auto> mode in (Modes.pairIterator()) {
             # the sandbox refuses uncontrolled APIs (the default): its code cannot change the working directory of the
             # process (qore#7872)
             expected.repl_cd = "PROCESS-ACCESS-DENIED";
+            # sandboxed code loads no data provider module of the environment (qore#9062)
+            expected.dp_failures = "DATA-PROVIDER-REGISTRATION-DENIED";
         }
         foreach string k in (keys expected) {
             check(key + "/" + k, expected{k}, r{k});

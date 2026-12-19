@@ -9,6 +9,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ProviderIndexUtil
+%requires ../../ProviderIndexTestHelper.qm
 
 %exec-class ProviderIndexUtilNarrowedCallerHashTest
 
@@ -28,17 +29,8 @@ class ProviderIndexUtilNarrowedCallerHashTest inherits QUnit::Test {
             ProviderIndexUtilNarrowedCallerHashTest::mk({"factorymap": {"dp": "DpMod"}}).fullType());
 
         TmpDir tmp("provider-index-narrowed-");
-        bool had_env = exists ENV{ProviderIndexEnvVar};
-        string old_env = had_env ? ENV{ProviderIndexEnvVar} : "";
-        ProviderIndexUtil::setEnvironmentVariable(tmp.path);
-        on_exit {
-            if (had_env) {
-                ProviderIndexUtil::setEnvironmentVariable(old_env);
-            } else {
-                unsetenv(ProviderIndexEnvVar);
-                remove ENV{ProviderIndexEnvVar};
-            }
-        }
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(tmp.path);
+        on_exit restore_index_dir();
 
         hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp({"factorymap": {"dp": "DpMod"}},
             NOTHING, *hash<auto> sub (string app) {}, 0s, {});

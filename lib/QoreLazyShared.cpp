@@ -35,82 +35,191 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreWaitGraph.h"
 
 #include <unistd.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <new>
+#include <vector>
 
 namespace {
-//! The waits of the threads for the values that other threads build, for the cycle check (qore#7684)
-/** A thread that waits for a value records the entry here while it waits; a thread that would wait for a value whose
-    builder waits, directly or through other builders, for a value that the thread builds, raises an exception
-    instead
+//! The wait-for graph of the waits for the values that other threads build and for the loads of modules that other
+//! threads run (qore#7684, qore#8919)
+/** A thread that waits records its edge here while it waits; a thread that would wait for a value whose builder
+    waits, directly or through other builders or the threads that load modules, for the thread itself, or for a
+    module load whose thread does so, raises an exception instead.
+
+    One graph for both kinds of waits: a builder that waits for the load of a module whose initialization waits for
+    the same value on another thread is a cycle that neither kind of wait sees alone.
+
+    Its lock is a leaf lock: it is taken with the lock of a lazy shared value or with the module manager's lock held,
+    and no other lock is taken with it held; its fork handler acquires it before fork(), and the child drops the
+    edges of the parent's other threads, which do not exist in the child.
 */
-class QoreLazySharedWaits {
+class QoreWaitGraph {
 public:
-    //! Records the wait of the current thread for \a entry, or returns -1 if it would close a cycle
-    int add(int tid, const std::shared_ptr<QoreLazySharedEntry>& entry) {
-        AutoLocker al(l);
-        // the builder of the entry, the entry that it waits for, its builder, ...: bounded by the threads that wait
-        int builder = entry->builder_tid.load(std::memory_order_acquire);
-        for (size_t i = 0, e = waits.size() + 1; builder && i < e; ++i) {
-            if (builder == tid) {
+    //! Records the edge of \a tid, or returns -1 if it would close a cycle
+    int add(int tid, const QoreLazySharedEntry* entry, int owner_tid, const void* key,
+            std::vector<QoreWaitGraphHop>* cycle) {
+        assert(entry || (owner_tid && key));
+        std::lock_guard<std::mutex> al(m);
+        if (cycle) {
+            cycle->push_back(QoreWaitGraphHop{tid, entry != nullptr});
+        }
+        // the threads that the waits lead to; bounded by the number of waiting threads, as a walk that does not reach
+        // a thread that does not wait (or \a tid) can only go round a cycle of the other threads' waits, which a
+        // wait closing it would have raised instead of recording
+        int cur = entry ? entry->builder_tid.load(std::memory_order_acquire) : owner_tid;
+        for (size_t i = 0, e = edges.size() + 1; cur && i < e; ++i) {
+            if (cur == tid) {
+                if (cycle) {
+                    cycle->push_back(QoreWaitGraphHop{tid, entry != nullptr});
+                }
                 return -1;
             }
-            auto w = waits.find(builder);
-            if (w == waits.end()) {
+            auto w = edges.find(cur);
+            if (w == edges.end()) {
                 break;
             }
-            builder = w->second->builder_tid.load(std::memory_order_acquire);
+            if (cycle) {
+                cycle->push_back(QoreWaitGraphHop{cur, w->second.entry != nullptr});
+            }
+            cur = w->second.target();
         }
-        waits[tid] = entry;
+        if (cycle) {
+            cycle->clear();
+        }
+        edges[tid] = Edge{entry, owner_tid, key};
 #ifdef DEBUG
-        cond.broadcast();
+        if (entry) {
+            cond.notify_all();
+        }
 #endif
         return 0;
     }
 
-    //! Removes the wait of the current thread
+    //! The waits for the load with \a key wait for no thread any more
+    void endThreadWaits(const void* key) {
+        assert(key);
+        std::lock_guard<std::mutex> al(m);
+        // bounded by the number of waiting threads; no lock is taken and nothing is allocated
+        for (auto& i : edges) {
+            if (i.second.key == key) {
+                i.second.owner_tid = 0;
+            }
+        }
+    }
+
+    //! Removes the edge of \a tid
     void remove(int tid) {
-        AutoLocker al(l);
-        waits.erase(tid);
+        std::lock_guard<std::mutex> al(m);
+        edges.erase(tid);
     }
 
 #ifdef DEBUG
     //! Waits until the thread waits for a value that another thread builds; returns false on timeout
-    bool dbgWaitWaiting(int tid, int64 timeout_ms) {
-        AutoLocker al(l);
-        while (waits.find(tid) == waits.end()) {
-            if (cond.wait2(&l, timeout_ms)) {
-                return waits.find(tid) != waits.end();
-            }
-        }
-        return true;
+    bool dbgWaitValueWaiting(int tid, int64 timeout_ms) {
+        std::unique_lock<std::mutex> al(m);
+        return cond.wait_for(al, std::chrono::milliseconds(timeout_ms), [this, tid]() {
+            auto i = edges.find(tid);
+            return i != edges.end() && i->second.entry;
+        });
     }
 #endif
 
 private:
-    QoreThreadLock l;
+    //! the wait of one thread
+    struct Edge {
+        //! the entry of the value whose builder the thread waits for, or nullptr; not owned: the waiting thread holds
+        //! a reference while its edge exists, so that releasing an edge never releases a value with the lock held
+        const QoreLazySharedEntry* entry;
+        //! the thread that loads the module that the thread waits for, if \a entry is nullptr, or 0 once that load
+        //! has ended
+        int owner_tid;
+        //! the load that the thread waits for, if \a entry is nullptr
+        const void* key;
+
+        //! the thread that the waiting thread waits for now, or 0: the builder of a value changes when a build fails
+        int target() const {
+            return entry ? entry->builder_tid.load(std::memory_order_acquire) : owner_tid;
+        }
+    };
+
+    //! the fork handler: the edges of the other threads of the parent are dropped in the child
+    class ForkHandler : public QoreForkStdMutex {
+    public:
+        ForkHandler(QoreWaitGraph& g) : QoreForkStdMutex(g.m, QFLR_LEAF, "wait_graph", QFLM_ACQUIRE
 #ifdef DEBUG
-    //! signaled when a wait is added, for dbgWaitWaiting()
-    QoreCondition cond;
+                , {&g.cond}
 #endif
-    //! the entry that each waiting thread waits for
-    std::map<int, std::shared_ptr<QoreLazySharedEntry>> waits;
+                ), g(g) {
+        }
+
+        void child() noexcept override {
+            // the forking thread does not wait, and the other threads do not exist in the child; called with the
+            // mutex held by this thread, and only this thread runs
+            g.edges.clear();
+            QoreForkStdMutex::child();
+        }
+
+    private:
+        QoreWaitGraph& g;
+    };
+
+    std::mutex m;
+#ifdef DEBUG
+    //! signaled when a thread starts waiting for a value, for dbgWaitValueWaiting()
+    std::condition_variable cond;
+#endif
+    //! the edge of each waiting thread
+    std::map<int, Edge> edges;
+    //! registered last, after the members that it refers to
+    ForkHandler fork_handler{*this};
 };
 
-QoreLazySharedWaits& lazy_shared_waits() {
+QoreWaitGraph& wait_graph() {
     // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
-    static QoreLazySharedWaits& waits = *new QoreLazySharedWaits;
-    return waits;
+    static QoreWaitGraph& g = *new QoreWaitGraph;
+    return g;
 }
+
+// created during static initialization, so that its fork handler is not registered while another registered lock is
+// held (see design/fork-handlers.md)
+[[maybe_unused]] QoreWaitGraph& wait_graph_init = wait_graph();
+}
+
+int qore_wait_graph_add_value_wait(int tid, const QoreLazySharedEntry* entry, std::vector<QoreWaitGraphHop>* cycle) {
+    assert(entry);
+    return wait_graph().add(tid, entry, 0, nullptr, cycle);
+}
+
+int qore_wait_graph_add_thread_wait(int tid, int owner_tid, const void* key, std::vector<QoreWaitGraphHop>* cycle) {
+    assert(owner_tid);
+    assert(key);
+    return wait_graph().add(tid, nullptr, owner_tid, key, cycle);
+}
+
+void qore_wait_graph_end_thread_waits(const void* key) {
+    wait_graph().endThreadWaits(key);
+}
+
+void qore_wait_graph_remove(int tid) {
+    wait_graph().remove(tid);
 }
 
 #ifdef DEBUG
+bool qore_wait_graph_dbg_wait_value_waiting(int tid, int64 timeout_ms) {
+    return wait_graph().dbgWaitValueWaiting(tid, timeout_ms);
+}
+
 bool qore_lazy_shared_dbg_wait_waiting(int tid, int64 timeout_ms) {
-    return lazy_shared_waits().dbgWaitWaiting(tid, timeout_ms);
+    return qore_wait_graph_dbg_wait_value_waiting(tid, timeout_ms);
 }
 #endif
 
@@ -123,7 +232,7 @@ public:
     }
 
     ~QoreLazySharedWaitHelper() {
-        lazy_shared_waits().remove(tid);
+        qore_wait_graph_remove(tid);
     }
 
 private:
@@ -317,10 +426,11 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         if (!builder_tid || entry->builder_pid != pid) {
             break;
         }
-        // the wait would close a cycle of waits: raised instead of a deadlock
+        // the wait would close a cycle of waits, also through the waits for module loads (qore#8919): raised instead
+        // of a deadlock
         int wrc;
         try {
-            wrc = lazy_shared_waits().add(tid, entry);
+            wrc = qore_wait_graph_add_value_wait(tid, entry.get());
         } catch (std::bad_alloc&) {
             xsink->outOfMemory();
             return -1;
@@ -329,7 +439,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
             // a distinct code: which thread closes the cycle depends on the order of the threads, so the caller can
             // tell this error, which another order avoids, from the ones that repeat on every call (qore#7712)
             xsink->raiseException("SHARED-INIT-CYCLE", "%s cannot be waited for: its builder waits, directly or "
-                "through other builders, for a value that this thread builds", what);
+                "through other builders or threads loading modules, for this thread", what);
             return -1;
         }
         QoreLazySharedWaitHelper wh(tid);

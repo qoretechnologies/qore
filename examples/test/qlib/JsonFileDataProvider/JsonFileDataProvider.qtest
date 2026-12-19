@@ -9,6 +9,8 @@
 %requires json
 %requires QUnit
 %requires JsonFileDataProvider
+%requires FsUtil
+%requires ../../EncodingCapability.qm
 %exec-class JsonFileDataProviderTest
 
 class JsonFileDataProviderTest inherits QUnit::Test {
@@ -48,6 +50,7 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         addTestCase("read JSON mixed array from data", \testReadMixedArray());
         addTestCase("read JSON advertises an open record type", \testOpenRecordType());
         addTestCase("read JSON from path", \testReadFromPath());
+        addTestCase("descriptions with user information in the path", \testDescUserInfo());
         addTestCase("read JSON from stream", \testReadFromStream());
         addTestCase("read compact JSON", \testReadCompact());
         addTestCase("write and read roundtrip", \testWriteReadRoundtrip());
@@ -70,6 +73,7 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         addTestCase("write-data action returns the generated data", \testWriteDataAction());
         addTestCase("writer advertises an open record type", \testWriterOpenRecordType());
         addTestCase("write action writes its file when the action completes", \testWriteActionFile());
+        addTestCase("a location in an encoding that is not ASCII-compatible", \encodedNameTest());
         set_return_value(main());
     }
 
@@ -151,6 +155,47 @@ class JsonFileDataProviderTest inherits QUnit::Test {
             "arbitrary JSON fields have no invented static schema");
         assertEq({}, provider.getOrNothingRecordTypeWithOptions(),
             "soft record-type projection exposes no invented fields");
+    }
+
+    #! the descriptions of the providers give their path with any password masked
+    testDescUserInfo() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string dir = tmp_location() + "/json_test_" + get_random_string(8) + "/usr:" + secret + "@hostx";
+        mkdir(dir, 0700, True);
+        string path = dir + "/data.json";
+        {
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(JsonArray);
+        }
+        on_exit {
+            unlink(path);
+            rmdir(dir);
+            rmdir(dirname(dir));
+        }
+
+        JsonFileDataProvider::JsonFileReadDataProvider reader({"path": path});
+        assertRegex("^JSON file data provider for file: ", reader.getDesc());
+        assertEq(-1, reader.getDesc().find(secret));
+        # ... and the names, and the messages that give them
+        assertRegex("/usr:<masked>@hostx/data\\.json$", reader.getName());
+        assertEq(-1, reader.getName().find(secret));
+        try {
+            reader.createRecord({"a": 1});
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(-1, get_exception_string(ex).find(secret), "the error gives no password: " + ex.desc);
+            assertRegex("usr:<masked>@hostx/data\\.json", ex.desc);
+        }
+        JsonFileDataProvider::JsonFileWriteDataProvider writer({"path": "ftp://usr:" + secret + "@hostx/out.json"});
+        assertRegex("^JSON file data provider for output file: ftp://usr:", writer.getDesc());
+        assertEq(-1, writer.getDesc().find(secret));
+        assertEq("ftp://usr:<masked>@hostx/out.json", writer.getName());
+        # an ordinary path is given as is
+        JsonFileDataProvider::JsonFileWriteDataProvider plain({"path": "/data/out.json"});
+        assertEq("JSON file data provider for output file: /data/out.json", plain.getDesc());
+        assertEq("/data/out.json", plain.getName());
     }
 
     testReadFromPath() {
@@ -471,5 +516,64 @@ class JsonFileDataProviderTest inherits QUnit::Test {
         assertNothing(provider.getRecordType());
         assertEq({}, provider.getOrNothingRecordTypeWithOptions());
         assertNothing(provider.getCreateRecordTypeWithOptions());
+    }
+
+    #! the names, descriptions and errors of the providers give no password of a location in an encoding that is
+    #! not compatible with ASCII (qore#9022)
+    encodedNameTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # a writer can create its file, and the bytes of such a location have no '/', so the file would be made in
+        # the working directory: the test works in a directory of its own
+        TmpDir tmp("qore-name-encoding-");
+        string cwd = getcwd();
+        chdir(tmp.path);
+        on_exit chdir(cwd);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
+        foreach string enc in (("IBM037", "IBM500", "CP1026")) {
+            *string reason = encoding_cannot_convert(enc, "/nodir/usr:pw@hostx/f.json");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string path = convert_encoding("/nodir/usr:" + secret + "@hostx/f.json", enc);
+            foreach hash<auto> i in (getEncodedProviders().pairIterator()) {
+                string label = enc + ": " + i.key;
+                AbstractDataProvider p;
+                try {
+                    p = i.value(path);
+                } catch (hash<ExceptionInfo> ex) {
+                    checkNoSecret(get_exception_string(ex), secret, enc, label + ": error");
+                    continue;
+                }
+                checkNoSecret(p.getName(), secret, enc, label + ": name");
+                assertRegex("usr:<masked>@hostx/f\\.", convert_encoding(p.getName(), "UTF-8"), label + ": name");
+                checkNoSecret(p.getDesc() ?? "", secret, enc, label + ": description");
+            }
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
+        }
+    }
+
+    #! Returns the providers checked with a location in another encoding
+    private hash<string, code> getEncodedProviders() {
+        return {
+            "JSON read": AbstractDataProvider sub (string path) {
+                return new JsonFileDataProvider::JsonFileReadDataProvider({"path": path});
+            },
+            "JSON write": AbstractDataProvider sub (string path) {
+                return new JsonFileDataProvider::JsonFileWriteDataProvider({"path": path});
+            },
+        };
+    }
+
+    #! Checks that a text gives no password as is, in the given encoding or in UTF-16
+    private checkNoSecret(string text, string secret, string enc, string label) {
+        binary b = binary(text);
+        foreach string form in (secret, convert_encoding(secret, enc), convert_encoding(secret, "UTF-16LE")) {
+            assertEq(-1, b.find(binary(form)), label + ": no password");
+        }
     }
 }

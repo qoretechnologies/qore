@@ -29,6 +29,9 @@ public namespace OneRecordClient {
 /** supports the following options:
     - \c "connect_timeout": connection timeout to use in milliseconds (default: 30000)
     - \c "timeout": transfer timeout to use in milliseconds (default: 60000)
+    - the TLS client options of @ref ConnectionProvider::HttpConnection "HttpConnection" (the CA certificates, the
+      trust store, the pinned certificate, the client certificate and key, and the verification settings), which the
+      client takes for the origin of the connection's URL (qore#9130)
 
     @see @ref OneRecordClient::OneRecordClient "OneRecordClient::constructor()" for more
     information on the above options
@@ -50,12 +53,12 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
             "cls": Class::forName("OneRecordClient::OneRecordConnection"),
             "options": HttpConnection::ConnectionScheme.options,
             "schemes": {
-                "1rs": True,
-                "1r": True,
+                "onerecords": True,
+                "onerecord": True,
             },
             "base_scheme_map": {
-                "https": "1rs",
-                "http": "1r",
+                "https": "onerecords",
+                "http": "onerecord",
             },
         });
     }
@@ -92,9 +95,9 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
         real_opts = {"url": real_url} + opts;
     }
 
-    #! returns \c "1r"
+    #! returns \c "onerecord"
     string getType() {
-        return "1r";
+        return "onerecord";
     }
 
     #! returns a @ref OneRecordClient object
@@ -105,21 +108,23 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
         @return a @ref OneRecordClient object
     */
     private OneRecordClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        # Convert 1r/1rs URL to http/https
+        # Convert onerecord/onerecords URL to http/https
         string http_url = real_opts.url;
-        if (http_url =~ /^1r:/) {
-            http_url = regex_subst(http_url, "^1r:", "http:");
-        } else if (http_url =~ /^1rs:/) {
-            http_url = regex_subst(http_url, "^1rs:", "https:");
+        if (http_url =~ /^onerecord:/) {
+            http_url = regex_subst(http_url, "^onerecord:", "http:");
+        } else if (http_url =~ /^onerecords:/) {
+            http_url = regex_subst(http_url, "^onerecords:", "https:");
         }
 
         hash<auto> client_opts = real_opts - "url";
         client_opts.url = http_url;
 
-        OneRecordClient client(http_url, <OneRecordClientOptions>{
+        # the TLS client options of the connection (qore#9130)
+        hash<OneRecordClientOptions> opts = cast<hash<OneRecordClientOptions>>({
             "connect_timeout": client_opts.connect_timeout,
             "timeout": client_opts.timeout,
-        });
+        } + HttpClientIo::http_client_tls_client_options(client_opts));
+        OneRecordClient client(http_url, opts);
 
         if (connect) {
             client.getServerInfo();

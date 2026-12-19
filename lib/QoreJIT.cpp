@@ -2094,18 +2094,18 @@ static bool jit_check_handler_budget(const std::string& func_name, size_t handle
 
 //! The compile cost model of the LLVM budget: the K of each optimization level (qore#8296)
 /** The time of the optimization and code generation of a function of I LLVM instructions (as lowered, before any
-    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 100 to 1600
-    statements; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
+    optimization) is about a*I + b*I^2 (measured on release builds over generated functions of 50 to 25600
+    statements of six kinds, qore#8626; design/jit-compile-cost-budget.md); its cost in units of LLVM instructions is I + I^2/K with K = a/b,
     kept as K*I + I^2 in integers.  The superlinear part (register allocation and the passes over long call chains)
     grows with the size of each function, so the cost of a module is the sum over its functions: a split function or
     a batch costs the sum of its parts.
 */
 static uint64_t qore_jit_cost_k(int opt_level) {
     switch (opt_level) {
-        case 0: return 30101;
-        case 1: return 32887;
-        case 2: return 34820;
-        default: return 24636;
+        case 0: return 930000;
+        case 1: return 51000;
+        case 2: return 52000;
+        default: return 56000;
     }
 }
 
@@ -2366,15 +2366,23 @@ static size_t qore_jit_budget_size(const llvm::Module& module, size_t split_help
       records exactly for each function (QoreIRToLLVM::SizeReductions::slot_saved), from bodies that were not copied
       or removed after the lowering: the lowered \a module is checked with those instructions added to its functions
       (\a added; qore#8317), which gives their sizes in the size reference mode;
-    - only step events of a debugger, which make the code smaller by a number of instructions that they bound, in a
-      function that is not split and whose bodies were not copied or removed after the lowering, with those of the
-      slots or not: the lowered \a module (with \a added) is checked if its size is over the budget (the code of the
-      size reference mode is larger) or if its size plus the most instructions that the step events save is within
-      the budget (the code of the size reference mode is within it as well);
+    - only step events of a debugger and/or exact scalar stores (qore#8143), which bound the instructions (and exit
+      PHI inputs) that they save, in a function that is not split and whose bodies were not copied or removed after
+      the lowering, with those of the slots or not: the lowered \a module (with \a added) is checked if its size is
+      already over the budget or if its size plus the most instructions that the reductions save is within the budget
+      (the code of the size reference mode is within it as well). Over the budget, the code of the size reference mode
+      is over it as well: the step events are made there with all their instructions, and the coercions of the exact
+      scalar stores only add theirs, with their exception checks; their cleanup slots are not registered there, and the
+      blocks and exit edges of their checks are not counted for the big-fn threshold
+      (QoreIRToLLVM::getBigFunctionBlockCount()), the exit frame slots (QoreIRToLLVM::exitEdges()) or the choice of
+      the cleanup tables of the locals and iterators at the exits (QoreIRToLLVM::headEdges()), so the temporaries of
+      both modes and the forms of their releases and exits are the same. The size check below (in debug builds, and
+      with QORE_JIT_CHECK_SIZE_REFERENCE) verifies, for every function of a module lowered again, that the code of the
+      size reference mode is at least the lowered code;
     - otherwise (the release of locals or iterators with the cleanup table, whose saving has no bound, a split
       function, a batch whose owning fast entries copy reduced bodies or whose templates are removed
-      (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events around the budget), the
-      code is lowered again with
+      (QoreIRToLLVM::SizeReductions::body_changes), or a size in the bounds of the step events / exact scalar stores
+      around the budget), the code is lowered again with
       \a lower in the size reference mode, into a module of its own in a context of its own, and that module is
       checked; nothing of it reaches the compile.
 
@@ -2405,19 +2413,23 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     const std::map<std::string, size_t>* slot_saved = reductions.slot_saved.empty() ? nullptr
         : &reductions.slot_saved;
     const bool check_reference = QORE_ENV_IS_SET("QORE_JIT_CHECK_SIZE_REFERENCE");
-    if (exact && !reductions.step_events && !check_reference) {
+    if (exact && !reductions.step_events && !reductions.exact_scalar_stores && !check_reference) {
         added = slot_saved;
         return &module;
     }
-    // the bounds of the step events bound the difference to the code of the size reference mode only for the bodies
-    // that the lowerings made, in a function that is not split; the budget is a compile cost (qore#8296), which the
-    // instructions that the step events saved add most to when they are all in the largest function
+    // the bounds of the step events and exact scalar stores bound the difference to the code of the size reference
+    // mode only for the bodies that the lowerings made, in a function that is not split; the budget is a compile cost
+    // (qore#8296), which the saved instructions add most to when they are all in the largest function
     const bool bounded = exact && !split_helpers;
     if (bounded && !check_reference) {
         const uint64_t k = qore_jit_cost_k(opt_level);
         const qore_jit_cost_t limit = qore_jit_function_cost(budget, k);
+        const uint64_t saved_max = reductions.exact_scalar_saved_max
+            > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
+            ? std::numeric_limits<uint64_t>::max()
+            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
         if (qore_jit_module_cost(module, k, 0, slot_saved) > limit
-                || qore_jit_module_cost(module, k, reductions.step_saved_max, slot_saved) <= limit) {
+                || qore_jit_module_cost(module, k, saved_max, slot_saved) <= limit) {
             added = slot_saved;
             return &module;
         }
@@ -2448,14 +2460,23 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     }
 #ifdef DEBUG
     // the step events save a number of instructions in the bounds that they record
-    if (bounded && !slot_saved) {
+    if (bounded && !slot_saved && !reductions.exact_scalar_stores) {
         const size_t size = qore_jit_budget_size(module, split_helpers);
         const size_t ref_size = qore_jit_budget_size(*ref.module, split_helpers);
         assert(ref_size >= size + reductions.step_saved_min && ref_size <= size + reductions.step_saved_max);
     }
+    if (bounded && reductions.exact_scalar_stores) {
+        const uint64_t k = qore_jit_cost_k(opt_level);
+        const uint64_t saved_max = reductions.exact_scalar_saved_max
+            > std::numeric_limits<uint64_t>::max() - reductions.step_saved_max
+            ? std::numeric_limits<uint64_t>::max()
+            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        assert(qore_jit_module_cost(*ref.module, k) <= qore_jit_module_cost(module, k, saved_max, slot_saved));
+    }
 #endif
-    // each function of the reference module has the size of the lowered one with the instructions that its slots
-    // lost (qore#8317) and those that its step events saved, which are in the bounds that they record
+    // each function of the reference module has at least the size of the lowered one with the instructions that its
+    // slots lost (qore#8317), plus the instructions saved by step events and exact scalar stores (qore#8143),
+    // which are in the bounds that they record
 #ifdef DEBUG
     const bool check_sizes = exact;
 #else
@@ -2464,7 +2485,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
     if (check_sizes) {
         size_t functions = 0;
         size_t mismatches = 0;
-        size_t step_saved = 0;
+        size_t saved_total = 0;
         const bool timing = QORE_ENV_IS_SET("QORE_JIT_TIMING");
         for (const llvm::Function& f : *ref.module) {
             // not a cancellation point: bounded by the size of the module
@@ -2481,7 +2502,7 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                 }
             }
             const size_t ref_size = static_cast<size_t>(f.getInstructionCount());
-            if (ref_size < size || (!reductions.step_events && ref_size != size)) {
+            if (ref_size < size || (!reductions.step_events && !reductions.exact_scalar_stores && ref_size != size)) {
                 ++mismatches;
                 if (timing) {
                     qore_stderr_printf("[JIT] size reference mismatch in '%s': function '%s' has %zu LLVM instructions "
@@ -2489,15 +2510,19 @@ static const llvm::Module* qore_jit_budget_module(const std::string& func_name, 
                         func_name.c_str(), f.getName().str().c_str(), ref_size, size);
                 }
             } else {
-                step_saved += ref_size - size;
+                saved_total += ref_size - size;
             }
         }
-        if (step_saved < reductions.step_saved_min || step_saved > reductions.step_saved_max) {
+        const size_t min_saved = reductions.step_saved_min;
+        const size_t max_saved = reductions.exact_scalar_saved_max
+            > std::numeric_limits<size_t>::max() - reductions.step_saved_max
+            ? std::numeric_limits<size_t>::max()
+            : reductions.step_saved_max + reductions.exact_scalar_saved_max;
+        if (saved_total < min_saved || saved_total > max_saved) {
             ++mismatches;
             if (timing) {
-                qore_stderr_printf("[JIT] size reference mismatch in '%s': the step events saved %zu LLVM instructions, "
-                    "not %zu to %zu\n", func_name.c_str(), step_saved, reductions.step_saved_min,
-                    reductions.step_saved_max);
+                qore_stderr_printf("[JIT] size reference mismatch in '%s': saved %zu LLVM instructions, "
+                    "not %zu to %zu\n", func_name.c_str(), saved_total, min_saved, max_saved);
             }
         }
         assert(!mismatches);
@@ -2831,6 +2856,7 @@ bool QoreJIT::processPendingCodeReleasesLocked() noexcept {
                 compiled_functions.erase(name);
                 defined_batch_symbols.erase(name);
                 defined_fast_entry_abi.erase(name);
+                callref_adapters.erase(name);
                 auto i = symbol_units.find(name);
                 if (i != symbol_units.end() && i->second == unit) {
                     symbol_units.erase(i);
@@ -3200,6 +3226,162 @@ bool QoreJIT::compileFunctionBatchLocked(const QoreIRFunction& root_func, std::s
     return compileFunctionBatchInternal(root_func, error, root_deopt_counter, callees);
 }
 
+//! Returns true if the batch callee gets a call-reference adapter, the JIT counterpart of the call-reference entry of
+//! an AOT function (qore#5725)
+/** A plain function or a static method with a single variant (the runtime checks that on every call), whose native
+    fast entry takes its arguments in the declared kinds (the entry itself: not a reference parameter fast entry, a
+    generic specialization, an entry that reuses its caller's object context or one that takes closure captures), with
+    no reference parameter and at most QORE_JIT_CALLREF_MAX_PARAMS parameters: a call through a reference, whose
+    caller knows nothing of the callee, can then call the fast entry as a direct call from JIT code does, with the frame
+    of the call and the callee's context set up by the runtime (see qore_rt_try_call_jit_callref_entry_t()).  Closures
+    and normal methods are not given one: their calls need their captured variables or their object, which the adapter
+    does not take.
+*/
+static bool qore_jit_callref_entry_eligible(const AbstractQoreFunctionVariant* variant, const BatchCalleeInfo& info) {
+    if (!info.approach_b_eligible || info.ref_fast_entry || info.generic_specialized_fast_entry
+            || info.implicit_self_method || info.guarded_method_entry || info.local_method_takes_args
+            || info.receiver_context_fast_entry || !info.capture_locals.empty() || info.fast_name.empty()
+            || info.name.empty() || info.num_params > QORE_JIT_CALLREF_MAX_PARAMS
+            || info.param_kinds.size() != info.num_params
+            || dynamic_cast<const UserClosureVariant*>(variant)) {
+        return false;
+    }
+    const MethodVariantBase* mvb = dynamic_cast<const MethodVariantBase*>(variant);
+    if (mvb && !mvb->method()->isStatic()) {
+        return false;
+    }
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    if (!sig || !uvb->isStaticallyFastCallEligible() || sig->numParams() != info.num_params || sig->hasVarargs()) {
+        return false;
+    }
+    for (unsigned i = 0; i < info.num_params; ++i) {
+        if (QoreTypeInfo::isReference(sig->getParamTypeInfo(i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+//! Returns the parameters of a call-reference adapter whose object argument a call marks with a real reference of its
+//! own (QoreJITCallRefEntry::real_ref_params)
+/** As the standard entry wrapper does for the parameters that it moves out of their runtime variables (qore#8304; see
+    QoreIRToLLVM's lowering of the wrapper): a boxed parameter that can hold an object and is not of the type object,
+    whose fast entry marks its object itself (qore_llvm_get_object_param_mark()); so that the object is held by a real
+    reference while the call runs, as in a call of the standard entry, and scans of its recursive set are deferred as
+    they are then (design/dgc.md)
+*/
+static uint16_t qore_jit_callref_real_ref_params(const AbstractQoreFunctionVariant* variant,
+        const BatchCalleeInfo& info) {
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+    assert(sig && sig->numParams() == info.num_params && info.num_params <= QORE_JIT_CALLREF_MAX_PARAMS);
+    uint16_t rv = 0;
+    for (unsigned i = 0; i < info.num_params; ++i) {
+        if (info.param_kinds[i] != BatchCalleeParamKind::Boxed) {
+            continue;
+        }
+        const QoreTypeInfo* ti = sig->getParamTypeInfo(i);
+        if (QoreTypeInfo::getBaseType(get_or_nothing_base_type(ti)) != NT_OBJECT
+                && (!QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_OBJECT) != QTI_NOT_EQUAL)) {
+            rv |= static_cast<uint16_t>(1u << i);
+        }
+    }
+    return rv;
+}
+
+//! Emits the call-reference adapter of a batch callee whose fast entry \a fast_fn the module defines (qore#5725)
+/** The adapter (QoreJITCallRefEntry::fn_t: the raw arguments in an array and the exception sink) calls the fast entry
+    (never inlined into the adapter: the fast entry checks the stack for its own frame) with the arguments converted to
+    the kinds of its parameters, and returns its value as a raw slot.  It has external linkage, so that it survives the
+    optimization of the module and can be looked up once the module is materialized.  With \a di_builder (the module's
+    debug information is emitted, QORE_JIT_DEBUG_INFO, qore#8142), it has a subprogram of its own, artificial, at the
+    location of the fast entry's, as every function that the module defines has one then
+
+    @return the adapter, or nullptr if the fast entry does not have the ABI that the callee's kinds give
+*/
+static llvm::Function* qore_jit_emit_callref_adapter(llvm::Module& module, const BatchCalleeInfo& info,
+        llvm::Function* fast_fn, QoreJITCallRefAdapter& adapter_info, llvm::DIBuilder* di_builder,
+        llvm::DICompileUnit* di_cu) {
+    llvm::LLVMContext& ctx = module.getContext();
+    auto* i64_ty = llvm::Type::getInt64Ty(ctx);
+    auto* double_ty = llvm::Type::getDoubleTy(ctx);
+    auto* ptr_ty = llvm::PointerType::get(ctx, 0);
+    // the fast entry's ABI: the parameters in their kinds, then the exception sink
+    llvm::FunctionType* fast_ty = fast_fn->getFunctionType();
+    if (fast_ty->getNumParams() != info.num_params + 1) {
+        return nullptr;
+    }
+    llvm::Type* ret_ty = info.return_kind == BatchCalleeReturnKind::NativeFloat ? double_ty
+        : (info.return_kind == BatchCalleeReturnKind::NativeBool ? llvm::Type::getInt1Ty(ctx) : i64_ty);
+    if (fast_ty->getReturnType() != ret_ty || fast_ty->getParamType(info.num_params) != ptr_ty) {
+        return nullptr;
+    }
+    for (unsigned i = 0; i < info.num_params; ++i) {
+        if (fast_ty->getParamType(i) != qore_jit_fast_entry_param_type(info.param_kinds[i], i64_ty, double_ty)) {
+            return nullptr;
+        }
+    }
+    auto* adapter_ty = llvm::FunctionType::get(i64_ty, {ptr_ty, ptr_ty}, false);
+    llvm::Function* adapter = llvm::Function::Create(adapter_ty, llvm::GlobalValue::ExternalLinkage,
+        info.fast_name + "_cref", module);
+    // not nounwind: the fast entry can unwind with a QoreJITException, which the runtime's helper catches
+    adapter->setUWTableKind(llvm::UWTableKind::Default);
+    auto* bb = llvm::BasicBlock::Create(ctx, "entry", adapter);
+    llvm::IRBuilder<> b(bb);
+    if (di_builder) {
+        // the call of the fast entry, which has a subprogram, needs a location in a function with one
+        const llvm::DISubprogram* fast_sp = fast_fn->getSubprogram();
+        llvm::DIFile* di_file = fast_sp ? fast_sp->getFile() : di_cu->getFile();
+        unsigned line = fast_sp ? fast_sp->getLine() : 0;
+        llvm::DISubprogram* sp = di_builder->createFunction(di_file, adapter->getName(), adapter->getName(), di_file,
+            line, di_builder->createSubroutineType(di_builder->getOrCreateTypeArray({})), line,
+            llvm::DINode::FlagPrototyped | llvm::DINode::FlagArtificial, llvm::DISubprogram::SPFlagDefinition);
+        adapter->setSubprogram(sp);
+        b.SetCurrentDebugLocation(llvm::DILocation::get(ctx, line, 0, sp));
+    }
+    llvm::Value* raw_args = adapter->getArg(0);
+    llvm::Value* xsink = adapter->getArg(1);
+    std::vector<llvm::Value*> call_args;
+    call_args.reserve(info.num_params + 1);
+    for (unsigned i = 0; i < info.num_params; ++i) {
+        adapter_info.kinds[i] = static_cast<uint8_t>(info.param_kinds[i]);
+        llvm::Value* raw = b.CreateLoad(i64_ty, b.CreateConstInBoundsGEP1_64(i64_ty, raw_args, i));
+        switch (info.param_kinds[i]) {
+            case BatchCalleeParamKind::NativeFloat:
+                raw = b.CreateBitCast(raw, double_ty);
+                break;
+            case BatchCalleeParamKind::NativeBool:
+                raw = b.CreateICmpNE(raw, llvm::ConstantInt::get(i64_ty, 0));
+                break;
+            default:
+                break;
+        }
+        call_args.push_back(raw);
+    }
+    call_args.push_back(xsink);
+    llvm::CallInst* call = b.CreateCall(fast_fn, call_args);
+    call->setCallingConv(fast_fn->getCallingConv());
+    // the fast entry checks the stack for its frame: inlined here, its frame would be allocated before that
+    call->addFnAttr(llvm::Attribute::NoInline);
+    llvm::Value* rv = call;
+    switch (info.return_kind) {
+        case BatchCalleeReturnKind::NativeFloat:
+            rv = b.CreateBitCast(rv, i64_ty);
+            break;
+        case BatchCalleeReturnKind::NativeBool:
+            rv = b.CreateZExt(rv, i64_ty);
+            break;
+        default:
+            break;
+    }
+    b.CreateRet(rv);
+    adapter_info.nparams = static_cast<uint8_t>(info.num_params);
+    adapter_info.ret_kind = static_cast<uint8_t>(info.return_kind);
+    adapter_info.context_free_body = info.context_free_body;
+    return adapter;
+}
+
 //! Returns the ABI identity of a fast entry: its parameter, capture and return kinds
 /** the LLVM signature of a fast entry is derived from the analysis of the batch that lowers it, so an entry
     defined by an earlier batch can only be called by a later one when both derive the same ABI
@@ -3482,6 +3664,8 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     std::vector<std::string> new_batch_symbols;
     // the ABI of each fast entry defined by this module, recorded with its symbol
     std::vector<std::pair<std::string, std::string>> new_fast_entry_abis;
+    // the call-reference adapters that the module defines (qore#5725; see lower_batch)
+    std::vector<std::pair<std::string, QoreJITCallRefAdapter>> new_callref_adapters;
 
     // Pre-copy all callee names before any LLVM operations.
     // After addIRModule()/lookup(), LLVM 21 on Linux can corrupt adjacent heap memory
@@ -3645,6 +3829,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
         // Lower bodies for callees that aren't already compiled
         for (const auto& callee : callees) {
+            // the callee's fast entry, if this module defines it
+            auto fast_info = batch_callee_map.find(callee.variant);
+            const bool lower_fast = fast_info != batch_callee_map.end()
+                && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
+                && !already_defined_fast.count(callee.ir_func->name + "_fast");
             if (!already_compiled.count(callee.ir_func->name)) {
                 // Lower standard entry (only if not already compiled)
                 QoreIRToLLVM lowering(lctx);
@@ -3657,6 +3846,31 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 lowering.setEmitDebugInfo(emit_debug_info);
                 if (emit_debug_info) {
                     lowering.setSharedDebugInfo(&di_builder, di_cu);
+                }
+                // the standard entry calls the fast entry that this module defines, which has the only copy of the
+                // body (qore#8304), unless their bodies differ (qore_ir_standard_entry_can_wrap_fast_entry())
+                // A captured scalar can be NOTHING after a sibling closure removes it. Passing it through
+                // the native capture ABI would turn that into 0, 0.0 or False before the body reads it.
+                if (lower_fast
+                        && std::none_of(callee.capture_locals.begin(), callee.capture_locals.end(),
+                            [](const LocalVar* lv) { return lv->everDeleted(); })
+                        && qore_ir_standard_entry_can_wrap_fast_entry(*callee.ir_func)) {
+                    const BatchCalleeInfo& info = fast_info->second;
+                    const UserSignature* sig = callee.variant->getUserVariantBase()->getUserSignature();
+                    std::vector<const LocalVar*> params(sig->lv.begin(), sig->lv.begin() + callee.num_params);
+                    std::unordered_set<const void*> runtime_reference_params;
+                    for (unsigned i = 0; info.ref_fast_entry && i < callee.num_params; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(nullptr, "JIT standard entry wrapper parameters")) {
+                            lerror = "cancelled during JIT standard entry wrapper parameters";
+                            return 0;
+                        }
+                        if (qore_ir_fast_entry_param_is_runtime_reference(sig->lv[i])) {
+                            runtime_reference_params.insert(sig->lv[i]);
+                        }
+                    }
+                    lowering.setStandardEntryWrapper(lmodule.getFunction(callee.ir_func->name + "_fast"), params,
+                        info.param_kinds, info.return_kind, &runtime_reference_params, info.capture_locals,
+                        info.capture_kinds);
                 }
                 const bool lowered = lowering.lowerFunction(*callee.ir_func, lmodule, lerror);
                 if (lowered) {
@@ -3684,10 +3898,7 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
             // Lower fast entry for Approach B eligible callees (even if standard entry
             // is already compiled) unless an earlier batch module already defined it
-            auto fast_info = batch_callee_map.find(callee.variant);
-            if (fast_info != batch_callee_map.end()
-                    && (fast_info->second.approach_b_eligible || fast_info->second.ref_fast_entry)
-                    && !already_defined_fast.count(callee.ir_func->name + "_fast")) {
+            if (lower_fast) {
                 std::string fast_name = callee.ir_func->name + "_fast";
                 llvm::Function* fast_fn = lmodule.getFunction(fast_name);
                 assert(fast_fn && "fast entry function must be forward-declared");
@@ -3773,6 +3984,42 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
                 }
                 borrowed_templates.push_back(fast_fn);
                 earlier.erase(it);
+            }
+        }
+
+        // the call-reference adapters of the callees whose fast entries the module defines, which calls through
+        // references to them take (qore#5725); the eligibility reads the callees' IR, so it is decided while the
+        // lowering lasts.  The size reference module has them too, so that its size is that of the code compiled; only
+        // the module's own are kept
+        if (!QORE_ENV_IS_SET("QORE_DISABLE_JIT_CALLREF_ENTRIES")) {
+            size_t adapter_count = 0;
+            for (const auto& callee : callees) {
+                if (!(++adapter_count % 100) && qore_check_cancel(nullptr, "JIT call-reference adapters")) {
+                    lerror = "cancelled during JIT call-reference adapter generation";
+                    return 0;
+                }
+                auto info_it = batch_callee_map.find(callee.variant);
+                if (info_it == batch_callee_map.end() || already_defined_fast.count(info_it->second.fast_name)
+                        || !qore_jit_callref_entry_eligible(callee.variant, info_it->second)) {
+                    continue;
+                }
+                llvm::Function* fast_fn = lmodule.getFunction(info_it->second.fast_name);
+                if (!fast_fn || fast_fn->isDeclaration()) {
+                    continue;
+                }
+                QoreJITCallRefAdapter adapter_info;
+                llvm::Function* adapter = qore_jit_emit_callref_adapter(lmodule, info_it->second, fast_fn,
+                    adapter_info, emit_debug_info ? &di_builder : nullptr, di_cu);
+                if (!adapter) {
+                    continue;
+                }
+                std::string adapter_name = adapter->getName().str();
+                syms.push_back(adapter_name);
+                if (!reference) {
+                    adapter_info.refuses_given_args = qore_ir_fast_entry_refuses_given_args(true, callee.variant);
+                    adapter_info.real_ref_params = qore_jit_callref_real_ref_params(callee.variant, info_it->second);
+                    new_callref_adapters.emplace_back(std::move(adapter_name), adapter_info);
+                }
             }
         }
 
@@ -3919,6 +4166,12 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         for (auto& fast_abi : new_fast_entry_abis) {
             defined_fast_entry_abi.emplace(std::move(fast_abi.first), std::move(fast_abi.second));
         }
+        // only the adapters that were looked up: a module whose code was not looked up has none to publish
+        for (const auto& [name, adapter] : new_callref_adapters) {
+            if (adapter.fn) {
+                callref_adapters[name] = adapter;
+            }
+        }
     };
 
     if (bgCheckDetached()) {
@@ -3966,6 +4219,16 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
         }
         callee_fn_ptrs[i] = callee_sym->toPtr<uint64_t(ExceptionSink*)>();
     }
+    // the call-reference adapters (qore#5725); one that cannot be looked up is not published
+    for (auto& [name, adapter] : new_callref_adapters) {
+        auto adapter_sym = jit->lookup(name);
+        if (!adapter_sym) {
+            printd(2, "QoreJIT::compileFunctionBatch() call-reference adapter '%s' lookup failed: %s\n",
+                name.c_str(), llvm::toString(adapter_sym.takeError()).c_str());
+            continue;
+        }
+        adapter.fn = adapter_sym->toPtr<void*>();
+    }
 
     if (bg_compile_ctx) {
         dbgBgHold(BgCompileHoldPoint::Commit);
@@ -3997,6 +4260,30 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
     addCodeUnitLocked(std::move(rt), linked, std::move(unit_symbols), code_owners);
 
     return true;
+}
+
+void QoreJIT::publishCallRefEntry(const UserVariantBase* uvb, JitFunctionPtr fn, const std::string& callee_name) {
+    std::unique_ptr<QoreJITCallRefEntry> entry;
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex);
+        auto i = callref_adapters.find(callee_name + "_fast_cref");
+        if (i == callref_adapters.end()) {
+            return;
+        }
+        const QoreJITCallRefAdapter& adapter = i->second;
+        assert(adapter.fn && adapter.nparams <= QORE_JIT_CALLREF_MAX_PARAMS);
+        entry.reset(new QoreJITCallRefEntry);
+        entry->fn = fn;
+        entry->cref_fn = reinterpret_cast<QoreJITCallRefEntry::fn_t>(adapter.fn);
+        entry->nparams = adapter.nparams;
+        entry->ret_kind = adapter.ret_kind;
+        entry->context_free_body = adapter.context_free_body;
+        entry->refuses_given_args = adapter.refuses_given_args;
+        entry->real_ref_params = adapter.real_ref_params;
+        static_assert(sizeof(entry->kinds) == sizeof(adapter.kinds));
+        memcpy(entry->kinds, adapter.kinds, sizeof(entry->kinds));
+    }
+    uvb->publishJITCallRefEntry(std::move(entry));
 }
 
 JitFunctionPtr QoreJIT::lookupFunction(const std::string& name) const {
@@ -4125,17 +4412,15 @@ uint64_t QoreJIT::getMaxJITIRInstructions() {
 }
 
 uint64_t QoreJIT::getDefaultMaxJITLLVMInstructions(int opt_level) {
-    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296).  Kept
-    // after the slot simplification (qore#8317): a cap bounds the slowest kind of function, and the simplification
-    // leaves the compile of functions with locals on the runtime stack and long call chains as it was, while those
-    // with native int locals, about 17% faster (callgrind), were the slowest at levels 0 to 2 in the calibration
-    // (measured before qore#8350 changed the lowering of the other kinds); the timing of the recalibration varied by
-    // +-30%, and raising the caps waits for qore#8380 (see design/jit-compile-cost-budget.md)
+    // the size of one function that compiles in about 3 s of CPU on a release build at each level (qore#8296): the
+    // smaller of the sizes of the slowest kind of function on x86-64 and on aarch64, measured on the code of the size
+    // reference mode with the cleanup frame of the exits in its final form (qore#8382, qore#8380; qore#8626); see
+    // design/jit-compile-cost-budget.md
     switch (opt_level) {
-        case 0: return 73000;
-        case 1: return 64000;
-        case 2: return 66000;
-        default: return 52000;
+        case 0: return 780000;
+        case 1: return 103000;
+        case 2: return 115000;
+        default: return 112000;
     }
 }
 
@@ -4888,6 +5173,9 @@ void QoreJIT::bgCompileThreadLoop() {
         mutable_uvb->cached_jit_fn.store(fn, std::memory_order_release);
         mutable_uvb->jit_compile_state.store(2, std::memory_order_relaxed);
         mutable_uvb->current_tier.store(UserVariantBase::TIER_JIT, std::memory_order_release);
+        // the call-reference entry of the root, if a batch that compiled it as a callee defined its adapter
+        // (qore#5725): that batch's unit stays while the root's code does, as the root is one of its owners
+        publishCallRefEntry(root_uvb, fn, saved_func_name);
 
         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
             qore_stderr_printf("[BG-JIT] compiled '%s' and promoted to JIT tier\n", saved_func_name.c_str());
@@ -4906,6 +5194,8 @@ void QoreJIT::bgCompileThreadLoop() {
                     if (callee_uvb) {
                         UserVariantBase* mutable_callee = const_cast<UserVariantBase*>(callee_uvb);
                         mutable_callee->registerPrecompiledFunction(callee_fn);
+                        // the callee's call-reference entry, if a batch module defined its adapter (qore#5725)
+                        publishCallRefEntry(callee_uvb, callee_fn, saved_callee_names[i]);
                         if (QORE_ENV_IS_SET("QORE_JIT_TIMING")) {
                             qore_stderr_printf("[BG-JIT] batch-promoted callee '%s' to JIT tier\n",
                                     saved_callee_names[i].c_str());
@@ -5022,7 +5312,9 @@ void QoreJIT::enqueueBgCompile(const AbstractQoreFunctionVariant* variant, const
             return false;
         }
         for (const auto& p : work_pgms) {
-            if (qore_program_private::get(*const_cast<QoreProgram*>(p.first))->bg_compile_closed) {
+            const qore_program_private* wpp = qore_program_private::get(*const_cast<QoreProgram*>(p.first));
+            // a Program rolled back refuses work until its rollback has ended: the work can be submitted again then
+            if (wpp->bg_compile_closed || wpp->bg_compile_rollback) {
 #ifdef DEBUG
                 ++dbg_bg_compile_refused_closed;
 #endif
@@ -5133,6 +5425,19 @@ bool QoreJIT::workReferencesPgm(const BgCompileWork& work, const QoreProgram* pg
 }
 
 void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
+    drainBgCompileForProgram(pgm, true);
+}
+
+void QoreJIT::drainBgCompileForRollback(QoreProgram* pgm) {
+    drainBgCompileForProgram(pgm, false);
+}
+
+void QoreJIT::endBgCompileRollback(QoreProgram* pgm) noexcept {
+    std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    qore_program_private::get(*pgm)->bg_compile_rollback = false;
+}
+
+void QoreJIT::drainBgCompileForProgram(QoreProgram* pgm, bool closing) {
     if (!pgm) {
         return;
     }
@@ -5147,12 +5452,17 @@ void QoreJIT::waitForBgCompileQueue(QoreProgram* pgm) {
     std::vector<const QoreProgram*> cancelled_pgms;
     {
         std::lock_guard<std::mutex> lock(bg_queue_mutex);
-        // no work referring to the Program is accepted from now on (see enqueueBgCompile())
-        qore_program_private::get(*pgm)->bg_compile_closed = true;
+        if (closing) {
+            // no work referring to the Program is accepted from now on (see enqueueBgCompile())
+            qore_program_private::get(*pgm)->bg_compile_closed = true;
 #ifdef DEBUG
-        // the debug holds that the Program armed cannot be let go by it any more (qore#8597)
-        dbgTeardownBgCompileHolds(pgm);
+            // the debug holds that the Program armed cannot be let go by it any more (qore#8597)
+            dbgTeardownBgCompileHolds(pgm);
 #endif
+        } else {
+            // no work referring to the Program is accepted until the rollback has ended (endBgCompileRollback())
+            qore_program_private::get(*pgm)->bg_compile_rollback = true;
+        }
         if (!bg_compile_queue.empty()) {
             std::queue<BgCompileWork> kept;
             while (!bg_compile_queue.empty()) {

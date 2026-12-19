@@ -26,7 +26,7 @@
 %requires qore >= 0.8.13
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.2
+%requires SqlUtil >= 3.12
 
 # requires the Util module
 %requires Util >= 1.1
@@ -43,7 +43,9 @@
 %modern
 
 module SchemaReverse {
-    version = "1.2";
+    version = "1.4";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
     desc = "user module for reverse engineering of database SQL schemas";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -166,6 +168,18 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_4 SchemaReverse Module v1.4
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
+      access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
+      host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+
+    @subsection schemareverse_v1_3 SchemaReverse Module v1.3
+    - \c datasource() of the reversed objects gives restricted code and code of a tenant that did not create the object
+      or its datasource no connection (\c PERMISSION-DENIED), and the database object that it uses belongs to the
+      object's owner (see @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
 
     @subsection schemareverse_v1_2 SchemaReverse Module v1.2
     - the description of a table has the comment of the table, on databases whose driver supports table comments
@@ -349,8 +363,26 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             m_options = opts ?? {};
         }
 
+        private:internal {
+            # the ID of the Program whose code created the object, which datasource() needs (qore#8977)
+            transient *int ds_owner = SandboxManager::getCallerProgramId();
+        }
+
         #! @return current AbstractDatasource
+        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), did not create
+            this object or its datasource and is not library code: the connection is not given to code that was only
+            lent the object (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         AbstractDatasource datasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, m_ds);
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return m_ds;
         }
 
@@ -358,6 +390,8 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
         Database database() {
             if (!m_db) {
                 m_db = new SqlUtil::Database(m_ds);
+                # the database object belongs to this object's owner, whoever's call creates it (qore#8977)
+                m_db.getDatabase().setDatasourceOwner(ds_owner);
             }
             return m_db;
         }

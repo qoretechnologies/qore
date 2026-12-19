@@ -1,0 +1,113 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RegexSubstGenericUnicodeOctalTest
+
+class RegexSubstGenericUnicodeOctalTest inherits QUnit::Test {
+    constructor() : Test("RegexSubstGenericUnicodeOctalTest", "1.0", \ARGV) {
+        addTestCase("UTF-16 generic subject (default BE) octal U+FEFF and U+FFFE", \utf16BeOctalTest());
+        addTestCase("UTF-16 generic subject with LE BOM octal U+FEFF and U+FFFE", \utf16LeBomOctalTest());
+        addTestCase("UTF-32 generic subject (default BE) octal U+FEFF and U+FFFE", \utf32BeOctalTest());
+        addTestCase("UTF-32 generic subject with LE BOM octal U+FEFF and U+FFFE", \utf32LeBomOctalTest());
+        addTestCase("s/// operator and RE_Global with UTF-16 octal escapes", \operatorAndGlobalTest());
+        addTestCase("UTF-8 octal escape regression", \utf8OctalTest());
+        set_return_value(main());
+    }
+
+    private utf16BeOctalTest() {
+        # "AXZ" in generic "UTF-16" (no BOM -> big-endian)
+        string subj = binary(convert_encoding("AXZ", "UTF-16BE")).toString("UTF-16");
+        assertEq("UTF-16", subj.encoding());
+
+        # 0xfe 0xff in UTF-16BE is U+FEFF (must NOT be stripped as a BOM)
+        string r1 = regex_subst(subj, "X", "\\376\\377");
+        assertEq("A\ufeffZ", convert_encoding(r1, "UTF-8"));
+
+        # 0xff 0xfe 0x00 0x42 in UTF-16BE is U+FFFE + 'B' (must NOT be byte-swapped as LE BOM)
+        string r2 = regex_subst(subj, "X", "\\377\\376\\000\\102");
+        assertEq("A\ufffeBZ", convert_encoding(r2, "UTF-8"));
+
+        # Explicit UTF-16BE and UTF-16LE must also preserve octal U+FEFF
+        string subj_be = convert_encoding("AXZ", "UTF-16BE");
+        string r3 = regex_subst(subj_be, "X", "\\376\\377");
+        assertEq("UTF-16BE", r3.encoding());
+        assertEq("A\ufeffZ", convert_encoding(r3, "UTF-8"));
+
+        string subj_le = convert_encoding("AXZ", "UTF-16LE");
+        string r4 = regex_subst(subj_le, "X", "\\377\\376");
+        assertEq("UTF-16LE", r4.encoding());
+        assertEq("A\ufeffZ", convert_encoding(r4, "UTF-8"));
+    }
+
+    private utf16LeBomOctalTest() {
+        # UTF-16LE BOM + "AXZ" tagged with generic "UTF-16"
+        binary raw = <fffe> + binary(convert_encoding("AXZ", "UTF-16LE"));
+        string subj = raw.toString("UTF-16");
+        assertEq("UTF-16", subj.encoding());
+
+        # 0xff 0xfe in UTF-16LE is U+FEFF
+        string r1 = regex_subst(subj, "X", "\\377\\376");
+        assertEq("A\ufeffZ", convert_encoding(r1, "UTF-8"));
+
+        # 0xfe 0xff 0x42 0x00 in UTF-16LE is U+FFFE + 'B'
+        string r2 = regex_subst(subj, "X", "\\376\\377\\102\\000");
+        assertEq("A\ufffeBZ", convert_encoding(r2, "UTF-8"));
+    }
+
+    private utf32BeOctalTest() {
+        string subj = binary(convert_encoding("AXZ", "UTF-32BE")).toString("UTF-32");
+        assertEq("UTF-32", subj.encoding());
+
+        # 0x00 0x00 0xfe 0xff in UTF-32BE is U+FEFF
+        string r1 = regex_subst(subj, "X", "\\000\\000\\376\\377");
+        assertEq("A\ufeffZ", convert_encoding(r1, "UTF-8"));
+
+        # 0x00 0x00 0xff 0xfe 0x00 0x00 0x00 0x42 in UTF-32BE is U+FFFE + 'B'
+        string r2 = regex_subst(subj, "X", "\\000\\000\\377\\376\\000\\000\\000\\102");
+        assertEq("A\ufffeBZ", convert_encoding(r2, "UTF-8"));
+
+        # 0xff 0xfe 0x00 0x00 in UTF-32BE is invalid code point 0xFFFE0000 (must NOT be taken as UTF-32LE BOM)
+        assertThrows("ENCODING-CONVERSION-ERROR", \regex_subst(), (subj, "X", "\\377\\376\\000\\000"));
+    }
+
+    private utf32LeBomOctalTest() {
+        binary raw = <fffe0000> + binary(convert_encoding("AXZ", "UTF-32LE"));
+        string subj = raw.toString("UTF-32");
+        assertEq("UTF-32", subj.encoding());
+
+        # 0xff 0xfe 0x00 0x00 in UTF-32LE is U+FEFF
+        string r1 = regex_subst(subj, "X", "\\377\\376\\000\\000");
+        assertEq("A\ufeffZ", convert_encoding(r1, "UTF-8"));
+
+        # 0xfe 0xff 0x00 0x00 0x42 0x00 0x00 0x00 in UTF-32LE is U+FFFE + 'B'
+        string r2 = regex_subst(subj, "X", "\\376\\377\\000\\000\\102\\000\\000\\000");
+        assertEq("A\ufffeBZ", convert_encoding(r2, "UTF-8"));
+    }
+
+    private operatorAndGlobalTest() {
+        string subj = binary(convert_encoding("AX-X", "UTF-16BE")).toString("UTF-16");
+        string res = regex_subst(subj, "X", "\\376\\377", RE_Global);
+        assertEq("A\ufeff-\ufeff", convert_encoding(res, "UTF-8"));
+
+        string op_subj = binary(convert_encoding("AXZ", "UTF-16BE")).toString("UTF-16");
+        op_subj =~ s/X/\376\377/;
+        assertEq("A\ufeffZ", convert_encoding(op_subj, "UTF-8"));
+    }
+
+    private utf8OctalTest() {
+        # UTF-8 bytes for U+20AC (€) are 0xe2 0x82 0xac = \342\202\254
+        string res = regex_subst("price: X", "X", "\\342\\202\\254");
+        assertEq("UTF-8", res.encoding());
+        assertEq("price: \u20ac", res);
+
+        # UTF-8 bytes for U+FEFF are 0xef 0xbb 0xbf = \357\273\277
+        string bom_res = regex_subst("AXZ", "X", "\\357\\273\\277");
+        assertEq("UTF-8", bom_res.encoding());
+        assertEq("A\ufeffZ", bom_res);
+    }
+}

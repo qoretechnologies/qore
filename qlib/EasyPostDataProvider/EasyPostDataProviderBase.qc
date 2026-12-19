@@ -218,11 +218,12 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Builds a descriptive error message from an EasyPost API exception
     private string buildApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body,
+        *string msg = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body,
             ("error.message", "error", "message"));
         if (msg.val()) {
-            *string code = DataProvider::DataProviderErrorUtil::firstStringAt(ex.arg.body,
+            *string code = DataProvider::DataProviderErrorUtil::firstStringAt(arg.body,
                 ("error.code", "code"));
             if (code.val()) {
                 desc = sprintf("%s: %s (code: %s)", desc, msg, code);
@@ -230,16 +231,17 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
                 desc = sprintf("%s: %s", desc, msg);
             }
         }
-        return sprintf("%s (path: %y)", desc, ex.arg.request_path ?? path);
+        return sprintf("%s (path: %y)", desc, arg.request_path ?? path);
     }
 
     #! Builds the exception arg hash for an EasyPost API error
     private hash<auto> buildApiErrorArg(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         hash<auto> rv = {
-            "status": ex.arg.status_code,
-            "path": ex.arg.request_path ?? path,
+            "status": arg.status_code,
+            "path": arg.request_path ?? path,
         };
-        auto err = ex.arg.body.error;
+        auto err = arg.body.error;
         if (err.typeCode() == NT_HASH) {
             rv.code = err.code;
             rv.message = err.message;

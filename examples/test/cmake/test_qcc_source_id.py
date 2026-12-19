@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -55,6 +56,19 @@ def source_id(path):
         return mangled
     digest = hashlib.sha256(path.encode()).hexdigest()[:32]
     return f"_h{digest}_{mangled[len(mangled) - (SOURCE_ID_MAX - 35):]}"
+
+
+def linked_env(qcc):
+    """Returns the environment of an executable that qcc linked: its build's libqore is on the library path.
+
+    A build that omits build-directory RUNPATHs (CMAKE_SKIP_INSTALL_RPATH, as the Debian package build sets) links
+    executables that find libqore only on the library path; libqore is built in the directory of qcc.
+    """
+    env = os.environ.copy()
+    variable = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+    directory = str(Path(qcc).resolve().parent)
+    env[variable] = directory + (os.pathsep + env[variable] if env.get(variable) else "")
+    return env
 
 
 class QccSourceIdTest(unittest.TestCase):
@@ -152,7 +166,7 @@ class QccSourceIdTest(unittest.TestCase):
         objects = sorted(str(path) for path in (self.root / "qo-first").glob("*.qo"))
         result = subprocess.run([qcc, "-o", str(app), *objects], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        result = subprocess.run([str(app)], capture_output=True, text=True)
+        result = subprocess.run([str(app)], capture_output=True, text=True, env=linked_env(qcc))
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([f"source {index}" for index in range(len(sources))], result.stdout.splitlines(),
                          "the executable registers every object and runs the code of each")
@@ -166,7 +180,7 @@ class QccSourceIdTest(unittest.TestCase):
         # library, whose OpenSSL providers the digest of a long path needs
         result = subprocess.run([qcc, "-o", str(app), *sources], capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
-        result = subprocess.run([str(app)], capture_output=True, text=True)
+        result = subprocess.run([str(app)], capture_output=True, text=True, env=linked_env(qcc))
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertEqual([f"source {index}" for index in range(len(sources))], result.stdout.splitlines())
 

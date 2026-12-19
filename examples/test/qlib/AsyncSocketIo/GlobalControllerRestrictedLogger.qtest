@@ -13,14 +13,15 @@
 
 %exec-class GlobalControllerRestrictedLoggerTest
 
-#! Restricted callers get a process-wide wrapper that never has a logger (issue #8816)
+#! Restricted callers get a process-wide wrapper created without a logger (issue #8816)
 /** getGlobalAsyncIoController() gave every caller the wrapper whose private logger member holds the logger that
     trusted code set.  The shared-object rules refuse only writes, and under QSEL_CODE_SAFETY the owner rules do not
     apply, so restricted code read the host's logger through a subclass (a member read, a dynamic member read and a
     slice), logged into it and turned it off.  Restricted callers now get a second shared wrapper, created when the
-    module is initialized, which never has a logger: such code reads no logger from it at code safety, is refused the
-    read under tenant isolation, and can set or replace the logger of neither wrapper; trusted code cannot give the
-    wrapper of restricted callers a logger either.
+    module is initialized without a logger: such code reads no logger from it at code safety, is refused the read
+    under tenant isolation, and can set or replace the logger of neither wrapper; trusted code is also refused by
+    setLogger() on the wrapper of restricted callers (though trusted code bypassing setLogger() via Reflection or a
+    subclass is not prevented).
 */
 class GlobalControllerRestrictedLoggerTest inherits QUnit::Test {
     public {

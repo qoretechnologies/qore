@@ -46,7 +46,7 @@ public class HashDataType inherits QoreDataType {
 
         #! allow other fields
         *AbstractDataProviderType default_other_field_type =
-            AbstractDataProviderType::get(AbstractDataProviderType::anyType);
+            Priv::get_data_type(AbstractDataProviderType::anyType);
 
         #! default other field type set mamnually?
         bool manual_default_other_field_type = False;
@@ -278,10 +278,22 @@ auto v = t.getDefaultValue();
                     remove default_value;
                 }
             };
-            if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+            bool kept = True;
+            if (SandboxManager::isSharedObject(self)) {
                 SandboxManager::updateSharedObject(self, record);
             } else {
-                record();
+                # the result is not kept if the checks of a registered object refuse the write (qore#8934)
+                kept = Priv::write_unshared_cache(self, record);
+            }
+            if (!ok) {
+                # a failed check whose write is refused cannot happen: only code that a sandbox governs has its
+                # write refused, and its failed check returns above; the default value that the type refuses is
+                # never returned
+                if (!kept) {
+                    throw "INTERNAL-ERROR", sprintf("%s::getDefaultValue(): a failed check of the default value "
+                        "could not be kept (qore#8934)", self.className());
+                }
+                return;
             }
         }
         return default_value;
@@ -366,8 +378,8 @@ auto v = t.getDefaultValue();
                     value += value_copy;
                 }
             } else if (fields) {
-                throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %y; known "
-                    "fields: %y", getName(), keys value_copy, keys fields);
+                throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %s; known "
+                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys fields);
             }
         }
         # Validate required field groups

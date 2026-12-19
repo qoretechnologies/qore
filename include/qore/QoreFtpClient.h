@@ -309,12 +309,21 @@ public:
     DLLEXPORT int getPort() const;
 
     //! returns the user name connection parameter
+    /** The returned pointer is borrowed until the next successful setURL(), setUserName(), or
+        destruction of the client. Serialize the call and all use of the pointer with these operations.
+    */
     DLLEXPORT const char* getUserName() const;
 
     //! returns the password connection parameter
+    /** The returned pointer is borrowed until the next successful setURL(), setPassword(), or
+        destruction of the client. Serialize the call and all use of the pointer with these operations.
+    */
     DLLEXPORT const char* getPassword() const;
 
     //! returns the hostname connection parameter
+    /** The returned pointer is borrowed until the next successful setURL(), setHostName(), or
+        destruction of the client. Serialize the call and all use of the pointer with these operations.
+    */
     DLLEXPORT const char* getHostName() const;
 
     //! sets the connection parameters from a URL

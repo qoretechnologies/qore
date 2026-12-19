@@ -151,6 +151,21 @@ static bool h3_output_ends_stream(const QoreHashNode* output) {
     return output->getKeyValue("end_stream").getAsBool() || output->getKeyValue("err").getType() == NT_STRING;
 }
 
+// Takes the response reference on both dispatch paths.
+static void h3_deliver_response(AbstractAsyncAction* action, QoreHashNode* response, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreValue body = response->getKeyValue("body");
+    bool partial_body = !h3_output_ends_stream(response) && body.getType() == NT_BINARY
+        && body.get<const BinaryNode>()->size();
+#endif
+    action->execute(response, xsink);
+#ifdef DEBUG
+    if (partial_body && !*xsink && qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3DeliveryError)) {
+        xsink->raiseException("HTTP3-DELIVERY-ERROR", "injected HTTP/3 response delivery exception");
+    }
+#endif
+}
+
 // ============================================================
 // Http3ClientPollOperationPriv implementation
 // ============================================================
@@ -159,38 +174,22 @@ Http3ClientPollOperationPriv::Http3ClientPollOperationPriv(QoreObject* self,
         QoreSocketObject* sock, SocketQuicClientPollOperation* inner,
         AbstractHttpPollConnectionPriv* conn_priv)
     : SocketPollOperationBase(self), inner_op(inner), sock_obj(sock),
-      connection_priv(conn_priv) {
+      connection_link(conn_priv ? conn_priv->getLink() : nullptr) {
     // Both sock and inner are already ref'd by the caller; ownership transferred.
     //
-    // connection_priv lifetime: the Qore-level connection_ref member (a
-    // private data-hash slot) holds the strong QoreObject ref for DGC cycle
-    // detection.  That guarantees the connection's QoreObject outlives this
-    // poll op as far as user code can observe — but it is NOT enough on its
-    // own.  The I/O thread's continuePoll path can call
-    // @c connection_priv->setClosed() (via @c handleConnecting →
-    // @c setError) on its own raw pointer.  If the connection's last
-    // refcounted reference drops between the broadcast inside the FIRST
-    // setClosed and the I/O thread reaching its NEXT mutex acquisition
-    // (e.g., the manager's
-    // createConnection timeout path doing closeConnection+deref after
-    // waitForReadyOrError returns false), the AbstractHttpPollConnectionPriv
-    // mutex is destroyed under us and the next pthread_mutex_lock returns
-    // EINVAL → assert.
-    //
-    // Hold an explicit reference on the connection priv for the lifetime of
-    // this poll op so the I/O thread's raw back-pointer stays valid.  The
-    // ref is released in @ref cleanup (or the destructor's defensive
-    // cleanup path).
-    if (connection_priv) {
-        connection_priv->ref();
-    }
+    // connection_link is a weak link to the connection priv (qore#9092): the I/O thread's continuePoll path calls
+    // setClosed() of the connection, which a reference held by the connection's object does not keep alive (the
+    // object can be released while the operation still runs), and a reference held here for the lifetime of the
+    // operation would keep a connection that owns the operation alive for as long as the operation lives (a
+    // cycle).  So each use takes a reference from the link, which the connection clears when it is destroyed, and
+    // releases it when the use ends.
 }
 
 Http3ClientPollOperationPriv::~Http3ClientPollOperationPriv() {
     // cleanup() should have been called before destructor via QPP destructor.
     // In program shutdown paths the QPP destructor may not run; clean up
     // defensively to avoid leaks.
-    if (inner_op || sock_obj || error_info) {
+    if (inner_op || sock_obj || error_info || connection_link) {
         ExceptionSink xsink;
         cleanup(&xsink);
     }
@@ -268,13 +267,9 @@ void Http3ClientPollOperationPriv::cleanup(ExceptionSink* xsink) {
     if (old_error_info) {
         old_error_info->deref(xsink);
     }
-    // Release the explicit reference taken in the constructor.  See the
-    // constructor comment for why a raw pointer alone is unsafe — the I/O
-    // thread can still be inside @c connection_priv->setClosed() while the
-    // last user-visible reference drops.
-    if (connection_priv) {
-        connection_priv->deref(xsink);
-        connection_priv = nullptr;
+    if (connection_link) {
+        connection_link->deref();
+        connection_link = nullptr;
     }
     if (inner_op) {
         inner_op->deref(xsink);
@@ -383,12 +378,19 @@ QoreHashNode* Http3ClientPollOperationPriv::handleConnecting(ExceptionSink* xsin
         return poll_info;
     }
 
-    // Inner returned nullptr but not in "reading" state = error
-    setError("HTTP3-CONNECT-ERROR",
-        inner_state
-            ? (std::string("QUIC connection failed (state: ") + inner_state + ")").c_str()
-            : "QUIC connection failed",
-        xsink);
+    // Inner returned nullptr but not in "reading" state = error; a connection that the peer closed after the handshake,
+    // before HTTP/3 was set up (a server that refuses the client certificate, for example), gives the peer's close
+    // error (qore#8896)
+    std::string desc = inner_state
+        ? std::string("QUIC connection failed (state: ") + inner_state + ")"
+        : std::string("QUIC connection failed");
+    {
+        auto session = inner_op->getSession();
+        if (session && session->getCloseReason() == QuicSession::CloseReason::PeerClose) {
+            desc += ": closed by peer: " + session->describeCloseError();
+        }
+    }
+    setError("HTTP3-CONNECT-ERROR", desc.c_str(), xsink);
     cleanupPendingState();
     return nullptr;
 }
@@ -431,7 +433,7 @@ int Http3ClientPollOperationPriv::reportResponseHeaderEvents(QuicSession& sessio
             }
             // a request that is still being submitted or registered claims its header when it is registered, or
             // when its response is dispatched, before the response completes it (the rule of takeResponseAction())
-            if (pending_stream_ids.count(sid) || submits_in_progress > 0) {
+            if (awaitingRegistrationLocked(sid)) {
                 pending_header_events[sid].push_back(std::move(event));
             }
             // otherwise the header belongs to no request (ex: a cancelled one) and is discarded
@@ -536,6 +538,8 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
         if (inner_state && !strcmp(inner_state, "closed")) {
             const char* err_code = "HTTP3-CONNECTION-CLOSED";
             const char* err_desc = "QUIC connection closed during read";
+            // the close error that the peer sent, for a close by the peer (qore#8896)
+            std::string peer_desc;
             auto session = inner_op->getSession();
             if (session) {
                 switch (session->getCloseReason()) {
@@ -557,8 +561,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                         err_desc = "QUIC connection closed locally during read";
                         break;
                     case QuicSession::CloseReason::PeerClose:
+                        // the peer's error tells a refused client certificate (a TLS alert) from other closes
                         err_code = "HTTP3-PEER-CLOSE";
-                        err_desc = "QUIC connection closed by peer during read";
+                        peer_desc = "QUIC connection closed by peer during read: " + session->describeCloseError();
+                        err_desc = peer_desc.c_str();
                         break;
                     case QuicSession::CloseReason::StatelessReset:
                         // the server has no state for the connection: it restarted, or dropped it (qore#6931)
@@ -573,6 +579,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                         break;
                 }
             }
+#ifdef DEBUG
+            // the session has ended, and the error is not recorded yet: the connection is still ready (qore#9137)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3SessionEnded, *self);
+#endif
             setError(err_code, err_desc, xsink);
             cleanupPendingState();
 #ifdef DEBUG
@@ -604,9 +614,9 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                     // long-running operation completes only when the connection closes, so the poll-result
                     // hook that checks for GOAWAY would mark it draining only then, and until then the
                     // connection manager gave it new requests, which the HTTP/3 layer refused
-                    AutoLocker al(stream_lock);
-                    if (connection_priv) {
-                        connection_priv->setDraining();  // Pure C++, I/O-thread safe
+                    if (AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr) {
+                        conn->setDraining();  // Pure C++, I/O-thread safe
+                        conn->deref(xsink);
                     }
                 }
             }
@@ -626,6 +636,10 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                 return nullptr;
             }
         }
+
+        // Sync QUIC-packet-written client request send progress BEFORE draining responses so upload
+        // completion advances recv_start_us and upload delays are attributed to send, not recv
+        syncClientSendProgress(xsink);
 
         // Drain completed response(s) from this continuePoll call
         bool had_output = false;
@@ -668,9 +682,15 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             }
 #endif
             bool is_end = h3_output_ends_stream(output);
+            int64_t chunk_bytes = HttpClientEventSink::measureHttpResponseBytes(output);
 
             bool buffered = false;
-            AbstractAsyncAction* action = takeResponseAction(sid, output, buffered, xsink);
+            StreamTiming completed_timing;
+            bool have_completed_timing = false;
+            int64_t chunk_usage_bytes = 0;
+            int64_t chunk_usage_us = 0;
+            AbstractAsyncAction* action = takeResponseAction(sid, output, buffered, chunk_bytes, completed_timing,
+                have_completed_timing, chunk_usage_bytes, chunk_usage_us, xsink);
 #ifdef DEBUG
             if (buffered) {
                 // reports that the response of a request that is not registered yet was kept for the registration
@@ -690,7 +710,54 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
             // so a concurrent cancelStream() hands its error to endIoPartialDispatch() instead of racing
             // action->execute() (qore#8221).
             if (action) {
+                // Record stream transfer warnings and usage stats BEFORE action->execute/executeError wakes the caller
+                if (have_completed_timing) {
+                    int64_t tx_bytes = 0;
+                    bool fin_written = false;
+                    int64_t fin_us = 0;
+                    int64_t session_rx = 0;
+                    bool have_prog = false;
+                    if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+                        have_prog = session->getClientStreamSendProgress(stream_id_val, tx_bytes,
+                            fin_written, fin_us, true, &session_rx);
+                    }
+                    if (HttpClientEventSink* sink = action->getEventSink()) {
+                        int64_t now_us = q_get_monotonic_us();
+                        if (!completed_timing.send_recorded && completed_timing.send_start_us > 0) {
+                            int64_t actual_sent = have_prog ? tx_bytes : completed_timing.send_bytes;
+                            int64_t end_us = (have_prog && fin_written && fin_us > 0) ? fin_us
+                                : (completed_timing.send_done_us > 0 ? completed_timing.send_done_us : now_us);
+                            if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action)) {
+                                phase->markSendDone(end_us);
+                            }
+                            if (!completed_timing.is_connect && completed_timing.recv_bytes == 0) {
+                                completed_timing.recv_start_us = end_us;
+                            }
+                            int64_t sdt = (end_us > completed_timing.send_start_us)
+                                ? (end_us - completed_timing.send_start_us) : 0;
+                            sink->recordTransfer(true, actual_sent, sdt,
+                                qore_async_action_send_warning_flag(action));
+                        }
+                        bool is_stream_err = output->getKeyValue("err").getType() == NT_STRING;
+                        int64_t total_recv = (is_stream_err && session_rx > completed_timing.recv_bytes)
+                            ? session_rx : completed_timing.recv_bytes;
+                        if (completed_timing.recv_start_us > 0) {
+                            int64_t rdt = (now_us > completed_timing.recv_start_us)
+                                ? (now_us - completed_timing.recv_start_us) : 0;
+                            sink->recordTransfer(false, total_recv, rdt,
+                                qore_async_action_recv_warning_flag(action),
+                                completed_timing.recv_accounted_bytes, completed_timing.recv_accounted_us);
+                        }
+                    }
+                } else if (chunk_usage_bytes > 0) {
+                    if (HttpClientEventSink* sink = action->getEventSink()) {
+                        sink->addUsageStats(false, chunk_usage_bytes, chunk_usage_us);
+                    }
+                }
 #ifdef DEBUG
+                if (is_end && !action->isStreaming()) {
+                    qore_dbg_http_hold(QoreDbgHttpHoldPoint::AfterRecvAccounting, *self);
+                }
                 // a test holds the I/O thread here, after takeResponseAction() released stream_lock, to race
                 // cancelStream() against the I/O thread's response delivery (qore#8221)
                 qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3IoDispatch, *self);
@@ -734,7 +801,7 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink) 
                         }
                     }
 #endif
-                    action->execute(resp.release(), &delivery_xsink);
+                    h3_deliver_response(action, resp.release(), &delivery_xsink);
                 }
                 // On end_stream for a streaming consumer (ChannelAction),
                 // close the channel unconditionally so readers that call readData()
@@ -901,18 +968,13 @@ void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
     }
     // Close before notifying, so a caller woken by notifyPendingStreams() cannot
     // check out this connection again — see setError() for the full rationale.
-    AbstractHttpPollConnectionPriv* cp = nullptr;
-    {
-        AutoLocker al(stream_lock);
-        cp = connection_priv;
-        connection_priv = nullptr;
-    }
+    AbstractHttpPollConnectionPriv* cp = connection_link ? connection_link->takeRef() : nullptr;
     if (cp) {
         cp->setClosed();
     }
     notifyPendingStreams("HTTP3-ABORT", "connection aborted", xsink);
     if (cp) {
-        cp->deref(xsink);  // release the ref taken in the constructor
+        cp->deref(xsink);  // release the reference taken above
     }
     cleanupPendingState();
     // Note: do NOT close socket or delete inner_op here to avoid
@@ -950,19 +1012,13 @@ void Http3ClientPollOperationPriv::setError(const char* err, const char* desc, E
     // back from its next checkout and fails on it with the error stored above,
     // without reaching the wire.  See Http1ClientPollOperationPriv::setError()
     // for the full rationale.
-    AbstractHttpPollConnectionPriv* cp = nullptr;
-    {
-        AutoLocker al(stream_lock);
-        cp = connection_priv;
-        connection_priv = nullptr;
-    }
+    AbstractHttpPollConnectionPriv* cp = connection_link ? connection_link->takeRef() : nullptr;
     if (cp) {
         cp->setClosed();
     }
     notifyPendingStreams(err, desc, xsink);
-    // the constructor's ref is released only after the waiters have been
-    // notified, so the connection cannot be freed while this call is still
-    // running
+    // the reference is released only after the waiters have been notified, so the connection cannot be freed while
+    // this call is still running
     if (cp) {
         cp->deref(xsink);
     }
@@ -971,6 +1027,7 @@ void Http3ClientPollOperationPriv::setError(const char* err, const char* desc, E
 void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const char* desc,
         ExceptionSink* xsink) {
     std::unordered_map<std::string, AbstractAsyncAction*> actions_copy;
+    std::unordered_map<std::string, StreamTiming> timings_copy;
     // released after stream_lock, as releasing an action can run code that uses this operation again
     std::unordered_map<std::string, ChannelAction*> old_completed_channel_actions;
     {
@@ -990,6 +1047,13 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
                 actions_copy.erase(i);
             }
         }
+        for (const auto& [sid, _] : actions_copy) {
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end()) {
+                timings_copy.emplace(sid, t_it->second);
+                stream_timings.erase(t_it);
+            }
+        }
         active_stream_count = (int)stream_actions.size();
     }
     // in the order of the release under the lock before: the completed requests' actions first
@@ -1001,11 +1065,49 @@ void Http3ClientPollOperationPriv::notifyPendingStreams(const char* err, const c
 
     // Pure C++ error dispatch — no execValue()
     std::vector<int64_t> failed_streams;
+    int64_t now_us = q_get_monotonic_us();
+    auto session = inner_op ? inner_op->getSession() : nullptr;
     for (auto& [sid, action] : actions_copy) {
         if (action) {
+            int64_t sid_val = std::strtoll(sid.c_str(), nullptr, 10);
+            auto t_it = timings_copy.find(sid);
+            if (t_it != timings_copy.end()) {
+                int64_t tx_bytes = 0;
+                bool fin_written = false;
+                int64_t fin_us = 0;
+                int64_t session_rx = 0;
+                bool have_prog = session && session->getClientStreamSendProgress(sid_val, tx_bytes,
+                    fin_written, fin_us, true, &session_rx);
+                if (HttpClientEventSink* sink = action->getEventSink()) {
+                    if (!t_it->second.send_recorded && t_it->second.send_start_us > 0) {
+                        int64_t actual_sent = have_prog ? tx_bytes : t_it->second.send_bytes;
+                        int64_t end_us = (have_prog && fin_written && fin_us > 0) ? fin_us
+                            : (t_it->second.send_done_us > 0 ? t_it->second.send_done_us : now_us);
+                        if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action)) {
+                            phase->markSendDone(end_us);
+                        }
+                        if (!t_it->second.is_connect && t_it->second.recv_bytes == 0) {
+                            t_it->second.recv_start_us = end_us;
+                        }
+                        int64_t sdt = (end_us > t_it->second.send_start_us)
+                            ? (end_us - t_it->second.send_start_us) : 0;
+                        sink->recordTransfer(true, actual_sent, sdt,
+                            qore_async_action_send_warning_flag(action));
+                    }
+                    int64_t total_recv = session_rx > t_it->second.recv_bytes
+                        ? session_rx : t_it->second.recv_bytes;
+                    if (t_it->second.recv_start_us > 0) {
+                        int64_t rdt = (now_us > t_it->second.recv_start_us)
+                            ? (now_us - t_it->second.recv_start_us) : 0;
+                        sink->recordTransfer(false, total_recv, rdt,
+                            qore_async_action_recv_warning_flag(action),
+                            t_it->second.recv_accounted_bytes, t_it->second.recv_accounted_us);
+                    }
+                }
+            }
             action->executeError(err, desc, xsink);
             action->deref(xsink);
-            failed_streams.push_back(std::strtoll(sid.c_str(), nullptr, 10));
+            failed_streams.push_back(sid_val);
         }
     }
 
@@ -1046,7 +1148,7 @@ void Http3ClientPollOperationPriv::cleanupPendingState() {
     // (endSubmitFail()), or one kept only because another submission was in progress: memory kept until then, not a
     // leak
     for (auto i = pending_responses.begin(); i != pending_responses.end();) {
-        if ((pending_stream_ids.count(i->first) || submits_in_progress > 0) && hasBufferedResponseEndLocked(i->first)) {
+        if (awaitingRegistrationLocked(i->first) && hasBufferedResponseEndLocked(i->first)) {
             ++i;
             continue;
         }
@@ -1067,6 +1169,7 @@ void Http3ClientPollOperationPriv::cleanupPendingState() {
         }
     }
     submits_in_progress = 0;
+    submit_gaps.clear();
     if (stream_blocked_waiters > 0) {
         stream_capacity_cond.broadcast();
     }
@@ -1133,10 +1236,11 @@ void Http3ClientPollOperationPriv::fireReadyCallback(ExceptionSink* xsink) {
     // where the connection leads, which a pool checks before it hands the connection to other code
     std::shared_ptr<const QoreConnectionDestinations> destinations
         = sock_obj ? qore_socket_object_private(sock_obj).getConnectedDestinations() : nullptr;
-    AutoLocker al(stream_lock);
-    if (connection_priv) {
-        connection_priv->setDestinations(std::move(destinations));
-        connection_priv->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+    AbstractHttpPollConnectionPriv* conn = connection_link ? connection_link->getRef() : nullptr;
+    if (conn) {
+        conn->setDestinations(std::move(destinations));
+        conn->onConnectionReady();  // Pure C++, no evalMethod, I/O-thread safe
+        conn->deref(xsink);
     }
 }
 
@@ -1156,8 +1260,12 @@ void Http3ClientPollOperationPriv::checkCapacity(int max_streams, ExceptionSink*
 }
 
 AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std::string& sid, QoreHashNode* output,
-        bool& buffered, ExceptionSink* xsink) {
+        bool& buffered, int64_t chunk_bytes, StreamTiming& completed_timing, bool& have_completed_timing,
+        int64_t& chunk_usage_bytes, int64_t& chunk_usage_us, ExceptionSink* xsink) {
     buffered = false;
+    have_completed_timing = false;
+    chunk_usage_bytes = 0;
+    chunk_usage_us = 0;
     // Declared before stream_lock so any released action is deref'd after the lock is released
     ReferenceHolder<AbstractAsyncAction> released_action(xsink);
     ReferenceHolder<AbstractAsyncAction> act_holder(xsink);
@@ -1184,6 +1292,36 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
         // a header kept for the request when it was not registered yet is reported before its response
         reportPendingHeaderEventsLocked(sid, it->second);
         bool is_end = h3_output_ends_stream(output);
+        QoreValue sc_val = output->getKeyValue("status_code");
+        bool has_final_status = !sc_val.isNullOrNothing() && sc_val.getAsBigInt() >= 200;
+        auto t_it = stream_timings.find(sid);
+        if (t_it != stream_timings.end()) {
+            t_it->second.recv_bytes += chunk_bytes;
+            if (t_it->second.is_connect && !t_it->second.connect_headers_done && has_final_status) {
+                t_it->second.connect_headers_done = true;
+                completed_timing = t_it->second;
+                have_completed_timing = true;
+                stream_timings.erase(t_it);
+            } else if (is_end) {
+                completed_timing = t_it->second;
+                have_completed_timing = true;
+                stream_timings.erase(t_it);
+            } else if (chunk_bytes > 0) {
+                int64_t now_us = q_get_monotonic_us();
+                int64_t base_us = t_it->second.recv_last_us > 0
+                    ? t_it->second.recv_last_us
+                    : (t_it->second.recv_start_us > 0 ? t_it->second.recv_start_us : now_us);
+                int64_t delta_us = now_us - base_us;
+                if (delta_us < 0) {
+                    delta_us = 0;
+                }
+                t_it->second.recv_accounted_bytes += chunk_bytes;
+                t_it->second.recv_accounted_us += delta_us;
+                t_it->second.recv_last_us = now_us;
+                chunk_usage_bytes = chunk_bytes;
+                chunk_usage_us = delta_us;
+            }
+        }
         if (is_end) {
             // Atomically claim the final delivery and remove from stream_actions under stream_lock
             // so a concurrent cancelStream() cannot also deliver HTTP3-CANCELLED or decrement
@@ -1201,7 +1339,7 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
         it->second->ref();
         return it->second;
     }
-    if (pending_stream_ids.count(sid) || submits_in_progress > 0) {
+    if (awaitingRegistrationLocked(sid)) {
         // Buffer the response for the pending submit in the same critical
         // section as the check: registerStream() takes the buffered responses
         // under stream_lock, so if the lock were released between the check
@@ -1219,20 +1357,64 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::takeResponseAction(const std:
     return nullptr;
 }
 
+bool Http3ClientPollOperationPriv::awaitingRegistrationLocked(const std::string& sid) const {
+    if (pending_stream_ids.count(sid)) {
+        return true;
+    }
+    if (!submits_in_progress) {
+        return false;
+    }
+    // A later output of an ended request cannot belong to another submit (qore#8769).  Only a new ID
+    // or an ID skipped while concurrent submitters reported their results can still be claimed.
+    int64_t id = std::strtoll(sid.c_str(), nullptr, 10);
+    if (id > highest_submitted_id) {
+        return true;
+    }
+    auto gap = submit_gaps.lower_bound(id);
+    return gap != submit_gaps.end() && gap->second <= id;
+}
+
 void Http3ClientPollOperationPriv::beginSubmit() {
     AutoLocker al(stream_lock);
     ++submits_in_progress;
 }
 
 void Http3ClientPollOperationPriv::endSubmitOk(int64_t stream_id) {
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3BeforeSubmitOk);
+#endif
     AutoLocker al(stream_lock);
     pending_stream_ids.insert(std::to_string(stream_id));
-    --submits_in_progress;
+    // Closing the connection can clear the count while the submitting thread is outside stream_lock.
+    if (submits_in_progress) {
+        --submits_in_progress;
+    }
+    if (!submits_in_progress) {
+        submit_gaps.clear();
+    } else if (stream_id >= 4 && stream_id - 4 > highest_submitted_id) {
+        submit_gaps.emplace(stream_id - 4, highest_submitted_id + 4);
+    } else if (stream_id < highest_submitted_id) {
+        // Remove this ID from its gap, keeping either side if more submitters are still outstanding.
+        auto gap = submit_gaps.lower_bound(stream_id);
+        if (gap != submit_gaps.end() && gap->second <= stream_id) {
+            if (gap->second < stream_id) {
+                submit_gaps.emplace(stream_id - 4, gap->second);
+            }
+            if (stream_id == gap->first) {
+                submit_gaps.erase(gap);
+            } else {
+                gap->second = stream_id + 4;
+            }
+        }
+    }
+    highest_submitted_id = std::max(highest_submitted_id, stream_id);
 }
 
 void Http3ClientPollOperationPriv::endSubmitFail() {
     AutoLocker al(stream_lock);
-    --submits_in_progress;
+    if (submits_in_progress && --submits_in_progress == 0) {
+        submit_gaps.clear();
+    }
 }
 
 #ifdef DEBUG
@@ -1286,9 +1468,11 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         return -1;
     }
 
-    // a request that reports events needs the response header of its stream recorded when it arrives
+    // a request that reports events needs the response header of its stream recorded when it arrives,
+    // and client send progress tracked so upload accounting reflects actual QUIC packet transmission
     if (action->getEventSink()) {
         qore_socket_object_private(sock_obj).setQuicRecordResponseHeaderEvents(true);
+        qore_socket_object_private(sock_obj).setQuicTrackClientSendProgress(true);
     }
 
     // Phase 2: begin submit
@@ -1296,6 +1480,11 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
 
     // Submit to the QUIC layer through the socket object's controller-backed
     // path.  This keeps ngtcp2/nghttp3 session mutation on the async I/O thread.
+    int64_t submit_start_us = q_get_monotonic_us();
+    int64_t submit_header_bytes = HttpClientEventSink::estimateHttpHeaderBytes(headers)
+        + static_cast<int64_t>(method ? strlen(method) : 0)
+        + static_cast<int64_t>(path ? strlen(path) : 0);
+    bool is_connect = (method && qore_ascii_strcasecmp(method, "CONNECT") == 0);
     int64_t stream_id;
     if (streaming) {
         stream_id = qore_socket_object_private(sock_obj).submitQuicRequestStreamingNoWake(method, path, headers, xsink);
@@ -1303,6 +1492,11 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         stream_id = qore_socket_object_private(sock_obj).submitQuicRequestNoWake(method, path, headers, body, body_len, xsink);
     }
     if (*xsink || stream_id < 0) {
+        if (HttpClientEventSink* sink = action->getEventSink()) {
+            int64_t now_us = q_get_monotonic_us();
+            int64_t sdt = (now_us > submit_start_us) ? (now_us - submit_start_us) : 0;
+            sink->recordTransfer(true, 0, sdt, qore_async_action_send_warning_flag(action));
+        }
         endSubmitFail();
         // a request refused because the QUIC connection is closed (by its idle timer, for lack of a response from
         // the peer, locally, by the peer or with a stateless reset) was not sent: the connection is closed now, so
@@ -1325,6 +1519,22 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
         qore_socket_object_private(sock_obj).setQuicClientStreamStreamingDirect(stream_id);
     }
 
+    int64_t submit_done_us = q_get_monotonic_us();
+    std::string sid = std::to_string(stream_id);
+    {
+        AutoLocker al(stream_lock);
+        StreamTiming st;
+        st.send_start_us = submit_start_us;
+        st.send_done_us = 0;
+        st.send_bytes = streaming && !is_connect ? submit_header_bytes : 0;
+        st.send_recorded = false;
+        st.is_streaming_send = streaming;
+        st.is_connect = is_connect;
+        st.recv_start_us = submit_done_us;
+        st.recv_last_us = submit_done_us;
+        stream_timings[sid] = st;
+    }
+
     endSubmitOk(stream_id);
 
     // Phase 3: register stream with action (guard action ref across registerStream so std::bad_alloc leaks nothing)
@@ -1332,6 +1542,10 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     bool need_cancel = false;
     AbstractAsyncAction* dispatch_action = registerStream(stream_id, action, need_cancel, xsink);
     if (need_cancel || *xsink) {
+        {
+            AutoLocker al(stream_lock);
+            stream_timings.erase(sid);
+        }
         if (dispatch_action) {
             ExceptionSink clean_xsink;
             dispatch_action->deref(&clean_xsink);
@@ -1372,6 +1586,220 @@ int64_t Http3ClientPollOperationPriv::submitRequest(const char* method, const ch
     return stream_id;
 }
 
+void Http3ClientPollOperationPriv::prepareStreamSendData(int64_t stream_id, int64_t bytes) {
+    if (bytes <= 0) {
+        return;
+    }
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    auto t_it = stream_timings.find(sid);
+    if (t_it != stream_timings.end() && !t_it->second.send_recorded) {
+        t_it->second.send_bytes += bytes;
+    }
+}
+
+void Http3ClientPollOperationPriv::rollbackStreamSendData(int64_t stream_id, int64_t bytes) {
+    if (bytes <= 0) {
+        return;
+    }
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    auto t_it = stream_timings.find(sid);
+    if (t_it != stream_timings.end() && !t_it->second.send_recorded) {
+        t_it->second.send_bytes = std::max<int64_t>(0, t_it->second.send_bytes - bytes);
+    }
+}
+
+void Http3ClientPollOperationPriv::syncClientSendProgress(ExceptionSink* xsink) {
+    auto session = inner_op ? inner_op->getSession() : nullptr;
+    if (!session) {
+        return;
+    }
+    struct PendingCheck {
+        std::string sid;
+        int64_t stream_id;
+        bool is_connect;
+        bool is_streaming_send;
+    };
+    std::vector<PendingCheck> checks;
+    {
+        AutoLocker al(stream_lock);
+        for (const auto& [sid, st] : stream_timings) {
+            if (st.send_recorded) {
+                continue;
+            }
+            if (st.is_streaming_send && !st.is_connect) {
+                continue;
+            }
+            auto a_it = stream_actions.find(sid);
+            if (a_it == stream_actions.end() || !a_it->second || !a_it->second->getEventSink()) {
+                continue;
+            }
+            int64_t stream_id = std::strtoll(sid.c_str(), nullptr, 10);
+            if (stream_id >= 0) {
+                checks.push_back({sid, stream_id, st.is_connect, st.is_streaming_send});
+            }
+        }
+    }
+    if (checks.empty()) {
+        return;
+    }
+
+    struct ReadySend {
+        AbstractAsyncAction* action;
+        HttpClientEventSink* sink;
+        int64_t bytes;
+        int64_t dt;
+    };
+    std::vector<ReadySend> ready_sends;
+    int64_t now_us = 0;
+
+    for (const auto& c : checks) {
+        int64_t tx_bytes = 0;
+        bool fin_written = false;
+        int64_t fin_us = 0;
+        if (!session->getClientStreamSendProgress(c.stream_id, tx_bytes, fin_written, fin_us, false)) {
+            continue;
+        }
+        bool done = c.is_connect ? (tx_bytes > 0) : fin_written;
+        if (!done) {
+            continue;
+        }
+        if (!now_us) {
+            now_us = q_get_monotonic_us();
+        }
+        int64_t end_us = (fin_written && fin_us > 0) ? fin_us : now_us;
+        AutoLocker al(stream_lock);
+        auto t_it = stream_timings.find(c.sid);
+        if (t_it == stream_timings.end() || t_it->second.send_recorded) {
+            continue;
+        }
+        auto a_it = stream_actions.find(c.sid);
+        if (a_it == stream_actions.end() || !a_it->second) {
+            continue;
+        }
+        AbstractAsyncAction* act = a_it->second;
+        HttpClientEventSink* sink = act->getEventSink();
+        int64_t sdt = (t_it->second.send_start_us > 0 && end_us > t_it->second.send_start_us)
+            ? (end_us - t_it->second.send_start_us) : 0;
+        t_it->second.send_bytes = tx_bytes;
+        t_it->second.send_done_us = end_us;
+        t_it->second.send_recorded = true;
+        if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(act)) {
+            phase->markSendDone(end_us);
+        }
+        if (!c.is_connect && t_it->second.recv_bytes == 0) {
+            t_it->second.recv_start_us = end_us;
+            t_it->second.recv_last_us = end_us;
+        }
+        if (sink) {
+            act->ref();
+            sink->ref();
+            ready_sends.push_back({act, sink, tx_bytes, sdt});
+        }
+    }
+
+    for (auto& rs : ready_sends) {
+        rs.sink->recordTransfer(true, rs.bytes, rs.dt, qore_async_action_send_warning_flag(rs.action));
+        rs.sink->deref(xsink);
+        rs.action->deref(xsink);
+    }
+}
+
+int64_t Http3ClientPollOperationPriv::prepareStreamSendEnd(int64_t stream_id, int64_t& saved_recv_start_us,
+        int64_t& saved_recv_last_us) {
+    saved_recv_start_us = 0;
+    saved_recv_last_us = 0;
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    auto t_it = stream_timings.find(sid);
+    if (t_it != stream_timings.end() && !t_it->second.send_recorded && !t_it->second.is_connect) {
+        int64_t now_us = q_get_monotonic_us();
+        t_it->second.send_done_us = now_us;
+        saved_recv_start_us = t_it->second.recv_start_us;
+        saved_recv_last_us = t_it->second.recv_last_us;
+        if (t_it->second.recv_bytes == 0) {
+            t_it->second.recv_start_us = now_us;
+            t_it->second.recv_last_us = now_us;
+        }
+        auto a_it = stream_actions.find(sid);
+        if (a_it != stream_actions.end() && a_it->second) {
+            if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(a_it->second)) {
+                phase->markSendDone(now_us);
+            }
+        }
+        return now_us;
+    }
+    return 0;
+}
+
+void Http3ClientPollOperationPriv::rollbackStreamSendEnd(int64_t stream_id, int64_t stamped_us,
+        int64_t saved_recv_start_us, int64_t saved_recv_last_us) {
+    if (stamped_us <= 0) {
+        return;
+    }
+    std::string sid = std::to_string(stream_id);
+    AutoLocker al(stream_lock);
+    auto t_it = stream_timings.find(sid);
+    if (t_it != stream_timings.end() && !t_it->second.send_recorded && t_it->second.send_done_us == stamped_us) {
+        t_it->second.send_done_us = 0;
+        if (t_it->second.recv_bytes == 0) {
+            t_it->second.recv_start_us = saved_recv_start_us;
+            t_it->second.recv_last_us = saved_recv_last_us;
+        }
+        auto a_it = stream_actions.find(sid);
+        if (a_it != stream_actions.end() && a_it->second) {
+            if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(a_it->second)) {
+                phase->clearSendDone(stamped_us);
+            }
+        }
+    }
+}
+
+void Http3ClientPollOperationPriv::finishStreamSendData(int64_t stream_id) {
+    std::string sid = std::to_string(stream_id);
+    AbstractAsyncAction* record_action = nullptr;
+    HttpClientEventSink* record_sink = nullptr;
+    int64_t record_bytes = 0;
+    int64_t record_dt = 0;
+    {
+        AutoLocker al(stream_lock);
+        auto t_it = stream_timings.find(sid);
+        if (t_it != stream_timings.end() && !t_it->second.send_recorded && !t_it->second.is_connect) {
+            auto a_it = stream_actions.find(sid);
+            if (a_it != stream_actions.end() && a_it->second) {
+                t_it->second.send_recorded = true;
+                int64_t end_us = t_it->second.send_done_us > 0
+                    ? t_it->second.send_done_us : q_get_monotonic_us();
+                if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(a_it->second)) {
+                    phase->markSendDone(end_us);
+                }
+                if (t_it->second.recv_bytes == 0) {
+                    t_it->second.recv_start_us = end_us;
+                    t_it->second.recv_last_us = end_us;
+                }
+                if (HttpClientEventSink* sink = a_it->second->getEventSink()) {
+                    a_it->second->ref();
+                    sink->ref();
+                    record_action = a_it->second;
+                    record_sink = sink;
+                    record_bytes = t_it->second.send_bytes;
+                    record_dt = (t_it->second.send_start_us > 0 && end_us > t_it->second.send_start_us)
+                        ? (end_us - t_it->second.send_start_us) : 0;
+                }
+            }
+        }
+    }
+    if (record_sink) {
+        record_sink->recordTransfer(true, record_bytes, record_dt,
+            qore_async_action_send_warning_flag(record_action));
+        ExceptionSink xs;
+        record_sink->deref(&xs);
+        record_action->deref(&xs);
+        xs.clear();
+    }
+}
+
 bool Http3ClientPollOperationPriv::hasBufferedResponseEndLocked(const std::string& sid) const {
     auto pr_it = pending_responses.find(sid);
     if (pr_it == pending_responses.end()) {
@@ -1399,11 +1827,7 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream
 #ifdef DEBUG
     // the stream has a single dispatch owner, which delivers a cancellation that races a delivery after it (qore#8220),
     // so nothing reaches the action after the end of its stream (qore#8527)
-    if (ChannelAction* ca = dynamic_cast<ChannelAction*>(action)) {
-        ca->dbgAssertNothingAfterEnd();
-    } else if (SseAction* sa = dynamic_cast<SseAction*>(action)) {
-        sa->dbgAssertNothingAfterEnd();
-    }
+    dbgAssertNothingAfterEnd(action);
 #endif
 
     // the stream credit of a streaming response is granted as the action's consumer takes the data (issue #5820);
@@ -1424,6 +1848,7 @@ AbstractAsyncAction* Http3ClientPollOperationPriv::registerStream(int64_t stream
         // as a server that stops accepting does once the request is answered (qore#8180)
         if (cur_state != H3State::READING && cur_state != H3State::WAIT_READ && !hasBufferedResponseEndLocked(sid)) {
             pending_stream_ids.erase(sid);
+            stream_timings.erase(sid);
             auto pr_it = pending_responses.find(sid);
             if (pr_it != pending_responses.end()) {
                 dead_responses.swap(pr_it->second);
@@ -1504,11 +1929,13 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
     std::deque<QoreHashNode*> old_dispatch_responses;
     ChannelAction* old_completed_action = nullptr;
     AbstractAsyncAction* action = nullptr;
+    StreamTiming cancelled_timing;
+    bool have_cancelled_timing = false;
     // the request's responses are being dispatched by an active owner (registering thread or I/O thread)
     bool in_dispatch = false;
     {
         AutoLocker al(stream_lock);
-        pending_stream_ids.erase(sid);
+        bool had_pending = pending_stream_ids.erase(sid) > 0;
         pending_header_events.erase(sid);
         auto bd = buffered_dispatch.find(sid);
         in_dispatch = bd != buffered_dispatch.end();
@@ -1540,7 +1967,17 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
                 assert(!bd->second.cancelled_action);
                 bd->second.cancelled_action = action;
                 old_dispatch_responses.swap(bd->second.queue);
+            } else {
+                auto t_it = stream_timings.find(sid);
+                if (t_it != stream_timings.end()) {
+                    cancelled_timing = t_it->second;
+                    have_cancelled_timing = true;
+                    stream_timings.erase(t_it);
+                }
             }
+        }
+        if (had_pending && !in_dispatch && !action) {
+            stream_timings.erase(sid);
         }
     }
 
@@ -1579,6 +2016,40 @@ bool Http3ClientPollOperationPriv::cancelStream(int64_t stream_id, ExceptionSink
         // stream can be opened on it (qore#7443)
         int64_t sid64 = session_id.load(std::memory_order_acquire);
         return sock_obj && sid64 && qore_socket_object_private(sock_obj).isQuicBidiStreamOpen(sid64, stream_id);
+    }
+
+    if (have_cancelled_timing) {
+        int64_t tx_bytes = 0;
+        bool fin_written = false;
+        int64_t fin_us = 0;
+        int64_t session_rx = 0;
+        bool have_prog = false;
+        if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+            have_prog = session->getClientStreamSendProgress(stream_id, tx_bytes, fin_written, fin_us, true,
+                &session_rx);
+        }
+        if (HttpClientEventSink* sink = action->getEventSink()) {
+            int64_t now_us = q_get_monotonic_us();
+            if (!cancelled_timing.send_recorded && cancelled_timing.send_start_us > 0 && have_prog && tx_bytes > 0) {
+                int64_t end_us = (fin_written && fin_us > 0) ? fin_us : now_us;
+                int64_t sdt = (end_us > cancelled_timing.send_start_us)
+                    ? (end_us - cancelled_timing.send_start_us) : 0;
+                sink->addUsageStats(true, tx_bytes, sdt);
+            }
+            int64_t total_recv = session_rx > cancelled_timing.recv_bytes
+                ? session_rx : cancelled_timing.recv_bytes;
+            int64_t rem_recv = total_recv - cancelled_timing.recv_accounted_bytes;
+            if (rem_recv > 0) {
+                int64_t base_us = cancelled_timing.recv_start_us > 0
+                    ? cancelled_timing.recv_start_us
+                    : (cancelled_timing.send_done_us > 0 ? cancelled_timing.send_done_us
+                        : cancelled_timing.send_start_us);
+                int64_t total_dt = (base_us > 0 && now_us > base_us) ? (now_us - base_us) : 0;
+                int64_t rem_us = total_dt > cancelled_timing.recv_accounted_us
+                    ? (total_dt - cancelled_timing.recv_accounted_us) : 0;
+                sink->addUsageStats(false, rem_recv, rem_us);
+            }
+        }
     }
 
     // Notify the action of cancellation, then release
@@ -1637,13 +2108,12 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
     // responses and action refs outside stream_lock with a clean ExceptionSink, release stream).
     // The request ends here, once: a cancellation handed to this dispatch is delivered, and otherwise the
     // stream's action gets the error that the delivery raised, so that its consumer is not left waiting (qore#8527).
-    // Note: an exception raised by a delivery on the I/O thread does not end the request (endIoPartialDispatch()
-    // keeps the stream registered, and its later responses are delivered).
     std::deque<QoreHashNode*> dropped_responses;
     AbstractAsyncAction* released_action = nullptr;
     AbstractAsyncAction* cancelled_action = nullptr;
     {
         AutoLocker al(stream_lock);
+        stream_timings.erase(sid);
         auto bd = buffered_dispatch.find(sid);
         if (bd != buffered_dispatch.end()) {
             dropped_responses.swap(bd->second.queue);
@@ -1711,11 +2181,18 @@ void Http3ClientPollOperationPriv::cleanupDispatchOnException(int64_t stream_id,
 void Http3ClientPollOperationPriv::endIoPartialDispatch(int64_t stream_id, AbstractAsyncAction* action,
         ExceptionSink* xsink) {
     std::string sid = std::to_string(stream_id);
-    // Always hand back active dispatch ownership (never silently drop stream_actions on a callback
-    // exception): if the stream is still open it stays registered for subsequent responses/cancel/close;
-    // if cancelled or closed during execute(), deliver the deferred terminal error once.
+    // A failed partial delivery ends the request on either dispatch thread, including a cancel handed
+    // to the dispatch owner while it ran outside stream_lock (qore#8769).
+    if (*xsink) {
+        cleanupDispatchOnException(stream_id, sid, xsink);
+        // The consumer received its terminal result.  Failing the connection's poll would end unrelated requests.
+        xsink->clear();
+        return;
+    }
     AbstractAsyncAction* failed = nullptr;
     AbstractAsyncAction* cancelled = nullptr;
+    StreamTiming failed_timing;
+    bool have_failed_timing = false;
     {
         AutoLocker al(stream_lock);
         auto bd = buffered_dispatch.find(sid);
@@ -1726,11 +2203,23 @@ void Http3ClientPollOperationPriv::endIoPartialDispatch(int64_t stream_id, Abstr
         }
         if (cancelled) {
             assert(cancelled == action);
+            auto t_it = stream_timings.find(sid);
+            if (t_it != stream_timings.end()) {
+                failed_timing = t_it->second;
+                have_failed_timing = true;
+                stream_timings.erase(t_it);
+            }
         } else if (h3_state.load(std::memory_order_acquire) == H3State::CLOSED) {
             auto it = stream_actions.find(sid);
             if (it != stream_actions.end() && it->second == action) {
                 failed = it->second;
                 stream_actions.erase(it);
+                auto t_it = stream_timings.find(sid);
+                if (t_it != stream_timings.end()) {
+                    failed_timing = t_it->second;
+                    have_failed_timing = true;
+                    stream_timings.erase(t_it);
+                }
                 if (active_stream_count > 0) {
                     --active_stream_count;
                 }
@@ -1741,6 +2230,39 @@ void Http3ClientPollOperationPriv::endIoPartialDispatch(int64_t stream_id, Abstr
         }
     }
     if (cancelled) {
+        if (have_failed_timing) {
+            int64_t tx_bytes = 0;
+            bool fin_written = false;
+            int64_t fin_us = 0;
+            int64_t session_rx = 0;
+            bool have_prog = false;
+            if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+                have_prog = session->getClientStreamSendProgress(stream_id, tx_bytes, fin_written, fin_us, true,
+                    &session_rx);
+            }
+            if (HttpClientEventSink* sink = cancelled->getEventSink()) {
+                int64_t now_us = q_get_monotonic_us();
+                if (!failed_timing.send_recorded && failed_timing.send_start_us > 0 && have_prog && tx_bytes > 0) {
+                    int64_t end_us = (fin_written && fin_us > 0) ? fin_us : now_us;
+                    int64_t sdt = (end_us > failed_timing.send_start_us)
+                        ? (end_us - failed_timing.send_start_us) : 0;
+                    sink->addUsageStats(true, tx_bytes, sdt);
+                }
+                int64_t total_recv = session_rx > failed_timing.recv_bytes
+                    ? session_rx : failed_timing.recv_bytes;
+                int64_t rem_recv = total_recv - failed_timing.recv_accounted_bytes;
+                if (rem_recv > 0) {
+                    int64_t base_us = failed_timing.recv_start_us > 0
+                        ? failed_timing.recv_start_us
+                        : (failed_timing.send_done_us > 0 ? failed_timing.send_done_us
+                            : failed_timing.send_start_us);
+                    int64_t total_dt = (base_us > 0 && now_us > base_us) ? (now_us - base_us) : 0;
+                    int64_t rem_us = total_dt > failed_timing.recv_accounted_us
+                        ? (total_dt - failed_timing.recv_accounted_us) : 0;
+                    sink->addUsageStats(false, rem_recv, rem_us);
+                }
+            }
+        }
         ExceptionSink err_xsink;
         cancelled->executeError("HTTP3-CANCELLED", "request cancelled", *xsink ? &err_xsink : xsink);
         ExceptionSink clean_xsink;
@@ -1753,6 +2275,44 @@ void Http3ClientPollOperationPriv::endIoPartialDispatch(int64_t stream_id, Abstr
     }
     if (!failed) {
         return;
+    }
+    if (have_failed_timing) {
+        int64_t tx_bytes = 0;
+        bool fin_written = false;
+        int64_t fin_us = 0;
+        int64_t session_rx = 0;
+        bool have_prog = false;
+        if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+            have_prog = session->getClientStreamSendProgress(stream_id, tx_bytes, fin_written, fin_us, true,
+                &session_rx);
+        }
+        if (HttpClientEventSink* sink = failed->getEventSink()) {
+            int64_t now_us = q_get_monotonic_us();
+            if (!failed_timing.send_recorded && failed_timing.send_start_us > 0) {
+                int64_t actual_sent = have_prog ? tx_bytes : failed_timing.send_bytes;
+                int64_t end_us = (have_prog && fin_written && fin_us > 0) ? fin_us
+                    : (failed_timing.send_done_us > 0 ? failed_timing.send_done_us : now_us);
+                if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(failed)) {
+                    phase->markSendDone(end_us);
+                }
+                if (!failed_timing.is_connect && failed_timing.recv_bytes == 0) {
+                    failed_timing.recv_start_us = end_us;
+                }
+                int64_t sdt = (end_us > failed_timing.send_start_us)
+                    ? (end_us - failed_timing.send_start_us) : 0;
+                sink->recordTransfer(true, actual_sent, sdt,
+                    qore_async_action_send_warning_flag(failed));
+            }
+            int64_t total_recv = session_rx > failed_timing.recv_bytes
+                ? session_rx : failed_timing.recv_bytes;
+            if (failed_timing.recv_start_us > 0) {
+                int64_t rdt = (now_us > failed_timing.recv_start_us)
+                    ? (now_us - failed_timing.recv_start_us) : 0;
+                sink->recordTransfer(false, total_recv, rdt,
+                    qore_async_action_recv_warning_flag(failed),
+                    failed_timing.recv_accounted_bytes, failed_timing.recv_accounted_us);
+            }
+        }
     }
     std::string err;
     std::string desc;
@@ -1788,6 +2348,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
 #endif
 
     std::string sid = std::to_string(stream_id);
+    syncClientSendProgress(xsink);
 #ifdef DEBUG
     bool dispatched_end = false;
 #endif
@@ -1800,6 +2361,10 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         std::deque<QoreHashNode*> dropped_responses;
         bool is_end = false;
         bool done_draining = false;
+        StreamTiming completed_timing;
+        bool have_completed_timing = false;
+        int64_t chunk_usage_bytes = 0;
+        int64_t chunk_usage_us = 0;
 
         {
             AutoLocker al(stream_lock);
@@ -1813,6 +2378,12 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                 cancelled_action = bd->second.cancelled_action;
                 dropped_responses.swap(bd->second.queue);
                 buffered_dispatch.erase(bd);
+                auto t_it = stream_timings.find(sid);
+                if (t_it != stream_timings.end()) {
+                    completed_timing = t_it->second;
+                    have_completed_timing = true;
+                    stream_timings.erase(t_it);
+                }
                 done_draining = true;
             } else if (bd->second.queue.empty()) {
                 // All buffered and concurrently-arrived responses have been drained; atomically hand
@@ -1824,6 +2395,12 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                     if (it != stream_actions.end() && it->second == action) {
                         failed_action = it->second;
                         stream_actions.erase(it);
+                        auto t_it = stream_timings.find(sid);
+                        if (t_it != stream_timings.end()) {
+                            completed_timing = t_it->second;
+                            have_completed_timing = true;
+                            stream_timings.erase(t_it);
+                        }
                         if (active_stream_count > 0) {
                             --active_stream_count;
                         }
@@ -1837,6 +2414,37 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                 resp = bd->second.queue.front();
                 bd->second.queue.pop_front();
                 is_end = h3_output_ends_stream(*resp);
+                int64_t chunk_bytes = HttpClientEventSink::measureHttpResponseBytes(*resp);
+                QoreValue sc_val = resp->getKeyValue("status_code");
+                bool has_final_status = !sc_val.isNullOrNothing() && sc_val.getAsBigInt() >= 200;
+                auto t_it = stream_timings.find(sid);
+                if (t_it != stream_timings.end()) {
+                    t_it->second.recv_bytes += chunk_bytes;
+                    if (t_it->second.is_connect && !t_it->second.connect_headers_done && has_final_status) {
+                        t_it->second.connect_headers_done = true;
+                        completed_timing = t_it->second;
+                        have_completed_timing = true;
+                        stream_timings.erase(t_it);
+                    } else if (is_end) {
+                        completed_timing = t_it->second;
+                        have_completed_timing = true;
+                        stream_timings.erase(t_it);
+                    } else if (chunk_bytes > 0) {
+                        int64_t now_us = q_get_monotonic_us();
+                        int64_t base_us = t_it->second.recv_last_us > 0
+                            ? t_it->second.recv_last_us
+                            : (t_it->second.recv_start_us > 0 ? t_it->second.recv_start_us : now_us);
+                        int64_t delta_us = now_us - base_us;
+                        if (delta_us < 0) {
+                            delta_us = 0;
+                        }
+                        t_it->second.recv_accounted_bytes += chunk_bytes;
+                        t_it->second.recv_accounted_us += delta_us;
+                        t_it->second.recv_last_us = now_us;
+                        chunk_usage_bytes = chunk_bytes;
+                        chunk_usage_us = delta_us;
+                    }
+                }
                 if (is_end) {
                     // Atomically finalize stream ownership before releasing stream_lock: remove from
                     // stream_actions (or move to completed_channel_actions) and erase buffered_dispatch[sid]
@@ -1866,6 +2474,40 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         if (done_draining) {
             if (cancelled_action) {
                 assert(cancelled_action == action);
+                if (have_completed_timing) {
+                    int64_t tx_bytes = 0;
+                    bool fin_written = false;
+                    int64_t fin_us = 0;
+                    int64_t session_rx = 0;
+                    bool have_prog = false;
+                    if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+                        have_prog = session->getClientStreamSendProgress(stream_id, tx_bytes, fin_written, fin_us,
+                            true, &session_rx);
+                    }
+                    if (HttpClientEventSink* sink = cancelled_action->getEventSink()) {
+                        int64_t now_us = q_get_monotonic_us();
+                        if (!completed_timing.send_recorded && completed_timing.send_start_us > 0
+                                && have_prog && tx_bytes > 0) {
+                            int64_t end_us = (fin_written && fin_us > 0) ? fin_us : now_us;
+                            int64_t sdt = (end_us > completed_timing.send_start_us)
+                                ? (end_us - completed_timing.send_start_us) : 0;
+                            sink->addUsageStats(true, tx_bytes, sdt);
+                        }
+                        int64_t total_recv = session_rx > completed_timing.recv_bytes
+                            ? session_rx : completed_timing.recv_bytes;
+                        int64_t rem_recv = total_recv - completed_timing.recv_accounted_bytes;
+                        if (rem_recv > 0) {
+                            int64_t base_us = completed_timing.recv_start_us > 0
+                                ? completed_timing.recv_start_us
+                                : (completed_timing.send_done_us > 0 ? completed_timing.send_done_us
+                                    : completed_timing.send_start_us);
+                            int64_t total_dt = (base_us > 0 && now_us > base_us) ? (now_us - base_us) : 0;
+                            int64_t rem_us = total_dt > completed_timing.recv_accounted_us
+                                ? (total_dt - completed_timing.recv_accounted_us) : 0;
+                            sink->addUsageStats(false, rem_recv, rem_us);
+                        }
+                    }
+                }
                 cancelled_action->executeError("HTTP3-CANCELLED", "request cancelled", xsink);
                 if (*xsink) {
                     ExceptionSink clean_xsink;
@@ -1875,6 +2517,44 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
                     cancelled_action->deref(xsink);
                 }
             } else if (failed_action) {
+                if (have_completed_timing) {
+                    int64_t tx_bytes = 0;
+                    bool fin_written = false;
+                    int64_t fin_us = 0;
+                    int64_t session_rx = 0;
+                    bool have_prog = false;
+                    if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+                        have_prog = session->getClientStreamSendProgress(stream_id, tx_bytes, fin_written, fin_us,
+                            true, &session_rx);
+                    }
+                    if (HttpClientEventSink* sink = failed_action->getEventSink()) {
+                        int64_t now_us = q_get_monotonic_us();
+                        if (!completed_timing.send_recorded && completed_timing.send_start_us > 0) {
+                            int64_t actual_sent = have_prog ? tx_bytes : completed_timing.send_bytes;
+                            int64_t end_us = (have_prog && fin_written && fin_us > 0) ? fin_us
+                                : (completed_timing.send_done_us > 0 ? completed_timing.send_done_us : now_us);
+                            if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(failed_action)) {
+                                phase->markSendDone(end_us);
+                            }
+                            if (!completed_timing.is_connect && completed_timing.recv_bytes == 0) {
+                                completed_timing.recv_start_us = end_us;
+                            }
+                            int64_t sdt = (end_us > completed_timing.send_start_us)
+                                ? (end_us - completed_timing.send_start_us) : 0;
+                            sink->recordTransfer(true, actual_sent, sdt,
+                                qore_async_action_send_warning_flag(failed_action));
+                        }
+                        int64_t total_recv = session_rx > completed_timing.recv_bytes
+                            ? session_rx : completed_timing.recv_bytes;
+                        if (completed_timing.recv_start_us > 0) {
+                            int64_t rdt = (now_us > completed_timing.recv_start_us)
+                                ? (now_us - completed_timing.recv_start_us) : 0;
+                            sink->recordTransfer(false, total_recv, rdt,
+                                qore_async_action_recv_warning_flag(failed_action),
+                                completed_timing.recv_accounted_bytes, completed_timing.recv_accounted_us);
+                        }
+                    }
+                }
                 std::string err;
                 std::string desc;
                 if (!getStoredError(err, desc)) {
@@ -1895,6 +2575,49 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
         }
 
         // Dispatch this response outside stream_lock
+        if (have_completed_timing) {
+            int64_t tx_bytes = 0;
+            bool fin_written = false;
+            int64_t fin_us = 0;
+            int64_t session_rx = 0;
+            bool have_prog = false;
+            if (auto session = inner_op ? inner_op->getSession() : nullptr) {
+                have_prog = session->getClientStreamSendProgress(stream_id, tx_bytes, fin_written, fin_us, true,
+                    &session_rx);
+            }
+            if (HttpClientEventSink* sink = action->getEventSink()) {
+                int64_t now_us = q_get_monotonic_us();
+                if (!completed_timing.send_recorded && completed_timing.send_start_us > 0) {
+                    int64_t actual_sent = have_prog ? tx_bytes : completed_timing.send_bytes;
+                    int64_t end_us = (have_prog && fin_written && fin_us > 0) ? fin_us
+                        : (completed_timing.send_done_us > 0 ? completed_timing.send_done_us : now_us);
+                    if (HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action)) {
+                        phase->markSendDone(end_us);
+                    }
+                    if (!completed_timing.is_connect && completed_timing.recv_bytes == 0) {
+                        completed_timing.recv_start_us = end_us;
+                    }
+                    int64_t sdt = (end_us > completed_timing.send_start_us)
+                        ? (end_us - completed_timing.send_start_us) : 0;
+                    sink->recordTransfer(true, actual_sent, sdt,
+                        qore_async_action_send_warning_flag(action));
+                }
+                bool is_stream_err = resp->getKeyValue("err").getType() == NT_STRING;
+                int64_t total_recv = (is_stream_err && session_rx > completed_timing.recv_bytes)
+                    ? session_rx : completed_timing.recv_bytes;
+                if (completed_timing.recv_start_us > 0) {
+                    int64_t rdt = (now_us > completed_timing.recv_start_us)
+                        ? (now_us - completed_timing.recv_start_us) : 0;
+                    sink->recordTransfer(false, total_recv, rdt,
+                        qore_async_action_recv_warning_flag(action),
+                        completed_timing.recv_accounted_bytes, completed_timing.recv_accounted_us);
+                }
+            }
+        } else if (chunk_usage_bytes > 0) {
+            if (HttpClientEventSink* sink = action->getEventSink()) {
+                sink->addUsageStats(false, chunk_usage_bytes, chunk_usage_us);
+            }
+        }
         // note: these values can be held in inline short string storage, which has no
         // QoreStringNode, so the data helper must be used to read the bytes
         QoreStringDataHelper err_str(resp->getKeyValue("err"));
@@ -1905,7 +2628,7 @@ void Http3ClientPollOperationPriv::dispatchBufferedResponses(int64_t stream_id,
             h3_dispatch_error(action, *resp, err_copy.c_str(), desc_copy.c_str(), xsink);
             resp = nullptr;
         } else {
-            action->execute(resp.release(), xsink);
+            h3_deliver_response(action, resp.release(), xsink);
         }
 
         if (*xsink) {
@@ -2170,17 +2893,12 @@ void Http3ClientPollOperationPriv::setSubmitError(const char* err, const char* d
     // the connection is closed as when the I/O thread finds the close (see setError()): its manager gives it out no
     // more, and the other requests on it get the error; before, it stayed ready in the manager's pool, and every later
     // request on it failed with HTTP3-STATE-ERROR (qore#7385)
-    AbstractHttpPollConnectionPriv* cp = nullptr;
-    {
-        AutoLocker al(stream_lock);
-        cp = connection_priv;
-        connection_priv = nullptr;
-    }
+    AbstractHttpPollConnectionPriv* cp = connection_link ? connection_link->takeRef() : nullptr;
     if (cp) {
         cp->setClosed();
         ExceptionSink xsink;
         notifyPendingStreams(err, desc, &xsink);
-        // the constructor's ref is released only after the waiters have been notified (see setError())
+        // the reference is released only after the waiters have been notified (see setError())
         cp->deref(&xsink);
     }
 }

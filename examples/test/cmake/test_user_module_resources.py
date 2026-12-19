@@ -88,6 +88,73 @@ qore_user_module("qlib/DocFixture" "extra file.txt")
             for name in ("dox_qore.css", "Qore-Q.ico"):
                 self.assertEqual((assets / name).read_bytes(), (html / name).read_bytes())
             self.assertEqual("module asset\n", (html / "extra file.txt").read_text())
+            # qdx replaces the template's {dot_batch_size} line only for Doxygen 1.17 or later (qore#9010)
+            version = subprocess.run([doxygen, "--version"], capture_output=True, text=True, timeout=60, check=True)
+            batched = tuple(map(int, version.stdout.split()[0].split(".")[:2])) >= (1, 17)
+            config = (build / "doxygen/Doxyfile.DocFixture").read_text()
+            self.assertNotIn("{dot_batch_size}", config)
+            self.assertEqual(["DOT_BATCH_SIZE         = 1"] if batched else [],
+                             [line for line in config.splitlines() if line.startswith("DOT_BATCH_SIZE")])
+
+    def test_qdx_dot_batch_size(self):
+        # qore#9010: qdx sets DOT_BATCH_SIZE in the module Doxyfile only when the build asks for it
+        qore = build_tool(ROOT, "qore")
+        env = os.environ.copy()
+        module_dirs = [ROOT / "qlib", *sorted((qore.parent / "modules").glob("*/"))]
+        if env.get("QORE_MODULE_DIR"):
+            module_dirs.extend(env["QORE_MODULE_DIR"].split(os.pathsep))
+        env["QORE_MODULE_DIR"] = os.pathsep.join(map(str, module_dirs))
+        with tempfile.TemporaryDirectory(prefix="qore-qdx-dot-batch-") as directory:
+            root = Path(directory)
+            module = root / "DotFixture.qm"
+            module.write_text('module DotFixture {\n    version = "1.0";\n    desc = "fixture";\n'
+                              '    author = "Qore";\n    url = "https://qore.org";\n    license = "MIT";\n}\n')
+            for args, expected in (([], []), (["--dot-batch-size=1"], ["DOT_BATCH_SIZE         = 1"]),
+                                   (["-B", "4"], ["DOT_BATCH_SIZE         = 4"]),
+                                   (["-B", "+5"], ["DOT_BATCH_SIZE         = 5"]),
+                                   (["-B", "007"], ["DOT_BATCH_SIZE         = 7"]),
+                                   (["-B", "1000"], ["DOT_BATCH_SIZE         = 1000"])):
+                with self.subTest(args=args):
+                    config = root / "Doxyfile"
+                    result = subprocess.run(
+                        [qore, ROOT / "doxygen/qdx", f"-T{root}", f"-M={module}:{root / 'DotFixture.qm.dox.h'}",
+                         *args, ROOT / "doxygen/qlib/Doxyfile.cmake.tmpl", config],
+                        capture_output=True, text=True, timeout=90, env=env)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                    text = config.read_text()
+                    self.assertNotIn("{dot_batch_size}", text)
+                    self.assertIn("PROJECT_NAME           = \"Qore DotFixture Module Reference\"", text)
+                    self.assertEqual(expected, [line for line in text.splitlines()
+                                                if line.startswith("DOT_BATCH_SIZE")])
+            bad_cases = (
+                (["-B", "0"], "value must be between 1 and 1000", '(got "0")'),
+                (["--dot-batch-size=0"], "value must be between 1 and 1000", '(got "0")'),
+                (["--dot-batch-size=-0"], "value must be between 1 and 1000", '(got "-0")'),
+                (["--dot-batch-size=-3"], "value must be between 1 and 1000", '(got "-3")'),
+                (["-B", "1001"], "value must be between 1 and 1000", '(got "1001")'),
+                (["--dot-batch-size=1001"], "value must be between 1 and 1000", '(got "1001")'),
+                (["--dot-batch-size=99999999999999999999"], "value must be between 1 and 1000",
+                 '(got "99999999999999999999")'),
+                (["-B", "abc"], "must be an integer", '(got "abc")'),
+                (["--dot-batch-size=abc"], "must be an integer", '(got "abc")'),
+                (["-B", "2.7"], "must be an integer", '(got "2.7")'),
+                (["-B", "5\n"], "must be an integer", '(got "5\\n")'),
+                (["--dot-batch-size="], "must be an integer", '(got "")'),
+            )
+            for bad_args, expected_reason, expected_got in bad_cases:
+                with self.subTest(bad_args=bad_args):
+                    config = root / "Doxyfile.bad"
+                    config.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [qore, ROOT / "doxygen/qdx", f"-T{root}", f"-M={module}:{root / 'DotFixture.qm.dox.h'}",
+                         *bad_args, ROOT / "doxygen/qlib/Doxyfile.cmake.tmpl", config],
+                        capture_output=True, text=True, timeout=90, env=env)
+                    self.assertEqual(1, result.returncode,
+                                     f"expected rc=1 for {bad_args}: {result.stdout + result.stderr}")
+                    self.assertIn("OPTION-ERROR", result.stderr)
+                    self.assertIn(expected_reason, result.stderr)
+                    self.assertIn(expected_got, result.stderr)
+                    self.assertFalse(config.exists(), f"{config} must not be created for invalid {bad_args}")
 
     def test_docs_fast_skips_when_only_an_installed_qore_exists(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -370,6 +437,59 @@ endif()
                     self.assertNotIn("Warning", result.stderr)
                 else:
                     self.assertFalse((build / "docs.txt").exists())
+
+    def test_qmod_dependency_target_shapes(self):
+        # a module of QORE_USER_MODULE_AOT_RULES() compiles its .qmod in <name>-qmod-main, which <name>-qmod and
+        # <name>-qmod-variants wait for; a module whose -qmod target an embedder or a test declares itself has no
+        # -qmod-main, and its -qmod is the target of its compile (qore#9306)
+        with tempfile.TemporaryDirectory(prefix="qore-qmod-dep-shapes-") as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "CMakeLists.txt").write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(QmodDependencyShapes NONE)
+include("{ROOT.as_posix()}/cmake/QoreMacros.cmake")
+# Full: the targets of QORE_USER_MODULE_AOT_RULES(), with variants; Plain: only <name>-qmod
+foreach(mod FullA FullB)
+    add_custom_target(${{mod}}-qmod-main)
+    add_custom_target(${{mod}}-qmod-variants)
+    add_custom_target(${{mod}}-qmod)
+    add_dependencies(${{mod}}-qmod ${{mod}}-qmod-main ${{mod}}-qmod-variants)
+endforeach()
+foreach(mod PlainA PlainB)
+    add_custom_target(${{mod}}-qmod)
+endforeach()
+QORE_QMOD_ADD_MODULE_DEPENDENCY(FullA FullB)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(FullA PlainA)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(PlainA FullB)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(PlainA PlainB)
+# a module without a -qmod target adds no edge
+QORE_QMOD_ADD_MODULE_DEPENDENCY(PlainB Missing)
+QORE_QMOD_ADD_MODULE_DEPENDENCY(Missing PlainB)
+foreach(t FullA-qmod-main FullA-qmod FullA-qmod-variants PlainA-qmod PlainB-qmod)
+    get_target_property(deps ${{t}} MANUALLY_ADDED_DEPENDENCIES)
+    if (NOT deps)
+        set(deps "")
+    endif()
+    list(SORT deps)
+    file(APPEND "${{CMAKE_BINARY_DIR}}/deps.txt" "${{t}}=${{deps}}\\n")
+endforeach()
+''')
+            build = root / "build"
+            result = subprocess.run([CMAKE, "-S", str(source), "-B", str(build)],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertNotIn("Warning", result.stderr)
+            self.assertEqual([
+                # the compile of the module waits for the dependency's own compile only, not for its variants
+                "FullA-qmod-main=FullB-qmod-main;PlainA-qmod",
+                "FullA-qmod=FullA-qmod-main;FullA-qmod-variants;FullB-qmod;PlainA-qmod",
+                # the variants are compiled after the modules that they load
+                "FullA-qmod-variants=FullB-qmod;PlainA-qmod",
+                # a module without a -qmod-main waits for the whole -qmod target of its dependency, as before
+                "PlainA-qmod=FullB-qmod;FullB-qmod-main;PlainB-qmod",
+                "PlainB-qmod=",
+            ], (build / "deps.txt").read_text().splitlines())
 
     def test_transitive_documentation_tags(self):
         with tempfile.TemporaryDirectory(prefix="qore-module-doc-tags-") as directory:

@@ -33,6 +33,7 @@
 
 #define _QORE_CLASS_HTTPACCEPTPOLLOPERATIONBASE_H
 
+#include <qore/Qore.h>
 #include "qore/SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 #include "qore/QoreSSLCertificate.h"
@@ -116,8 +117,17 @@ public:
         - \c http_version: the configured HTTP version mode
         - \c peer_info: numeric peer address info for the accepted socket, or nullptr
         - \c socket_info: numeric local address info for the accepted socket, or nullptr
+        - \c connection_accepted: see connectionAccepted()
     */
     DLLLOCAL QoreValue getOutput() const override;
+
+    //! Returns true once a connection was accepted from the listener's backlog, whatever happened to it afterwards
+    /** A failure after it (a TLS handshake that fails, a refused protocol) is a failure of that connection, and the
+        listener has made progress; a failure without it is a failure of the listener (qore#9470)
+    */
+    DLLLOCAL bool connectionAccepted() const {
+        return connection_accepted.load(std::memory_order_acquire);
+    }
 
     //! Returns true if HTTP/2 was negotiated via ALPN or h2c
     DLLLOCAL bool isHttp2() const {
@@ -208,6 +218,8 @@ private:
     bool aborted = false;
     //! the state; atomic: abort() sets it from any thread (see enterSslHandshake())
     std::atomic<AcceptState> accept_state;
+    //! set by the I/O thread once a connection was accepted (see connectionAccepted()); read by other threads
+    std::atomic<bool> connection_accepted{false};
 
     // Configuration
     bool ssl;                               //!< SSL required
@@ -242,6 +254,9 @@ private:
     /** @return 0 on success, -1 if H2 required but not negotiated (exception raised)
     */
     DLLLOCAL int checkAlpn(ExceptionSink* xsink);
+
+    //! Closes the accepted socket after its setup failed; the exception of the failure is left in place
+    DLLLOCAL void closeFailedClientSocket();
 
     //! Builds the ALPN protocol list based on http_version config
     DLLLOCAL QoreListNode* buildAlpnList() const;

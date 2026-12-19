@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the TCP connection target that HTTPClient takes from its URL
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientUrlAuthorityTest
+
+class HttpClientUrlAuthorityTest inherits QUnit::Test {
+    public {
+        #! Accepted URL formats: userinfo inside the authority, "@" in path/query without ":" after "@"
+        const AcceptedUrlFormats = (
+            "http://u:p@127.0.0.1:%d/a@127.0.0.2",
+            "http://u:p@ss@127.0.0.1:%d?x@127.0.0.2",
+        );
+
+        #! Ambiguous URL formats refused under #8827 fu7 across all three authority delimiters (/, ?, #)
+        const RefusedUrlFormats = (
+            "http://127.0.0.1:%d/a@127.0.0.1:%d",
+            "http://u:p@127.0.0.1:%d/a@127.0.0.1:%d",
+            "http://127.0.0.1:%d/p?r=x:y@127.0.0.1:%d",
+            "http://127.0.0.1:%d/x:y@127.0.0.1:%d/z",
+            "http://127.0.0.1:%d?r=x:y@127.0.0.1:%d",
+            "http://127.0.0.1:%d?x@127.0.0.1:%d",
+            "http://127.0.0.1:%d#x:y@127.0.0.1:%d",
+            "http://127.0.0.1:%d#x@127.0.0.1:%d",
+            "http://u:p@127.0.0.1:%d/p?r=x:y@127.0.0.1:%d",
+        );
+
+        #! Accepted IPv6 URL formats
+        const AcceptedIpv6UrlFormats = (
+            "http://u:p@[::1]:%d/a@127.0.0.2",
+            "http://u:p@ss@[::1]:%d?x@127.0.0.2",
+        );
+    }
+
+    constructor() : Test("HttpClientUrlAuthorityTest", "1.0", \ARGV) {
+        addTestCase("accepted URLs reach authority host via url option", \acceptedUrlOptionTest());
+        addTestCase("accepted URLs reach authority host via setURL()", \acceptedSetUrlTest());
+        addTestCase("refused ambiguous URLs make no connection via url option", \refusedUrlOptionTest());
+        addTestCase("refused ambiguous URLs make no connection via setURL()", \refusedSetUrlTest());
+        addTestCase("accepted IPv6 URLs reach authority host", \acceptedIpv6Test());
+        set_return_value(main());
+    }
+
+    acceptedUrlOptionTest() {
+        foreach string fmt in (AcceptedUrlFormats) {
+            checkAcceptedTarget(fmt, False, "127.0.0.1");
+        }
+    }
+
+    acceptedSetUrlTest() {
+        foreach string fmt in (AcceptedUrlFormats) {
+            checkAcceptedTarget(fmt, True, "127.0.0.1");
+        }
+    }
+
+    refusedUrlOptionTest() {
+        foreach string fmt in (RefusedUrlFormats) {
+            checkRefusedTarget(fmt, False);
+        }
+    }
+
+    refusedSetUrlTest() {
+        foreach string fmt in (RefusedUrlFormats) {
+            checkRefusedTarget(fmt, True);
+        }
+    }
+
+    acceptedIpv6Test() {
+        *Socket probe;
+        try {
+            probe = getListener("[::1]:0");
+        } catch () {
+            testSkip("IPv6 loopback [::1] not available");
+        }
+        probe.close();
+        foreach string fmt in (AcceptedIpv6UrlFormats) {
+            checkAcceptedTarget(fmt, False, "[::1]");
+            checkAcceptedTarget(fmt, True, "[::1]");
+        }
+    }
+
+    private checkAcceptedTarget(string fmt, bool set_url, string host_label) {
+        string bind_addr = host_label + ":0";
+        Socket authority_listener = getListener(bind_addr);
+        on_exit authority_listener.close();
+        int port = authority_listener.getSocketInfo().port;
+
+        # Under #8827 fu7, accepted URLs cannot carry "@host:port" in path/query, so "@127.0.0.2" has no port
+        # and a mis-parse would target port 80; authority_listener.accept() and Host header prove the target.
+        string url = sprintf(fmt, port);
+        HTTPClient hc;
+        if (set_url) {
+            hc = new HTTPClient({"connect_timeout": 10s, "timeout": 10s});
+            hc.setURL(url);
+        } else {
+            hc = new HTTPClient({"url": url, "connect_timeout": 10s, "timeout": 10s});
+        }
+        on_exit hc.disconnect();
+        hc.connect();
+
+        *Socket s = authority_listener.accept(10s);
+        assertTrue(exists s, "authority listener accepted: " + fmt);
+        on_exit if (s) {
+            s.close();
+        }
+        assertTrue(hc.isConnected(), fmt);
+        assertEq(sprintf("%s:%d", host_label, port), hc.getHostHeaderValue(), fmt);
+    }
+
+    private checkRefusedTarget(string fmt, bool set_url) {
+        Socket authority_listener = getListener("127.0.0.1:0");
+        on_exit authority_listener.close();
+        Socket other_listener = getListener("127.0.0.1:0");
+        on_exit other_listener.close();
+
+        string url = sprintf(fmt, authority_listener.getSocketInfo().port, other_listener.getSocketInfo().port);
+        if (set_url) {
+            HTTPClient hc({"connect_timeout": 10s, "timeout": 10s});
+            assertThrows("HTTP-CLIENT-URL-ERROR", "ambiguous authority", \hc.setURL(), (url,), fmt);
+        } else {
+            assertThrows("HTTP-CLIENT-URL-ERROR", "ambiguous authority", sub () {
+                HTTPClient hc({"url": url, "connect_timeout": 10s, "timeout": 10s});
+                hc.connect();
+            }, NOTHING, fmt);
+        }
+        assertFalse(authority_listener.isDataAvailable(0), "authority listener untouched: " + fmt);
+        assertFalse(other_listener.isDataAvailable(0), "other listener untouched: " + fmt);
+    }
+
+    private static Socket getListener(string addr) {
+        Socket listener();
+        listener.bind(addr, True);
+        listener.listen();
+        return listener;
+    }
+}

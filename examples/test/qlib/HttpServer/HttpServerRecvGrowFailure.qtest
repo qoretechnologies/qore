@@ -1,6 +1,5 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-exec-mode: children - the server whose read fails runs in a child process in the default mode
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -24,36 +23,99 @@
     DEALINGS IN THE SOFTWARE.
 
     A body read whose buffer cannot grow fails the request (issue 7417): the buffer of a read grows as the data
-    arrives, up to the size announced by the peer; when no more memory can be allocated for it, the read raises an
-    exception, the connection is closed, and the server keeps serving other connections.  The server runs in a child
-    process whose address space is limited once it is running, so that the buffer cannot grow far: the size of the
-    address space of a process that has just started varies by gigabytes with the timing of its threads (each one that
-    allocates memory can reserve an arena of its own), so the limit is set from that of the running server and not from
-    that of another run (qore#7744).
+    arrives, up to the size announced by the peer, which can be larger than any memory; when no more memory can be
+    allocated for it, the read raises an exception, the connection is closed, and the server keeps serving other
+    connections.  The growth is made to fail by dbg_fail_http_body_grow() (debug builds of the library only), at the
+    point where the body read grows its buffer, so no limit of the address space of the server is needed (qore#9056):
+    a limit starved the other threads of the server too, which ended it when it could not allocate memory in code that
+    cannot raise an exception.
 */
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
-%requires FsUtil
 %requires QUnit
-%requires ../../TestInterpreter.qm
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
 
 %exec-class HttpServerRecvGrowFailureTest
 
-class HttpServerRecvGrowFailureTest inherits QUnit::Test {
+#! keeps the errors of the reads of a request body that the server logs
+class BodyErrorCapture inherits LoggerAppenderWithLayout {
     private {
-        #! the room in kilobytes left in the address space of the server for the data of the request
-        const Room = 512 * 1024;
-
-        #! the most data sent for the body, in megabytes: far more than the room
-        const MaxSendMb = 2048;
+        #! the error of the last read of a request body, or "none"
+        string error = "none";
+        #! the number of errors of reads of a request body logged
+        int count = 0;
+        Mutex lck();
+        Condition cond();
     }
 
-    private:internal {
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            # the error of a body read that the server logs
+            *string err = (params =~ x/(SOCKET-RECV-ERROR): the memory for /)[0];
+            if (err) {
+                AutoLock al(lck);
+                error = err;
+                ++count;
+                cond.broadcast();
+            }
+        }
+    }
+
+    #! returns the error of the last read of a request body once \a n errors have been logged, or "none" if they are
+    #! not logged within the timeout (a limit on a failure of the test, not a delay of it)
+    /** The server logs the error of a read after it has shut the connection down, so the client can send the next
+        request before it is logged.
+    */
+    string waitError(int n, timeout timeout = 1m) {
+        date end = now_us() + timeout;
+        AutoLock al(lck);
+        while (count < n) {
+            date now = now_us();
+            if (now >= end) {
+                return "none";
+            }
+            cond.wait(lck, end - now);
+        }
+        return error;
+    }
+}
+
+#! the handler of the requests; the server reads a request body before the handler is called
+class GrowFailureHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path == "string") {
+            # the handler reads the chunked body as a string
+            return makeResponse(200, sprintf("served %d", s.readHTTPChunkedBody(30s).size()),
+                {"Content-Type": "text/plain"});
+        }
+        return makeResponse(200, sprintf("served %s %d", hdr.path, body.size()), {"Content-Type": "text/plain"});
+    }
+}
+
+class HttpServerRecvGrowFailureTest inherits QUnit::Test {
+    private {
+        #! the size of the memory that a body read allocates for its data before its buffer first grows
+        const Prealloc = 1024 * 1024;
+
+        #! the size of the data of the requests that the server serves
+        const Size = 2 * Prealloc;
+
         #! the number of requests whose body read failed so far
         int failed_reads = 0;
+
+        BodyErrorCapture capture();
+        HttpServer server;
+        int port;
     }
 
     constructor() : Test("HttpServerRecvGrowFailureTest", "1.0") {
@@ -62,188 +124,100 @@ class HttpServerRecvGrowFailureTest inherits QUnit::Test {
     }
 
     growFailureTest() {
-        if (PlatformOS != "Linux") {
-            testSkip("the size of the address space of the server is read from /proc");
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_http_body_grow() is only in debug builds of the library");
         }
 
-        string qore = TestInterpreter::qore_interpreter();
-        string script = get_script_dir() + DirSep + "HttpServerRecvGrowFailureServer.q";
+        Logger logger("test", LoggerLevel::getLevelError());
+        logger.addAppender(capture);
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            # no limit, so that the buffer of a body read grows to the size that the peer announces, and not only up
+            # to the default limit of a body that the server reads into memory
+            "max_request_body_size": 0,
+        });
+        on_exit delete server;
+        server.setDefaultHandler("grow", new GrowFailureHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        server.waitForAsyncIo();
 
-        string dir = make_tmp_dir();
-        on_exit remove_tree(dir);
-        # the server's exit code is written to "rc" when it ends; it allocates from one arena: glibc reserves an
-        # arena of 64 MiB of address space (and twice that while it aligns it) for each thread that allocates memory
-        # beside another, so the threads that the server starts once it is limited would take the room of the data of
-        # the request, and fail to start or to allocate memory instead of its read (musl has no such arenas)
-        backquote(sprintf("(sh -c 'echo $$ > %s; MALLOC_ARENA_MAX=1; export MALLOC_ARENA_MAX; exec \"$0\" \"$1\"' "
-            "%s %s > %s 2> %s < /dev/null; echo $? > %s) > /dev/null 2>&1 &", quote(dir + "/pid"), quote(qore),
-            quote(script), quote(dir + "/out"), quote(dir + "/err"), quote(dir + "/rc")));
-        on_exit {
-            # the server is ended if it is still running
-            if (!waitForExit(dir, 0s)) {
-                *string pid = readFile(dir + "/pid");
-                if (pid) {
-                    system("kill -9 " + trim(pid) + " 2> /dev/null");
-                }
-                waitForExit(dir, 30s);
-            }
-        }
+        string data = strmul("x", Prealloc);
+        string chunk = sprintf("%x\r\n%s\r\n", Prealloc, data);
+        string post = "POST /body HTTP/1.1\r\nHost: localhost\r\n";
+        string post_string = "POST /string HTTP/1.1\r\nHost: localhost\r\n";
+        string chunked = "Transfer-Encoding: chunked\r\n\r\n";
 
-        int port = getPort(dir);
-        int pid = trim(readFile(dir + "/pid")).toInt();
+        # a body with a Content-Length: it is read, its buffer growing, when no growth fails
+        checkServed("Content-Length", "served body " + Size, post + sprintf("Content-Length: %d\r\n\r\n", Size),
+            data + data);
+        # a body with a Content-Length announced larger than any memory, and the first growth of its buffer fails
+        checkFailure("Content-Length", "recv-grow", 0, post + "Content-Length: 999999999999999999\r\n\r\n", data);
 
-        # a body with a Content-Length, and a chunk, announced larger than any memory
-        checkRequest(dir, pid, port, "Content-Length", "POST /body HTTP/1.1\r\nHost: localhost\r\n"
-            "Content-Length: 999999999999999999\r\n\r\n");
-        checkRequest(dir, pid, port, "chunked", "POST /body HTTP/1.1\r\nHost: localhost\r\n"
-            "Transfer-Encoding: chunked\r\n\r\n7ffffffffffffffd\r\n");
-        # a chunked body of chunks of 1 MiB, larger than the memory
-        checkRequest(dir, pid, port, "chunks", "POST /body HTTP/1.1\r\nHost: localhost\r\n"
-            "Transfer-Encoding: chunked\r\n\r\n", "100000\r\n", "\r\n");
+        # a chunked body with one chunk of the size of the data
+        checkServed("chunked", "served body \\d+", post + chunked + sprintf("%x\r\n", Size), data + data + "\r\n"
+            "0\r\n\r\n");
+        # a chunk announced larger than any memory
+        checkFailure("chunked", "recv-grow", 0, post + chunked + "7ffffffffffffffd\r\n", data);
+
+        # a chunked body of chunks of 1 MiB: the body is read as binary data, and the append of its second chunk fails,
+        # when the first is in it
+        checkServed("chunks", "served body \\d+", post + chunked, chunk + chunk + "0\r\n\r\n");
+        checkFailure("chunks", "append-binary", 1, post + chunked, chunk + chunk);
+
         # the same, read by the handler as a string
-        checkRequest(dir, pid, port, "string chunks", "POST /string HTTP/1.1\r\nHost: localhost\r\n"
-            "Transfer-Encoding: chunked\r\n\r\n", "100000\r\n", "\r\n");
-
-        # the server ends normally
-        get(port, "quit");
-        assertTrue(waitForExit(dir, 30s), "the server ends");
-        assertEq("0", trim(readFile(dir + "/rc") ?? ""), "the exit code of the server: "
-            + (readFile(dir + "/err") ?? ""));
+        checkServed("string chunks", "served \\d+", post_string + chunked, chunk + chunk + "0\r\n\r\n");
+        checkFailure("string chunks", "append-string", 1, post_string + chunked, chunk + chunk);
     }
 
-    #! sends the header of a request whose body is larger than any memory, and its data until the server closes the
-    #! connection; checks that the read failed with an exception, and that the server serves another connection
-    /** The address space of the server is limited only while the body is sent: the limit is its size then and the
-        room for the data, so that what the server holds from an earlier request does not take the room; and the
-        request that checks the error, which the server serves while the memory of the failed read may not be freed
-        yet, is sent once the limit is lifted (qore#7775).
+    #! sends a request, and checks that the response of the server matches a regular expression
+    private checkServed(string label, string expected, string header, string data) {
+        Socket c();
+        c.connect("127.0.0.1:" + port, 10s);
+        on_exit c.close();
+        c.send(header + data);
+        hash<auto> hdr = c.readHTTPHeader(30s);
+        assertEq(200, hdr.status_code, label + ": status");
+        assertRegex("^" + expected + "$", c.recv(hdr."content-length".toInt(), 30s), label + ": response");
+    }
+
+    #! sends the header of a request and its data, makes the growth of the buffer of its body at \a site fail, and
+    #! checks that the read failed with an exception, that the server answered with an error (500) or, when
+    #! the read shut the connection down, closed it, and that it serves another connection
+    /** The data is all that the server reads of the request before its read fails, so that no data is left in the
+        connection when the server closes it.
     */
-    private checkRequest(string dir, int pid, int port, string label, string header, string before = "",
-            string after = "") {
-        limitAddressSpace(pid);
-        bool limited = True;
-        on_exit if (limited) {
-            unlimitAddressSpace(pid);
+    private checkFailure(string label, string site, int skip, string header, string data) {
+        call_function("dbg_fail_http_body_grow", site, skip);
+        on_exit call_function("dbg_http_body_grow_failed");
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port, 10s);
+            on_exit c.close();
+            c.send(header + data);
+            if (site == "recv-grow") {
+                # the read shuts the connection down when its buffer cannot grow, as the rest of the data cannot be
+                # told apart from what follows it, so there is no response
+                assertThrows("SOCKET-CLOSED", \c.readHTTPHeader(), 30s);
+            } else {
+                # the data of the body is appended to it once it has been read: the connection is intact
+                hash<auto> hdr = c.readHTTPHeader(30s);
+                assertEq(500, hdr.status_code, label + ": status");
+                assertEq("close", hdr.connection, label + ": connection");
+            }
         }
+        # the growth that the hook makes fail is the one that failed the read
+        assertTrue(call_function("dbg_http_body_grow_failed"), label + ": the growth failed");
+
+        # the read raised an exception, which the server logs once it has shut the connection down
+        assertEq("SOCKET-RECV-ERROR", capture.waitError(++failed_reads), label + ": the error logged");
+
+        # the server serves another connection
         Socket c();
         c.connect("127.0.0.1:" + port, 10s);
         on_exit c.close();
-        c.send(header);
-        binary block = binary(before + strmul("x", 1024 * 1024) + after);
-        int sent = 0;
-        *string send_error;
-        while (sent < MaxSendMb) {
-            try {
-                c.send(block, 30s);
-            } catch (hash<ExceptionInfo> ex) {
-                send_error = ex.err;
-                break;
-            }
-            ++sent;
-        }
-        if (!send_error) {
-            # the server stopped keeping the body (it may discard the rest of the data before it closes the
-            # connection): it answers with an error and closes the connection
-            hash<auto> hdr = c.readHTTPHeader(30s);
-            assertEq(500, hdr.status_code, label);
-            assertEq("close", hdr.connection, label);
-        }
-        # the server is still running
-        assertNothing(readFile(dir + "/rc"), sprintf("%s: the server is running: %s%s", label,
-            readFile(dir + "/out") ?? "", readFile(dir + "/err") ?? ""));
-        unlimitAddressSpace(pid);
-        limited = False;
-
-        # the server serves another connection, and the read raised an exception; the server logs it after it has
-        # shut the connection down, so it may not have logged it yet: it answers once it has
-        assertEq("SOCKET-RECV-ERROR", get(port, "error/" + ++failed_reads, 90s), label);
-    }
-
-    #! limits the address space of the running server to its size now and the room for the data of a request
-    private limitAddressSpace(int pid) {
-        string status = ReadOnlyFile::readTextFile(sprintf("/proc/%d/status", pid));
-        *string vm = (status =~ x/VmSize:\s+([0-9]+)/)[0];
-        if (!vm) {
-            throw "TEST-ERROR", sprintf("the size of the address space of the server is not in its status: %s", status);
-        }
-        int limit = (vm.toInt() + Room) * 1024;
-        # prlimit is in util-linux (util-linux-misc on Alpine)
-        int rc;
-        # the soft limit only, which the kernel enforces: a hard limit could not be raised again without privileges
-        string output = backquote(sprintf("prlimit --pid %d --as=%d:unlimited 2>&1", pid, limit), \rc);
-        if (rc) {
-            throw "TEST-ERROR", sprintf("the address space of the server could not be limited: %s", output);
-        }
-        # the limit is in force before the requests are sent
-        string limits = ReadOnlyFile::readTextFile(sprintf("/proc/%d/limits", pid));
-        assertRegex(sprintf("Max address space\\s+%d\\s+unlimited\\s+bytes", limit), limits,
-            "the address space of the server is limited");
-    }
-
-    #! lifts the limit of the address space of the server
-    private unlimitAddressSpace(int pid) {
-        int rc;
-        string output = backquote(sprintf("prlimit --pid %d --as=unlimited 2>&1", pid), \rc);
-        if (rc) {
-            throw "TEST-ERROR", sprintf("the limit of the address space of the server could not be lifted: %s", output);
-        }
-    }
-
-    #! returns the port of the server, which it writes once it is running
-    private int getPort(string dir) {
-        date end = now_us() + 60s;
-        while (now_us() < end) {
-            *string out = readFile(dir + "/out");
-            *string port = (out =~ x/port ([0-9]+)/)[0];
-            if (port) {
-                return port.toInt();
-            }
-            if (exists readFile(dir + "/rc")) {
-                break;
-            }
-            usleep(50ms);
-        }
-        throw "TEST-ERROR", sprintf("the server did not start: %s", readFile(dir + "/err") ?? "");
-    }
-
-    #! returns the body of the response to a GET request on a new connection
-    private string get(int port, string path, timeout timeout = 30s) {
-        Socket c();
-        c.connect("127.0.0.1:" + port, 10s);
-        on_exit c.close();
-        c.send(sprintf("GET /%s HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", path));
-        hash<auto> hdr = c.readHTTPHeader(timeout);
-        assertEq(200, hdr.status_code, path);
-        return c.recv(hdr."content-length".toInt(), 30s);
-    }
-
-    #! returns True if the server has ended within the given time
-    private bool waitForExit(string dir, date timeout) {
-        date end = now_us() + timeout;
-        while (True) {
-            if (exists readFile(dir + "/rc")) {
-                return True;
-            }
-            if (now_us() >= end) {
-                return False;
-            }
-            usleep(50ms);
-        }
-    }
-
-    #! returns the content of a file, or nothing if it does not exist or is empty
-    private static *string readFile(string path) {
-        try {
-            string s = ReadOnlyFile::readTextFile(path);
-            if (s.val()) {
-                return s;
-            }
-        } catch (hash<ExceptionInfo> ex) {
-        }
-    }
-
-    #! quotes a string for the shell
-    private static string quote(string str) {
-        return "'" + replace(str, "'", "'\\''") + "'";
+        c.send("GET /other HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        hash<auto> hdr = c.readHTTPHeader(30s);
+        assertEq(200, hdr.status_code, label + ": the server is serving");
+        assertEq("served other 0", c.recv(hdr."content-length".toInt(), 30s), label + ": the server is serving");
     }
 }

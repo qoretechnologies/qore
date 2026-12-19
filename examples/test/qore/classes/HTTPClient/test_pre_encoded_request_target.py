@@ -3,8 +3,8 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 RFC 3986 sections 2.2, 2.3 and 3.3 define the URI characters used here.
-Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_BINARY,
-else QORE_TEST_BUILD_DIR, else the build of the source tree; never the qore on PATH).
+Runs a Debug Qore: the one that examples/test/runner/qore_executable.py selects (QORE_TEST_BUILD_DIR,
+else QORE_BINARY, else the build of the source tree; never the qore on PATH).
 """
 from contextlib import contextmanager
 import importlib.util
@@ -105,6 +105,13 @@ class PreEncodedRequestTargetTest(unittest.TestCase):
     def test_rejected_unencoded_characters_leave_the_client_usable(self):
         paths = ["/bad" + character + "path" for character in "{}|\\^[]`" + "".join(map(chr, range(1, 32)))]
         self.exchange([*paths, "/~recovered"], ["ERROR:URL-ENCODING-ERROR"] * len(paths) + ["OK"], "setter")
+
+    def test_rejected_octets_and_invalid_percent_encoding(self):
+        # the space, DEL, octets >= 0x80, the characters RFC 3986 does not allow, and a "%" that does not start a
+        # percent-encoded octet (qore#9098)
+        paths = ["/bad" + character + "path" for character in " \x7f\"<>#\u00e9"]
+        paths += ["/bad%", "/bad%G1", "/bad%4", "/bad%4g", "/bad?x=%zz"]
+        self.exchange([*paths, "/%41%2f?x=%7E"], ["ERROR:URL-ENCODING-ERROR"] * len(paths) + ["OK"], "constructor")
 
 
 if __name__ == "__main__":

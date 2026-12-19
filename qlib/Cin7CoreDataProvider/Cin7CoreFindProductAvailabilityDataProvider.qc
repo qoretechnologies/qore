@@ -184,7 +184,7 @@ public class Cin7CoreFindProductAvailabilityDataProvider inherits Cin7CoreDataPr
             params.Limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet("/ProductAvailability", params);
         list<hash<auto>> records = response.ProductAvailabilityList ?? ();

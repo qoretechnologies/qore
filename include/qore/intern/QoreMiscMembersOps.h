@@ -601,6 +601,17 @@ public:
         cleanupImpl(b, xsink);
     }
 
+    DLLLOCAL static void addSensitiveHeadersImpl(QoreHttpClientObject* b, const QoreListNode* names,
+            ExceptionSink* xsink);
+    DLLLOCAL void addSensitiveHeaders(const QoreListNode* names, ExceptionSink* xsink) {
+        addSensitiveHeadersImpl(b, names, xsink);
+    }
+
+    DLLLOCAL static QoreListNode* getSensitiveHeadersImpl(const QoreHttpClientObject* b);
+    DLLLOCAL QoreListNode* getSensitiveHeaders() const {
+        return getSensitiveHeadersImpl(b);
+    }
+
 #ifdef DEBUG
     //! Test hook of dbg_http_client_stream_hold(): reserves, reads or releases a stream of a connection of the client
     /** @param action 1: reserves a stream of a connection to the client's target, as another request of its

@@ -256,13 +256,15 @@ DLLEXPORT bool qore_object_is_registered(const QoreObject* obj);
     - code under an isolation domain: refused; restricted code is refused a change of an object that is also shared
       (\c SHARED-OBJECT-ERROR, the shared-object rule)
 
-    For code that a sandbox governs, an object (or an object value of the change) whose contents a marking walk left
-    to be read (one that failed, or that still runs) is read first, with a walk that the caller's sandbox limits stop;
-    the change is refused only if that walk cannot finish.  Call it first, with no lock held that such a walk can wait
-    for (it waits for the locks of the objects that it reads).
+    For code that a sandbox governs, an object value of the change whose contents a marking walk left to be read (one
+    that failed, or that still runs) is read first, with a walk that the caller's sandbox limits stop; the change is
+    refused if that walk cannot finish.  The object \a obj itself is not read in that case: the change is judged by
+    the rules above, as for any registered object.  Call it first, with no lock held that such a walk can wait for
+    (it waits for the locks of the objects that it reads).
 
-    It fails closed: a change is refused if the governing sandbox cannot be resolved.  A change that the object's own
-    class code makes in an update scope for it (qore_update_shared_object()) is allowed, as for a shared object.
+    It fails closed: a change is refused if the governing sandbox cannot be resolved.  An update scope
+    (qore_update_shared_object()) is only for a shared object: a registered object that is not shared gets none, and
+    its changes by code that a sandbox governs are checked as above.
 
     @param obj the object that the method changes
     @param kind the kind of the change
@@ -410,7 +412,13 @@ DLLEXPORT void qore_mark_process_constant_object(QoreObject* obj);
       that the value reaches, through lists, hashes and the members of any object at every access level (also
       \c private:internal members), gets the shared mark (qore_share_object()): restricted code then cannot change,
       delete, copy or serialize it.  An object of any other class is registered, but not marked as shared.
-      References, and weak references to lists and hashes, are not followed
+      For code that a sandbox governs, references and weak references to lists and hashes are refused.  For code
+      that no sandbox governs, a weak reference to a list or a hash is not followed, and a reference (an element, a
+      member, or one that a closure captured, also nested) is followed to the local variable or object member that
+      it designates (also through other references; a cycle of references ends the chain); it refuses the
+      publication if it designates any other storage (for example a global, thread-local or static class
+      variable) or if its chain is too long to be followed, and a variable whose lock another thread holds refuses
+      it with \c SANDBOX-REGISTRATION-BUSY: the walk fails closed
 
     Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
     a sandbox (also an object of a library class that restricted code created), an object of a class that sandboxed

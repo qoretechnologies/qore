@@ -60,10 +60,10 @@ class DrainHandler inherits AbstractHttpRequestHandler {
             return makeResponse(200, "released", {"Content-Type": "text/plain"});
         }
         if (hdr.path == "sse") {
-            # an event stream that the handler starts once it is released
+            # a bodyless event stream that the handler starts once it is released (qore#8851, qore#9042)
             entered.push(hdr.path);
             release.waitForZero();
-            return makeResponse(200, "", {"Content-Type": "text/event-stream"});
+            return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/event-stream"}};
         }
         if (hdr.path == "post") {
             return makeResponse(200, sprintf("%d", body ? body.size() : 0), {"Content-Type": "text/plain"});
@@ -95,7 +95,7 @@ class DrainLogAppender inherits LoggerAppenderWithLayout {
     }
 
     processEventImpl(int type, auto params) {
-        if (type == EVENT_LOG && params =~ /(drain|controller stopping)/) {
+        if (type == EVENT_LOG && params =~ /(drain|controller stopping|lingering close of )/) {
             {
                 AutoLock al(lck);
                 all += params;
@@ -110,6 +110,23 @@ class DrainLogAppender inherits LoggerAppenderWithLayout {
         return boolean(select all, $1.regex(pattern));
     }
 
+    #! returns the first logged index matching the given pattern, or -1 if none
+    int indexOf(string pattern) {
+        AutoLock al(lck);
+        for (int i = 0; i < all.size(); ++i) {
+            if (all[i].regex(pattern)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    #! returns a snapshot of all captured messages in arrival order
+    list<string> snapshot() {
+        AutoLock al(lck);
+        return all;
+    }
+
     #! waits for a message matching the given pattern and returns it
     string waitFor(string pattern) {
         while (True) {
@@ -121,6 +138,24 @@ class DrainLogAppender inherits LoggerAppenderWithLayout {
     }
 }
 
+#! Test server that records its created HttpListener so shutdown tests can inspect the listening socket directly
+class DrainTestServer inherits HttpServer {
+    private {
+        *HttpListener last_listener;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    }
+
+    HttpListener getLastListener() {
+        return last_listener;
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return last_listener = HttpServer::getListener(server, id, info);
+    }
+}
+
 class HttpServerStopDrainTest inherits QUnit::Test {
     private {
         #! an upper bound for waits that must succeed
@@ -128,6 +163,9 @@ class HttpServerStopDrainTest inherits QUnit::Test {
 
         #! a drain timeout that a correct drain never reaches
         const LongDrain = 60s;
+
+        #! a short lingering-close timeout for expiry coverage without multi-second waits
+        const ShortLinger = 250ms;
     }
 
     constructor() : Test("HttpServerStopDrainTest", "1.0") {
@@ -142,15 +180,20 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         addTestCase("stop() closes a connection that has sent no request", \testPreconnectClosed());
         addTestCase("stop() closes a connection that has sent no request (fast routes)",
             \testPreconnectClosed(), (True,));
+        addTestCase("stop() waits for short lingering_close_timeout expiry when client stays open",
+            \testLingerTimeout());
+        addTestCase("stopNoWait() waits for short lingering_close_timeout expiry when client stays open",
+            \testLingerTimeout(), (True,));
+        addTestCase("default lingering_close_timeout is 5s", \testDefaultLingeringCloseTimeout());
         set_return_value(main());
     }
 
     #! returns a started server with a drain handler
     private hash<auto> startServer(DrainHandler handler, DrainLogAppender appender, *hash<auto> opts,
-            bool fast_route = False) {
-        Logger logger("stop-drain-test", LoggerLevel::getLevelInfo());
+            bool fast_route = False, *LoggerLevel log_level) {
+        Logger logger("stop-drain-test", log_level ?? LoggerLevel::getLevelInfo());
         logger.addAppender(appender);
-        HttpServer server(cast<hash<HttpServerOptionInfo>>({"logger": logger} + opts));
+        DrainTestServer server(cast<hash<HttpServerOptionInfo>>({"logger": logger} + opts));
         server.setHandler("drain", "", NOTHING, handler);
         server.setDefaultHandler("drain", handler);
         if (fast_route) {
@@ -160,14 +203,14 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         }
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         server.waitForAsyncIo();
-        return {"server": server, "port": port};
+        return {"server": server, "port": port, "listener": server.getLastListener()};
     }
 
     #! connects and sends a request
     private Socket sendRequest(int port, string path) {
         Socket s();
         s.connect(sprintf("127.0.0.1:%d", port), 10s);
-        s.send(sprintf("GET /%s HTTP/1.1\r\nHost: localhost\r\n\r\n", path));
+        s.send(sprintf("GET /%s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", path));
         return s;
     }
 
@@ -193,10 +236,14 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         DrainLogAppender appender();
         hash<auto> setup = startServer(handler, appender, {"drain_timeout": LongDrain});
         HttpServer server = setup.server;
+        HttpListener listener = setup.listener;
         on_exit {
             handler.releaseAll();
             server.stopImmediate();
         }
+        assertTrue(listener.isOpen(), "the listening socket is open before stop()");
+        assertEq(setup.port, listener.getSocketInfo(False).port,
+            "the listening socket is bound to the test port before stop()");
 
         # an idle keep-alive connection
         Socket idle = sendRequest(setup.port, "quick");
@@ -220,8 +267,11 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("SOCKET-CLOSED", readEnd(idle), "the idle connection is closed when the drain starts");
         assertEq(1, stopped.getCount(), "stop() waits for the request in progress");
 
-        # a connection made during the drain is refused: the listening socket is closed
-        assertThrows("SOCKET-CONNECT-ERROR", \sendRequest(), (setup.port, "quick"));
+        # startDrain() closes listening sockets strictly before closing idle connections; verify the listening
+        # socket itself is closed rather than probing the now-freed port, which another parallel test could reuse
+        # (qore#9166)
+        assertFalse(listener.isOpen(), "the listening socket is closed during the drain");
+        assertThrows("SOCKET-NOT-OPEN", \listener.getSocketInfo(), False);
 
         handler.releaseAll();
         resp = readResponse(busy);
@@ -230,6 +280,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("close", resp.connection, "the response closes the connection");
         assertEq("SOCKET-CLOSED", readEnd(busy), "the connection is closed after the response");
 
+        busy.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends once the request is answered");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
@@ -257,6 +308,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         hash<auto> resp = readResponse(busy);
         assertEq(200, resp.status_code, "the request in progress is answered");
         assertEq("close", resp.connection, "the response closes the connection");
+        busy.close();
         assertEq(0, server.waitStop(StopTimeout), "waitStop() succeeds once the request is answered");
         assertEq(0, server.getRunningListenerCount());
     }
@@ -350,6 +402,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("10", resp.body, "the whole body is read");
         assertEq("close", resp.connection, "the response closes the connection");
         assertEq("SOCKET-CLOSED", readEnd(s), "the connection is closed after the response");
+        s.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends once the request is answered");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
@@ -380,6 +433,7 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         hash<auto> resp = readResponse(s);
         assertEq(503, resp.status_code, "an event stream started during the drain is refused");
         assertEq("close", resp.connection, "the response closes the connection");
+        s.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends once the request is answered");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
     }
@@ -415,8 +469,75 @@ class HttpServerStopDrainTest inherits QUnit::Test {
         assertEq("SOCKET-CLOSED", readEnd(pre), "the connection without a request is closed");
         handler.releaseAll();
         assertEq(200, readResponse(busy).status_code, "the request in progress is answered");
+        busy.close();
         assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends");
         assertFalse(appender.seen("did not finish"), "the drain did not time out");
+    }
+
+    testLingerTimeout(*bool no_wait) {
+        DrainHandler handler();
+        DrainLogAppender appender();
+        hash<auto> setup = startServer(handler, appender,
+            {"drain_timeout": LongDrain, "lingering_close_timeout": ShortLinger}, False,
+            LoggerLevel::getLevelDebug());
+        HttpServer server = setup.server;
+        on_exit {
+            handler.releaseAll();
+            server.stopImmediate();
+        }
+
+        Socket busy = sendRequest(setup.port, "block");
+        on_exit busy.close();
+        assertEq("block", handler.entered.get(StopTimeout), "the request reaches the handler");
+
+        Counter stopped(1);
+        if (no_wait) {
+            server.stopNoWait();
+        } else {
+            background sub () {
+                on_exit stopped.dec();
+                server.stop();
+            }();
+        }
+        appender.waitFor("drain started");
+
+        handler.releaseAll();
+        hash<auto> resp = readResponse(busy);
+        assertEq(200, resp.status_code, "the request in progress is answered");
+        assertEq("released", resp.body);
+        assertEq("close", resp.connection, "the response closes the connection");
+
+        # confirm server-initiated EOF while keeping the client socket open for lingering close expiry
+        assertEq("SOCKET-CLOSED", readEnd(busy), "server sent EOF while client socket stays open");
+        assertTrue(busy.isOpen(), "client socket stays open during lingering close wait");
+
+        string linger_msg = appender.waitFor("lingering close of ");
+        assertRegex("lingering close of .* ended: SOCKET-TIMEOUT", linger_msg,
+            "lingering close expired via SOCKET-TIMEOUT while client stayed open");
+
+        if (no_wait) {
+            assertEq(0, server.waitStop(StopTimeout), "waitStop() ends after lingering close expires");
+            assertEq(0, server.getRunningListenerCount(), "all listeners stopped");
+        } else {
+            assertEq(0, stopped.waitForZero(StopTimeout), "stop() ends after lingering close expires");
+        }
+        assertFalse(appender.seen("did not finish"), "the drain did not time out");
+        assertTrue(busy.isOpen(), "client socket remained open until after stop returned");
+
+        int drain_idx = appender.indexOf("drain started");
+        int linger_idx = appender.indexOf("lingering close of .* ended: SOCKET-TIMEOUT");
+        int stopping_idx = appender.indexOf("controller stopping");
+        list<string> snap = appender.snapshot();
+        assertGe(0, drain_idx, sprintf("drain started logged (%y)", snap));
+        assertGt(drain_idx, linger_idx, sprintf("linger timeout logged after drain started (%y)", snap));
+        assertGt(linger_idx, stopping_idx, sprintf("controller stopping logged after linger timeout (%y)", snap));
+    }
+
+    testDefaultLingeringCloseTimeout() {
+        assertEq(5s, HttpServerAsyncIo::DefaultLingeringCloseTimeout,
+            "HttpServerAsyncIo::DefaultLingeringCloseTimeout defaults to 5s");
+        assertEq(5000, (<HttpServerOptionInfo>{}).lingering_close_timeout,
+            "HttpServerOptionInfo::lingering_close_timeout defaults to 5000ms (5s)");
     }
 
     #! reads a response header, raising an exception if the connection is closed

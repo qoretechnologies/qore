@@ -7,6 +7,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -328,7 +329,7 @@ class HalfOpenH1Server {
         try {
             while (!stop_flag) {
                 *Socket client = listener.accept(500ms);
-                if (!client) {
+                if (!client || TestConnectionCount::rejectForeign(client)) {
                     continue;
                 }
                 int n;
@@ -953,7 +954,8 @@ public class HttpServerTest inherits QUnit::Test {
         # Use retry wrapper since server may close connection before client detects it
         assertEq("GET, abc, /abc", doWithRetry(string sub() { return mClient.get("/abc"); }));
         usleep(2us);
-        assertEq("GET, abc, abc", doWithRetry(string sub() { return mClient.get("abc"); }));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("GET, abc, /abc", doWithRetry(string sub() { return mClient.get("abc"); }));
         usleep(2us);
         assertEq("GET, abc/test/1/5/t, /abc/test/1/5/t", doWithRetry(string sub() { return mClient.get("/abc/test/1/5/t"); }));
         usleep(2us);
@@ -963,7 +965,8 @@ public class HttpServerTest inherits QUnit::Test {
         usleep(2us);
         assertEq("a1, GET, alt1, /alt1", doWithRetry(string sub() { return mClient.get("/alt1"); }));
         usleep(2us);
-        assertEq("a1, POST, alt1/test, alt1/test", doWithRetry(string sub() { return mClient.post("alt1/test", ""); }));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("a1, POST, alt1/test, /alt1/test", doWithRetry(string sub() { return mClient.post("alt1/test", ""); }));
     }
 
     issue4312() {
@@ -1488,14 +1491,16 @@ public class HttpServerTest inherits QUnit::Test {
 
     basicTest() {
         assertEq("GET, abc, /abc", mClient.get("/abc"));
-        assertEq("GET, abc, abc", mClient.get("abc"));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("GET, abc, /abc", mClient.get("abc"));
         assertEq("GET, abc/test/1/5/t, /abc/test/1/5/t", mClient.get("/abc/test/1/5/t"));
         hash resp = mClient.send("dx123", "POST", "/abc");
         assertEq(200, resp.status_code);
         assertEq("POST, dx123, abc, /abc", resp.body);
 
         assertEq("a1, GET, alt1, /alt1", mClient.get("/alt1"));
-        assertEq("a1, POST, alt1/test, alt1/test", mClient.post("alt1/test", ""));
+        # a target without a leading "/" is sent in origin-form (issue #9089)
+        assertEq("a1, POST, alt1/test, /alt1/test", mClient.post("alt1/test", ""));
     }
 
     routingTest() {
@@ -4000,7 +4005,7 @@ public class HttpServerTest inherits QUnit::Test {
             try {
                 while (!server_stop) {
                     *Socket client = listener.accept(500ms);
-                    if (!client) {
+                    if (!client || TestConnectionCount::rejectForeign(client)) {
                         continue;
                     }
                     # Handle each accepted connection in a background thread so
@@ -4131,7 +4136,7 @@ public class HttpServerTest inherits QUnit::Test {
                 try {
                     while (!srv3_stop) {
                         *Socket client = srv3_listener.accept(500ms);
-                        if (!client) {
+                        if (!client || TestConnectionCount::rejectForeign(client)) {
                             continue;
                         }
                         # Serve one request, then delay close by 500ms
@@ -4305,7 +4310,7 @@ public class HttpServerTest inherits QUnit::Test {
                     int conn_num = 0;
                     while (!srv4b_stop) {
                         *Socket client = srv4b_listener.accept(500ms);
-                        if (!client) {
+                        if (!client || TestConnectionCount::rejectForeign(client)) {
                             continue;
                         }
                         ++conn_num;
@@ -4493,11 +4498,7 @@ public class HttpServerTest inherits QUnit::Test {
                 Socket client();
                 held += client;
                 client.connect(sprintf("127.0.0.1:%d", port), 30s);
-                *Socket server_end = listener.accept(30s);
-                if (!server_end) {
-                    throw "ACCEPT-ERROR", "the connection that holds the TCP port was not accepted";
-                }
-                held += server_end;
+                held += TestConnectionCount::acceptMatching(listener, client, 30s);
             } catch (hash<ExceptionInfo> ex) {
                 map $1.close(), held;
                 rethrow;

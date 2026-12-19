@@ -233,6 +233,41 @@
     object holds can run the foreign runtime's own cleanup (a %Python \c __del__() method, a Java cleaner), which
     happens at release in any case.  See @ref sandbox_uncontrolled_api in the language reference.
 
+    @par The Restriction Classes That an Uncontrolled API's Runtime Enforces
+
+    A builtin of the \c QDOM_UNCONTROLLED_API domain (a class, function or method that runs a foreign runtime) is
+    refused to code whose parse options restrict a class of \c QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS
+    (\c PO_NO_FILESYSTEM, \c PO_NO_NETWORK, \c PO_NO_EXTERNAL_PROCESS) exactly as \c PO_NO_UNCONTROLLED_APIS refuses
+    it, unless the module declares that its runtime enforces that class itself; a module command handler sees
+    \c PO_NO_UNCONTROLLED_APIS in the restrictions of such an issuer, so a handler that refuses uncontrolled commands
+    by \c PO_NO_UNCONTROLLED_APIS needs no change.  A module declares nothing by default (it fails closed).  A module
+    whose runtime checks each foreign file, network and process operation declares the classes that it covers:
+    - \c qore_module_declare_enforced_domains() in its init function, before it creates any builtin: the default of
+      the builtin classes and function variants that the init function creates;
+    - \c QoreClass::setEnforcedDomains() for a class that it creates later, before the class is added to a namespace
+      (always for a class created with \c QoreBuiltinClass(QoreProgram*, ...), which never takes the default), or
+      \c QoreModuleEnforcementScope around a deferred creation of the builtins of its API;
+    - \c QoreModuleCommandRestrictions::getCallerRestrictions(int64) and \c qore_program_refuses_uncontrolled_apis()
+      where it judges code outside the checks of the builtins (a command's target Program, a class handler).
+
+    The runtime then records the restrictions of the code that creates its program or object with a
+    \c QoreCallerRestrictionSnapshot (\c QoreCallerRestrictionSnapshot(const QoreModuleCommandContext&) for the
+    issuer of a command) and checks each foreign operation against it and against the code that enters it
+    (\c qore_caller_uncontrolled_api_restricted_classes()): the stricter answer wins.  See
+    @ref uncontrolled-api-restriction-classes in the language reference.
+
+    @code{.cpp}
+static void my_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
+#ifdef QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT
+    // the runtime checks every file-system and network operation against the snapshot of its creator
+    if (qore_module_declare_enforced_domains(QDOM_FILESYSTEM | QDOM_NETWORK, &xsink)) {
+        return;
+    }
+#endif
+    // ... create the module's classes and functions
+}
+    @endcode
+
     @par The Setter of a Datasource Option
 
     A DBI driver applies the options of a datasource when it opens a connection (Datasource::getConnectOptions()),

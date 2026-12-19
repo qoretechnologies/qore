@@ -39,11 +39,13 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.6";
+    version = "1.8";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 /** @mainpage MysqlSqlUtil Module
@@ -204,7 +206,28 @@ hash<auto> desc = {
 /** @page mysql_relnotes Release Notes
 
 
+    @section mysqlsqlutilv18 MysqlSqlUtil v1.8
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - an index whose method is not \c BTREE or \c HASH raises \c INDEX-OPTION-ERROR when its SQL is generated, as it
+      does when the index is added, so a changed index object cannot carry SQL text into the DDL
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+
+    @section mysqlsqlutilv17 MysqlSqlUtil v1.7
+    - guarded populated @c TIMESTAMP alignments to non-temporal targets such as @c VARCHAR or @c BIGINT
+      (executing under <tt>SET STATEMENT time_zone=... FOR ALTER TABLE</tt> on MariaDB and refusing on MySQL)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
+    - \c getSqlName() of @ref MysqlSqlUtil::MysqlTable "MysqlTable" is final, so that a subclass does not change the
+      SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
     @section mysqlsqlutilv16 MysqlSqlUtil v1.6
+    - implemented shared row locking for the SqlUtil @ref select_option_forshare "forshare" select option,
+      emitting <tt>FOR SHARE</tt> on MySQL 8.0 and later and <tt>LOCK IN SHARE MODE</tt> on MariaDB and MySQL
+      before 8.0 (and combining with @ref select_option_lock_wait "lock_wait")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
     - fixed unquoting non-ASCII string column defaults and column comments so the closing quote is not retained
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - a table of the connection's database is named in messages without the database, whose name messages do not
@@ -508,6 +531,10 @@ public namespace MysqlSqlUtil {
 
         #! returns a string that can be used to create the index in the database
         string getCreateSql(string table_name, *hash opt) {
+            if (method.val() && !inlist(method.upr(), ("BTREE", "HASH"))) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %y: invalid index method %y for MySQL; expecting \"BTREE\" "
+                    "or \"HASH\"", name, method);
+            }
             string sql = sprintf("create %sindex %s", unique ? "unique " : "", mysql_get_ddl_identifier(name));
             if (method.val()) {
                 sql += sprintf(" using %s", method.upr());
@@ -781,7 +808,7 @@ list<auto> l = col.getModifySql(t, newcol);
             string alter = sprintf("alter table %s modify %s", t.getSqlName(), ntd);
             if (changesTimestampZone(c)) {
                 *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
-                if (exists zone && supportsTimestampSourceZone(t, zone)) {
+                if (exists zone && supportsTimestampSourceZone(t, c, zone)) {
                     alter = sprintf("set statement time_zone=%s for %s", t.getSqlValue(zone == "UTC" ? "+00:00" : zone), alter);
                 }
             }
@@ -1906,7 +1933,7 @@ end";
             enabled and \c log_bin_trust_function_creators is not set
         */
         private checkSequenceFunctionRefusal(string sql, hash<ExceptionInfo> ex) {
-            auto code = ex.arg.typeCode() == NT_HASH ? ex.arg.alterr_code : NOTHING;
+            auto code = sqlutil_get_vendor_error_code(ex);
             if (code != 1418 && code != 1419) {
                 return;
             }
@@ -2052,6 +2079,27 @@ end";
         */
         private bool lockNotAvailableReleasesLocksImpl() {
             return False;
+        }
+
+        #! MySQL and MariaDB support shared row locks (\c FOR \c SHARE on MySQL 8.0+, \c LOCK \c IN \c SHARE \c MODE on MariaDB and older MySQL)
+        /** @since MysqlSqlUtil 1.6
+        */
+        private bool supportsSharedRowLocksImpl() {
+            return True;
+        }
+
+        #! Appends \c " for share" on MySQL 8.0+ and \c " lock in share mode" on MariaDB and MySQL before 8.0
+        /** @since MysqlSqlUtil 1.6
+        */
+        private doForShare(reference<string> sql) {
+            int version = ds.getServerVersion();
+            # MariaDB versions are 10.0+ (>= 100000) and do not accept FOR SHARE;
+            # MySQL 8.0+ (80000..99999) accepts FOR SHARE (and requires it for NOWAIT / SKIP LOCKED)
+            if (version >= 80000 && version < 100000) {
+                sql += " for share";
+            } else {
+                sql += " lock in share mode";
+            }
         }
 
         #! the default recursion limit of a recursive query on MySQL (\c cte_max_recursion_depth) and MariaDB (\c max_recursive_iterations)
@@ -2851,10 +2899,19 @@ end";
             }
         }
 
+        #! Returns the schema of the table for a name of the table with a schema (see SqlUtil::AbstractTable::isOwnTableName())
+        /** @return the schema (database) of the table
+
+            @since %MysqlSqlUtil 1.6
+        */
+        private *string getOwnTableSchemaName() {
+            return schema;
+        }
+
         #! returns the name of the table to be used in SQL (with a possible qualifiers for schema, etc)
         /** @since MysqlSqlUtil 1.6 the schema and the name are quoted if they are not ordinary names
         */
-        string getSqlName() {
+        final string getSqlName() {
             # issue #3544: the common table expression of a recursive query has no schema
             if (recursive_cte) {
                 return mysql_get_sql_identifier(name);

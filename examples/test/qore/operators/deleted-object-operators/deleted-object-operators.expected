@@ -1,0 +1,84 @@
+OK weak_hash_obj + hash: OBJECT-ALREADY-DELETED (Item)
+OK weak_hash_obj + empty_hash: OBJECT-ALREADY-DELETED (Item)
+OK hash + weak_hash_obj: OBJECT-ALREADY-DELETED (Item)
+OK empty_hash + weak_hash_obj: OBJECT-ALREADY-DELETED (Item)
+OK weak_list_obj + hash: OBJECT-ALREADY-DELETED (Item)
+OK weak_member_obj + hash: OBJECT-ALREADY-DELETED (Item)
+OK strong_obj + hash: OBJECT-ALREADY-DELETED (Item)
+OK strong_obj + empty_hash: OBJECT-ALREADY-DELETED (Item)
+OK hash + strong_obj: OBJECT-ALREADY-DELETED (Item)
+OK empty_hash + strong_obj: OBJECT-ALREADY-DELETED (Item)
+OK weak_empty_obj + empty_hash: OBJECT-ALREADY-DELETED (Empty)
+OK empty_hash + weak_empty_obj: OBJECT-ALREADY-DELETED (Empty)
+OK strong_empty_obj + hash: OBJECT-ALREADY-DELETED (Empty)
+OK class_ctx deleted + hash: OBJECT-ALREADY-DELETED (Item)
+OK keys weak_hash_obj: OBJECT-ALREADY-DELETED (Item)
+OK keys weak_list_obj: OBJECT-ALREADY-DELETED (Item)
+OK keys weak_member_obj: OBJECT-ALREADY-DELETED (Item)
+OK keys strong_obj: OBJECT-ALREADY-DELETED (Item)
+OK keys weak_empty_obj: OBJECT-ALREADY-DELETED (Empty)
+OK keys class_ctx deleted: OBJECT-ALREADY-DELETED (Item)
+OK map keys weak_hash_obj: OBJECT-ALREADY-DELETED (Item)
+OK select keys weak_hash_obj: OBJECT-ALREADY-DELETED (Item)
+OK foldl keys weak_hash_obj: OBJECT-ALREADY-DELETED (Item)
+live + hash: {a: 99, pub: "p", c: 3}
+hash + live: {a: 1, c: 3, pub: "p"}
+live + empty: {a: 1, pub: "p"}
+empty + live: {a: 1, pub: "p"}
+weak_live + hash: {a: 1, pub: "p", c: 3}
+hash + weak_live: {c: 3, a: 1, pub: "p"}
+live inside + hash: {a: 1, pub: "p", priv: 42, c: 3}
+keys live: ["a", "pub"]
+keys weak_live: ["a", "pub"]
+keys live inside: ["a", "pub", "priv"]
+map keys live: ["a", "pub"]
+dtor self + hash: {x: 10, y: 20}
+dtor keys self: ["x"]
+del + 1: 1
+1 + del: 1
+del + str: "x"
+str + del: "x"
+list + del len: 2
+del + list len: 2
+del + NOTHING same: True
+NOTHING + del same: True
+del + live same: True
+OK hash += weak_del: OBJECT-ALREADY-DELETED (Item)
+OK obj += weak_del: OBJECT-ALREADY-DELETED (Item)
+OK weak_del += hash: OBJECT-ALREADY-DELETED (Item)
+OK weak_del += empty: OBJECT-ALREADY-DELETED (Item)
+OK weak_del -= key: OBJECT-ALREADY-DELETED (Item)
+OK strong_del += hash: OBJECT-ALREADY-DELETED (Item)
+OK strong_del -= key: OBJECT-ALREADY-DELETED (Item)
+OK slice weak_del: OBJECT-ALREADY-DELETED (Item)
+OK weak_del.keys(): OBJECT-ALREADY-DELETED (Item)
+OK weak_del.foo(): OBJECT-ALREADY-DELETED (Item)
+OK weak_del.a = 2: OBJECT-ALREADY-DELETED ("a")
+OK delete weak_del.a: OBJECT-ALREADY-DELETED (Item)
+OK remove weak_del.a: OBJECT-ALREADY-DELETED (Item)
+elements weak_del: 0
+elements strong_del: 0
+weak_del.a: null
+exists weak_del: True
+exists weak_del.a: False
+not weak_del: True
+weak_del == weak_del: True
+weak_del == live: False
+weak_del instanceof Item: False
+cast weak_del: True
+OK map weak_iter: OBJECT-ALREADY-DELETED (MyIter)
+OK select weak_iter: OBJECT-ALREADY-DELETED (MyIter)
+OK foldl weak_iter: OBJECT-ALREADY-DELETED (MyIter)
+OK foldr weak_iter: OBJECT-ALREADY-DELETED (MyIter)
+OK foreach weak_iter: OBJECT-ALREADY-DELETED (MyIter)
+OK map weak_list_iter: OBJECT-ALREADY-DELETED (ListIterator)
+OK foreach weak_list_iter: OBJECT-ALREADY-DELETED (ListIterator)
+OK typed_obj + hash: OBJECT-ALREADY-DELETED (Item)
+OK hash + typed_obj: OBJECT-ALREADY-DELETED (Item)
+OK keys typed_obj: OBJECT-ALREADY-DELETED (Item)
+OK direct weak + hash: OBJECT-ALREADY-DELETED (Item)
+OK direct keys weak: OBJECT-ALREADY-DELETED (Item)
+hash(live): {a: 1, pub: "p"}
+OK hash(weak_del): RUNTIME-OVERLOAD-ERROR
+OK ObjectIterator(weak_del): RUNTIME-OVERLOAD-ERROR
+OK weak_del.iterator(): OBJECT-ALREADY-DELETED (Item)

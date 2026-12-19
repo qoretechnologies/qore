@@ -32,6 +32,7 @@
 #ifndef _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 #define _QORE_INTERN_QORESOCKETOBJECTPRIVATE_H
 
+#include <qore/Qore.h>
 #include <qore/QoreSocketObject.h>
 
 #include <utility>
@@ -39,6 +40,7 @@
 
 // an in-memory set of trusted CA certificates (include/qore/intern/QC_SSLTrustStore.h)
 class QoreSSLTrustStore;
+struct QoreTlsExporterArgs;
 
 //! The library-internal operations of QoreSocketObject (qore#4380)
 /** These functions were non-inline DLLLOCAL members of the public QoreSocketObject class: they are not part of the
@@ -212,12 +214,23 @@ public:
     */
     DLLLOCAL void setHttp2RecordResponseHeaderEvents(bool v);
 
+    //! Enables socket-flushed client request send progress tracking on the HTTP/2 session
+    DLLLOCAL void setHttp2TrackClientSendProgress(bool v);
+
+    //! Reads socket-flushed client request send progress (and optional received bytes) for an HTTP/2 stream
+    DLLLOCAL bool getHttp2ClientStreamSendProgress(int32_t stream_id, bool& headers_sent,
+        int64_t& body_bytes_sent, bool& end_stream_sent, int64_t& end_stream_us, bool erase = false,
+        int64_t* rx_bytes = nullptr);
+
     //! Records the response headers of the HTTP/3 client session for event reporting
     /** @see QuicSession::setRecordResponseHeaderEvents()
 
         @since %Qore 3.0
     */
     DLLLOCAL void setQuicRecordResponseHeaderEvents(bool v);
+
+    //! Enables saving client stream send progress snapshots on the HTTP/3 session
+    DLLLOCAL void setQuicTrackClientSendProgress(bool v);
 
     //! Sends the application's WebSocket close frame on an HTTP/2 stream, unless one was sent on it before
     /** See Http2Session::sendStreamCloseFrame(); otherwise as sendHttp2StreamData()
@@ -466,6 +479,23 @@ public:
 
     DLLLOCAL QoreObject* getRemoteCertificate(ExceptionSink* xsink) const;
 
+    //! Returns an exporter value of the socket's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
+    /** @param args the arguments, checked with QoreTlsExporterArgs::set()
+        @param xsink for the exception if the value cannot be returned
+
+        @return the value, or nullptr if it cannot be returned (TLS-EXPORTER-ERROR raised)
+    */
+    DLLLOCAL BinaryNode* getTlsExporter(QoreTlsExporterArgs&& args, ExceptionSink* xsink);
+
+    //! Returns an exporter value of the TLS connection of a QUIC session of the socket (qore#9152)
+    /** @param session_id the session, > 0
+        @param args the arguments, checked with QoreTlsExporterArgs::set()
+        @param xsink for the exception if the value cannot be returned
+
+        @return the value, or nullptr if it cannot be returned (QUIC-SESSION-ERROR or TLS-EXPORTER-ERROR raised)
+    */
+    DLLLOCAL BinaryNode* getQuicTlsExporter(int64_t session_id, QoreTlsExporterArgs&& args, ExceptionSink* xsink);
+
     //! Sets the maximum size in bytes of an HTTP/2 or HTTP/3 response body received into memory (0 = unlimited)
     /** Can be called from any thread; client sessions on this socket read the value when response data arrives.
     */
@@ -670,6 +700,18 @@ public:
     //! Debug-only: the next SSL read fails with SSL_ERROR_SSL and an empty error queue, as OpenSSL 4.0 refuses an
     //! operation on a connection that an earlier fatal error ended
     DLLLOCAL void dbgForceSslReadRefused();
+
+    //! Debug-only: the next accept() of the listening socket fails with \a err before it takes a connection from the
+    //! queue (qore#9470)
+    DLLLOCAL void dbgForceAcceptError(int err);
+
+    //! Debug-only: the setup of the next \a count connections that an HTTP accept operation accepts from the listening
+    //! socket fails, as when their peers reset them right after they were accepted (qore#9470)
+    DLLLOCAL void dbgForceAcceptSetupError(int count);
+
+    //! Debug-only: returns true, once for each connection set with dbgForceAcceptSetupError(), if the setup of a
+    //! connection accepted from the listening socket is to fail
+    DLLLOCAL bool dbgTakeAcceptSetupError();
 
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection

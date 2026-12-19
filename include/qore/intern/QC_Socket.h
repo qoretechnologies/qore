@@ -35,6 +35,8 @@
 
 #define _QORE_CLASS_SOCKET_H
 
+#include <qore/Qore.h>
+
 DLLLOCAL QoreClass* initSocketClass(QoreNamespace& qorens);
 DLLEXPORT extern qore_classid_t CID_SOCKET;
 DLLEXPORT extern QoreClass* QC_SOCKET;
@@ -95,6 +97,10 @@ DLLLOCAL int qore_socket_object_wait_for_quic_settings(QoreSocketObject* s, int6
     @return 0 if the call is allowed, -1 if not (the exception is raised)
 */
 DLLLOCAL int qore_socket_server_guard_check(int kind, ExceptionSink* xsink);
+
+//! Resolves the encoding tag for a received string chunk in a generic UTF-16/UTF-32 encoding (qore#8761)
+DLLLOCAL const QoreEncoding* qore_socket_resolve_text_encoding(const QoreEncoding* target_enc, bool& started,
+        const QoreEncoding*& resolved_enc, const char* data, size_t len);
 
 class my_socket_priv {
 public:
@@ -663,6 +669,9 @@ public:
 
     //! Sets the persisted SSE CR state
     DLLLOCAL void setSseGotCr(bool got_cr) const;
+
+    //! Resolves the encoding tag for a received string chunk on a socket (qore#8761)
+    DLLLOCAL const QoreEncoding* resolveRecvStringEncoding(const char* data, size_t len) const;
 
     //! Builds HTTP request headers and emits the legacy HTTP send-message event
     DLLLOCAL int getSendHttpMessageHeaders(ExceptionSink* xsink, QoreString& hdr, QoreHashNode* info,

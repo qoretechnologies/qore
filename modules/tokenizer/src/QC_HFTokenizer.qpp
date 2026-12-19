@@ -304,6 +304,19 @@ int HFTokenizer::getPadTokenId() [flags=CONSTANT] {
     @param is_pair if \c True, returns the count for a sequence pair; otherwise for a single sequence (default: \c False)
     @return the number of special tokens added by the post-processor (0 if no post-processor is configured)
 
+    @note
+    - the count is the number of special tokens that encoding adds, so that truncation to \c max_length gives
+      \c max_length tokens
+    - in a \c Sequence post-processor, \c ByteLevel changes nothing; the first other processor gets the input (one
+      sequence or a pair), and each later one gets the result so far as a single sequence, which it wraps with the
+      special tokens of its single template: the tokens of the result so far keep their token type IDs and special
+      tokens mask, and the tokens that it adds are special tokens with the type IDs of its template; the count is
+      the first processor's count for the input plus the later processors' counts for a single sequence.
+      HuggingFace tokenizers defines no result for more than one template processor in a \c Sequence (0.23.3
+      counts the pair template of each, adds more tokens for a single sequence, and fails for a pair)
+    - a \c TemplateProcessing post-processor without a pair template applies its single template to a pair, and
+      the count for a pair is that of its single template
+
     @since tokenizer 1.2
 */
 int HFTokenizer::numAddedTokens(softbool is_pair = False) [flags=CONSTANT] {

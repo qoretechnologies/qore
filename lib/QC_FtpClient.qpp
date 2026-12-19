@@ -140,17 +140,17 @@ FtpClient ftp("ftp://user:pass@example.com:2021");
     @endcode
 
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" or \c "ftps" are allowed as the protocol in the URL
-    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages); the URL is not valid in its encoding (since %Qore 3.0)
+
+    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its user name, password and path are sent with its bytes, as before
 */
 FtpClient::constructor(string url) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreFtpClientClass> f(new QoreFtpClientClass(url, xsink), xsink);
     if (*xsink) {
         return;
     }
-    const char* url_path = f->getUrlPath();
-    if (url_path) {
-        ValueHolder val(new QoreStringNode(url_path), xsink);
-        if (self->setMemberValue("path", QC_FTPCLIENT, val.release(), xsink)) {
+    if (QoreStringNode* path = f->copyUrlPath()) {
+        if (self->setMemberValue("path", QC_FTPCLIENT, path, xsink)) {
             return;
         }
     }
@@ -849,11 +849,24 @@ nothing FtpClient::setPassword(string password) [flags=NAMED_ARGS] {
 ftp.setHostName("example.com");
     @endcode
 
-    @throw FTP-URL-ERROR the hostname contains a NUL character (since %Qore 3.0)
+    @throw FTP-URL-ERROR the hostname contains a NUL character (since %Qore 3.0), or it is an IPv6 address with a
+    zone that is not one or more unreserved characters (letters, digits, \c "-", \c ".", \c "_" and \c "~"),
+    which no URL can carry (since %Qore 3.0; see @ref url_ipv6_zones); the message gives no text of the host
+
+    @note an IPv6 address is given without brackets, with an optional zone after a single \c "%"
+    (ex: \c "fe80::1%eth0"), as @ref Qore::parse_url() "parse_url()" gives it; @ref getURL() gives a URL that is read
+    back as the same host only for a host name, an IPv4 address or an IPv6 address with a valid zone: any other host
+    that this method accepts is written in the URL as given (ex: \c "localhost:21" gives
+    <tt>ftp://localhost:21:21</tt>)
 */
 nothing FtpClient::setHostName(string host) [flags=NAMED_ARGS] {
     // the hostname is passed to the resolver as a C string, which would be cut at a NUL character
     if (q_check_host_service(host, nullptr, "FTP-URL-ERROR", xsink)) {
+        return QoreValue();
+    }
+    // a zone that no URL can carry would give a URL in getURL() that the URL parser refuses (qore#8789)
+    if (q_url_host_has_invalid_zone(host->c_str(), host->size())) {
+        xsink->raiseException("FTP-URL-ERROR", "%s", q_url_invalid_host_zone_text);
         return QoreValue();
     }
     f->setHostName(host->c_str());
@@ -889,15 +902,18 @@ ftp.setURL("ftps://user:pass@example.com:2021");
     @endcode
 
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" and "ftps" are allowed as the protocol (scheme) in the URL
-    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password
+    @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages); the URL is not valid in its encoding (since %Qore 3.0)
+
+    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its user name, password and path are sent with its bytes, as before
 */
 nothing FtpClient::setURL(string url) [flags=NAMED_ARGS] {
     f->setURL(url, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
 
-    const char* url_path = f->getUrlPath();
-    if (url_path) {
-        ValueHolder val(new QoreStringNode(url_path), xsink);
-        if (self->setMemberValue("path", QC_FTPCLIENT, val.release(), xsink)) {
+    if (QoreStringNode* path = f->copyUrlPath()) {
+        if (self->setMemberValue("path", QC_FTPCLIENT, path, xsink)) {
             return QoreValue();
         }
     }
@@ -947,8 +963,7 @@ int FtpClient::getNetworkFamily() [flags=CONSTANT] {
     @endcode
  */
 *string FtpClient::getUserName() {
-    const char *u = f->getUserName();
-    return u ? new QoreStringNode(u) : nullptr;
+    return f->copyUserName();
 }
 
 //! Returns information about the local control socket as a hash
@@ -1045,8 +1060,7 @@ hash<auto> FtpClient::getDataPeerInfo(bool host_lookup = True) [flags=NAMED_ARGS
     @endcode
  */
 *string FtpClient::getPassword() {
-    const char *p = f->getPassword();
-    return p ? new QoreStringNode(p) : nullptr;
+    return f->copyPassword();
 }
 
 //! Returns the current hostname value or @ref nothing if none is set
@@ -1059,8 +1073,7 @@ hash<auto> FtpClient::getDataPeerInfo(bool host_lookup = True) [flags=NAMED_ARGS
     @endcode
  */
 *string FtpClient::getHostName() {
-    const char *h = f->getHostName();
-    return h ? new QoreStringNode(h) : nullptr;
+    return f->copyHostName();
 }
 
 //! Retrieves the current connection port value for this object
@@ -1084,6 +1097,13 @@ int FtpClient::getPort() {
     @code{.py}
 string url = ftp.getURL();
     @endcode
+
+    @since %Qore 3.0 an IPv6 address is enclosed in brackets (RFC 3986 section 3.2.2), and its zone follows the
+    RFC 6874 delimiter \c "%25" (ex: <tt>ftp://[fe80::1%25eth0]:21</tt>), so that @ref Qore::parse_url() "parse_url()"
+    and @ref Qore::FtpClient::setURL() "setURL()" give the host back (see @ref url_ipv6_zones); a host that is not an
+    IPv6 address, also one with a \c ":" such as a host list, is not enclosed in brackets and is written as it was
+    set, so only a host name, an IPv4 address or an IPv6 address with a valid zone is read back from the URL as the
+    same host; previously the host was written as it was set
  */
 string FtpClient::getURL() {
     return f->getURL();

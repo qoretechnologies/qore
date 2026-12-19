@@ -28,6 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
+%requires Util >= 3.0
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
@@ -96,9 +97,12 @@ printf("%Y\n", ans.body);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section VoyageRestClientRelnotes Release Notes
 
@@ -275,6 +279,9 @@ public class VoyageRestClientBase {
         @param connect_timeout the connection timeout of the client, if any
 
         @return the shared client
+
+        @note the shared clients have no TLS client options; the embedders and rerankers with TLS options in
+        \c options.restclient_options create a client of their own (qore#9124)
     */
     static VoyageRestClientIo getSharedClient(*string url, string api_key, *timeout req_timeout,
             *timeout connect_timeout) {
@@ -312,6 +319,7 @@ public class VoyageRestClientBase {
         if (exists connect_timeout) {
             opts.connect_timeout = connect_timeout;
         }
+        # tls-options: none - a shared client is for callers without TLS options; one with them builds its own
         VoyageRestClientIo client(opts);
         if (!unshared) {
             shared_clients{key} = {"client": client, "last_used_us": now};
@@ -1150,11 +1158,13 @@ public class VoyageEmbedder inherits AbstractEmbedder {
     }
 
     private bool isPermanentEmbedderConfigError(hash<ExceptionInfo> ex) {
-        *int status_code = ex.arg.status_code;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status_code = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
         if (status_code != 400 && status_code != 404) {
             return False;
         }
-        auto body = ex.arg.body;
+        auto body = arg.body.typeCode() == NT_HASH ? {} + arg.body : (arg.body.typeCode() == NT_STRING ? arg.body : NOTHING);
         *string error_type = body."type" ?? body.error."type" ?? body.error_type;
         if (error_type == "BadRequestError" || error_type == "InvalidModelError") {
             return True;
@@ -1227,6 +1237,9 @@ public class VoyageEmbedder inherits AbstractEmbedder {
         if (exists effective_connect) {
             opts.connect_timeout = effective_connect;
         }
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         return opts;
     }
 
@@ -1235,8 +1248,12 @@ public class VoyageEmbedder inherits AbstractEmbedder {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                rest_client = VoyageRestClient::VoyageRestClientBase::getSharedClient(config.url, config.api_key,
-                    config.timeout, config.connect_timeout);
+                # a client with the TLS client options of options.restclient_options is the embedder's own, as the
+                # shared clients are shared by URL, key and timeouts only (qore#9124)
+                rest_client = HttpClientIo::http_client_tls_client_options(config.options.restclient_options)
+                    ? new VoyageRestClient::VoyageRestClientIo(buildRestOptions())
+                    : VoyageRestClient::VoyageRestClientBase::getSharedClient(config.url, config.api_key,
+                        config.timeout, config.connect_timeout);
             }
         }
     }
@@ -1252,7 +1269,8 @@ public class VoyageTransientRetryPolicy inherits RestClientIo::RestRetryPolicy {
     }
 
     private bool isRetryableError(hash<ExceptionInfo> ex) {
-        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429) {
+        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                && ex.arg.status_code == 429) {
             return False;
         }
         return RestRetryPolicy::isRetryableError(ex);
@@ -1518,7 +1536,18 @@ public class VoyageReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                rest_client = VoyageRestClient::VoyageRestClientBase::getSharedClient(config.url, config.api_key);
+                # the TLS client options of options.restclient_options; a client with them is the reranker's own, as
+                # the shared clients are shared by URL and key only (qore#9124)
+                hash<auto> tls = HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
+                if (tls) {
+                    hash<auto!> opts = {"apikey": config.api_key};
+                    if (config.url.val()) {
+                        opts.url = config.url;
+                    }
+                    rest_client = new VoyageRestClient::VoyageRestClientIo(opts + tls);
+                } else {
+                    rest_client = VoyageRestClient::VoyageRestClientBase::getSharedClient(config.url, config.api_key);
+                }
             }
         }
     }

@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - happy-eyeballs races over QUIC and TLS on I/O controller watches and one callback worker
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that closeAll() ends a synchronous happy-eyeballs race that goes on in the background whose watch completes
+    while another callback of the manager runs (qore#9033): closeAll() closes the candidates of the race, which
+    signals the race's notifier, so the watch completes and its completion is queued for a callback worker; the step
+    that the completion takes is the only one that ends the race and releases its count in the in-flight calls.
+    closeAll() waits for its in-flight calls before its callback barrier (flushCallbacksByOwner()), which discards
+    every callback of the manager's owner that is queued or dispatched while it waits (qore#8913), so the completion
+    runs.  With the barrier first, the completion was discarded, the race never ended, and closeAll() waited until its
+    drain timed out.
+
+    The order is set without timing: the I/O controller has one callback worker (set before its dispatcher is
+    created), which the step of an async race of another origin holds (its "stepped" point), so the completion of the
+    background race's watch stays queued until the test lets the step go; the test lets it go while closeAll() waits
+    at its "draining" point, which comes after the callback barrier when the barrier is first.  The servers are gated,
+    so no candidate of either race connects.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires Logger
+# the gated server of the races
+%requires AsyncRaceTestServer
+
+%exec-class HttpClientBackgroundRaceCloseDrainTest
+
+#! Keeps the log messages of a manager
+class CapturingLoggerAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            messages += params;
+        }
+    }
+
+    #! Returns the number of the messages that contain the text
+    int countMessagesContaining(string text) {
+        AutoLock al(m);
+        return (select messages, $1.find(text) >= 0).size();
+    }
+}
+
+#! Starts synchronous races that go on in the background, and gives the test the state of the manager's races
+class CloseDrainManager inherits HttpClientConnectionManager {
+    private:internal {
+        #! guards @ref made
+        Mutex made_lock();
+        #! connection ID -> every connection that the manager submitted
+        hash<string, HttpClientConnection> made = {};
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Starts a synchronous happy-eyeballs race whose caller's deadline has passed already
+    /** The caller claims the creation of the key, as getConnection() does, and the race is handed over to the
+        background at its first wait, as its deadline has passed; the race then owns the claim
+
+        @return the error raised to the caller of the race
+    */
+    hash<ExceptionInfo> startBackgroundRace(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        int claim;
+        bool handed_over = False;
+        on_exit if (claim && !handed_over) {
+            releaseCreation(key, claim);
+        }
+        {
+            AutoLock al(create_mutex);
+            if (creating{key}) {
+                throw "TEST-ERROR", sprintf("the creation of %s is claimed already", key);
+            }
+            claim = claimCreationLocked(key);
+        }
+        try {
+            createConnectionHappyEyeballs(url_info, key, clock_get_monotonic_us(), claim, \handed_over);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!handed_over) {
+                rethrow;
+            }
+            return ex;
+        }
+        throw "TEST-ERROR", "the race returned a winner to a caller whose deadline had passed";
+    }
+
+    #! Records a connection when it is submitted (the race candidates), then submits it
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        {
+            AutoLock al(made_lock);
+            made{string(conn.getConnectionId())} = conn;
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    #! Returns the connections that the manager submitted
+    list<HttpClientConnection> getMade() {
+        AutoLock al(made_lock);
+        return made.values() ?? ();
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns the number of the synchronous races that go on in the background and have not ended
+    /** closeAll() removes every claim of a creation at once, so the claim of a race does not show its end
+    */
+    int countBackgroundRaces() {
+        AutoLock al(create_mutex);
+        return bg_races.size();
+    }
+
+    #! Returns True if an async happy-eyeballs race for the key is in flight
+    bool hasAsyncRace(string key) {
+        AutoLock al(async_race_lock);
+        return async_races.hasKey(key);
+    }
+
+    #! Returns the number of in-flight calls and races of the manager
+    int getInFlight() {
+        return in_flight.getCount();
+    }
+
+    #! Waits until nothing is in flight; returns True if nothing is in flight
+    bool waitInFlightDone(timeout to) {
+        return !in_flight.waitForZero(to);
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+class HttpClientBackgroundRaceCloseDrainTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a race that does not end fails the test instead of hanging it
+        const GuardMs = 20000;
+
+        #! the connect timeout of the races, which must not end by themselves: longer than any wait of the case
+        const ConnectTimeout = 30s;
+
+        #! the text of the warning of closeAll() when its drain timed out
+        const DrainTimeoutText = "in-flight caller(s) to drain";
+    }
+
+    constructor() : Test("HttpClientBackgroundRaceCloseDrainTest", "1.0") {
+        addTestCase("closeAll() ends a background race whose watch completes while another callback of the manager "
+            "runs", \testBackgroundWatchCompletesWhileClosing());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # one callback worker, which the held step of the async race holds; set before the dispatcher is created
+            AsyncIoController::setMaxCallbackWorkers(1);
+        }
+        set_return_value(main());
+    }
+
+    #! closeAll() ends a background race whose watch completion is queued behind a running callback of the manager
+    /** The background race (server1) is watched; the step of an async race of another origin (server2) runs on the
+        controller's one callback worker and is held at its \c "stepped" point.  closeAll() closes the candidates of
+        the background race, whose watch completes, and its completion is queued behind the held step; closeAll() then
+        waits at its \c "draining" point, before its drain and, as it waits for its in-flight calls first, before its
+        callback barrier.  The step is let go there: the completion of the watch runs, its step ends the background
+        race, and closeAll() returns without a drain timeout.  With the callback barrier before the drain, the barrier
+        waited for the held step and discarded the queued completion, so the race never ended
+    */
+    testBackgroundWatchCompletesWhileClosing() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook");
+        }
+        GatedHttp1Server server1(GuardMs);
+        on_exit server1.stop();
+        GatedHttp1Server server2(GuardMs);
+        on_exit server2.stop();
+        *CloseDrainManager mgr = newManager();
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+        string url1 = server1.getUrl();
+        string key1 = mgr.getKey(url1);
+        string url2 = server2.getUrl();
+        string key2 = mgr.getKey(url2);
+        assertTrue(key1 != key2, "the races have keys of their own");
+        CapturingLoggerAppender capture = captureLog(mgr);
+
+        Queue closing();
+        Queue draining();
+        Queue go_draining();
+        Queue stepped2();
+        Queue go_stepped2();
+        Mutex hm();
+        bool held_stepped2;
+        bool held_draining;
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key == "") {
+                if (point == "closing") {
+                    closing.push(True);
+                } else if (point == "draining") {
+                    {
+                        AutoLock al(hm);
+                        if (held_draining) {
+                            return;
+                        }
+                        held_draining = True;
+                    }
+                    draining.push(True);
+                    go_draining.get(GuardMs);
+                }
+            } else if (hook_key == key2 && point == "stepped") {
+                {
+                    AutoLock al(hm);
+                    if (held_stepped2) {
+                        return;
+                    }
+                    held_stepped2 = True;
+                }
+                stepped2.push(True);
+                go_stepped2.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+        # every hold is released, and the thread of closeAll() is waited for, also when an assertion fails
+        Counter close_done();
+        on_exit {
+            go_stepped2.push(True);
+            go_draining.push(True);
+            close_done.waitForZero(GuardMs);
+        }
+
+        # the background race: the caller's deadline has passed, so the race is handed over to the I/O controller,
+        # and no candidate settles, as the server is gated
+        hash<ExceptionInfo> err = mgr.startBackgroundRace(url1);
+        assertEq("HTTPCLIENT-TIMEOUT", err.err, "the caller's deadline ends its part of the race: " + err.desc);
+        assertEq(1, mgr.getInFlight(), "the background race goes on");
+        assertTrue(exists mgr.getClaim(key1), "the background race keeps the claim of its key");
+        assertEq(1, mgr.countBackgroundRaces(), "one race goes on in the background");
+
+        # the async race of the other origin: its step on the one callback worker, whatever woke it, has armed its
+        # next watch and is held
+        *HttpClientConnection conn2;
+        mgr.acquireConnectionAsync(url2, \conn2);
+        assertTrue(mgr.hasAsyncRace(key2), "the async race goes on");
+        assertTrue(stepped2.get(GuardMs), "the step of the async race is held on the callback worker");
+
+        *hash<ExceptionInfo> close_err;
+        close_done.inc();
+        background sub () {
+            on_exit close_done.dec();
+            try {
+                mgr.closeAll();
+            } catch (hash<ExceptionInfo> ex) {
+                close_err = ex;
+            }
+        }();
+        # closeAll() closed the candidates of the background race, whose watch completed, ended the async race and
+        # cancelled the manager's operations
+        assertTrue(closing.get(GuardMs), "closeAll() cancelled the manager's operations");
+        # closeAll() waits at the point before its drain; with the callback barrier first, it waits in the barrier for
+        # the held step instead and reaches this point only once the hold has timed out
+        bool reached;
+        try {
+            reached = draining.get(GuardMs);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        # the completion of the watch is queued behind the held step: the background race has not ended yet
+        if (reached) {
+            assertEq(1, mgr.countBackgroundRaces(), "the background race has not ended while the callback worker is "
+                "held");
+        }
+
+        # the held step goes on, and the completion of the background race's watch runs on the callback worker
+        go_stepped2.push(True);
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the step of the background race's watch ends the race while "
+            "closeAll() waits for its in-flight calls");
+        assertEq(0, mgr.countBackgroundRaces(), "the background race has ended");
+        assertTrue(reached, "closeAll() reached its drain while the step of the async race was held");
+
+        go_draining.push(True);
+        assertEq(0, close_done.waitForZero(GuardMs), "closeAll() returns");
+        assertEq(NOTHING, close_err, "closeAll() succeeds");
+        assertEq(0, mgr.getInFlight(), "nothing is left in flight");
+        assertEq(0, capture.countMessagesContaining(DrainTimeoutText),
+            "the drain of closeAll() did not time out");
+        foreach HttpClientConnection conn in (mgr.getMade()) {
+            assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                sprintf("the %s candidate is closed", conn.getProtocol()));
+        }
+        setStepHook();
+        delete mgr;
+    }
+
+    #! Returns a manager for automatic protocol selection with HTTP/3
+    private CloseDrainManager newManager() {
+        return new CloseDrainManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": ConnectTimeout,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+        });
+    }
+
+    #! Captures the log messages of the manager
+    private CapturingLoggerAppender captureLog(CloseDrainManager mgr) {
+        CapturingLoggerAppender capture();
+        Logger logger("capture", LoggerLevel::getLevelInfo());
+        logger.addAppender(capture);
+        mgr.setLogger(logger);
+        return capture;
+    }
+
+    #! Sets the process-wide step hook of the async races, or removes it (a debug build of the library only)
+    private setStepHook(*code hook) {
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
+    }
+}

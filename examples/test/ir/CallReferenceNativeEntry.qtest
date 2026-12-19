@@ -1,0 +1,161 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in programs compiled with qcc
+# test-platform: macos - JIT code generation of the call-reference adapters of native fast entries, threads and Program entry
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class CallReferenceNativeEntryTest
+
+#! Calls through references to functions and static methods take the native fast entries of their JIT code (qore#5725)
+/** A batch module that defines the native fast entry of a function or a static method of the Program also defines a
+    call-reference adapter for it, which the runtime publishes on the variant with its native code; a call through a
+    reference to it whose arguments need no binding calls the fast entry through the adapter, as a direct call from JIT
+    code calls it, and every other call takes the runtime's fast call or the generic call path.
+
+    CallReferenceNativeEntry/CallRefNativeEntry.q makes the calls through references and directly, and prints for each
+    case whether they gave the same value or exception.  Its output must be the AST interpreter's in every execution
+    mode, on the IR tier and in programs compiled with qcc.  In a debug build, with the argument "report", it prints
+    whether the calls through the reference took the native fast entry: the admitted cases must take it in the JIT
+    execution mode, and the cases that need binding (a narrowed container, a subclass object, a soft conversion,
+    NOTHING, a reference, a default argument), another Program (a module's function), a function that got another
+    variant, and a body parsed with other parse options than its Program has must not, nor the call made
+    right after the native code of the callee was removed; no case takes it in the AST and IR execution modes, which have no native code.
+*/
+class CallReferenceNativeEntryTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = realpath(get_script_dir() + "/CallReferenceNativeEntry");
+        string fixture = dir + "/CallRefNativeEntry.q";
+        #! True if the library has the debug functions of the report
+        bool can_report;
+
+        #! the cases whose calls through the reference take the native fast entry in the JIT execution mode
+        const Admitted = (
+            "function, typed",
+            "function, untyped",
+            "function, float and bool arguments",
+            "function, bool return",
+            "function, string temporaries",
+            "function, reference made in another function",
+            "function, exception",
+            "function, call stack",
+            "function, NOTHING return",
+            "static method, typed",
+            "static method, untyped",
+            "static method, float and bool arguments",
+            "static method, class context",
+            "static method, exception",
+            "function, thread entry handler",
+            # the calls before the native code is removed
+            "function, native code removed",
+        );
+    }
+
+    constructor() : QUnit::Test("call reference native entry", "1.0", \ARGV) {
+        # a debug build: one without the counters of the native fast entry (an older library) fails the report
+        can_report = backquote(sprintf("%s --enable-debug -e 'printf(\"%%y\", "
+            "exists_function(\"dbg_function_reference_fast_calls\"));' 2>/dev/null", shellQuote(qore_bin))) == "True";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase("results, " + mode, sub () {
+                checkResults(ExecModeHarness::run(command(execution_mode)), execution_mode);
+            });
+        }
+        addTestCase("results, IR tier", sub () {
+            checkResults(ExecModeHarness::run_ir_tier(command("tiered")), "IR tier");
+        });
+        addTestCase("results, qcc -O0", sub () { checkQcc(0); });
+        addTestCase("results, qcc -O3", sub () { checkQcc(3); });
+        addTestCase("native entry taken", \checkReport());
+
+        set_return_value(main());
+    }
+
+    private string command(string mode, *string arg) {
+        # the functions are compiled when they are first called, not in the background while they run
+        return sprintf("QORE_JIT_SYNC_COMPILE=1 %s --enable-debug --exec-mode=%s %s%s", shellQuote(qore_bin), mode,
+            shellQuote(fixture),
+            arg ? " " + arg : "");
+    }
+
+    #! the output of the AST interpreter, which takes the generic call path for every case
+    private string astOutput() {
+        return ExecModeHarness::run(command("ast"));
+    }
+
+    #! the cases match their direct calls, and the output is the AST interpreter's
+    private checkResults(string out, string label) {
+        list<string> mismatches = select out.split("\n"), $1 =~ /MISMATCH/;
+        assertEq((), mismatches, label + ": the calls through references give what the direct calls give");
+        assertEq(astOutput(), out, label);
+        # every case ran
+        list<string> admitted = admittedCases();
+        assertEq(admitted.size(), (select out.split("\n"), admitted.contains(regex_subst($1, ": .*$", ""))).size(),
+            label + ": the admitted cases ran");
+        # the case that removes the native code ran exactly if the library can remove it
+        assertEq(exists_function("dbg_jit_drop_native_code"),
+            (select out.split("\n"), $1 =~ /^function, native code removed: /).size() == 1,
+            label + ": the native code removal case ran with the library's debug function");
+    }
+
+    #! the admitted cases that the fixture runs with this library: the case that removes the callee's native code
+    #! needs dbg_jit_drop_native_code(), which only a debug build of the library has, as the fixture tests
+    private list<string> admittedCases() {
+        return exists_function("dbg_jit_drop_native_code")
+            ? Admitted
+            : (select Admitted, $1 != "function, native code removed");
+    }
+
+    #! the report of a mode: the admitted cases take the native fast entry if \a native
+    private string expectedReport(string out, bool native) {
+        hash<string, bool> admitted = map {$1: True}, Admitted;
+        return (map regex_subst($1, ": .*$", native && admitted{regex_subst($1, ": .*$", "")} ? ": native" : ": other"),
+            out.split("\n"), $1 != "").join("\n") + "\n";
+    }
+
+    private checkQcc(int opt) {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string program = tmp + "/call-reference-native-entry";
+        string output = backquote(sprintf("cd %s && %s -O%d -o %s %s 2>&1", shellQuote(dir), shellQuote(qcc_bin), opt,
+            shellQuote(program), shellQuote(fixture)));
+        assertTrue(is_file(program), "the fixture compiled: " + output);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("cd %s && %s", shellQuote(dir),
+            shellQuote(program)), NOTHING, "QORE_JIT_TIMING=1 CALLREF_NATIVE_ENTRY_AOT=1");
+        assertEq(0, r.rc, sprintf("exit status (output: %y)", r.out));
+        assertEq("", r.stderr, "stderr");
+        assertEq((), (select r.stdout.split("\n"), $1 =~ /MISMATCH/), "qcc: the calls through references give what "
+            "the direct calls give");
+        assertEq(astOutput(), r.stdout, "output");
+    }
+
+    private checkReport() {
+        if (!can_report) {
+            testSkip("the library has no debug functions");
+        }
+        string ast = astOutput();
+        # the AST and IR execution modes have no native code
+        foreach string mode in (("ast", "ir")) {
+            assertEq(expectedReport(ast, False), ExecModeHarness::run(command(mode, "report")), mode);
+        }
+        assertEq(expectedReport(ast, True), ExecModeHarness::run(command("jit", "report")), "jit");
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

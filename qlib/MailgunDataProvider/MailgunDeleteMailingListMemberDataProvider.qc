@@ -136,7 +136,7 @@ public class MailgunDeleteMailingListMemberDataProvider inherits MailgunDataProv
         string path = sprintf("%s/lists/%s/members/%s", ApiV3, list_address, member_address);
         hash<auto> response = doDelete(path);
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: response=%y", http_mask_value(response)));
 
         return response;
     }

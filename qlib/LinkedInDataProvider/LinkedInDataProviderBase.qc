@@ -129,7 +129,11 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
                 LinkedInRestClient::RestliProtocolVersionHeader:
                     LinkedInRestClient::RestliProtocolVersion,
             },
-        }, rest.getConnectionManager());
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
+        # the TLS options of this provider's client for its own origin: its trust and the pin of the shared
+        # connection manager, which checks the connections (qore#9124)
+        } + rest.getTlsOptionsForUrl(rest.getUrl()), rest.getConnectionManager());
     }
 
     #! Returns the authenticated member's person URN
@@ -173,7 +177,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         int retries = 0;
         while (True) {
             try {
-                debug("LinkedIn %s %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("LinkedIn %s %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, path, body, rest.getApiHeaders(path, hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -226,7 +232,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         hash<auto> u = parse_url(url);
         if (!u.protocol.val() || !u.host.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("LinkedIn returned upload URL %y, which is not an "
-                "absolute URL with a scheme and a host", url);
+                "absolute URL with a scheme and a host", get_masked_url(url));
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
         string origin = sprintf("%s://%s", u.protocol, format_url_host(u.host));
@@ -246,7 +252,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Returns a client bound to the given origin for uploading media bytes
     /** The connection manager is shared with this provider's own client, so the upload host's
-        connections are pooled alongside the API host's rather than opened and discarded.
+        connections are pooled alongside the API host's rather than opened and discarded, unless the manager's TLS
+        settings apply only to the API's origin (see @ref getUploadManager()).  The client takes the TLS options of
+        this provider's client for the origin (see RestClientIo::getTlsOptionsForUrl()).
 
         @param origin the \c "scheme://host[:port]" to bind the client to
 
@@ -258,7 +266,36 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
             "data": "json",
             # an upload response has an empty body and frequently no content type at all
             "allow_any_response": True,
-        }, rest.getConnectionManager());
+            # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
+            "url_path_mask_source": rest,
+        # the TLS options of this provider's client for the upload origin: its trust, and the pin and a verification
+        # opt-out only for its own origin (qore#9124)
+        } + rest.getTlsOptionsForUrl(origin), getUploadManager(origin));
+    }
+
+    #! Returns the connection manager of a client of an upload origin
+    /** The manager of this provider's client, which checks every server that it connects to with its own TLS
+        settings, when they are also those of the upload origin; a manager that pins the certificate of the API
+        server or that does not verify its server (\c accept_all_certs, or a \c ssl_verify_mode without
+        \c SSL_VERIFY_PEER) has settings for the API's origin only, and the client of another origin gets a copy of
+        it (see @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"), with
+        its proxy, timeouts and other settings and the TLS settings for another origin (see
+        @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"): the upload server is verified with
+        the manager's trust options (qore#9124).
+
+        @param origin the \c "scheme://host[:port]" of the upload client
+
+        @return the connection manager of the upload client
+
+        @throw PERMISSION-DENIED the manager needs a copy for the origin, and the calling code may not copy it (see
+        @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()"); the upload is
+        not made with the manager's settings for the API's origin
+    */
+    private HttpClientIo::HttpClientConnectionManager getUploadManager(string origin) {
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        hash<auto> mgr_tls = mgr.getTlsOptions();
+        hash<auto> origin_tls = RestClient::rest_tls_options_for_url(mgr_tls, rest.getUrl(), origin);
+        return origin_tls == mgr_tls ? mgr : mgr.copyWithTlsOptions(origin_tls);
     }
 
     #! Uploads bytes to a LinkedIn media upload URL and returns the response
@@ -278,7 +315,9 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
     */
     private hash<auto> uploadBytes(RestClientIo::RestClientIo client, string path, binary content,
             string content_type) {
-        debug("LinkedIn upload PUT %y %d byte(s) %y", path, content.size(), content_type);
+        if (isDebugEnabled()) {
+            debug("LinkedIn upload PUT %y %d byte(s) %y", http_mask_url(path), content.size(), content_type);
+        }
         return client.restDoRawRequest("PUT", path, content, {
             "Content-Type": content_type,
         });
@@ -313,7 +352,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         if (!image_urn.val() || !upload_url.val()) {
             throw "LINKEDIN-UPLOAD-ERROR", sprintf("the LinkedIn Images API accepted the upload "
                 "initialization for owner %y but returned image URN %y and upload URL %y", owner_urn,
-                image_urn, upload_url);
+                image_urn, exists upload_url ? get_masked_url(upload_url) : NOTHING);
         }
         hash<auto> target = LinkedInDataProviderBase::splitAbsoluteUrl(upload_url);
         uploadBytes(getUploadClient(target.origin), target.path, content, content_type);
@@ -467,7 +506,8 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         \c message is the developer-facing prose and \c code the machine-readable identifier.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
-        auto body = ex.arg.body;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        auto body = arg.body;
         # an error from an upload host arrives as raw bytes rather than a parsed hash, because those
         # clients are constructed with allow_any_response so that an empty body survives
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
@@ -479,7 +519,7 @@ public class LinkedInDataProviderBase inherits DataProvider::AbstractDataProvide
         }
         return sprintf("%s (request path: %y)",
             LinkedInRestClient::LinkedInRestClientBase::getErrorDesc(ex.desc, body),
-            ex.arg.request_path ?? path);
+            arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

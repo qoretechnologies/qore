@@ -2859,6 +2859,7 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             SandboxManager sm();
             sm.setFilesystemDefaultPolicy(True);
             sm.setNetworkDefaultPolicy(True);
+            sm.setNetworkBindDefaultPolicy(True);
             if (allow) {
                 sm.setUncontrolledApiPolicy(True);
             }
@@ -2871,6 +2872,33 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
                 assertThrows("PROCESSOR-ERROR", "uncontrolled APIs", \p.callFunction(), "run",
                     "the default sandbox is refused device binding");
             }
+        }
+        # a Program restricted with PO_NO_UNCONTROLLED_APIS or any UNCONTROLLED_API_RESTRICTION_DOMAINS class
+        # (even without a sandbox) is also refused device binding
+        DataProviderML::QoreOnnxModelProcessor proc({
+            "model_path": getTestModelPath(),
+            "fields": "x",
+            "window_size": 5,
+            "output_mode": "tensor",
+            "execution_providers": "CPUExecutionProvider",
+            "device_binding": True,
+            "output_device": "cpu",
+        });
+        DataFrame::DataFrame df({"x": new buffer<float32>((1.0, 2.0, 3.0, 4.0, 5.0))});
+        assertTrue(proc.processRecordsShape(df, DataProviderShape::DataFrameBlock).Y instanceof ML::Tensor,
+            "trusted code binds the device");
+        foreach hash<auto> i in ({
+            "PO_NO_UNCONTROLLED_APIS": PO_NO_UNCONTROLLED_APIS,
+            "PO_NO_FILESYSTEM": PO_NO_FILESYSTEM,
+            "PO_NO_NETWORK": PO_NO_NETWORK,
+            "PO_NO_EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS,
+        }.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value);
+            p.parse("auto sub run_proc(object pr, object frame, auto shape) { return pr.processRecordsShape(frame, shape); }",
+                "device-binding-po-" + i.key);
+            assertThrows("PROCESSOR-ERROR", "uncontrolled APIs", \p.callFunction(),
+                ("run_proc", proc, df, DataProviderShape::DataFrameBlock),
+                i.key + " is refused device binding");
         }
     }
 
@@ -5525,6 +5553,9 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "guardrail-transform should redact the PII value in the text column");
         assertTrue(out._guardrail_violations[1].size() >= 1,
             "redacted record should include guardrail violation metadata");
+        assertEq("email detected", out._guardrail_violations[1][0].detail);
+        assertEq(-1, index(sprintf("%y", out), "test@example.com"),
+            "the record has neither the redacted value nor a violation that gives it back");
     }
 
     embedTextDataFrameOnnxShape() {

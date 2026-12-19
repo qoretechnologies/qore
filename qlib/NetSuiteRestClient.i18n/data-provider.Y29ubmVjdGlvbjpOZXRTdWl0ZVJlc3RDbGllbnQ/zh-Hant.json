@@ -35,6 +35,18 @@
           "source": "The logout / deauthorize URL for OAuth2 tokens",
           "message": "OAuth2 權杖的登出／取消授權 URL"
         },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.desc": {
+          "source": "The NetSuite account ID that a login response gave (set automatically after a login); the URL of the account is another origin than the URL of the connection: the TLS options of the connection that apply only to its origin (a verification opt-out, a pinned certificate) are not used for it; ignored with `account_id`",
+          "message": "登入回應所提供的 NetSuite 帳戶 ID（登入後自動設定）；帳戶的 URL 是與連線 URL 不同的來源：僅適用於連線來源的 TLS 選項（停用驗證、釘選的憑證）不會用於它；有 `account_id` 時會被忽略"
+        },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.display_name": {
+          "source": "NetSuite login account ID",
+          "message": "NetSuite 登入帳戶 ID"
+        },
+        "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.option.bG9naW5fYWNjb3VudF9pZA.short_desc": {
+          "source": "The NetSuite account ID that a login response gave",
+          "message": "登入回應所提供的 NetSuite 帳戶 ID"
+        },
         "connection.TmV0U3VpdGVSZXN0Q2xpZW50.scheme.TmV0U3VpdGVSZXN0Q29ubmVjdGlvbg.short_desc": {
           "source": "A connection to the Oracle NetSuite REST API",
           "message": "連接到 Oracle NetSuite REST API 的連接"

@@ -228,10 +228,31 @@ class ComparedMemberReadsTest inherits QUnit::Test {
         return (select called ?? (), $1 == name).size();
     }
 
+    #! returns true if \a body is the body of a standard entry that calls its fast entry (qore#8304)
+    /** A standard entry whose function has a fast entry calls the fast entry, which has the function's code: such a
+        standard entry calls nothing else than the fast entry and the helpers that bind its arguments, publish a
+        method's native entry and box its result
+    */
+    private static bool isStandardEntryWrapper(string body) {
+        # the function's own symbol, from its definition: the only fast entry that it calls is its own
+        *string own = (body.substr(0, body.find("\n")) =~ x/@"?([^"( \n]+)"?\(/)[0];
+        if (!own) {
+            return False;
+        }
+        list<string> callees = map ($1 =~ x/\bcall [^@\n]*@"?([^"( \n]+)"?\(/)[0], body.split("\n"),
+            $1 =~ /\bcall [^@\n]*@/;
+        list<string> fast = select callees, $1 =~ /_fast/;
+        return fast.size() == 1 && (fast[0].find(own + "_fast") == 0 || fast[0].find(own + "_direct_fast") == 0)
+            && !(select callees, $1 !~ /_fast/
+                && $1 !~ /^qore_rt_(load_local|take_param|to_(int|float|bool)|decref|box_|bind_method_)/
+                && $1 != "qore_rt_object_slot_release" && $1 !~ /^qore_aot_(object_param_mark|take_param_raw)$/);
+    }
+
     #! returns the number of calls of the runtime function \a name in each body of the method (its function and its
     #! fast entry, if it has one), checking that every body has the same number
     private int countInMethod(string dump, string method, string name) {
-        list<string> bodies = getBodies(dump, method);
+        # a standard entry that calls the method's fast entry has none of its code (qore#8304)
+        list<string> bodies = select getBodies(dump, method), !ComparedMemberReadsTest::isStandardEntryWrapper($1);
         assertGt(0, bodies.size(), method);
         list<int> counts = map countCalls($1, name), bodies;
         foreach int count in (counts) {

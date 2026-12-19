@@ -133,6 +133,13 @@ public class HttpAsyncSocketIoController {
     }
 
     private:internal {
+        #! the trace switch of the environment, read when the module is loaded: the environment is external
+        #! information that the code calling the module may not read (qore#9153)
+        static bool accept_trace = boolean(getenv("QORE_HTTP_ACCEPT_TRACE"));
+
+        #! the trace switch of the async I/O of the environment, read when the module is loaded (see accept_trace)
+        static bool asyncio_trace = boolean(getenv("QORE_ASYNCIO_TRACE"));
+
         #! the test hook that the completion of a lingering close calls (see dbgSetLingeringCloseHook()): not readable
         #! by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_lingering_close_hook;
@@ -508,10 +515,10 @@ public class HttpAsyncSocketIoController {
         - \c peer_hostname_lookup: if @ref True "True", the reverse DNS lookup of each client address is started when
           the connection is accepted and is set in the \c "peer-info-future" key of the connection context (default
           @ref False "False")
-        - \c io_operation_timeout: the time allowed for an I/O operation of a connection: reading the first request
-          of a connection, reading a request header after the idle time (\c ttl) of a keep-alive connection, and
-          waiting for progress sending an HTTP/1 response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
-          zero
+        - \c io_operation_timeout: the time allowed for an I/O operation of a connection: the TLS handshake of a
+          connection to an HTTPS listener, reading the first request of a connection, reading a request header
+          after the idle time (\c ttl) of a keep-alive connection, and waiting for progress sending an HTTP/1
+          response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than zero
         - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
@@ -1064,7 +1071,7 @@ public class HttpAsyncSocketIoController {
             controller.start();
         }
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO, "HttpAsyncSocketIoController started (%d I/O threads)",
                     1);
             }
@@ -1757,7 +1764,7 @@ public class HttpAsyncSocketIoController {
         }
         # logged before the stops that joined this one are woken below: one of them can delete the controller
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO, "HttpAsyncSocketIoController stopped");
             }
         }
@@ -5079,7 +5086,7 @@ public class HttpAsyncSocketIoController {
             ssl_accept_all_certs, eff_http_version, False);
 
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO,
                     "submitAcceptOp: key=%s listener=%s ssl=%y http_version=%s",
                     op_key, owner, ssl, eff_http_version);
@@ -5092,7 +5099,10 @@ public class HttpAsyncSocketIoController {
             "spop": op,
             "key": op_key,
             "owner": owner,
-            "to": -1s,  # no timeout for accepts
+            # no timeout for accepts: the operation accepts the TCP connection only (do_ssl_handshake = False); the
+            # TLS handshake runs in an operation of its own with the io_operation_timeout deadline (see
+            # handleAcceptResult()), so a peer that does not complete it holds no accept operation (qore#9470)
+            "to": -1s,
         });
     }
 
@@ -5162,6 +5172,10 @@ public class HttpAsyncSocketIoController {
         int retry_delay = 0;
         bool backoff_started = False;
         bool backoff_ended = False;
+        # an operation that accepted a connection that then failed (its setup, for example) failed for that
+        # connection, not for the listener, whatever the error (qore#9470)
+        bool connection_failed = exists result.ex && result.spop instanceof HttpAcceptPollOperationBase
+            && cast<HttpAcceptPollOperationBase>(result.spop).connectionAccepted();
         {
             AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
@@ -5189,7 +5203,11 @@ public class HttpAsyncSocketIoController {
             # no state behind
             if (has_listener && !server_draining && !stopped_accepting{owner}) {
                 if (result.ex) {
-                    retry_delay = accept_backoff.error(owner);
+                    # an operation that accepted a connection that then failed (its TLS handshake, for example)
+                    # failed for that connection, not for the listener, whatever the error: the failures of
+                    # connections that peers control do not delay the listener's accepts (qore#9470); the connection
+                    # is not handed off, as the exception is handled below
+                    retry_delay = accept_backoff.recordFailure(owner, connection_failed, \backoff_ended);
                     backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
                 } else {
                     backoff_ended = accept_backoff.success(owner);
@@ -5272,11 +5290,17 @@ public class HttpAsyncSocketIoController {
                 HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
         }
         if (backoff_ended) {
-            logIntern(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
+            logIntern(LoggerLevel::INFO, "Listener %y accepts connections again, ending backoff", owner);
         }
 
         if (result.ex) {
-            logIntern(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            # the failure of an accepted connection is caused by its peer, and is no error of the listener
+            if (connection_failed) {
+                logIntern(LoggerLevel::INFO, "Connection setup error on listener %y: %s: %s", owner, result.ex.err,
+                    result.ex.desc);
+            } else {
+                logIntern(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            }
             return;
         }
 
@@ -5697,7 +5721,7 @@ public class HttpAsyncSocketIoController {
 
         logIntern(LoggerLevel::DEBUG, "Accept complete: %y (SSL: %y, HTTP/2: %y)", uh, output.ssl, output.is_http2);
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO,
                     "Accept complete: sock=%s ssl=%y secure=%y http2=%y",
                     uh, output.ssl, output.secure ?? False, output.is_http2);
@@ -5731,7 +5755,7 @@ public class HttpAsyncSocketIoController {
 
             SocketPollOperation ssl_op = sock.startPollUpgradeServerToSSL();
             @debug {
-                if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+                if (accept_trace) {
                     logIntern(LoggerLevel::INFO, "SSL handshake start: sock=%s alpn=%y", uh, alpn);
                 }
             }
@@ -6352,7 +6376,12 @@ public class HttpAsyncSocketIoController {
             # test hook: widens the window between the read of the request and the registration of its Queue, in
             # which the client can close the stream's session (qore#7836); compiled out without --enable-debug
             @debug {
-                if (*string delay_ms = getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")) {
+                # a live test hook: read only for code that may read external information, as the environment is
+                # (qore#9153)
+                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
+                    ? getenv("QORE_H3_CONNECT_QUEUE_DELAY_MS")
+                    : NOTHING;
+                if (delay_ms) {
                     usleep(delay_ms.toInt() * 1000);
                 }
             }
@@ -6408,8 +6437,9 @@ public class HttpAsyncSocketIoController {
                 # can report that this one stream (or its session) died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
-                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(
-                        cast<HttpServerAsyncIo::AbstractSseConnection>(sse_conn),
+                    HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
+                        sse_conn);
+                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
                         bool sub () {
                             return h3op.isStreamPeerClosed(session_id, stream_id);
                         },
@@ -6417,6 +6447,7 @@ public class HttpAsyncSocketIoController {
                             h3op.deregisterStreamListener(session_id, stream_id);
                         });
                     h3op.registerStreamListener(session_id, stream_id, notifier);
+                    watchSseServerEnd(new_cinfo.target, sse, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -6915,7 +6946,9 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.ex) {
-            logIntern(LoggerLevel::ERROR, "SSL handshake error for %s: %s: %s",
+            # a failed handshake is caused by the peer (no TLS, an aborted or refused handshake, or its deadline),
+            # and is no error of the listener: it is logged at INFO, as any peer can cause it at any rate
+            logIntern(LoggerLevel::INFO, "SSL handshake error for %s: %s: %s",
                 uh, result.ex.err, result.ex.desc);
             *hash<HttpActiveConnectionInfo> cinfo;
             {
@@ -6951,7 +6984,7 @@ public class HttpAsyncSocketIoController {
         }
 
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO,
                     "SSL handshake complete: sock=%s negotiated=%y http2=%y",
                     uh, negotiated ?? "none", is_http2);
@@ -7576,7 +7609,7 @@ public class HttpAsyncSocketIoController {
         string owner = uh;
 
         @debug {
-            if (getenv("QORE_HTTP_ACCEPT_TRACE")) {
+            if (accept_trace) {
                 logIntern(LoggerLevel::INFO, "submitConnectionOpIntern: uh=%s state=%y", uh, cinfo.state);
             }
         }
@@ -7736,8 +7769,12 @@ public class HttpAsyncSocketIoController {
             };
             controller.submit(submit_info, True);  # replace=True since connection key may be reused
             # a connection of a listener removed before this submission is not in the removal's snapshot of the
-            # listener's connections, so it is cancelled here, as the removal cancels the others: either this check
-            # sees the listener removed, or the connection was registered before the snapshot was taken (qore#5991).
+            # listener's connections, so it is cancelled here, as the removal cancels the others: this check sees the
+            # listener removed, or the connection was registered before the snapshot was taken (qore#5991), or both:
+            # then both end the connection, without harm, as each step may be repeated (the cancel of an operation
+            # that has ended is ignored, the timer of a delayed response is canceled by the one that removes its
+            # entry, and a flush of the callbacks waits for one that runs and discards those that have not started,
+            # of which none is left after the cancel; qore#9154).
             # An operation that ends the connection - the send of its last response, or the close after it - is
             # left to finish: a request that returns after the removal is answered and its connection closed (see
             # handleRequestResult()).  A response whose request returned just before the removal is sent with an
@@ -8325,7 +8362,7 @@ public class HttpAsyncSocketIoController {
             endH3Operation(cinfo.sock.uniqueHash());
         }
         @debug {
-            if (getenv("QORE_ASYNCIO_TRACE")) {
+            if (asyncio_trace) {
                 logIntern(LoggerLevel::INFO,
                     "connection error: state=%y conn=%y err=%s desc=%s",
                     state, uh, ex.err, ex.desc);
@@ -10023,6 +10060,52 @@ public class HttpAsyncSocketIoController {
         runOnHandlerPool(target, getSseCloseCall(remove cb, uh));
     }
 
+    #! Has the close notifier of a multiplexed SSE stream tear the stream down when the server ends it (qore#8903)
+    /** HTTP/2 and HTTP/3 report to the notifier only an end of the stream that the peer causes: a stream that the
+        server resets or ends itself (@ref AbstractSseConnection::abort(), @ref AbstractSseConnection::close(), as
+        when the SSE handler stops the connection) would stay registered with its handler until the client closed
+        the stream or the connection.  The end is reported on the thread that ends the stream, which can hold locks
+        (the SSE handler's lock in ServerSentEventHandler::stopOne(), for example), so the notifier runs on the
+        handler pool, like the close callback of an HTTP/1.x stream (see dispatchSseStreamEnd()).
+
+        The teardown never runs in the thread that ends the stream: when the handler pool refuses it (it is stopping)
+        and no thread can be started, it is not run, which is logged; the notifier then stays registered, and the
+        stream is torn down when its connection closes, whose end is reported to every stream of the connection.
+
+        @param target the async target of the request that set up the stream
+        @param sse the SSE stream
+        @param notifier the close notifier of the stream, which is registered with the poll operation
+    */
+    private:internal watchSseServerEnd(*HttpAsyncTarget target, AbstractSseConnection sse,
+            SseStreamCloseNotifier notifier) {
+        sse.setServerEndCallback(getSseServerEndCallback(target, notifier));
+    }
+
+    #! Returns the server-end callback of an SSE stream for watchSseServerEnd()
+    /** Created by a method of its own, so that the frame of the caller keeps no reference to it
+    */
+    private:internal code<nothing()> getSseServerEndCallback(*HttpAsyncTarget target,
+            SseStreamCloseNotifier notifier) {
+        return sub () {
+            # the end of the stream is reported in its close() or abort(), which never raises an exception because
+            # of it: a failure to hand the teardown over is logged here; the teardown must not run in this thread,
+            # which can hold the lock that it takes (the SSE handler's lock in ServerSentEventHandler::stopOne())
+            try {
+                runOnHandlerPool(target, getSseServerEndCall(notifier), False);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "cannot hand over the teardown of an SSE stream that the server ended; "
+                    "it is torn down when its connection closes: %s: %s", ex.err, ex.desc);
+            }
+        };
+    }
+
+    #! Returns the call that tears down an SSE stream that the server ended; see watchSseServerEnd()
+    private:internal static code<nothing()> getSseServerEndCall(SseStreamCloseNotifier notifier) {
+        return sub () {
+            notifier.notifyIo();
+        };
+    }
+
     #! Returns the call of the close callback of an SSE stream, which logs an exception that the callback raises
     private:internal code<nothing()> getSseCloseCall(code<nothing()> cb, string uh) {
         return sub () {
@@ -10073,11 +10156,19 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Runs code on a thread of the handler pool, on a thread of its own if the pool does not take it (when it is
-    #! stopping), or in the calling thread if no thread can be started
+    #! stopping), or in the calling thread if no thread can be started (unless \a run_here is False)
     /** For code that must run exactly once, such as the end of a stream.  The caller hands the code over
         (<tt>remove</tt>): a task of the handler pool that runs it releases it, not the calling thread (qore#7986).
+
+        @param target the async target whose dispatch hooks wrap the code on the handler pool; if no value, the code
+        runs on a thread of its own
+        @param c the code
+        @param run_here if @ref False "False", the code never runs in the calling thread: when no thread can be
+        started, it is released without being run and the exception is raised (qore#8903)
+
+        @throw any exception raised by the start of a thread when \a run_here is @ref False "False"
     */
-    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c) {
+    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c, bool run_here = True) {
         # work of the module cleanup that runs this code on another thread hands itself over to it (qore#7239,
         # qore#7339); code that cannot run on another thread (qore#7056) is then refused here, in the caller, which
         # passes only code of this module; the code is handed over to the wrapper, so that this frame keeps no
@@ -10102,6 +10193,9 @@ public class HttpAsyncSocketIoController {
         try {
             background w();
         } catch () {
+            if (!run_here) {
+                rethrow;
+            }
             # no thread can be started (a thread limit): the code must still run, so it runs here
             w();
         }
@@ -10366,12 +10460,13 @@ public class HttpAsyncSocketIoController {
             # Normal path: resume h2op immediately for multiplexing.
             # The handler thread sends responses via submitHttp2Response().
             #
-            # Race condition: a previous handler's handleHttp2MultiplexedResult may
-            # have already called resumeMultiplexedReading() → continueReading() on
-            # this h2op, transitioning it from REQUEST_READY → READING and re-submitting
-            # it to the controller.  In that case, our continueReading() throws because
-            # the h2op is already in READING state.  This is benign — the h2op is already
-            # active, so we skip re-registration and proceed to dispatch the handler.
+            # Under the single-owner resume invariant (qore#9399), each REQUEST_READY pause
+            # is resumed at most once by the request that owns it (!request, !body_streaming,
+            # and extended CONNECT resume synchronously before dispatch; body_streaming
+            # resumes at most once via claim_body_resume() / resume_body_once()), and
+            # handleHttp2MultiplexedResult() does not call resumeMultiplexedReading().
+            # The try/catch below is retained defensively in case h2op is already active in
+            # READING state, so dispatch still proceeds without re-registration.
             try {
                 h2op.continueReading();
                 hash<HttpActiveConnectionInfo> new_cinfo;
@@ -10389,8 +10484,7 @@ public class HttpAsyncSocketIoController {
                 }
                 submitConnectionOp(uh, new_cinfo);
             } catch () {
-                # Already in READING state (resumed by a concurrent handler's
-                # resumeMultiplexedReading) — h2op is already on the controller,
+                # Defensive guard: if h2op is already in READING state on the controller,
                 # proceed to dispatch the request handler below
             }
         }
@@ -10413,6 +10507,31 @@ public class HttpAsyncSocketIoController {
             "is_http2": True,
             "ssl": dispatch_ssl,
         };
+
+        # Ensure a body_streaming request resumes h2op at most once: a second resume after
+        # register_body_queue() or resume_body_streaming() has already resumed h2op would steal
+        # a subsequent body_streaming request's REQUEST_READY pause before it can register its
+        # bounded body queue (qore#5859, qore#9399).
+        *code<bool()> claim_body_resume;
+        *code<nothing()> resume_body_once;
+        if (body_streaming) {
+            Mutex body_resume_m();
+            bool body_resumed = False;
+            claim_body_resume = bool sub () {
+                AutoLock al(body_resume_m);
+                if (body_resumed) {
+                    return False;
+                }
+                body_resumed = True;
+                return True;
+            };
+            resume_body_once = sub () {
+                if (claim_body_resume()) {
+                    resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
+                        HttpConnectionState::Http2);
+                }
+            };
+        }
 
         # Convert HTTP/2 request to HttpConnectionInfo format
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
@@ -10440,8 +10559,9 @@ public class HttpAsyncSocketIoController {
                 # this one stream died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
-                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(
-                        cast<HttpServerAsyncIo::AbstractSseConnection>(sse_conn),
+                    HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
+                        sse_conn);
+                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
                         bool sub () {
                             return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                         },
@@ -10449,6 +10569,7 @@ public class HttpAsyncSocketIoController {
                             dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
                         });
                     dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
+                    watchSseServerEnd(dispatch_target, sse, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -10465,10 +10586,7 @@ public class HttpAsyncSocketIoController {
                     self.deregisterPersistentQueue(key);
                     dispatch_h2op.deregisterPersistentSessionQueue();
                 },
-                "resume_body_streaming": body_streaming ? sub () {
-                    resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                        HttpConnectionState::Http2);
-                } : NOTHING,
+                "resume_body_streaming": resume_body_once,
                 # Async-body opt-in: handlers that want inbound DATA frames
                 # delivered via a Qore Queue (instead of the handler-thread
                 # sync Socket::readHttp2StreamDataBlock() path) call this
@@ -10484,8 +10602,7 @@ public class HttpAsyncSocketIoController {
                 # helper.
                 "register_body_queue": body_streaming ? sub (Queue q) {
                     dispatch_h2op.registerStreamQueue(dispatch_stream_id, q, NOTHING, True);
-                    resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                        HttpConnectionState::Http2);
+                    resume_body_once();
                 } : NOTHING,
             },
             "listener": dispatch_listener,
@@ -10499,12 +10616,7 @@ public class HttpAsyncSocketIoController {
         # Check for persistent queue — if a dedicated thread is waiting for this
         # connection and the request matches the session filter, route the request
         # to the dedicated thread instead of the pool
-        *code<nothing()> resume_reading;
-        if (body_streaming) {
-            resume_reading = sub () {
-                resumeMultiplexedReading(dispatch_h2op, dispatch_uh, HttpConnectionState::Http2);
-            };
-        }
+        *code<nothing()> resume_reading = resume_body_once;
         if (pushPersistentQueue(dispatch_uh, hdr, {
             "type": "request",
             "conn_info": conn_info,
@@ -10551,8 +10663,7 @@ public class HttpAsyncSocketIoController {
             if (prepared_result) {
                 on_exit cleanup_stream();
                 if (body_streaming) {
-                    resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                        HttpConnectionState::Http2);
+                    resume_body_once();
                 }
                 handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                     dispatch_stream_id, prepared_result);
@@ -10561,15 +10672,14 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             # a target that was deleted (no value) refuses the request (qore#8091)
             if (!dispatch_target) {
-                refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id, body_streaming,
-                    dispatch_h2op, cleanup_stream);
+                refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
+                    body_streaming && claim_body_resume(), dispatch_h2op, cleanup_stream);
                 return;
             }
             logIntern(LoggerLevel::ERROR, "Error preparing HTTP/2 request stream=%d on %y: %s: %s",
                 dispatch_stream_id, dispatch_uh, ex.err, ex.desc);
             if (body_streaming) {
-                resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                    HttpConnectionState::Http2);
+                resume_body_once();
             }
             try {
                 dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
@@ -10585,11 +10695,13 @@ public class HttpAsyncSocketIoController {
         # NOTE: for body_streaming requests, HttpServer calls resume_body_streaming (in
         # header-info) as an *early* resume right after the framework finishes reading the
         # body.  This keeps the connection alive (PING, SETTINGS, WINDOW_UPDATE) during
-        # long-running handlers.  The resumeMultiplexedReading() calls below are a *safety
+        # long-running handlers.  The resume_body_once() calls below are a *safety
         # net* that guarantee the h2op is resumed even when the early resume was not called:
         #   - wantsBodyStreaming() handlers that read the body themselves
         #   - error paths during framework body reading (timeout, max_body, etc.)
-        # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
+        # Per-request resume_body_once() guarantees each body_streaming request resumes h2op
+        # at most once, so a completed stream's safety net cannot steal a subsequent
+        # body_streaming stream's REQUEST_READY pause (qore#5859, qore#9399).
         try {
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
@@ -10623,8 +10735,7 @@ public class HttpAsyncSocketIoController {
                         persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                     }
                     if (body_streaming) {
-                        resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                            HttpConnectionState::Http2);
+                        resume_body_once();
                     }
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
                         dispatch_stream_id, result);
@@ -10633,14 +10744,13 @@ public class HttpAsyncSocketIoController {
                     # ends (qore#8091)
                     if (!dispatch_target) {
                         refuseHttp2RequestOfDeletedTarget(dispatch_uh, dispatch_sock, dispatch_stream_id,
-                            body_streaming, dispatch_h2op);
+                            body_streaming && claim_body_resume(), dispatch_h2op);
                         return;
                     }
                     logIntern(LoggerLevel::ERROR, "Error handling HTTP/2 request stream=%d on %y: %s: %s",
                         dispatch_stream_id, dispatch_uh, ex.err, ex.desc);
                     if (body_streaming) {
-                        resumeMultiplexedReading(dispatch_h2op, dispatch_uh,
-                            HttpConnectionState::Http2);
+                        resume_body_once();
                     }
                     try {
                         dispatch_sock.submitHttp2Response(dispatch_stream_id, 500,
@@ -10672,8 +10782,8 @@ public class HttpAsyncSocketIoController {
                         cancel_ex.err, cancel_ex.desc);
                 }
             }
-            if (body_streaming) {
-                # Resume h2op — it was not resumed before submit in body_streaming mode
+            if (body_streaming && claim_body_resume()) {
+                # Resume h2op if prepareHttpRequest() did not already resume it
                 try {
                     dispatch_h2op.continueReading();
                     hash<HttpActiveConnectionInfo> resumed_cinfo;
@@ -10782,10 +10892,11 @@ public class HttpAsyncSocketIoController {
         };
 
         # Continue reading on h2op immediately — the CONNECT stream coexists
-        # with other streams on the same connection.  The handler of another stream can have resumed reading
-        # already, after the request was taken (resumeMultiplexedReading()): continueReading() then raises
-        # HTTP2-STATE-ERROR, as the operation is active again, and the request is dispatched all the same; the I/O
-        # thread is woken to apply the registration of the stream above (qoretechnologies/qore#7354)
+        # with other streams on the same connection.  Under the single-owner resume invariant (qore#9399),
+        # no other stream's handler completion calls resumeMultiplexedReading() after its own resume, so
+        # continueReading() normally succeeds here.  The HTTP2-STATE-ERROR catch below (qore#7354) is
+        # retained defensively: if reading were already active, the CONNECT request is still dispatched and
+        # the I/O thread is woken to apply the stream registration above.
         bool resumed;
         try {
             dispatch_h2op.continueReading();
@@ -11233,9 +11344,8 @@ public class HttpAsyncSocketIoController {
                 # Submit response to nghttp2 session (thread-safe)
                 cinfo.sock.submitHttp2Response(stream_id, result.code, result.hdr, body);
 
-                # Re-submit the H2 poll operation to the controller so the I/O
-                # thread can flush the response frames non-blockingly via
-                # continuePoll() → sendPendingData(0).
+                # Wake the I/O controller so the H2 poll operation can flush
+                # the response frames non-blockingly via continuePoll() → sendPendingData(0).
                 #
                 # We must NOT call flushHttp2(-1) here — that does a blocking
                 # send (sendPendingDataBlocking) while holding Http2Session::m.
@@ -11243,8 +11353,11 @@ public class HttpAsyncSocketIoController {
                 # the send buffer is full, sendIntern blocks in poll(-1) while
                 # holding the mutex.  The I/O thread needs that same mutex to
                 # process incoming ACKs that would unblock the send — deadlock.
-                resumeMultiplexedReading(cinfo.stream_op, uh,
-                    HttpConnectionState::Http2);
+                # NOTE: h2op was already resumed by this request's dispatch path before
+                # handleHttp2MultiplexedResult() ran; do NOT call resumeMultiplexedReading()
+                # after submitHttp2Response(), or this worker can steal a subsequent
+                # body_streaming request's REQUEST_READY pause before register_body_queue()
+                # enables stream flow-control backpressure (qore#5859, qore#9399).
                 controller.wakeSocket(cinfo.sock);
             } catch (hash<ExceptionInfo> ex) {
                 # Submitting a response onto a connection that has already gone away
@@ -11265,7 +11378,6 @@ public class HttpAsyncSocketIoController {
                         stream_id, uh);
                     # as after a response that the controller submits
                     try {
-                        resumeMultiplexedReading(cinfo.stream_op, uh, HttpConnectionState::Http2);
                         controller.wakeSocket(cinfo.sock);
                     } catch () {}
                     return;
@@ -11280,7 +11392,6 @@ public class HttpAsyncSocketIoController {
                     try {
                         cinfo.sock.submitHttp2Response(stream_id, 500, {"Content-Type": "text/plain"},
                             HttpServer::HttpCodes{500});
-                        resumeMultiplexedReading(cinfo.stream_op, uh, HttpConnectionState::Http2);
                         controller.wakeSocket(cinfo.sock);
                     } catch (hash<ExceptionInfo> ex2) {
                         # a stream that has a response already, which the handler submitted itself, is left to it
@@ -11518,7 +11629,9 @@ public class HttpAsyncSocketIoController {
                 "dropped: %s: %s: %s\n", get_ex_pos(ex), ex.err, ex.desc));
             return "";
         }
-        return query_log_mask.maskTarget(path);
+        # the target is also masked as a log message, as the request line of the server is: the values of sensitive
+        # names stay masked in every query log masking mode (qore#9192)
+        return http_mask_data(query_log_mask.maskTarget(path));
     }
 
     #! Returns the effective HTTP version respecting global HTTP/2 mode

@@ -444,6 +444,7 @@ if (ARGV[0] == \"sandboxed\") {
     # PO_NO_TERMINAL_IO
     SandboxManager sm();
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     a.setSandboxManager(sm);
 }
 a.parse(\"%modern\\n%requires DeferredAppMod\\nnothing sub run(File f) { DeferredAppMod::lock_ws(f); }\\n\"

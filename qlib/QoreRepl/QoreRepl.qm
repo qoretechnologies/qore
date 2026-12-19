@@ -53,7 +53,11 @@
 %requires(reexport) QoreCodeCompletion
 
 module QoreRepl {
-    version = "1.0";
+    # EMBEDDED_LOGIC: the Program of a REPL, which the module creates, or which QoreRepl::constructor() takes from
+    # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
+    # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "EMBEDDED_LOGIC";
+    version = "1.4";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -253,9 +257,11 @@ handler.setAuthCallback(sub (hash<auto> cx, hash<auto> hdr) returns bool {
 });
 
 # Add to HTTP server
-HttpServer server({"port": 8080});
-server.addHandler("/ws/repl", handler);
-server.start();
+HttpServer server();
+server.setHandler("repl", "/ws/repl", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 8080});
+# serve until the server is stopped
+server.waitStop();
 
 # Clients connect to ws://localhost:8080/ws/repl
     @endcode
@@ -362,7 +368,7 @@ result = repl.eval("File::readTextFile('/etc/passwd')");
 
 # Create a sandboxed WebSocket REPL handler
 int sandbox_options = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_PROCESS;
-QoreReplWebSocketHandler handler({"parse_options": sandbox_options});
+QoreReplWebSocketHandler handler(NOTHING, {"repl_options": {"parse_options": sandbox_options}});
 
 # Add authentication for additional security
 handler.setAuthCallback(sub (hash<auto> cx, hash<auto> hdr) returns bool {
@@ -370,14 +376,16 @@ handler.setAuthCallback(sub (hash<auto> cx, hash<auto> hdr) returns bool {
 });
 
 # Add to HTTP server
-HttpServer server({"port": 8080});
-server.addHandler("/ws/repl", handler);
-server.start();
+HttpServer server();
+server.setHandler("repl", "/ws/repl", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 8080});
+# serve until the server is stopped
+server.waitStop();
     @endcode
 
     @section qorerepl_relnotes Release Notes
 
-    @subsection qorerepl_v1_0 v1.0
+    @subsection qorerepl_v1_4 v1.4
     - initial release
 */
 

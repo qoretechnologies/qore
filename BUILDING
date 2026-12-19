@@ -27,9 +27,14 @@ pass CMake an ordered, semicolon-separated list. Relative paths start
 at the source root. An example configure option is
 '-DQORE_EXTERNAL_MODULE_DIRS=/opt/qore/lib/qore-modules;/opt/qore/share/qore-modules'.
 An empty list selects only in-tree modules. QORE_BUILD_WITH_EXTERNAL_MODULES=OFF disables
-the list. To restore the prefix default in an existing build, configure with
--UQORE_EXTERNAL_MODULE_DIRS. The next build refreshes qmods when the list changes
-or a dependency recorded by qcc changes.
+the list.
+
+When upgrading a build directory created before the install prefix became the default,
+CMake cannot distinguish the old empty default from an empty list you chose at that time.
+Both migrate to <install>. To keep the search limited to in-tree modules, pass
+-DQORE_EXTERNAL_MODULE_DIRS= when you reconfigure. CMake retains that choice on later runs.
+To restore the prefix default, configure with -UQORE_EXTERNAL_MODULE_DIRS. The next build
+refreshes qmods when the list changes or a dependency recorded by qcc changes.
 
 run_tests.sh searches the build and source modules followed by the configured directories.
 Set QORE_MODULE_DIR_ONLY=1 to supply your own external test paths via QORE_MODULE_DIR.
@@ -97,12 +102,12 @@ When no adequate system installation is found, the pinned release is downloaded 
 (see "Downloaded Dependency Sources" below); this also applies to c-ares, ngtcp2 and nghttp3.  Installing
 the system packages gives faster builds and distribution security updates.
 
-*) c-ares 1.34.8 or higher
+*) c-ares 1.34.9 or higher
 	https://c-ares.org/
 Required for asynchronous DNS resolution, so that host name lookups never block the threads of the async
-I/O controller.  1.34.8 is the minimum because of CVE-2026-33630, CVE-2026-69184 and CVE-2026-69186.
-c-ares 1.34.7 and 1.34.8 can lose a query (c-ares issue 1280): the statically linked c-ares is patched,
-and Qore starts a lookup again whose query a system c-ares lost.
+I/O controller.  1.34.9 is the minimum because of CVE-2026-33630, CVE-2026-69184 and CVE-2026-69186 (fixed in
+1.34.7), the use-after-free and query cache fixes of 1.34.9, and the lost-query defect of 1.34.7 and 1.34.8
+(c-ares issue 1280), which 1.34.9 fixes; Qore still starts a lookup again if a query is ever lost.
 Install libc-ares-dev (Debian/Ubuntu), c-ares-devel (RHEL/Fedora), or c-ares-dev (Alpine).
 
 *) Kerberos 5 / GSSAPI
@@ -356,6 +361,23 @@ binary modules were loadable at cmake configure time (via the file
 after installing or removing an external binary module forces a
 re-AOT of the affected qlib qmods on the next make invocation; no
 clean rebuild needed.
+
+The probe runs only the qore of the install prefix
+(`<prefix>/bin/qore`), and only when it is of the same version and
+has the module directories of this configuration; it is run without
+LD_LIBRARY_PATH, LD_PRELOAD or the DYLD_* library variables, so it
+loads the library of its own installation (an installed qore that
+runs only with an inherited LD_LIBRARY_PATH is not used).  A qore on PATH or in
+CMAKE_PREFIX_PATH is never used, and the choice is made at every
+configure and not cached: before the first install the probe records
+that no qore is available yet, and the configure after the install
+probes with the installed qore.  The configure output and
+`qore-aot-probe-origin.txt` in the build directory name the qore that
+was used, or why none was.  -DQORE_AOT_PROBE_QORE=<path> names the
+qore to probe with instead; it must be able to load the modules of
+the external module directories, so in a cross build, whose installed
+qore cannot run on the build host, a qore of the build host records
+the target's modules as missing unless it can load them.
 
 
 OS-Specific Issues

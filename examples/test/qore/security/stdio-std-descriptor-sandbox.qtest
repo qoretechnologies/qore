@@ -319,27 +319,40 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         return False;
     }
 
+    #! returns True if a case's descriptor was opened after a move off the closed number
+    /** Debug builds record the moves (\a moved); other builds have no record, and the null device is on the number
+        only after a move (qore#8540), so that the result tells which happened
+    */
+    private static bool movedOff(*string moved, *string res) {
+        return exists moved ? moved.toInt() > 0 : res == "null";
+    }
+
     allowedTest() {
         # per descriptor and API: the runs in which the case's descriptor took the number
         hash<string, int> taken;
+        # per descriptor and API: the runs under a manager in which the descriptor of the path pin was moved
+        hash<string, int> pinned;
         foreach int fd in (0, 1, 2) {
             foreach string ctx in (Allowed) {
                 foreach string mode in (Modes) {
                     hash<string, string> r = runChild(fd, mode, ctx);
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (OpenApis) {
-                        *string moved = r{"own-moves " + api};
-                        if (ctx == "trusted" && api != "getPipe" && (!exists moved || moved.toInt() > 0)) {
-                            # under a manager, the policy pins the path of an open first: the descriptor of the pin,
-                            # which the library creates for itself, is moved, and the null device put on the closed
-                            # number, which the file then does not take (qore#8540); without a move (another thread
-                            # held the number with a descriptor of the C library when the pin was made), the file
-                            # takes the number as below
-                            assertEq("null", r{"own " + api}, sprintf("%s: the descriptor of the path pin of %s is "
-                                "moved", label, api));
-                            continue;
-                        }
                         string key = sprintf("fd %d %s", fd, api);
+                        if (ctx == "trusted" && api != "getPipe") {
+                            pinned{key} += 0;
+                            if (movedOff(r{"own-moves " + api}, r{"own " + api})) {
+                                # under a manager, the policy pins the path of an open first: the descriptor of the
+                                # pin, which the library creates for itself, is moved, and the null device put on the
+                                # closed number, which the file then does not take (qore#8540); without a move
+                                # (another thread held the number with a descriptor of the C library when the pin was
+                                # made), the file takes the number as below
+                                assertEq("null", r{"own " + api}, sprintf("%s: the descriptor of the path pin of %s "
+                                    "is moved", label, api));
+                                ++pinned{key};
+                                continue;
+                            }
+                        }
                         taken{key} += 0;
                         if (assertTakenOrHeld(r{"own " + api}, sprintf("%s: a descriptor opened with %s", label,
                                 api))) {
@@ -359,6 +372,10 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         foreach hash<auto> i in (taken.pairIterator()) {
             assertGt(0, i.value, sprintf("%s: the descriptor took the closed number in at least one run", i.key));
         }
+        foreach hash<auto> i in (pinned.pairIterator()) {
+            assertGt(0, i.value, sprintf("%s: the descriptor of the path pin was moved in at least one run under a "
+                "manager", i.key));
+        }
     }
 
     unnamedTest() {
@@ -367,6 +384,8 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         }
         # per descriptor and API: the runs without a manager in which the unnamed file took the number
         hash<string, int> taken;
+        # per descriptor and API: the runs under a manager in which the descriptor of the directory's pin was moved
+        hash<string, int> pinned;
         foreach int fd in (0, 1, 2) {
             foreach string ctx in (Restricted + Allowed) {
                 bool restricted = Restricted.contains(ctx);
@@ -375,21 +394,22 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
                     string label = sprintf("fd %d %s/%s", fd, ctx, mode);
                     foreach string api in (UnnamedApis) {
                         string res = r{"unnamed " + api};
-                        *string moved = r{"unnamed-moves " + api};
+                        string key = sprintf("fd %d %s", fd, api);
                         if (restricted) {
                             assertNotTaken(r, "unnamed", fd, api, label);
                         } else if (ctx == "none") {
-                            string key = sprintf("fd %d %s", fd, api);
                             taken{key} += 0;
                             if (assertTakenOrHeld(res, sprintf("%s: an unnamed file opened with %s", label, api))) {
                                 ++taken{key};
                             }
-                        } else if (exists moved && moved.toInt() > 0) {
+                        } else if (movedOff(r{"unnamed-moves " + api}, res)) {
                             # under a manager, the directory of the file is pinned first: the descriptor of the pin is
                             # moved, and the null device put on the number (qore#8540)
                             assertEq("null", res, sprintf("%s: an unnamed file opened with %s: the pin's descriptor "
                                 "is moved", label, api));
+                            ++pinned{key};
                         } else {
+                            pinned{key} += 0;
                             # without a move, the null device is not on the number: the directory, opened first,
                             # holds the lowest free descriptor while the file is created, or the file takes it
                             assertTrue(isFree(res) || res == "taken", sprintf("%s: an unnamed file is opened with "
@@ -403,6 +423,10 @@ class StdioStdDescriptorSandboxTest inherits QUnit::Test {
         foreach hash<auto> i in (taken.pairIterator()) {
             assertGt(0, i.value, sprintf("%s: the unnamed file took the closed number in at least one run without a "
                 "manager", i.key));
+        }
+        foreach hash<auto> i in (pinned.pairIterator()) {
+            assertGt(0, i.value, sprintf("%s: the descriptor of the directory's pin was moved in at least one run "
+                "under a manager", i.key));
         }
         assertRealObservations("unnamed");
     }

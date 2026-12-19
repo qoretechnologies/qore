@@ -21,6 +21,15 @@
 
 %exec-class MistralRestClientTest
 
+#! Builds the request without opening a connection
+class MistralBodyTestProvider inherits MistralRestClient::MistralLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> cfg) : MistralRestClient::MistralLlmProvider(cfg) {
+    }
+    hash<auto> wire(hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return buildOpenAiChatBody(({"role": "user", "content": "test"},), NOTHING, opts);
+    }
+}
+
 #! Local authenticated endpoint for deterministic transport and ping tests
 class MistralPingHandler inherits AbstractHttpRequestHandler {
     private {
@@ -75,7 +84,28 @@ public class MistralRestClientTest inherits QUnit::Test {
     }
 
     private reasoningCapabilitiesTest() {
-        foreach string model in (("mistral-large-4", "mistral-large-4-0", "mistral-medium-3-5",
+        hash<QoreLlmUtils::LlmBackendConfig> cfg();
+        cfg.mode = "mistral";
+        cfg.url = "https://offline.invalid";
+        MistralBodyTestProvider provider(cfg);
+        foreach string model in (("mistral-large-4", "mistral-large-4-0")) {
+            assertEq(("low", "medium", "high"), MistralRestClientBase::getModelReasoningEfforts(model));
+            hash<QoreLlmUtils::LlmRequestOptions> opts();
+            opts.model = model;
+            assertNothing(provider.wire(opts).reasoning_effort);
+            foreach string effort in (("low", "medium", "high")) {
+                opts.reasoning_effort = effort;
+                assertEq(effort, provider.wire(opts).reasoning_effort);
+            }
+            opts.disable_reasoning = True;
+            assertEq("low", provider.wire(opts).reasoning_effort);
+            # a reasoning token budget of zero without an effort also selects the lowest effort
+            hash<QoreLlmUtils::LlmRequestOptions> budget_opts();
+            budget_opts.model = model;
+            budget_opts.reasoning_token_budget = 0;
+            assertEq("low", provider.wire(budget_opts).reasoning_effort, model + " budget 0");
+        }
+        foreach string model in (("mistral-medium-3-5",
                 "mistral-medium-3.5", "mistral-medium-2604", "mistral-medium-latest", "mistral-medium",
                 "mistral-small-2603", "mistral-small-latest", "magistral-small-latest")) {
             assertEq(("none", "high"), MistralRestClientBase::getModelReasoningEfforts(model));
@@ -155,7 +185,7 @@ public class MistralRestClientTest inherits QUnit::Test {
         assertEq("mistral-embed", e.getModel());
     }
     private connectionConfigTest() {
-        foreach string url in ("mistral://localhost", "mistral://api.mistral.ai") {
+        foreach string url in ("mistral://x", "mistral://api.mistral.ai") {
             MistralRestClient::MistralRestConnection conn({
                 "name": "test", "desc": "test", "url": url, "opts": {"apikey": "test-key"},
             });
@@ -163,11 +193,13 @@ public class MistralRestClientTest inherits QUnit::Test {
             assertEq("MistralAi", conn.getAppName());
             assertEq("MistralAi", conn.getInfo().app);
         }
-        MistralRestClient::MistralRestConnection saved("saved", "test", "mistral://localhost", {},
+        MistralRestClient::MistralRestConnection saved("saved", "test", "mistral://x", {},
             {"apikey": "test-key"});
         *hash<auto> updated;
         saved.setUpdateOptionsCode(sub (hash<auto> options) { updated = options; });
-        assertEq({"url": "mistral://api.mistral.ai"}, updated);
+        # the constructor maps the placeholder, so the stored URL needs no update
+        assertNothing(updated);
+        assertEq("mistral://api.mistral.ai", saved.getUrl());
         saved.setUpdateOptionsCode(NOTHING);
     }
 

@@ -59,7 +59,8 @@ throw "MY-HANDOVER", "the call continues elsewhere", {CallbackLlmProvider::PassT
 
     #! Returns @ref True if a callback's exception is raised to the caller unchanged (@ref PassThroughKey)
     static bool isPassThrough(hash<ExceptionInfo> ex) {
-        return ex.arg.typeCode() == NT_HASH && ex.arg{PassThroughKey} === True;
+        return ex.arg.typeCode() == NT_HASH && ex.arg.hasKey(PassThroughKey)
+            && ex.arg{PassThroughKey} === True;
     }
 
     private {
@@ -418,7 +419,13 @@ backend.chatStream(history,
                         push parts, {"type": "text", "text": part.text};
                     }
                 }
-                api_msg.content = parts;
+                if (parts) {
+                    api_msg.content = parts;
+                } else if (msg.content.val()) {
+                    api_msg.content = msg.content;
+                } else {
+                    api_msg.content = parts;
+                }
             } else if (msg.content.val()) {
                 api_msg.content = msg.content;
             }

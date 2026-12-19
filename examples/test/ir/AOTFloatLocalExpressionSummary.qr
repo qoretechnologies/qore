@@ -1,0 +1,89 @@
+#!/usr/bin/env qore
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+# the functions whose float expression summaries AOTFloatLocalExpression.qtest checks in the symbol index of a module
+# compiled from this file
+
+sub expect(auto expected, auto actual) {
+    if (type(expected) != type(actual) || (type(expected) == "float"
+            ? (expected.nanp() ? !actual.nanp() : expected != actual
+                || (expected == 0.0 && sprintf("%g", expected) != sprintf("%g", actual)))
+            : expected != actual)) {
+        throw "FLOAT-LOCAL-SUMMARY", sprintf("expected %y, got %y", expected, actual);
+    }
+}
+# a summary through private float locals
+float sub localIdentity(float value) { float result = value; return result; }
+float sub localAffine(float value) { float result = 65535.0 - value; return result; }
+float sub localConstant() { float result = 17.5; return result; }
+float sub localReassign(float value) { float result = 123.0; result = value; return result; }
+# a summary with a division that can raise an exception, which a caller takes from the call
+float sub localDivide(float value) { float result = 1.0 / value; return result; }
+# no summary
+float sub localCopies(float value) {
+    float first = value;
+    float second = first;
+    first = 123.0;
+    return second;
+}
+float sub localParameter(float value) { value = 65535.0 - value; float result = value; return result; }
+float sub localAuto(float value) { auto result = value; return result; }
+*float sub localOptional(*float value) { *float result = value; return result; }
+float sub localLoop(float value) {
+    float result = value;
+    for (int i = 0; i < 2; ++i) { result = result * 1.0; }
+    return result;
+}
+thread_local int effects = 0;
+float sub localEffect(float value) { float result = value; ++effects; return result; }
+class LocalOwner {
+}
+float sub localOwned(float value) { LocalOwner owner(); float result = value; return result; }
+float sub localExit(float value) { float result = value; on_exit { result = 123.0; ++effects; } return result; }
+float sub localCapture(float value) {
+    float result = value;
+    code<float()> read = float sub () { return result; };
+    return read();
+}
+float sub localBranch(float value, bool flag) {
+    if (flag) {
+        float result = value;
+        return result;
+    }
+    return 2.0;
+}
+float sub localIntCleanup(float value) { int count = 1; float result = value; return result; }
+float sub localHashCopy(hash<string, float> values) {
+    hash<string, float> copy = values;
+    float result = copy.x;
+    return result;
+}
+
+foreach float value in ((0.0, -0.0, 1.5, -@inf@, @nan@)) {
+    expect(value, localIdentity(value));
+    expect(65535.0 - value, localAffine(value));
+    expect(value, localReassign(value));
+    expect(value, localCopies(value));
+    expect(65535.0 - value, localParameter(value));
+    expect(value, localAuto(value));
+    expect(value, localOptional(value));
+    expect(value, localLoop(value));
+    expect(value, localEffect(value));
+    expect(value, localOwned(value));
+    expect(value, localExit(value));
+    expect(value, localCapture(value));
+    expect(value, localBranch(value, True));
+    expect(2.0, localBranch(value, False));
+    expect(value, localIntCleanup(value));
+    expect(value, localHashCopy({"x": value}));
+}
+expect(17.5, localConstant());
+expect(0.25, localDivide(4.0));
+foreach float zero in ((0.0, -0.0)) {
+    bool caught = False;
+    try { localDivide(zero); }
+    catch (hash<ExceptionInfo> e) { if (e.err != "DIVISION-BY-ZERO") { rethrow; } caught = True; }
+    expect(True, caught);
+}
+expect(10, effects);
+printf("float-local-summary: ok\n");

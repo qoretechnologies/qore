@@ -259,6 +259,7 @@ class OracleTest inherits SqlTestBase {
             addTestCase("precreated GTT temp table", \precreatedGttTempTableTest());
             addTestCase("rowid test", \rowidTest());
             addTestCase("rownum test", \rownumTest());
+            addTestCase("rownum distinct, aggregate, and hint test", \rownumDistinctAggregateHintLiveTest());
             addTestCase("for update and limit", \forupdateAndLimitTest());
             addTestCase("for update with orderby and limit", \forupdateWithOrderbyAndLimitTest());
             addTestCase("for update with limit and join", \forupdateWithLimitAndJoinTest());
@@ -470,6 +471,61 @@ class OracleTest inherits SqlTestBase {
             NOTHING, "the rows of the page are locked");
         assertEq(1, ds2.selectRows("select id from oracle_forupdate_test where id = 5 for update nowait").size(),
             "rows outside the page are not locked");
+    }
+
+    #! Live Oracle check for #8967: pre-12c ROWNUM wrapping matches 12c+ FETCH NEXT for DISTINCT and aggregates
+    rownumDistinctAggregateHintLiveTest() {
+        if (!table) {
+            testSkip("no DB connection");
+        }
+        Datasource ds = table.getDatasource();
+        string tname = "oracle_rownum_8967_test";
+        ds.execRaw("create table " + tname + " (id number(10) primary key, grp varchar2(10))");
+        on_exit {
+            ds.rollback();
+            ds.execRaw("drop table " + tname + " purge");
+            ds.commit();
+        }
+        # Insert 3 'a' rows first so a buggy WHERE rownum <= 2 before DISTINCT returns only 1 distinct group ('a')
+        ds.execRaw("insert into " + tname + " values (1, 'a')");
+        ds.execRaw("insert into " + tname + " values (2, 'a')");
+        ds.execRaw("insert into " + tname + " values (3, 'a')");
+        ds.execRaw("insert into " + tname + " values (4, 'b')");
+        ds.execRaw("insert into " + tname + " values (5, 'b')");
+        ds.execRaw("insert into " + tname + " values (6, 'c')");
+        ds.commit();
+
+        OracleTable t12(ds, tname);
+        # Wrapper datasource reporting Oracle 11.2 to exercise the pre-12c ROWNUM SQL path on the live Oracle server
+        Oracle11VersionDatasource ds11(ds);
+        OracleTable t11(ds11, tname);
+
+        # 1. DISTINCT with limit 2: both pre-12c and 12c+ return 2 distinct groups (buggy pre-12c returned 1)
+        list<auto> rows12 = t12.selectRows({"columns": (cop_distinct("grp"),), "limit": 2});
+        list<auto> rows11 = t11.selectRows({"columns": (cop_distinct("grp"),), "limit": 2});
+        assertEq(2, rows12.size(), "12c+ FETCH NEXT distinct returns 2 distinct rows");
+        assertEq(2, rows11.size(), "pre-12c ROWNUM distinct returns 2 distinct rows");
+
+        # 2. Aggregate count(*) without groupby with limit 1: both return 6 (buggy pre-12c returned 1)
+        *hash<auto> cnt12 = t12.selectRow({"columns": (cop_as(cop_count(), "cnt"),), "limit": 1});
+        *hash<auto> cnt11 = t11.selectRow({"columns": (cop_as(cop_count(), "cnt"),), "limit": 1});
+        assertEq(6, cnt12.cnt, "12c+ FETCH NEXT count(*) returns 6");
+        assertEq(6, cnt11.cnt, "pre-12c ROWNUM count(*) returns 6");
+
+        # 3. Aggregate max/min/sum without groupby with limit 1: matches full-table aggregate
+        *hash<auto> agg11 = t11.selectRow({
+            "columns": (cop_as(cop_min("id"), "mn"), cop_as(cop_max("id"), "mx"), cop_as(cop_sum("id"), "sm")),
+            "limit": 1,
+        });
+        assertEq({"mn": 1, "mx": 6, "sm": 21}, agg11, "pre-12c ROWNUM min/max/sum computes over all rows");
+
+        # 4. User hint on wrapped pre-12c DISTINCT query executes cleanly on live Oracle
+        list<auto> hint_rows = t11.selectRows({
+            "columns": (cop_distinct("grp"),),
+            "limit": 2,
+            "hint": "full(" + tname + ")",
+        });
+        assertEq(2, hint_rows.size(), "pre-12c ROWNUM distinct with user hint executes cleanly");
     }
 
     #! An ordered page honors the sort direction of every column, with and without "forupdate"
@@ -1614,4 +1670,47 @@ class OracleTest inherits SqlTestBase {
         ds.open();
         return ds;
     }
+}
+
+#! Delegates live Oracle queries to a real Datasource while reporting server version 11.2 to exercise the pre-12c ROWNUM path
+class Oracle11VersionDatasource inherits Qore::SQL::AbstractDatasource {
+    private {
+        AbstractDatasource inner;
+    }
+
+    constructor(AbstractDatasource ds) {
+        inner = ds;
+    }
+
+    *string getPassword() { return inner.getPassword(); }
+    *string getOSEncoding() { return inner.getOSEncoding(); }
+    *string getDBName() { return inner.getDBName(); }
+    *string getUserName() { return inner.getUserName(); }
+    *string getHostName() { return inner.getHostName(); }
+    *int getPort() { return inner.getPort(); }
+    *string getDBEncoding() { return inner.getDBEncoding(); }
+    string getDriverName() { return inner.getDriverName(); }
+    auto getServerVersion() { return "11.2.0.4.0"; }
+    auto getClientVersion() { return inner.getClientVersion(); }
+    string getConfigString() { return inner.getConfigString(); }
+    hash<auto> getConfigHash() { return inner.getConfigHash(); }
+    bool inTransaction() { return inner.inTransaction(); }
+    bool currentThreadInTransaction() { return inner.currentThreadInTransaction(); }
+    nothing beginTransaction() { inner.beginTransaction(); }
+    nothing commit() { inner.commit(); }
+    nothing rollback() { inner.rollback(); }
+    auto exec(string sql, ...) { return inner.vexec(sql, argv); }
+    auto vexec(string sql, *softlist<auto> vargs) { return inner.vexec(sql, vargs); }
+    auto execRaw(string sql) { return inner.execRaw(sql); }
+    auto select(string sql, ...) { return inner.vselect(sql, argv); }
+    auto vselect(string sql, *softlist<auto> vargs) { return inner.vselect(sql, vargs); }
+    auto selectRow(string sql, ...) { return inner.vselectRow(sql, argv); }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return inner.vselectRow(sql, vargs); }
+    auto selectRows(string sql, ...) { return inner.vselectRows(sql, argv); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return inner.vselectRows(sql, vargs); }
+    auto selectTyped(string sql, ...) { return inner.vselectTyped(sql, argv); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return inner.vselectTyped(sql, vargs); }
+    auto selectRowsTyped(string sql, ...) { return inner.vselectRowsTyped(sql, argv); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return inner.vselectRowsTyped(sql, vargs); }
+    Qore::SQL::AbstractSQLStatement getSQLStatement() { return inner.getSQLStatement(); }
 }

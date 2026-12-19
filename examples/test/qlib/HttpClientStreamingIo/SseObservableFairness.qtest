@@ -99,17 +99,18 @@ class OtherOperation inherits Qore::AbstractPollOperation<auto> {
     }
 }
 
-#! The async I/O controller thread serves its other operations while a stream's queued events are delivered (#7510)
-/** SseObservable delivered the queued events of a stream in a loop that ended only when the queue was empty, so a
-    stream whose events were queued faster than they were delivered kept its controller thread, and the thread's other
-    operations waited.  The controller has one I/O thread here, and the events are queued before the stream is
-    activated: the other operation, which becomes ready with the first event, must run between two batches, before the
-    last event is delivered; before the fix, it ran only once all events were delivered.
+#! The async I/O controller serves its other operations while a stream's queued events are delivered (#7510)
+/** SseObservable used to drain the entire queue in one continuePoll() call, keeping other Qore poll operations
+    from running.  Queue all the events before activating the stream.  The other operation becomes ready with the
+    first event and must run between batches, before the last event is delivered.
 */
 class SseObservableFairnessTest inherits QUnit::Test {
     constructor() : Test("SseObservableFairnessTest", "1.0") {
         addTestCase("the controller thread serves other operations between batches of events", \fairnessTest());
-        # all operations of this process share one I/O thread; set before the controller is first used
+        # One I/O thread polls both notifiers.  Qore continuePoll() calls run on callback workers, which
+        # can overtake each other at the lock that serializes those calls.  Use one worker so the calls run
+        # in dispatch order and the test measures whether the stream yields between batches.
+        AsyncIoController::setMaxCallbackWorkers(1);
         AsyncIoController::setMaxIoThreads(1);
         set_return_value(main());
     }
@@ -140,9 +141,7 @@ class SseObservableFairnessTest inherits QUnit::Test {
 
         assertEq(0, observer.all.waitForZero(HangGuard), "all events are delivered");
         assertEq(0, other.ran.waitForZero(HangGuard), "the other operation runs");
-        # the other operation is ready from the first event on; the controller runs it between two batches (the
-        # continuePoll() calls of the controller's Qore operations run one at a time, under a lock that does not
-        # guarantee the order of its waiters, so it is not asserted to run after the first batch)
+        # The other notifier is ready from the first event, but its readiness may be polled in a later round.
         assertLt(QueuedEvents, other.events_seen, "the other operation runs before the last event is delivered");
     }
 }

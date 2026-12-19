@@ -26,13 +26,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
-%requires QoreSpeechUtils
+%requires QoreSpeechUtils >= 1.1
 
 module DeepgramRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Deepgram speech (ASR + TTS) REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -109,11 +109,28 @@ f.write(resp.body);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section DeepgramRestClientRelnotes Release Notes
+
+    @subsection DeepgramRestClientv1_2 DeepgramRestClient v1.2
+    - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
+      URL of its scheme selects the service's own endpoint, so a credential is not sent to the public endpoint
+      when the URL names another host, and the update callbacks of the connection keep that URL (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - @ref DeepgramRestClient::DeepgramTranscriber "DeepgramTranscriber" and
+      @ref DeepgramRestClient::DeepgramSynthesizer "DeepgramSynthesizer" pass \c config.tls_options through
+      \c HttpClientIo::http_client_tls_client_options() (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+      \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password) to their underlying REST client,
+      enforcing @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on file-path TLS options and keeping
+      origin-bound TLS options scoped to the configured origin
+      (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
 
     @subsection DeepgramRestClientv1_1 DeepgramRestClient v1.1
     - initial release
@@ -241,7 +258,7 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
     #! Creates the DeepgramRestConnection object
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, DefaultUrl, attributes, options) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (DeepgramRestClientBase::DefaultUrl,), name), attributes, options) {
     }
 
     #! Creates the DeepgramRestConnection object from a configuration hash
@@ -250,16 +267,15 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns the config hash with the canonical URL forced
-    /** Deepgram has a single fixed API endpoint; the URL is always overridden
-        to prevent the framework's \c auto_url machinery from falling back to
-        \c "deepgram://localhost" when no source option exists to build a URL
-        from.  See data-provider-development-guide.md pitfall #17.
+    /** Deepgram has a single fixed API endpoint: a URL that names a host of its own is kept, and a placeholder is
+        replaced, so that the framework's \c auto_url machinery cannot fall back to \c "deepgram://localhost" when no
+        source option exists to build a URL from.  See data-provider-development-guide.md pitfall #17.
     */
     private static hash<auto> getConfig(hash<auto> config0) {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config.url = DefaultUrl;
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         return config;
     }
 
@@ -310,8 +326,11 @@ public class DeepgramRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != DeepgramRestClientBase::DefaultUrl && url != DefaultUrl) {
-                update.url = DefaultUrl;
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (DeepgramRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                update.url = endpoint_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);
@@ -336,10 +355,12 @@ public class DeepgramTranscriber inherits QoreSpeechUtils::AbstractTranscriber {
             throw "SPEECH-CONFIG-ERROR",
                 "TranscriberConfig.api_key is required for the Deepgram backend";
         }
+        # the TLS client options of the configuration; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
         rest = new DeepgramRestClientIo({
             "apikey": config.api_key,
             "url": config.url ?? DeepgramRestClientBase::DefaultUrl,
-        });
+        } + HttpClientIo::http_client_tls_client_options(config.tls_options));
         model = config.model;
     }
 
@@ -404,10 +425,12 @@ public class DeepgramSynthesizer inherits QoreSpeechUtils::AbstractSpeechSynthes
             throw "SPEECH-CONFIG-ERROR",
                 "SynthesizerConfig.api_key is required for the Deepgram backend";
         }
+        # the TLS client options of the configuration; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
         rest = new DeepgramRestClientIo({
             "apikey": config.api_key,
             "url": config.url ?? DeepgramRestClientBase::DefaultUrl,
-        });
+        } + HttpClientIo::http_client_tls_client_options(config.tls_options));
         voice = config.voice;
         encoding = config.encoding;
         sample_rate = config.sample_rate;

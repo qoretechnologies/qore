@@ -1,0 +1,256 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires reflection
+
+%exec-class GateInheritanceOptionTest
+
+#! a class with the three gates, for the reflection API
+class ReflectionGateBase {
+    auto memberGate(string k) {
+        return k;
+    }
+
+    auto methodGate(string m, ...) {
+        return m;
+    }
+
+    memberNotification(string k) {
+    }
+}
+
+#! inherits them
+class ReflectionGateSub inherits ReflectionGateBase {
+}
+
+#! has no gate
+class ReflectionNoGate {
+}
+
+#! The %broken-gate-inheritance parse option (qore#9375)
+/** The option is a compatibility option that %modern does not allow; it is recorded on each class when it is
+    declared, so that the class keeps it when it is used, subclassed or imported by Programs that do not have the
+    option, and a subclass declared without it inherits the gates of a class declared with it.  It is set with the
+    directive, the Program API (by its name, as an extended option) and the command line.
+*/
+class GateInheritanceOptionTest inherits QUnit::Test {
+    public {
+        #! the classes of the parent Program, declared public so that child Programs inherit them
+        const ParentClasses = "public class A {
+    public {
+        int y = 1;
+    }
+
+    auto memberGate(string k) {
+        return \"A:\" + k;
+    }
+
+    auto methodGate(string m, ...) {
+        return \"A.methodGate:\" + m;
+    }
+}
+
+public class B inherits A {
+}
+
+public auto sub get(object o, string k) {
+    return o{k};
+}
+
+public auto sub try_get(object o, string k) {
+    try {
+        return get(o, k);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+public auto sub read_parent(string cls) {
+    return try_get(create_object(cls), \"x\");
+}
+
+public auto sub try_call(object o, string m) {
+    try {
+        return call_object_method(o, m);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+Program sub make_child(int po) {
+    return new Program(po);
+}
+";
+
+        #! the classes of a child Program, which subclass those of its parent
+        const ChildClasses = "class C inherits A {
+}
+
+class D inherits B {
+}
+
+auto sub read(string cls) {
+    return try_get(create_object(cls), \"x\");
+}
+
+auto sub call(string cls) {
+    return try_call(create_object(cls), \"m\");
+}
+";
+    }
+
+    constructor() : QUnit::Test("%broken-gate-inheritance", "1.0", \ARGV) {
+        addTestCase("the option's name", \optionName());
+        addTestCase("%modern consistency", \modernConsistency());
+        addTestCase("the option is recorded on each class", \perClass());
+        addTestCase("imported classes keep the option", \importedClass());
+        addTestCase("command line", \commandLine());
+        addTestCase("reflection", \reflection());
+        set_return_value(main());
+    }
+
+    optionName() {
+        ParseOptions po("broken-gate-inheritance");
+        assertEq(("broken-gate-inheritance",), po.toStringList());
+        assertFalse(po.hasAny(PO_MODERN), "not one of the options of %modern");
+        assertFalse(po.hasAny(ParseOptions::positiveOptions()), "not a positive option");
+        Program p(PO_NEW_STYLE);
+        p.setParseOptions(po);
+        assertTrue(p.getFullParseOptions().hasAny("broken-gate-inheritance"), "set with the API");
+        p.parse("class P { public {} auto memberGate(string k) { return k; } }\nclass C inherits P {}\n"
+            "auto sub f() { string k = \"x\"; try { return (new C()){k}; } catch (hash<ExceptionInfo> ex) { "
+            "return ex.err; } }\n",
+            "api");
+        assertEq("INVALID-MEMBER", p.callFunction("f"), "a class declared with the option set by the API");
+    }
+
+    modernConsistency() {
+        {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-OPTION-ERROR", "%broken-gate-inheritance cannot be used while %modern is in effect",
+                \p.parse(), ("%broken-gate-inheritance\n", "after-modern"));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-OPTION-ERROR", "%modern cannot be used while %broken-gate-inheritance is in effect",
+                \p.parse(), ("%broken-gate-inheritance\n%modern\n", "modern-after"));
+        }
+        {
+            Program p(PO_MODERN);
+            assertThrows("OPTION-ERROR", "%broken-gate-inheritance cannot be set", \p.setParseOptions(),
+                new ParseOptions("broken-gate-inheritance"));
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            p.setParseOptions(new ParseOptions("broken-gate-inheritance"));
+            assertThrows("OPTION-ERROR", "%modern cannot be set while %broken-gate-inheritance is in effect",
+                \p.setParseOptions(), PO_MODERN);
+        }
+        # the option given as the default for legacy code is reset by a %modern directive, after %old-style ends it
+        {
+            Program p(PO_NEW_STYLE);
+            p.setParseOptions(new ParseOptions("broken-gate-inheritance"));
+            assertThrows("OPTION-ERROR", "%modern cannot be set while %broken-gate-inheritance is in effect",
+                \p.applySourceDefaults(), "x.qr");
+            assertFalse(p.applySourceDefaults("x.q"));
+        }
+    }
+
+    #! the option of the Program that declares a class decides whether it inherits gates, in other Programs as well
+    perClass() {
+        # the parent Program declares A and B without the option: B inherits the gates of A
+        {
+            Program parent(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+            parent.parse(ParentClasses, "parent");
+            Program child = parent.callFunction("make_child", PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            child.parse("%broken-gate-inheritance\n" + ChildClasses, "child");
+            assertEq("A:x", child.callFunction("read", "A"));
+            assertEq("A:x", child.callFunction("read", "B"), "the copy of B inherits as B does");
+            assertEq("A.methodGate:m", child.callFunction("call", "B"));
+            assertEq("INVALID-MEMBER", child.callFunction("read", "C"), "C is declared with the option");
+            assertEq("METHOD-DOES-NOT-EXIST", child.callFunction("call", "C"));
+            assertEq("INVALID-MEMBER", child.callFunction("read", "D"), "D is declared with the option");
+            assertEq("A:x", parent.callFunction("read_parent", "B"));
+        }
+        # the parent Program declares them with the option: B inherits no gate; the child's classes inherit them
+        {
+            Program parent(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+            parent.parse("%broken-gate-inheritance\n" + ParentClasses, "parent");
+            Program child = parent.callFunction("make_child", PO_NEW_STYLE | PO_REQUIRE_TYPES);
+            assertFalse(child.getFullParseOptions().hasAny("broken-gate-inheritance"),
+                "the child does not have the option");
+            child.parse(ChildClasses, "child");
+            assertEq("A:x", child.callFunction("read", "A"));
+            assertEq("INVALID-MEMBER", child.callFunction("read", "B"), "the copy of B keeps the option of B");
+            assertEq("METHOD-DOES-NOT-EXIST", child.callFunction("call", "B"));
+            assertEq("A:x", child.callFunction("read", "C"), "C is declared without the option");
+            assertEq("A.methodGate:m", child.callFunction("call", "C"));
+            assertEq("A:x", child.callFunction("read", "D"),
+                "D inherits the gate of A through B, as its method resolution finds it, although B does not use it");
+            # in the parent Program the classes are the same
+            assertEq("INVALID-MEMBER", parent.callFunction("read_parent", "B"));
+        }
+    }
+
+    #! a class imported with Program::importClass() keeps the gates that it inherits, or not
+    importedClass() {
+        # the classes, and a function that imports B into a Program, as Program::importClass() imports the classes of
+        # the Program that calls it
+        string classes = "class A { public {} auto memberGate(string k) { return \"A:\" + k; } }\n"
+            "class B inherits A {}\n"
+            "sub export_class(Program p) { p.importClass(\"B\"); }\n";
+        Program source(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        source.parse(classes, "source");
+        Program legacy(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+        legacy.parse("%broken-gate-inheritance\n" + classes, "legacy");
+        foreach hash<auto> i in ({"pgm": source, "result": "A:x"}, {"pgm": legacy, "result": "INVALID-MEMBER"}) {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_INHERIT_USER_CLASSES);
+            i.pgm.callFunction("export_class", p);
+            p.parse("auto sub read() { string k = \"x\"; try { return (new B()){k}; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err; } }\n", "import");
+            assertEq(i.result, p.callFunction("read"));
+        }
+    }
+
+    #! the reflection API reports the gates that a class inherits
+    reflection() {
+        Class c = Class::forName("ReflectionGateSub");
+        assertTrue(c.hasMemberGate());
+        assertTrue(c.hasMethodGate());
+        assertTrue(c.hasMemberNotification());
+        Class n = Class::forName("ReflectionNoGate");
+        assertFalse(n.hasMemberGate());
+        assertFalse(n.hasMethodGate());
+        assertFalse(n.hasMemberNotification());
+    }
+
+    #! -pbroken-gate-inheritance sets the option for the script
+    commandLine() {
+        TmpDir tmp("qore-gate-inheritance-");
+        string script = tmp.path + "/gates.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("%new-style\nclass A { public {} auto memberGate(string k) { return \"A:\" + k; } }\n"
+            "class B inherits A {}\n"
+            "string k = \"x\";\n"
+            "try { printf(\"%s\\n\", (new B()){k}); } catch (hash<ExceptionInfo> ex) { "
+            "printf(\"%s\\n\", ex.err); }\n");
+        f.close();
+        string qore_bin = TestInterpreter::qore_interpreter();
+        int rc;
+        string out = backquote(sprintf("%s %s 2>&1", qore_bin, script), \rc);
+        assertEq(0, rc, out);
+        assertEq("A:x\n", out);
+        out = backquote(sprintf("%s -pbroken-gate-inheritance %s 2>&1", qore_bin, script), \rc);
+        assertEq(0, rc, out);
+        assertEq("INVALID-MEMBER\n", out);
+    }
+}

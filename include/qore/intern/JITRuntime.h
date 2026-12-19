@@ -165,6 +165,8 @@ double qore_rt_div_float(double left, double right, ExceptionSink* xsink);
 int64_t qore_rt_to_int(uint64_t val);
 //! Convert the operand of += on an integer lvalue to int64_t: a char as its one-character string is
 int64_t qore_rt_plus_equals_operand_to_int(uint64_t val);
+//! Convert the operand of += on a float lvalue to double: a char as its one-character string is
+double qore_rt_plus_equals_operand_to_float(uint64_t val);
 
 //! Convert a QoreValue accepted by the timeout type to milliseconds
 int64_t qore_rt_to_timeout(uint64_t val);
@@ -2363,6 +2365,17 @@ uint64_t qore_rt_load_local_weak_receiver_aot(QoreAOTContext* ctx, int32_t idx, 
 //! Releases the receiver kept by qore_rt_load_local_weak_receiver() when its call returns
 void qore_rt_end_weak_receiver_call(uint64_t* slot, int8_t* owned_flag, ExceptionSink* xsink);
 
+//! Returns the value that the cleanup slot of a load of a weak-assigned local holds (qore#9249)
+/** @param val the value that qore_rt_load_local_weak() returned
+    @param owned_flag the flag that qore_rt_load_local_weak() set
+
+    @return \a val if the load owns it; for the object of a weak reference, which the load borrows, a new weak
+    reference to it, which keeps the object's memory, not the object, until the slot is released, so that a later
+    operand that clears the variable and the last strong reference does not free the object that the load gives;
+    NOTHING otherwise
+*/
+uint64_t qore_rt_weak_load_cleanup_value(uint64_t val, const int8_t* owned_flag);
+
 //! Reads the variable of a foreach loop that is the receiver of a method call from its cache
 /** As qore_rt_read_element_local(), except that the object of a weak reference is given a reference, stored in
     \a slot, and \a owned_out set to 2, which qore_rt_end_weak_receiver_call() releases when the call returns
@@ -2541,6 +2554,12 @@ uint64_t qore_rt_call_with_args_consume_args(uint64_t expr_bits, uint64_t* args,
 uint64_t qore_rt_take_param(LocalVar* var, ExceptionSink* xsink);
 //! AOT variant of qore_rt_take_param()
 uint64_t qore_rt_take_param_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
+//! Loads the value of a parameter of no reference type for the call of the fast entry of a standard entry that calls
+//! it (qore#8304): a reference that the variable holds is returned as the reference and kept, as
+//! qore_rt_load_local_raw() returns it; any other value is moved out of the variable, as qore_rt_take_param() moves it
+uint64_t qore_rt_take_param_raw(LocalVar* var, ExceptionSink* xsink);
+//! AOT variant of qore_rt_take_param_raw()
+uint64_t qore_rt_take_param_raw_aot(QoreAOTContext* ctx, int32_t idx, ExceptionSink* xsink);
 
 //! AOT variant: resolve expression from context slot, then delegate to qore_rt_call_with_args
 uint64_t qore_rt_call_with_args_aot(QoreAOTContext* ctx, int32_t slot, uint64_t* args, int nargs,

@@ -189,8 +189,11 @@ re-entering it each time the returned readiness notifier fires.  The contract:
 - **Bound failed attempts** by `max_request_retries`, like synchronous requests, and raise the last failure as
   `HTTPCLIENT-CONNECT-ERROR` (`connection closed: <err>: <desc>`, with the poll operation error as the
   argument).  The ping operation uses its own single-attempt limit because the monitor schedules the next ping.
-- **A losing happy-eyeballs leg is not a failure** (`isUnresolvedRaceLeg()`): the race continues with the
-  other protocol.
+- **A happy-eyeballs leg is not a failure while its race runs** (`isUnresolvedRaceLeg()`): the manager drives
+  the race to its end and then signals the notifier.  Once the race has ended, a leg that lost it
+  (`lostRace()`) is not a failure either (qore#8922), and the error of a race that failed (`getRaceError()`) is
+  raised as it is, so a refused certificate stays terminal (qore#8913; see
+  [http-client-async-happy-eyeballs.md](http-client-async-happy-eyeballs.md)).
 - **One acquisition step per readiness notification** — not per wake.  A controller-driven operation is also
   entered when no notification arrived: the controller drives a first `continuePoll()` as soon as the
   operation is submitted, and again on every `poll_timeout_ms` tick.  A step taken then asks for a connection
@@ -199,8 +202,9 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   counted.  Before advancing, check that the tracked connection has settled (`connectionPending()`): the
   notifier is signaled only after the connection is marked ready or closed, so a connection still in the
   connecting state means the entry was not a readiness notification.  Return the same poll info in that case
-  and leave the notifier unacknowledged, so a notification racing the check is not lost.  An unresolved
-  happy-eyeballs leg is never "pending" here: the race is advanced by the acquisition step itself.  The check
+  and leave the notifier unacknowledged, so a notification racing the check is not lost.  A leg of an unresolved
+  happy-eyeballs race is "pending" too, whether or not it has settled itself: the manager drives the race and
+  signals the notifier when the race ends, so poll ticks do not re-enter the acquisition.  The check
   is skipped for a notifier the operation signaled itself (the `HTTPCLIENT-NOT-READY` retry): the connection
   reported itself ready and refused the request anyway, so waiting on it would never end.
 - **Report failures asynchronously.**  A connection that fails synchronously (a refused or missing local
@@ -208,6 +212,27 @@ re-entering it each time the returned readiness notifier fires.  The contract:
   same way as a failure detected later, never as an exception from the call that started the operation.
 - **Release the attempt once a request is submitted**: a used connection that closes later (e.g. after a
   `Connection: close` response before a Negotiate retry) is not a failed connection attempt.
+- **No wait in a `continuePoll()`.**  An async I/O controller (the global singleton or any other instance) runs
+  the `continuePoll()` methods of its Qore poll operations one at a time (`qore_continue_poll_lock`), so a wait
+  there for another operation of that controller (the synchronous happy-eyeballs race's `waitForNotifier()`)
+  completes only at its safety bound, and a `create_cond` wait for a connection that another request creates
+  holds every poll operation of the controller.  When the
+  connection that `acquireConnectionAsync()` gave closes before the stream is acquired (an HTTP/3 connection
+  that the server closes after the handshake when it refuses the client certificate), `acquireStream()` raises
+  `HTTPCLIENT-NOT-READY` instead of making either wait (`AsyncIoController::onIoExecutionPath()`), and the
+  operation acquires again with `acquireConnectionAsync()`, counting the closed connection as a failed attempt
+  (qore#8896).  A poll operation therefore does not wait for a connection that a synchronous request is creating:
+  it starts its own, which can mean one more handshake.  `getConnection()` and `acquireConnectionAsync()` choose
+  a pooled connection with one picker (`pickPooledConnectionLocked()`, which reserves a stream for the former and
+  only tests for a free one for the latter), so an async caller is never given a connection that `acquireStream()`
+  refuses, which a poll operation would otherwise be given again on every step until its deadline; and
+  `acquireConnectionAsync()` checks `max_connections_per_host` before it creates a connection, also before a race
+  (`findAsyncReusableLocked() ?? takeAtLimitForAsyncLocked()`), as `getConnection()` does.  A `request()` with its
+  own `max_response_body_size`, which is made with a poll operation, is made in a `continuePoll()` with
+  `HttpClientStreamHandle::requestWithBodyLimit()`, which receives the response as a stream, as the poll operation
+  does: the request's limit replaces the manager's (the connection's limit applies only to a body received
+  whole), the octets received are counted as they arrive, the decoded body is limited too, and the body of a
+  redirect that is followed is discarded unlimited.
 
 `RestClientIoAsyncConnector` in `RestClientIo.qm` implements this for the request and SSE startup
 operations.
@@ -436,6 +461,45 @@ ready or a draining connection (`HttpClientConnection::canSendOnStreams()`).  A 
 (`QuicSession::submitShutdown()`): a later one would carry a larger identifier once a request arrived after the first
 one, which the client must treat as a connection error.
 
+A server recycles its connections in the ordinary course of its work (nginx sends GOAWAY after `keepalive_requests`
+requests), so a request can take a pooled connection that drains or ends before the request is sent.  Such a request
+is sent again on a new connection of the same protocol, whatever its method (qore#9143):
+- `HttpClientConnection::waitForReady()` raises `HTTPCLIENT-STATE-ERROR` with `request_sent` `False` for a connection
+  that is draining; the end of a QUIC session found at the submit (`Http3ClientConnection::raiseIfEndedOnSubmit()`)
+  raises `HTTPCLIENT-CONNECT-ERROR` with `request_sent` `False`;
+- the manager's `handleProtocolFallback()` keeps the protocol of the host when the connection had been ready (the
+  stream handle records it: `HttpClientStreamHandle::wasConnectionReady()`) or when the request was not sent: only a
+  connection that never worked is a failure of the protocol that makes an `"auto"` pool fall back from HTTP/3 to
+  HTTP/2, or an h2c pool to HTTP/1.1;
+- pool selection gives out no draining connection (`pickPooledConnectionLocked()`, `reserveAtLimitLocked()`,
+  `tryReserveStreamIntern()`), so the window is only the time between the lease and the request's readiness check
+  or submit.
+- a submit on a connection that is no longer ready raises `HTTPCLIENT-STATE-ERROR` with `request_sent` `False`
+  (`HttpClientConnection::throwNotReadyForSubmit()`, the streaming submits of `Http2ClientConnection`);
+- an attempt that failed only because the server ended a pooled connection that was ready when the attempt took it
+  (`HttpClientConnectionManager::isRecycledConnectionFailure()`: a connection error, a refused or unsent request, or
+  the end of an HTTP/3 connection, not a timeout or a capacity limit, on a connection that no longer takes requests:
+  draining, closed, or with failed I/O) is sent again without using up `max_request_retries` or the single resend
+  after the end of an HTTP/3 connection (`HttpClientResendInfo::recycled` counts them), up to `MaxRecycledResends`
+  (8) times per request (`isUncountedResend()`; past it they count as any other, so the attempts of a request are
+  bounded by 1 + `MaxRecycledResends` + `max_request_retries`, and one more for the end of an HTTP/3 connection,
+  whatever the server does); the method rule still applies (`canRetryRequest()`: a request that may have been sent
+  is sent again only for an idempotent method), and nothing is sent again with `max_request_retries` 0.  A request
+  that the server refuses on a connection that still takes requests (REFUSED_STREAM, H3_REQUEST_REJECTED) is not
+  such a failure and counts.  Under load, many requests share connections that the server recycles every few
+  requests, and such failures would otherwise use up the retries of a request that the server never refused.
+  The argument of an `HTTPCLIENT-NOT-READY` error of a stream says whether the connection was ready when the stream
+  took it and ended since (`connection_ended`), and whether it was taken from the pool (`connection_reused`;
+  `HttpClientStreamHandle::getNotReadyArg()`).  The request operation of `requestAsync()`
+  (`HttpClientRequestPollOperation`) decides such a refusal by a connection that ended with `resendRequest()`; the
+  asynchronous request and SSE start operations of RestClientIo with `RestClientIoAsyncConnector::refused()`, which
+  applies the same counts and bound, and its ping operation counts it as a failed connection attempt past
+  `MaxRecycledResends`.  They took a connection again without counting before; a busy or connecting connection is
+  still taken again without counting (qore#8955).
+
+A readiness wait that expires without an error raises `HTTPCLIENT-TIMEOUT` with the time actually waited
+(`waited_ms`) besides the limit of the wait (`timeout_ms`).
+
 ### Address Family Race (HTTP/3)
 
 An HTTP/3 connection's poll operation (`SocketQuicClientPollOperation`, given an unbound UDP socket) resolves the host
@@ -528,7 +592,52 @@ connection is still connecting releases only its own stream reservation, and the
 connecting, bounded by `connect_timeout`, for other waiters and later requests.  A synchronous
 happy-eyeballs race that the caller's deadline cuts off goes on in a background thread (counted in
 `in_flight`, its candidates closed by `closeAll()`), with the creation of the key still claimed, and its
-winner is pooled; so a link slower than the request timeout still gets a connection.  Deadlines are on
+winner is pooled; so a link slower than the request timeout still gets a connection.  As no caller waits for
+that winner, it is pooled only while the pool of the origin holds fewer than `max_connections_per_host` open
+connections that can take requests (neither closed nor draining), and closed otherwise (`poolRaceWinnerLocked()`
+and `closeUnpooledRaceWinner()`, which the unwaited winner of an async race shares; qore#8956).  The close is
+recorded and made with the cancellation of the thread deferred (`closeOutsidePool()`), so a pending cancellation
+cannot leave the winner open (qore#8960).
+
+Every check of `max_connections_per_host` counts the same connections, the open connections of the pool that can take
+requests (`countOpenPooledLocked()`, `atConnectionLimitLocked()`), and `getConnection()` checks the limit twice:
+before it creates a connection and again, under the pool's lock, when it adds the new connection to the pool, as the
+lock is not held while the connection is created (qore#8960).  The second check matters whenever another connection
+can be pooled meanwhile, for example when a waiter's wait for the creation claim times out while a background race
+still runs (the waiter takes the claim over and creates its own connection, and the background race can pool its
+winner meanwhile), when the winner of an async race is pooled, or when an async caller pools its connection.  A new
+connection that finds the pool full is closed before it carries a request, and the request starts again from the pool,
+where it takes the pooled connection (or gets `HTTPCLIENT-CAPACITY-ERROR` when no pooled connection can take it, as a
+request that finds the pool full before it creates a connection does).  The new connection is never handed to the
+request outside the pool: nothing would close it then (neither `closeAll()` nor the pool's eviction and idle cleanup),
+`getStats()` would not count it, and a lease (`leaseConnection()`) could not be released back to the pool.  A new
+connection that a failure, also a cancellation in the wait for the pool's lock, leaves outside the pool is closed, as
+in the asynchronous path.
+
+The asynchronous path for a protocol that is set (`startSingleConnectionAsync()`, called by `acquireConnectionAsync()`
+when its pooled fast path finds no connection that the caller can use) checks the pool and the limit like
+`getConnection()`: before it creates its connection and again, under the pool's lock, when it pools it (qore#8964).
+The first check runs with `async_race_lock` held, which serializes the async callers: a second async caller that
+waited for the lock while the first created its connection finds that connection in the pool and uses it, and a full
+pool gives its pooled connection or its error, so no connection is created then.  It claims the creation when no other
+request claims it, so a synchronous request that starts meanwhile and creates a connection that takes more than one
+request waits for its connection and takes it from the pool (a synchronous request for an HTTP/1.1 connection takes no
+claim, see below), and releases the claim when the call ends.  It never blocks, so it does not wait for a claim that
+another request holds (a synchronous request that creates a connection, or a background race); whichever connection is
+pooled second is checked against the limit.  When the async connection is second and the pool is full, it is closed
+before it carries a request (`closeOutsidePool()`), and the async caller is given the pooled connection that can take
+a request, chosen as a synchronous request at the limit chooses it (`reserveAtLimitLocked()`, without keeping the
+stream reserved, as the async caller holds no stream), or gets `HTTPCLIENT-CAPACITY-ERROR` when none can; the error
+handling refers to the new connection only, so a failure after the handoff never closes the pooled connection.  When the
+synchronous request's connection is second, its own second check closes it.  The pooled fast path of
+`acquireConnectionAsync()` evicts the dead connections that it finds, as the first scan of `getConnection()` does, so
+they do not count against the limit.  Both scans of the async path use the pinned connection of a persistent session
+before any other connection, as `getConnection()` does (the pin is read once, before any lock is taken), and skip the
+other connections leased for a session and never evict them, as the synchronous scan and the idle cleanup do (#6194).
+The scan before creation does not evict the dead connections that it finds (they count against the limit until the
+next scan evicts them), as in `getConnection()`.
+
+Deadlines are on
 the monotonic clock (`clock_get_monotonic_us()`), and waits are rounded up to milliseconds; whether a
 request may be sent again is decided by the stream's `requestDeadlineExpired()` flag, not by comparing
 clocks after a wait.
@@ -541,12 +650,52 @@ the closing of a race's candidates (`heCloseLegs()`) run with the cancellation o
 which raises a pending cancellation again, so a creation that a cancellation ended would otherwise keep its claim,
 and later requests would wait for a creation that nobody makes (qore#8891).  `getConnection()` sets up the release
 before it takes the claim, so no cancellation point lies between them.  An asynchronous race
-(`acquireConnectionAsync()`) holds its claim from one step to the next: a step that fails, also with a
-cancellation of its thread, tears the race down (an `on_error` of the step: its candidates are closed, except a
-winner that the step already pooled, which other callers can use), while a caller that stops driving the race
-between steps must abandon it (`abandonAsyncHEForUrl()`), or the race keeps its candidates and its claim.  The race
+(`acquireConnectionAsync()`) holds its claim until it ends: the manager drives it to its end on callback workers of
+its I/O controller, whether or not a caller still waits for it, and a step that fails, also with a cancellation of
+its thread, tears the race down (its candidates are closed, except a winner that the step already pooled, which
+other callers can use); a caller that stops waiting leaves nothing behind (qore#8913, see
+[http-client-async-happy-eyeballs.md](http-client-async-happy-eyeballs.md)).  The race
 is registered as soon as its HTTP/3 candidate is submitted, before it claims the creation, and a single connection
 (a protocol that is set) that a failure leaves outside the pool is closed, so no candidate is left without an owner.
+
+Only the creation of a connection that can take more than one request (HTTP/2, HTTP/3, a happy-eyeballs race) is claimed
+by a synchronous request: the requests that wait for it take streams of its connection.  A request that creates an
+HTTP/1.1 connection takes no claim, as its connection takes only its own request: the requests that need HTTP/1.1
+connections create them at the same time (qore#8933).  It still waits for a claim that is held (a race or an HTTP/2 or
+HTTP/3 creation, whose connection it can share, or an async caller's claim), as other requests do, and takes it over
+when its wait times out; when the claim ends, it scans the pool again and claims nothing (a request that was given a
+place of the limit while it waited for one creates its connection without a wait).  It finds that it creates an HTTP/1.1
+connection in its scan of the pool (`createsSingleStreamConnectionLocked()`, the protocol resolved without its log), and
+goes back for the claim if the protocol resolved again at the checkout differs.  A waiter woken while the claim that it
+waits for is still held (the release of another key's claim, as every key shares `create_cond`) waits again without a
+scan of the pool.
+
+With a `max_connections_per_host` limit, each HTTP/1.1 creation holds a place of the limit (`single_creations`, under
+`pool_lock`) from the check of the limit at the checkout until its connection is pooled, when the connection takes the
+place, or until the creation ends otherwise, so that concurrent creations start no more connections than the pool has
+room for: the check of a request that would start such a creation, and the grant of a place, count these places
+(`atSingleCreationLimitLocked()`), while the pool is checked as before (`atConnectionLimitLocked()`) when a connection
+is added to it, so a race or an async caller that pools a connection meanwhile makes a creation's connection close
+before it carries a request, as before.  A request that finds every place held, with creations in progress, waits for
+one in `single_waiters` (an `HttpClientSlotWaiter` each, in the order of arrival).  A checkout first gives the places
+that pooled connections freed when they closed to the requests that wait, so requests are left waiting only at the
+limit, and a request that finds requests waiting queues behind them.  A creation that ends gives the places that are
+free then to the first requests that wait (`grantSingleSlotsLocked()`), counting each place for its request at once, so
+a request that arrives meanwhile cannot take it; the request is woken and creates its connection.  When no creation is
+left, the requests that still wait are woken, and each takes a pooled connection or gets `HTTPCLIENT-CAPACITY-ERROR`, as
+at the limit; these requests keep no place in the order: one that finds the places held again by creations that started
+meanwhile queues again, behind the requests that wait then.  A request is woken only for these events and the shutdown
+of the manager, and scans the pool only after them.  Its wait is bounded like the wait for a claim (the connect timeout
+with its grace, and the request's time, which raises `HTTPCLIENT-TIMEOUT`); the bound of the connect timeout applies to
+each wait, so a request that queues again waits again for up to that time, and only the request's time bounds its waits
+together.  When the connect timeout ends a wait, the request leaves the queue under `pool_lock`, and takes a place that
+it was given before it left (`removeSlotWaiterLocked()` returns its state); otherwise it takes a pooled connection or
+gets the error of a full pool.  `HttpClientSlotWaiter::wait()` checks the state of the request under its own mutex
+before each wait, so a place given before the request waits is not missed.  A request that leaves the queue with an
+error, also a cancellation, gives back a place that it was given meanwhile, and a creation that ends with an error, also
+a cancellation, gives back its place, both with the cancellation of the thread deferred, as for the release of a claim.
+A request that was given a place and finds at its checkout that the origin no longer takes HTTP/1.1 gives the place back
+before it goes for the claim.
 
 ## Module Registration
 

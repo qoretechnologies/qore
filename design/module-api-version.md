@@ -94,7 +94,7 @@ linked statically, qcc -S), and pushes with the generic in-place helper if it is
 existing declaration or layout changes.
 
 `TypedHashDecl::createRuntime(label)`, `addRuntimeMember(name, type, xsink)`, `sealRuntime(xsink)`, `isRuntime()` and
-`getRuntimeCount()`, with their feature macro `_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported
+`getRuntimeCount()` and `getProgramRuntimeCount(pgm)` (#8764), with their feature macro `_QORE_HAS_RUNTIME_HASHDECL` (qore/TypedHashDecl.h), add exported
 methods under API 2.4 (#2152); the layout of `TypedHashDecl` does not change (the state is in its private part).
 The identity of a runtime hashdecl is allocated by the library, not by the caller, and the seal is enforced in every
 build: the header record (`cmake/module-api-headers.txt`) is updated for these additive methods, which nothing built
@@ -173,7 +173,112 @@ exported class under API 2.4 (#8758): a binary module makes its blocking waits q
 types with it (see derived-type-retirement.md "Quiescent waits (1c)"); its deleted `operator new` (it is stack-only) adds
 no symbol, and a module built with the previous headers does not use it (its waits hold back the free of retired
 declarations, as before).  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4
-library (modules are opened with lazy binding) and fails with a symbol lookup error at its first wait.
+library (modules are opened with lazy binding) and the dynamic linker ends the whole process with a symbol lookup
+error at its first wait (with immediate binding, `RTLD_NOW` or `-z now`, the load fails instead).
+
+`QoreClass::setReleasePrivateDataAfterDestructors()` (qore/QoreClass.h, with the feature macro
+`_QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS` in qore/Qore.h) adds a nonvirtual exported member function under
+API 2.4 (#8753): a builtin class marked with it (and without a destructor) keeps its private data until all the
+destructors of an object have run; the flag is in the private part of the class, so the layout of `QoreClass` is unchanged, and a module built
+with the previous headers does not use it.
+
+`AbstractHttpPollConnectionPriv` (qore/AbstractHttpPollConnection.h) gets an exported destructor, the exported
+`getLink()` and a private `std::atomic<AbstractHttpPollConnectionLink*>` member under API 2.4 (#9092): the HTTP client
+poll operations hold a weak, checked link to their connection in place of a raw pointer.  The member changes the
+layout of the class and of `HttpClientConnectionBase` (qore/HttpClientConnection.h), which derives from it; the change
+is recorded without an API increment because both classes are new in Qore 3.0, no released module uses them, and no
+binary module in the Qore module repositories creates or derives from them (only `libqore`'s own HTTP/1, HTTP/2 and
+HTTP/3 connections do); a module built against the earlier 2.4 headers that derives from either class must be rebuilt.
+
+`QoreExternalProgramHold` (with the feature macro `_QORE_HAS_EXTERNAL_PROGRAM_HOLD`, qore/QoreProgram.h) adds an
+exported class under API 2.4 (#8856), whose constructor and destructor are exported and whose data is private (a
+pointer): it holds a Program against its deletion without entering it, so that the reflection module can read the
+values of a Program that another thread deletes.  No existing declaration or layout changes, and a module built with
+the previous headers does not use it.
+
+The three overloads of `qore_program_find_decl_namespace()` (for a `QoreClass`, a `TypedHashDecl` and a `QoreEnumDecl`,
+qore/QoreReflection.h) and `TypedHashDecl::getProgramDepRef()` (with the feature macro
+`_QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF`, qore/TypedHashDecl.h) add exported functions and a nonvirtual exported
+member function under API 2.4 (#8591): the reflection module finds the namespace of a declaration in the Program that
+it is in, and retains the Program that declares a typed hash, as either can be deleted in another thread.  The layout
+of `TypedHashDecl` is unchanged, and a module built with the previous headers does not use them.
+
+`qore_ascii_tolower()`, `qore_ascii_toupper()`, `qore_ascii_strcasecmp()`, `qore_ascii_strncasecmp()` and
+`qore_ascii_casecmp_sized()` (qore/common.h) add inline functions under API 2.4 (#9175), and the inline comparators
+`ltcstrcase`, `ltstrcase` and `eqstrcase` there compare with them (`qore_ascii_strcasecmp()`, and
+`qore_ascii_casecmp_sized()` for `ltstrcase`) instead of the C library's `strcasecmp()`: protocol tokens are compared
+without regard to ASCII case whatever the locale of the process.  No exported symbol or layout changes; in the C
+locale both comparisons order strings without NUL bytes alike, so a module built with the previous headers (which
+keeps its own inline copy of the old comparators) agrees with the library except under a locale that folds ASCII
+letters otherwise.
+
+`QoreClass::setConstructorRunsBaseClassConstructors()`, `QoreClass::constructorRunsBaseClassConstructors()` (qore/QoreClass.h)
+and `QoreObject::execBaseClassConstructors()` (qore/QoreObject.h), with the feature macro
+`_QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS` (qore/Qore.h), add nonvirtual exported member functions under API 2.4
+(#8874): a builtin constructor runs the constructors of the base classes of its class itself, with arguments it
+chooses; the flag is kept in the private part of the class, so no layout changes, and a module built with the previous
+headers does not set it (the base classes are constructed before its builtin constructors, as before).  As with every
+additive 2.4 export, a module built with the macro loads into an earlier 2.4 library (modules are opened with lazy
+binding) and fails with a symbol lookup error at its first call of the new functions (in its initialization).
+
+`QoreString::needsEncodingConversion()` (qore/QoreString.h, with the feature macro
+`_QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION`) adds a nonvirtual exported member function under API 2.4 (#8722): it
+tells whether `QoreString::convertEncoding()` converts the text to an encoding, which it does for another encoding and
+for a string in a generic Unicode encoding (`"UTF-16"`, `"UTF-32"`) that starts with a byte order mark (#8709).  The
+inline `TempEncodingHelper` compares the encodings first, as before, and calls it for a string that is already in the
+encoding asked for when that is not UTF-8, which is never a generic encoding.  Whether an encoding is generic is
+private to the library (`qore_encoding_private::isGenericUnicode()`), so the inline code cannot decide it;
+`convertEncoding()`, the value helpers, `string()` and `convert_encoding()` use the same private rule
+(`qore_string_private::needsEncodingConversion()`).  The change of inline behavior is recorded without an API
+increment: a module built with the previous headers keeps the old behavior (it uses such a string as it is, as every
+released version did) and nothing it does goes wrong in another way, and no layout changes.  A module built with the
+new headers must run with a library that exports the function: keep the runtime paired with the headers.  As with
+every additive 2.4 export, such a module loads into an earlier 2.4 library (modules are opened with lazy binding) and
+fails with an unresolved symbol (symbol lookup error) at its first use of `TempEncodingHelper` with a string that is
+already in the encoding asked for, if that is not UTF-8: ordinary strings too, ex: an ISO-8859-1 string for
+ISO-8859-1.
+
+The `TempEncodingHelper` constructors, `set()` and its private `set_intern()` are declared
+`__attribute__((always_inline))` with GCC-compatible compilers (#8722), so that their code, which calls
+`QoreString::needsEncodingConversion()` out of line, is inlined into every caller and the common paths pay no call (in
+the library, GCC had stopped inlining `set_intern()` into many callers once the check was added). The attributes change
+no declaration, behavior or layout: a compiler without them compiles the same code, without the forced inlining, and a
+module built with the previous headers has its own copy of the same code. The header record
+(`cmake/module-api-headers.txt`) is updated without an API increment.
+
+`QoreEnumMember` (qore/QoreEnumDecl.h) gains a private `uint64_t identity` and the public inline `getIdentity()` under
+API 2.4 (#8633), and its layout grows by 8 bytes.  Modules use enum members through pointers to members that the library
+created (`QoreEnumDecl::findMember()`, `QoreEnumDecl::findMemberByValue()`, `QoreEnumMemberIterator::getMember()` and
+the member pointer of an enum `QoreValue`), and `===` of enum values is compared in the library, so a module built with
+the previous headers is not affected.  There is no feature macro.  A module built with the new headers that calls
+`getIdentity()` must be paired with a library that has this field: earlier 2.4 libraries, which do not, are incompatible
+with such a module, as the inline call reads past the end of the member (undefined behavior): nothing reports the
+mismatch at load or at the call.  The header record (`cmake/module-api-headers.txt`) is updated without an API
+increment.
+
+`QoreClass::setVariantCallableObjectCheck()`, its callback type `q_external_variant_callable_object_t` and the feature
+macro `_QORE_HAS_VARIANT_CALLABLE_OBJECT_CHECK` (qore/QoreLib.h) are added under API 2.4 (#8566): a check of the
+variants with `QCF_CONDITIONAL_ACCESS` that also gets the object of the call, called instead of the check of
+`setVariantCallableCheck()` (#8285) while it is set.  The class layout is unchanged (the check is held in the private
+part of the class), `setVariantCallableCheck()` is unchanged, and a module built with the previous headers does not use
+the new check.  As with every additive 2.4 export, a module built with the macro loads into an earlier 2.4 library
+(modules are opened with lazy binding) and fails with a symbol lookup error at its first call of the setter.
+
+`qore_rt_take_param_raw()` and `qore_rt_take_param_raw_aot()` add exported functions under API 2.4 (#8304): a standard
+entry of native code that calls its fast entry moves the value of a parameter of no reference type out of its runtime
+variable with them, keeping a reference that the variable holds (see `design/standard-entry-wrapper.md`).  AOT code
+declares `qore_rt_take_param_raw_aot()` weakly in the same way (unless it is linked statically with libqore); where the
+symbol is absent the code does the same with the exports that it had before: it loads a reference that the variable
+holds with `qore_rt_load_local_raw_aot()` and moves any other value with `qore_rt_take_param_aot()`, so the behavior
+does not depend on the presence of the export.
+
+`qore_object_is_sandbox_governed()` (with the feature macro `_QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY`,
+qore/QoreSandboxManager.h) adds an exported function under API 2.4 (#9328): whether an object itself was created while
+a sandbox governed the code that created it, the C++ counterpart of `SandboxManager::isGovernedObject()`.  It reads
+what the object records in its private data (`qore/intern`, which is not installed), so no public declaration or
+layout changes, and a module built with the previous headers does not use it.  As with every additive 2.4 export, a
+module built with the macro loads into an earlier 2.4 library (modules are opened with lazy binding) and fails with a
+symbol lookup error at its first call.
 
 ## Guard
 

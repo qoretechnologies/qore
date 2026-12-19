@@ -17,6 +17,8 @@
 # Inputs (set by the emitted install(CODE) block):
 #   QORE_CATALOG_ROOT          catalog root to reconcile, with $ENV{DESTDIR} already applied
 #   QORE_CATALOG_MANIFEST      absolute path of this project's manifest below the root
+#   QORE_CATALOG_MANIFEST_LISTED  the same path without DESTDIR: listed in install_manifest.txt (qore#9464), as
+#                              file(INSTALL) lists what it installs, so that an uninstall from the manifest removes it
 #   QORE_CATALOG_NEW_MANIFEST  build-tree manifest listing this generation's fragments
 #   QORE_CATALOG_OWNERS        fragment file names this project owns (<Module>.json)
 #   QORE_CATALOG_SWEEP_FLAT    TRUE to run the one-time obsolete flat-layout sweep
@@ -223,6 +225,15 @@ if (NOT _qore_catalog_compare_result EQUAL 0)
             "'${_qore_catalog_manifest_tmp}': ${_qore_catalog_copy_result}")
     endif()
     file(RENAME "${_qore_catalog_manifest_tmp}" "${QORE_CATALOG_MANIFEST}")
+endif()
+# the manifest is an installed file of the project whether it was rewritten or already held this content; this script
+# is included by the install(CODE) block, so the list is the one cmake_install.cmake writes to install_manifest.txt
+# once: a full install runs the block of every component, and components that share a root share the manifest
+if (DEFINED QORE_CATALOG_MANIFEST_LISTED AND NOT "${QORE_CATALOG_MANIFEST_LISTED}" STREQUAL "")
+    list(FIND CMAKE_INSTALL_MANIFEST_FILES "${QORE_CATALOG_MANIFEST_LISTED}" _qore_catalog_listed_index)
+    if (_qore_catalog_listed_index EQUAL -1)
+        list(APPEND CMAKE_INSTALL_MANIFEST_FILES "${QORE_CATALOG_MANIFEST_LISTED}")
+    endif()
 endif()
 
 list(LENGTH _qore_catalog_removed _qore_catalog_removed_count)

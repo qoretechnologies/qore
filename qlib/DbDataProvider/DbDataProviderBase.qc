@@ -26,14 +26,21 @@
 public namespace DbDataProvider {
 #! The database data provider base class
 public class DbDataProviderBase inherits AbstractDataProvider {
-    private {
-        #! the database object, if required
+    private:internal {
+        # the database object, if required; private:internal, as a subclass that put a database object that it was lent
+        # in place of one of its own would act on the lent object's connection with the decisions taken for its own
+        # (qore#8977): subclasses read it with getDatabaseObject(), and set it once with setDatabaseObject()
         AbstractDatabase db;
+    }
+
+    private {
 
         #! Constructor options
         const ConstructorOptions = {
             "datasource": <DataProviderOptionInfo>{
                 "display_name": "Datasource",
+                # a connection string holds the password of the database (qore#9297)
+                "sensitive": True,
                 "short_desc": "The datasource connection string to use (or an 'AbstractDatasource' object)",
                 "type": (
                     AbstractDataProviderType::get(StringType),
@@ -77,16 +84,22 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! creates the object
     constructor(AbstractDatasource ds, *hash<auto> opts, *LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         db = AbstractDatabase::getDatabase(ds, opts);
     }
 
     #! creates the object
     constructor(AbstractDatabase db, *LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         self.db = db;
     }
 
     #! Creates the object from constructor options
     constructor(hash<auto> options, *LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         AbstractDatasource ds;
         if (copts.datasource instanceof AbstractDatasource) {
@@ -99,6 +112,8 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Creates the object with the given logger
     constructor(*LoggerInterface logger) : AbstractDataProvider(logger) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
     }
 
     #! Returns @ref True if the data provider supports transaction management
@@ -107,6 +122,30 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     */
     bool requiresTransactionManagement() {
         return True;
+    }
+
+    #! Returns the database object of the provider (for subclasses)
+    /** @return the database object that the provider was created with, if any
+
+        @since DbDataProvider 2.6
+    */
+    final private *AbstractDatabase getDatabaseObject() {
+        return db;
+    }
+
+    #! Sets the database object of a provider that was created without one (for the constructors of subclasses)
+    /** @param new_db the database object of the provider
+
+        @throw DB-PROVIDER-ERROR the provider already has a database object: it is not replaced
+
+        @since DbDataProvider 2.6
+    */
+    final private setDatabaseObject(AbstractDatabase new_db) {
+        if (db) {
+            throw "DB-PROVIDER-ERROR", sprintf("data provider %y already has a database object; it is not replaced",
+                self.className());
+        }
+        db = new_db;
     }
 
     #! Begins a transaction in the datasource
@@ -173,11 +212,15 @@ public class DbDataProviderBase inherits AbstractDataProvider {
     #! Throws \c DB-SANDBOX-ERROR if a sandbox restricts the caller, who cannot give SQL text (qore#6578)
     /** Uses Qore::SandboxManager::isRestricted(), which also sees a sandbox under a policy barrier: SQL text is I/O
         that the sandbox does not control, so a sandbox that allows uncontrolled APIs (ex: one that a host attaches
-        for resource limits only) does not restrict it
+        for resource limits only) does not restrict it.  It does not know the connection, so it refuses a tenant whose
+        sandbox does not allow uncontrolled APIs also on a connection of its own: code that knows the connection uses
+        checkRawSqlAllowed(string, AbstractDatasource) instead.  Code whose sandbox refuses SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") gives none either
+        (qore#9135)
 
         @param what what the caller gives, for the error message
 
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller
+        @throw DB-SANDBOX-ERROR a sandbox governs the caller, or refuses it SQL text
 
         @since DbDataProvider 2.5
     */
@@ -186,12 +229,73 @@ public class DbDataProviderBase inherits AbstractDataProvider {
             throw "DB-SANDBOX-ERROR", sprintf("code that a sandbox governs cannot give %s: it is SQL text, which "
                 "the database runs as it is", what);
         }
+        # code whose sandbox refuses SQL text, decided by the one rule of SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
+        }
+    }
+
+    #! Throws \c DB-SANDBOX-ERROR if the caller may not give SQL text to run on the given connection
+    /** For a datasource that the calling code gives the library itself (such as to the constructor of a record
+        iterator): code of a tenant gives SQL text on it, as it could run it on the datasource itself; other restricted
+        code gives none (qore#6578, qore#9135); see
+        @ref SqlUtil::sqlutil_check_caller_sql() "sqlutil_check_caller_sql()" and @ref sqlutil_sandbox_sql_text
+
+        @param what what the caller gives, for the error message
+        @param ds the connection that the SQL text would run on
+
+        @throw DB-SANDBOX-ERROR the caller may not give SQL text on \a ds
+
+        @since DbDataProvider 2.6
+    */
+    static checkRawSqlAllowed(string what, AbstractDatasource ds) {
+        # a datasource that the calling code gives the library itself: the caller's own (qore#9135)
+        sqlutil_check_caller_sql(SandboxManager::getCallerProgramId(), ds, what);
+    }
+
+    #! Throws an exception if the calling code may not run SQL text that it gives on the database object's connection
+    /** Code of a tenant gives SQL text only through a database object whose connection it may use: one that it
+        created (on a datasource that it was given or owns), one that the host made its own, or one on a connection that
+        it owns; not through one that it was only lent (\c DB-SANDBOX-ERROR, see
+        @ref SqlUtil::AbstractSqlUtilBase::checkCallerSql() "AbstractSqlUtilBase::checkCallerSql()"); other restricted
+        code gives none (qore#6578), and other code that the library acts for gives it only on the connection of a
+        database object that it may use (\c PERMISSION-DENIED, see
+        @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"):
+        SQL text runs on the connection as it is, with every table of the connection, as
+        @ref SqlUtil::AbstractDatabase::tryExecRaw() "AbstractDatabase::tryExecRaw()" would run it (qore#8977,
+        qore#9135).  Every provider of the module that calls it has a database object; one without (a subclass that
+        sets none) knows no connection that the caller may use, and refuses SQL text of a tenant (fails closed)
+
+        @param what what the caller gives, for the error message
+
+        @throw DB-SANDBOX-ERROR the caller may not give SQL text on the connection
+        @throw PERMISSION-DENIED the calling code may not use the connection of the database object
+
+        @since DbDataProvider 2.6
+    */
+    final private checkSqlOnConnection(string what) {
+        *AbstractDatabase d = db;
+        if (!d) {
+            # no connection that the caller may use: fails closed for a tenant, and for restricted code (qore#6578)
+            sqlutil_check_caller_sql(NOTHING, NOTHING, what);
+            return;
+        }
+        # the owner rule of the connection (qore#8977, qore#9135), with one owner test for both checks
+        if (!d.checkCallerSqlMayUseConnection(what)) {
+            throw "PERMISSION-DENIED", sprintf("code that was only lent the database object of %y cannot give %s: it "
+                "is SQL text, which runs on the connection as it is", d.getDatasourceDesc(), what);
+        }
     }
 
     #! Returns a table description hash from a field description
     /** @throw TABLE-DESC-ERROR error in table description
-        @throw DB-SANDBOX-ERROR a sandbox governs the caller and an index column is not a field (it would be written
-        into the SQL as an expression)
+        @throw DB-SANDBOX-ERROR an index column is not a field (it would be written into the SQL as an expression), and
+        the caller may not give SQL text on the connection (see checkRawSqlAllowed(string, AbstractDatasource))
+        @throw PERMISSION-DENIED an index column is not a field, and the calling code may not use the connection of the
+        database object (see checkSqlOnConnection(); since DbDataProvider 2.6)
+        @throw DB-SANDBOX-ERROR an index has a predicate (\c where) or a driver block (\c driver), and the caller's
+        sandbox refuses it SQL text (see @ref SqlUtil::sqlutil_check_caller_sql_fragment()
+        "sqlutil_check_caller_sql_fragment()"; since DbDataProvider 2.6)
     */
     hash<auto> makeTableDesc(string name, hash<string, AbstractDataField> fields, *hash<auto> opts) {
         hash<string, hash<GenericColumnInfo>> cols = map {$1.key: getColumnDesc(db, $1.value, opts)},
@@ -220,14 +324,32 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         }
         # process indexes
         if (opts.indexes) {
-            # an index column that is not a column is written into the SQL as an expression (qore#6578)
-            if (SandboxManager::isRestricted()) {
-                foreach hash<auto> ix in (opts.indexes.pairIterator()) {
-                    foreach auto col in (ix.value.typeCode() == NT_HASH ? ix.value.columns : ()) {
-                        if (col.typeCode() != NT_STRING || !fields{col}) {
-                            DbDataProviderBase::checkRawSqlAllowed(sprintf("the index expression %y of index %y "
-                                "(an index column must be a field)", col, ix.key));
-                        }
+            # an index column that is not a column is written into the SQL as an expression (qore#6578), which code
+            # of a tenant gives only on the connection of a database object that it owns (qore#8977)
+            # the predicate (where) and the driver block of an index are written into the SQL as they are and have no
+            # structured form: code whose sandbox refuses SQL text gives neither (qore#9135); the table is set up by
+            # this module, which SqlUtil does not check as library code, so the check is made here, and with no
+            # caller: as for an index expression, no caller of this method is exempt (the immediate caller of a
+            # subclass's createChildProviderImpl() is the DataProvider module, which acts for the code of the subclass)
+            bool check_sql = !SandboxManager::isCallerRawSqlAllowed();
+            foreach hash<auto> ix in (opts.indexes.pairIterator()) {
+                if (ix.value.typeCode() != NT_HASH) {
+                    continue;
+                }
+                foreach auto col in (ix.value.columns) {
+                    if (col.typeCode() != NT_STRING || !fields{col}) {
+                        checkSqlOnConnection(sprintf("the index expression %y of index %y (an index column must be a "
+                            "field)", col, ix.key));
+                    }
+                }
+                if (check_sql) {
+                    if (exists ix.value.where) {
+                        sqlutil_check_caller_sql_fragment(NOTHING, "index_where", ix.value.where, NOTHING,
+                            sprintf("the predicate %y of index %y", ix.value.where, ix.key));
+                    }
+                    if (exists ix.value.driver) {
+                        sqlutil_check_caller_sql_fragment(NOTHING, "index_driver", ix.value.driver, NOTHING,
+                            sprintf("the \"driver\" key of index %y", ix.key));
                     }
                 }
             }
@@ -287,20 +409,85 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" that the host created beforehand (see
         @ref sandbox_raw_datasource_host_duties)
 
-        @param datasource_lookup the lookup, with the signature <tt>AbstractDatasource sub (string name)</tt>
+        The lookup chooses the datasource that every caller, the host included, gets for a name, and so where the
+        caller's data goes: it is set or removed only by code that may take the connection of an object that it does
+        not own (see @ref SqlUtil::sqlutil_check_connection_callback_registration()
+        "sqlutil_check_connection_callback_registration()"), and getDatasource() and getTable() do not call a lookup
+        whose code is restricted (\c PERMISSION-DENIED; see @ref SqlUtil::sqlutil_check_connection_callback_code()
+        "sqlutil_check_connection_callback_code()") (since DbDataProvider 2.8)
+
+        @param datasource_lookup the lookup, with the signature <tt>AbstractDatasource sub (string name)</tt>, or
+        @ref nothing to remove it (since DbDataProvider 2.8)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the lookup is the code of a sandboxed %Program; or the calling code may not take the
+        connection of an object that it does not own (code restricted from external information or from database
+        access, with or without a sandbox, code of a tenant or of a sandbox of tenant isolation; since DbDataProvider
+        2.8)
     */
-    static setDatasourceLookup(code datasource_lookup) [dom=PROCESS_CONTROL] {
+    static setDatasourceLookup(*code datasource_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's datasources (qore#6747); code that a trusted (governed)
         # sandbox governs sets only one with no code or provenance of a sandbox (qore#7838)
         DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "datasource lookup", "",
-            datasource_lookup);
+            datasource_lookup, !exists datasource_lookup);
+        # it chooses the datasources of every caller: only for code that may take the connection of an object that it
+        # does not own (qore#9385)
+        SqlUtil::sqlutil_check_connection_callback_registration("DbDataProvider configuration", "datasource lookup",
+            !exists datasource_lookup);
         DbDataProviderBase::datasource_lookup = datasource_lookup;
     }
 
     #! Sets the table lookup
-    static setTableLookup(code table_lookup) [dom=PROCESS_CONTROL] {
+    /** The lookup is called with a datasource name (or an @ref Qore::SQL::AbstractDatasource "AbstractDatasource")
+        and a table name and returns the table (see getTable()); like the datasource lookup (see
+        setDatasourceLookup()), it runs for the code that asks for the table, also for restricted code and code
+        restricted from database access, governed by that code's sandbox, if any.
+
+        Registering a table lookup lends such code every table object that the lookup returns for it:
+        - the code reads and writes the table through the object, as through any table object that it holds
+        - a table object that the host created beforehand is one that the code was given, so the code may also use it
+          in a query of another table of its connection that it holds (a join, an \c in_select sub-select, the source
+          of an insert-select; see @ref SqlUtil::AbstractTable::getSubtableFromObject()
+          "AbstractTable::getSubtableFromObject()"); an object that the lookup creates when it is called for such code
+          is not one that the code was given
+        - a table object that the lookup returns for such code and that the code does not own gives it no connection
+          (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()"), nor any SQL or
+          statement of its own on the connection (the \c tryExec*() and \c getStatement*() methods of
+          @ref SqlUtil::AbstractTable "AbstractTable"); only a table object that the code owns
+          (@ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()") gives
+          it the connection
+
+        A lookup that serves such code therefore returns only the tables that the code may use; it can tell such code
+        from the host's own (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" and
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()").
+
+        @param table_lookup the lookup, with the signature
+        <tt>AbstractTable sub (auto datasource, string table)</tt>, where \a datasource is the datasource name or the
+        @ref Qore::SQL::AbstractDatasource "AbstractDatasource" given to getTable(), or @ref nothing to remove it
+        (since DbDataProvider 2.8)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the lookup is the code of a sandboxed %Program; or the calling code may not take the
+        connection of an object that it does not own (code restricted from external information, with or without a
+        sandbox, code restricted from database access, code of a tenant or of a sandbox of tenant isolation; see
+        @ref SqlUtil::sqlutil_check_connection_callback_registration()
+        "sqlutil_check_connection_callback_registration()"; since DbDataProvider 2.8): the lookup is called with the
+        datasources of every caller
+
+        @note getTable() does not call a lookup whose code is restricted (\c PERMISSION-DENIED; see
+        @ref SqlUtil::sqlutil_check_connection_callback_code() "sqlutil_check_connection_callback_code()"; since
+        DbDataProvider 2.8): getTable(AbstractDatasource, string) would give it the caller's datasource, and
+        getTable(string, string), which gives it only the names, would let it choose the table, and so the connection,
+        that the caller gets
+    */
+    static setTableLookup(*code table_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's tables (qore#6747, qore#7838)
-        DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "table lookup", "", table_lookup);
+        DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "table lookup", "", table_lookup,
+            !exists table_lookup);
+        # it is called with the datasources that every caller gives getTable(): only for code that may take the
+        # connection of an object that it does not own (qore#9385)
+        SqlUtil::sqlutil_check_connection_callback_registration("DbDataProvider configuration", "table lookup",
+            !exists table_lookup);
         DbDataProviderBase::table_lookup = table_lookup;
     }
 
@@ -320,8 +507,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         allowed, and the datasource that the lookup returns is checked when it opens (see setDatasourceLookup())
     */
     static AbstractDatasource getDatasource(string ds_string) {
-        if (datasource_lookup && (ds_string !~ /:/)) {
-            return DbDataProviderBase::datasource_lookup(ds_string);
+        # read once: the lookup that is checked is the one that is called (qore#9385)
+        *code lookup = datasource_lookup;
+        if (lookup && (ds_string !~ /:/)) {
+            # the lookup chooses the caller's datasource: never if its code is restricted (qore#9385)
+            SqlUtil::sqlutil_check_connection_callback_code(lookup, "DbDataProvider datasource lookup");
+            return lookup(ds_string);
         }
         # a connection string opens a connection of its own: code restricted from the DATABASE domain uses only the
         # datasources that the host provides, also through other module code, a closure or a callback (qorus#856,
@@ -341,8 +532,13 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Returns an AbstractTable object from the given datasource and table strings
     static AbstractTable getTable(string ds_string, string table_string) {
-        if (table_lookup && (ds_string !~ /:/)) {
-            return DbDataProviderBase::table_lookup(ds_string, table_string);
+        # read once: the lookup that is checked is the one that is called (qore#9385)
+        *code lookup = table_lookup;
+        if (lookup && (ds_string !~ /:/)) {
+            # the lookup gets only the names, but chooses the table, and so the connection, that the caller gets: never
+            # if its code is restricted (qore#9385)
+            SqlUtil::sqlutil_check_connection_callback_code(lookup, "DbDataProvider table lookup");
+            return lookup(ds_string, table_string);
         }
         AbstractDatasource ds = DbDataProvider::getDatasource(ds_string);
         return AbstractTable::getTable(ds, table_string);
@@ -350,8 +546,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Returns an AbstractTable object from the given datasource and table arguments
     static AbstractTable getTable(AbstractDatasource ds, string table_string) {
-        if (table_lookup) {
-            return DbDataProviderBase::table_lookup(ds, table_string);
+        # read once: the lookup that is checked is the one that is called (qore#9385)
+        *code lookup = table_lookup;
+        if (lookup) {
+            # the lookup gets the caller's datasource: never if its code is restricted (qore#9385)
+            SqlUtil::sqlutil_check_connection_callback_code(lookup, "DbDataProvider table lookup");
+            return lookup(ds, table_string);
         }
         return AbstractTable::getTable(ds, table_string);
     }

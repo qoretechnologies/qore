@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode, qcc and its executables in child processes
+# test-platform: macos - the AOT float expression summaries of functions that return through private float locals
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class AOTFloatLocalExpressionTest
+
+/*  The promotion of a private float local leaves the snapshot of its value for the return (RefSelf) and the cleanup of
+    its slot (UninstantiateLocal) in a function of one block; the float expression summary of the function takes both
+    as inert, so that the function has a summary (#5578 port of 0d4171b608; QORE_DISABLE_AOT_FLOAT_LOCAL_EXPRESSION).
+    A function with another access to a local, a local of another type, a captured local, effects, cleanup, a loop or
+    more than one block has none.  The fixtures must give the same results in each mode and in qcc executables, and
+    the symbol index of a module compiled from AOTFloatLocalExpressionSummary.qr must have the summaries of the
+    functions that can have one and only those.
+*/
+class AOTFloatLocalExpressionTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
+        string summary_source = get_script_dir() + "/AOTFloatLocalExpressionSummary.qr";
+        const Expected = "float-local-expression: ok\n";
+        #! the fixtures and their output
+        const Fixtures = {
+            "AOTFloatLocalExpression.qr": Expected,
+            "AOTFloatLocalExpressionSummary.qr": "float-local-summary: ok\n",
+        };
+        const Disable = "QORE_DISABLE_AOT_FLOAT_LOCAL_EXPRESSION=1 ";
+
+        #! the functions of the summary fixture that have a summary through their private float locals
+        const LocalSummaries = ("localIdentity", "localAffine", "localConstant", "localReassign", "localDivide");
+        #! the functions of the summary fixture that have none
+        const NoSummaries = ("localCopies", "localParameter", "localAuto", "localOptional", "localLoop", "localEffect",
+            "localOwned", "localExit", "localCapture", "localBranch", "localIntCleanup", "localHashCopy");
+    }
+
+    constructor() : Test("AOT float expressions through private locals", "1.0", \ARGV) {
+        addTestCase("results in each mode", \checkModes());
+        addTestCase("qcc executables", \checkQcc());
+        addTestCase("summaries in the symbol index of a compiled module", \checkSummaries());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its standard output
+    private string run(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " " + (map quote($1), args).join(" "));
+        if (r.mode) {
+            ExecModeHarness::check_native(r);
+        }
+        assertEq(0, r.rc, r.out);
+        return r.out;
+    }
+
+    private checkModes() {
+        foreach string prefix in (("", Disable)) {
+            foreach string mode in (("ast", "ir", "jit", "tiered")) {
+                foreach hash<auto> fixture in (Fixtures.pairIterator()) {
+                    assertEq(fixture.value, run((qore, "--exec-mode=" + mode, get_script_dir() + "/" + fixture.key),
+                        prefix), prefix + mode + " " + fixture.key);
+                }
+            }
+        }
+    }
+
+    #! the fixtures compiled with qcc give the results of the interpreter
+    private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        TmpDir dir("qore-float-local-expression-");
+        string executable = dir.path + "/fixture";
+        foreach string prefix in (("", Disable, "QORE_AOT_EH=1 ", "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
+            foreach string level in (("-O0", "-O3")) {
+                foreach hash<auto> fixture in (Fixtures.pairIterator()) {
+                    string label = sprintf("%s%s %s", prefix, level, fixture.key);
+                    run((qcc, level, "--strip-source", "-o", executable, get_script_dir() + "/" + fixture.key),
+                        prefix);
+                    assertEq(fixture.value, run((executable,)), label);
+                    unlink(executable);
+                }
+            }
+        }
+    }
+
+    #! the symbol index of a module compiled from the summary fixture records the summaries of its functions
+    private checkSummaries() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        TmpDir dir("qore-float-local-summary-");
+        string module = dir.path + "/AOTFloatLocalExpressionSummary.qo";
+        foreach string prefix in (("", Disable)) {
+            foreach string level in (("-O0", "-O3")) {
+                string label = prefix + level;
+                run((qcc, level, "-c", "--strip-source", "--output-dir=" + dir.path, summary_source), prefix);
+                string symbols = run((qcc, "--dump-index-json", module));
+                foreach string name in (LocalSummaries + NoSummaries) {
+                    *bool summarized = hasSummary(symbols, name);
+                    assertEq(True, exists summarized, label + ": " + name + " is in the index");
+                    assertEq(!prefix && inlist(name, LocalSummaries), summarized, label + ": summary of " + name);
+                }
+                unlink(module);
+            }
+        }
+    }
+
+    #! returns True if a record of the function in the index has float expression nodes, False if none has, or
+    #! NOTHING if the function has no record with the nodes
+    private static *bool hasSummary(string symbols, string name) {
+        *bool found;
+        foreach string line in (symbols.split("\n")) {
+            if (!line.contains("\"qore_path\": \"" + name + "(")) {
+                continue;
+            }
+            *list<*string> nodes = line =~ x/"float_expression_nodes": \[([^\]]*)\]/;
+            if (!nodes) {
+                continue;
+            }
+            if (nodes[0]) {
+                return True;
+            }
+            found = False;
+        }
+        return found;
+    }
+}

@@ -36,6 +36,8 @@
 
 class QoreExternalProgramLocation;
 class QoreClass;
+class TypedHashDecl;
+class QoreEnumDecl;
 class QoreNamespace;
 class QoreProgram;
 class QoreTypeInfo;
@@ -172,15 +174,22 @@ public:
     //! evaluates the initialization expression for the member and returns the referenced value
     /** The expression is code of the Program that declared the member, which must not have been deleted; use the
         variant that takes the class or hashdecl of the member to have that checked
+
+        The expression is evaluated without an object, in the context of the class that declares a normal member; a
+        \c MEMBER-INITIALIZER-ERROR exception is raised for one that needs an object (see
+        getDefaultValue(const QoreClass&, ExceptionSink*) const)
     */
     DLLEXPORT QoreValue getDefaultValue(ExceptionSink* xsink) const;
 
     //! evaluates the initialization expression for a member of the given class and returns the referenced value
     /** @param cls the class that declares the member
         @param xsink Qore-language exception info is stored here; \c PROGRAM-ERROR is raised if the Program that
-        defined the class has been deleted
+        defined the class has been deleted, \c MEMBER-INITIALIZER-ERROR if the initialization expression of a normal
+        member needs an object (it refers to \c self, to a member or a method of the object, or uses the
+        \c background operator, also in a closure that it creates); such an expression is not evaluated
 
-        The Program that defined the class is kept while the expression is evaluated
+        The Program that defined the class is kept while the expression is evaluated; it is evaluated without an
+        object, in the context of the class that declares the member, and outside of any closure of the caller
 
         @since %Qore 3.0
     */
@@ -382,7 +391,8 @@ public:
         variant: against the options of the Program that the call runs in (the Program that defines a user variant,
         otherwise \a pgm), and the domains declared on a user variant against those of the code making the call, which
         is \a pgm if the call enters it first (a function that another Program defines, called in a \a pgm that is not
-        the current Program), otherwise the calling code.
+        the current Program), otherwise the calling code.  The check of a builtin variant of an uncontrolled API
+        includes the restriction classes that its runtime does not enforce (qore#7832), as that of a call does.
 
         @note Do not use this function with class methods
     */
@@ -853,6 +863,41 @@ DLLEXPORT std::string qore_describe_functional_domains(int64 domain);
 */
 DLLEXPORT const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns);
 
+//! Returns the namespace in a Program's namespace tree that corresponds to the namespace that declared a class
+/** As qore_program_find_namespace() for the namespace of the class, which is kept from being destroyed while it is
+    looked up: it can belong to another Program than \a pgm (a class of another Program reached in \a pgm), which can
+    destroy it in another thread (qore#8591).  The caller is in \a pgm (QoreExternalProgramContextHelper), which keeps
+    the namespace returned, one of its own tree, from being destroyed while the caller is in it.
+
+    @param pgm the Program to look the namespace up in; the caller is in it
+    @param cls the class
+    @param missing_path set to the path of the namespace of the class (with a leading \c "::") if \a pgm has no
+    namespace with that path; left as it is if the class has no namespace
+
+    @return the namespace in \a pgm, or nullptr if the class has no namespace (none, or the Program that owns it has
+    been deleted) or if \a pgm has no namespace with its path (\a missing_path is set then)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreClass& cls,
+        std::string& missing_path);
+
+//! Returns the namespace in a Program's namespace tree that corresponds to the namespace of a typed hash (hashdecl)
+/** As qore_program_find_decl_namespace() for a class
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const TypedHashDecl& th,
+        std::string& missing_path);
+
+//! Returns the namespace in a Program's namespace tree that corresponds to the namespace of an enum
+/** As qore_program_find_decl_namespace() for a class
+
+    @since %Qore 3.0
+*/
+DLLEXPORT const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreEnumDecl& ed,
+        std::string& missing_path);
+
 //! The privileges of code that enters a reflection API, captured before the API switches to the target's Program
 /** Reflection APIs call, read, write and navigate code and data that may belong to another Program than the
     calling code's.  Every such entry point captures the caller first and then checks:
@@ -937,7 +982,10 @@ public:
     /** Allowed when the caller runs in the target Program, when the caller's Program created the target (directly
         or through Programs it created), or when the caller is at least as privileged as the target: its runtime
         parse options restrict no functional domain that the target allows, allow every domain that the target
-        allows explicitly, and no sandbox manager governs the caller other than the target's own.
+        allows explicitly, and no sandbox manager governs the caller other than the target's own.  A caller
+        restricted with PO_NO_EMBEDDED_LOGIC is never privileged for another Program that it did not create, except
+        for Access::Structural (the declarations), unless the target is the Program of a module or the caller is
+        library module code that reflects into its own caller.
 
         @param target the Program to navigate; nullptr is always allowed
         @param what a description of the access for the error message, e.g. "navigate the namespaces of"
@@ -1085,7 +1133,10 @@ public:
     //! Returns true if the caller may see a class
     /** The class is checked against the Program that declares it (a class imported into another Program keeps
         its declaring Program and namespace), or against \a target if it has none; builtin classes are always
-        visible.  See canSeeDeclaration().
+        visible.  See canSeeDeclaration().  The Program that declares the class is read under the lock of the class,
+        and its namespace is walked while that Program cannot destroy it, as another thread can delete them: a
+        Program that is being deleted decides as it did while alive.  A public class whose namespace has been cleared
+        is visible; one whose namespace the calling thread cannot enter is not.
 
         @param target the Program of the reflection handle
         @param cls the class; nullptr is always visible

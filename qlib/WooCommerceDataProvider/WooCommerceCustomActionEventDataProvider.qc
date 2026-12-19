@@ -78,7 +78,7 @@ public class WooCommerceCustomActionEventDataProvider inherits WooCommerceBaseEv
             full_data = doGet(sprintf("%s/%s", getEnrichmentResource(), encode_url(string(arg), True)));
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "handleWebhookEvent: error enriching %s/%s: %s",
-                getEnrichmentResource(), string(arg), get_exception_string(ex));
+                getEnrichmentResource(), string(arg), http_get_masked_exception_string(ex));
             return;
         }
 

@@ -471,7 +471,7 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
                 }
             } else {
                 warn("ignoring the workspace_url %y of the token response, which is not a subdomain of %s",
-                    resp.workspace_url, ClickFunnelsRestClientBase::WorkspaceDomain);
+                    get_masked_url(resp.workspace_url.toString()), ClickFunnelsRestClientBase::WorkspaceDomain);
             }
         }
         return new_opts;

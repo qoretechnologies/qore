@@ -74,9 +74,16 @@ public:
 
     //! Internal: calls @ref acquireConnectionImpl, which returns a referenced connection, and returns the connection
     //! only when no exception was raised; otherwise gives back its stream slot and reference
-    DLLLOCAL static HttpClientConnectionBase* acquireConnectionCheckedImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink);
-    DLLLOCAL HttpClientConnectionBase* acquireConnectionChecked(const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink) {
-        return acquireConnectionCheckedImpl(b, scheme, host, port, wait_for_ready, streaming_send, xsink);
+    DLLLOCAL static HttpClientConnectionBase* acquireConnectionCheckedImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect = nullptr);
+    DLLLOCAL HttpClientConnectionBase* acquireConnectionChecked(const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect = nullptr) {
+        return acquireConnectionCheckedImpl(b, scheme, host, port, wait_for_ready, streaming_send, xsink, did_connect);
+    }
+
+    //! Internal: acquires a connection and emits a "connect" operation warning on @a event_sink if a new connection
+    //! was created or waited on and exceeded the configured warning timeout
+    DLLLOCAL static HttpClientConnectionBase* acquireConnectionRefForSinkImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool streaming_send, HttpClientEventSink* event_sink, ExceptionSink* xsink);
+    DLLLOCAL HttpClientConnectionBase* acquireConnectionRefForSink(const char* scheme, const char* host, int port, bool streaming_send, HttpClientEventSink* event_sink, ExceptionSink* xsink) {
+        return acquireConnectionRefForSinkImpl(b, scheme, host, port, streaming_send, event_sink, xsink);
     }
 
     //! Internal: shared implementation for the acquire methods; returns a connection with a reference of the
@@ -84,9 +91,9 @@ public:
     //! newly-created connections are returned in CONNECTING state.  When
     //! @a streaming_send is true, the reservation also claims the
     //! per-connection incremental-body sender slot.
-    DLLLOCAL static HttpClientConnectionBase* acquireConnectionImplImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink);
-    DLLLOCAL HttpClientConnectionBase* acquireConnectionImpl(const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink) {
-        return acquireConnectionImplImpl(b, scheme, host, port, wait_for_ready, streaming_send, xsink);
+    DLLLOCAL static HttpClientConnectionBase* acquireConnectionImplImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect = nullptr);
+    DLLLOCAL HttpClientConnectionBase* acquireConnectionImpl(const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect = nullptr) {
+        return acquireConnectionImplImpl(b, scheme, host, port, wait_for_ready, streaming_send, xsink, did_connect);
     }
 
     //! Internal: scans the pool for a reusable connection (caller must

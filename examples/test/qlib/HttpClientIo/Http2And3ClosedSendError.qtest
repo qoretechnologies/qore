@@ -1,0 +1,535 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 client closed-connection send error ordering
+
+/*  Http2And3ClosedSendError.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Verifies that sending on a closed HTTP/2 client connection or poll operation raises
+    HTTP2-CONNECTION-CLOSED regardless of whether the I/O thread has recorded the close yet,
+    and that Http2ClientStreamHandle::sendData() and Http3ClientStreamHandle::sendData()
+    consistently raise HTTPCLIENT-STREAM-CLOSED (with an empty end_stream no-op) regardless
+    of timing (qore#9387).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class Http2And3ClosedSendErrorTest
+
+class HoldBodyHandler inherits AbstractHttpRequestHandler {
+    private {
+        Counter done;
+    }
+
+    constructor(Counter done) {
+        self.done = done;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        done.waitForZero(30s);
+        return makeResponse(200, "ok");
+    }
+}
+
+class SendBarrierAppender inherits LoggerAppenderWithLayout {
+    private {
+        Counter reached;
+        Counter resume;
+        timeout bound;
+        Mutex m();
+        bool armed = True;
+    }
+
+    constructor(Counter reached, Counter resume, timeout bound)
+            : LoggerAppenderWithLayout("send-barrier", new LoggerLayoutPattern("%m")) {
+        self.reached = reached;
+        self.resume = resume;
+        self.bound = bound;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        string msg = string(params);
+        if (msg !~ /sending .* bytes on stream/ && msg !~ /sending trailers on stream/) {
+            return;
+        }
+        {
+            AutoLock al(m);
+            if (!armed) {
+                return;
+            }
+            armed = False;
+        }
+        reached.dec();
+        resume.waitForZero(bound);
+    }
+}
+
+class Http2And3ClosedSendErrorTest inherits QUnit::Test {
+    private {
+        const HangGuard = 30s;
+
+        HttpServer server;
+        int port;
+        bool has_h3 = False;
+        Counter handler_done;
+    }
+
+    constructor() : Test("Http2And3ClosedSendErrorTest", "1.0") {
+        addTestCase("HTTP/2 closed connection sends before I/O thread records close",
+            \testH2ClosedBeforeRecorded());
+        addTestCase("HTTP/2 closed connection sends after I/O thread records close",
+            \testH2ClosedAfterRecorded());
+        addTestCase("HTTP/2 connection closes during stream sendData",
+            \testH2CloseDuringSend());
+        addTestCase("HTTP/2 not-ready connection still raises HTTP2-STATE-ERROR",
+            \testH2NotReadyRaisesStateError());
+        addTestCase("HTTP/3 stream sendData before I/O thread records close",
+            \testH3StreamClosedBeforeRecorded());
+        addTestCase("HTTP/3 stream sendData after I/O thread records close",
+            \testH3StreamClosedAfterRecorded());
+        addTestCase("HTTP/3 close during data, empty end, trailer and poll dispatch",
+            \testH3CloseDuringDispatch());
+        addTestCase("HTTP/3 unrelated QUIC error is not reclassified as closed connection",
+            \testH3UnrelatedErrorNotReclassified());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler_done = new Counter(1);
+        Logger logger("test", LoggerLevel::getLevelError());
+        hash<HttpServerOptionInfo> opts = <HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": False,
+        };
+        server = new HttpServer(opts);
+        server.setHandler("hold", "/hold", NOTHING, new HoldBodyHandler(handler_done));
+        SSLCertificate cert(CertPem);
+        SSLPrivateKey key(KeyPem);
+        hash<auto> info;
+        try {
+            info = server.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": cert,
+                "key": key,
+                "enable_h3": True,
+            });
+            has_h3 = True;
+        } catch (hash<ExceptionInfo> ex) {
+            info = server.addListener(<HttpListenerOptionInfo>{
+                "service": 0,
+                "node": "127.0.0.1",
+                "cert": cert,
+                "key": key,
+            });
+            has_h3 = False;
+        }
+        server.waitForAsyncIo();
+        port = info.port;
+    }
+
+    globalTearDown() {
+        if (handler_done && handler_done.getCount() > 0) {
+            handler_done.dec();
+        }
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private driveUntilReady(HttpClientConnection conn) {
+        HttpClientPollOperation op = conn.getPollOperation();
+        int deadline = clock_get_monotonic_us() + HangGuard.durationMicroseconds();
+        while (!conn.isReady()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            assertFalse(conn.isClosed(), "connection closed during handshake");
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            assertTrue(remaining > 0, "connection handshake timed out");
+            if (info && !conn.isReady()) {
+                Socket::poll((info,), remaining);
+            }
+        }
+    }
+
+    private checkClosedCall(string label, string expected_err, code call, *string expected_cause_err) {
+        *hash<ExceptionInfo> err;
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq(expected_err, err.err, sprintf("%s raised %s (%s: %s)", label, expected_err, err.err, err.desc));
+        if (expected_cause_err) {
+            assertEq(expected_cause_err, err.arg.err, sprintf("%s recorded cause: %y", label, err.arg));
+        }
+    }
+
+    testH2ClosedBeforeRecorded() {
+        hash<auto> url = parse_url("https://127.0.0.1:" + port);
+        Http2ClientConnection conn(url, HangGuard, NOTHING, DefaultMaxStreamsPerConnection, NOTHING, True);
+        on_exit {
+            try { conn.close(); } catch () {}
+        }
+        driveUntilReady(conn);
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+        Http2ClientStreamHandle stream(conn);
+        stream.startStreaming("POST", "/hold", NOTHING, True);
+        int sid = stream.getStreamId();
+
+        # Close the underlying socket directly without driving continuePoll(), so neither the
+        # connection nor its poll operation has transitioned to CLOSED yet.
+        conn.getSocket().close();
+        assertFalse(conn.isClosed(), "connection not yet marked closed");
+        assertFalse(op.isClosed(), "poll operation not yet marked closed");
+
+        checkClosedCall("conn.sendStreamData", "HTTP2-CONNECTION-CLOSED",
+            sub () { conn.sendStreamData(sid, binary("a")); });
+        checkClosedCall("conn.sendTrailers", "HTTP2-CONNECTION-CLOSED",
+            sub () { conn.sendTrailers(sid, {"x-trailer": "1"}); });
+        checkClosedCall("op.sendStreamData", "HTTP2-CONNECTION-CLOSED",
+            sub () { op.sendStreamData(sid, binary("a")); });
+        checkClosedCall("stream.sendData", "HTTPCLIENT-STREAM-CLOSED",
+            sub () { stream.sendData(binary("a")); });
+
+        # Empty end_stream on a closed connection is a no-op regardless of timing.
+        stream.sendData(binary(), True);
+    }
+
+    testH2ClosedAfterRecorded() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle stream = mgr.acquireStream("https://127.0.0.1:" + port);
+        stream.startStreaming("POST", "/hold", NOTHING, True);
+        Http2ClientConnection conn = cast<Http2ClientConnection>(stream.getConnection());
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+        int sid = stream.getStreamId();
+
+        Counter recorded(1);
+        call_function("dbg_http_hold_at", "h2-read-closed", recorded, new Counter(0), op);
+        on_exit call_function("dbg_http_hold_clear");
+
+        # Shut down the socket (keeping its descriptor registered with the controller) and wake the
+        # controller so the I/O thread reads EOF/error, runs setError(), and records CLOSED.
+        conn.getSocket().shutdown();
+        Qore::AsyncIoController::wakeSocket(conn.getSocket());
+        assertEq(0, recorded.waitForZero(HangGuard), "I/O thread recorded HTTP/2 connection close");
+        assertTrue(op.isClosed(), "poll operation is marked closed");
+        assertTrue(conn.isClosed(), "connection is marked closed");
+        *hash<auto> recorded_err = op.getError();
+        assertTrue(exists recorded_err.err, sprintf("recorded error present: %y", recorded_err));
+
+        checkClosedCall("conn.sendStreamData", "HTTP2-CONNECTION-CLOSED",
+            sub () { conn.sendStreamData(sid, binary("a")); }, recorded_err.err);
+        checkClosedCall("conn.sendTrailers", "HTTP2-CONNECTION-CLOSED",
+            sub () { conn.sendTrailers(sid, {"x-trailer": "1"}); }, recorded_err.err);
+        checkClosedCall("op.sendStreamData", "HTTP2-CONNECTION-CLOSED",
+            sub () { op.sendStreamData(sid, binary("a")); }, recorded_err.err);
+        checkClosedCall("stream.sendData", "HTTPCLIENT-STREAM-CLOSED",
+            sub () { stream.sendData(binary("a")); }, recorded_err.err);
+
+        # Empty end_stream on a closed connection is a no-op regardless of timing.
+        stream.sendData(binary(), True);
+    }
+
+    testH2CloseDuringSend() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle stream = mgr.acquireStream("https://127.0.0.1:" + port);
+        stream.startStreaming("POST", "/hold", NOTHING, True);
+        Http2ClientConnection conn = cast<Http2ClientConnection>(stream.getConnection());
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+
+        Counter reached(1);
+        Counter release(1);
+        Counter worker_done(1);
+        call_function("dbg_http_hold_at", "h2-client-send", reached, release, op);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            if (release.getCount() > 0) {
+                release.dec();
+            }
+            worker_done.waitForZero(HangGuard);
+        }
+        Queue result();
+        background sub () {
+            on_exit worker_done.dec();
+            try {
+                stream.sendData(binary("a"));
+                result.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+
+        assertEq(0, reached.waitForZero(HangGuard), "send passed stream and connection entry checks");
+        op.abort();
+        assertTrue(op.isClosed(), "poll operation closed before send resumed");
+        release.dec();
+
+        auto res = result.get(HangGuard);
+        assertEq(NT_HASH, res.typeCode(), sprintf("send ended with exception: %y", res));
+        assertEq("HTTPCLIENT-STREAM-CLOSED", res.err,
+            sprintf("mid-send close raises HTTPCLIENT-STREAM-CLOSED (%s: %s)", res.err, res.desc));
+    }
+
+    testH2NotReadyRaisesStateError() {
+        # A freshly constructed connection/poll operation is Connecting (not ready and not closed)
+        # and must still raise HTTP2-STATE-ERROR, not HTTP2-CONNECTION-CLOSED.
+        hash<auto> url = parse_url("https://127.0.0.1:" + port);
+        Http2ClientConnection conn(url, HangGuard, NOTHING, DefaultMaxStreamsPerConnection, NOTHING, True);
+        on_exit {
+            try { conn.close(); } catch () {}
+        }
+        Http2ClientPollOperation op = cast<Http2ClientPollOperation>(conn.getPollOperation());
+        assertFalse(conn.isReady(), "connection is not ready yet");
+        assertFalse(conn.isClosed(), "connection is not closed");
+        assertFalse(op.isClosed(), "poll operation is not closed");
+
+        assertThrows("HTTP2-STATE-ERROR", sub () { conn.sendStreamData(1, binary("a")); });
+        assertThrows("HTTP2-STATE-ERROR", sub () { conn.sendTrailers(1, {"x-trailer": "1"}); });
+        assertThrows("HTTP2-STATE-ERROR", sub () { op.sendStreamData(1, binary("a")); });
+    }
+
+    testH3StreamClosedBeforeRecorded() {
+        if (!has_h3) {
+            testSkip("HTTP/3 listener not available");
+        }
+        hash<auto> url = parse_url("https://127.0.0.1:" + port);
+        Http3ClientConnection conn(url, HangGuard, NOTHING, DefaultMaxStreamsPerConnection, NOTHING, True);
+        on_exit {
+            try { conn.close(); } catch () {}
+        }
+        driveUntilReady(conn);
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(conn.getPollOperation());
+        Http3ClientStreamHandle stream(conn);
+        stream.startStreaming("POST", "/hold", NOTHING, True);
+
+        conn.getSocket().close();
+        assertFalse(conn.isClosed(), "connection not yet marked closed");
+        assertFalse(op.isClosed(), "poll operation not yet marked closed");
+
+        checkClosedCall("stream.sendData", "HTTPCLIENT-STREAM-CLOSED",
+            sub () { stream.sendData(binary("a")); });
+
+        # Empty end_stream on a closed connection is a no-op regardless of timing.
+        stream.sendData(binary(), True);
+    }
+
+    testH3StreamClosedAfterRecorded() {
+        if (!has_h3) {
+            testSkip("HTTP/3 listener not available");
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        call_function("dbg_quic_hold_client_settings", True);
+        on_exit call_function("dbg_quic_hold_client_settings", False);
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle stream = mgr.acquireStream("https://127.0.0.1:" + port);
+        stream.startStreaming("POST", "/hold", NOTHING, True);
+        Http3ClientConnection conn = cast<Http3ClientConnection>(stream.getConnection());
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(conn.getPollOperation());
+
+        assertTrue(call_function("dbg_quic_wait_held_client_settings", 1, HangGuard),
+            "client session holds server SETTINGS");
+
+        Counter recorded(1);
+        call_function("dbg_http_hold_at", "h3-read-closed", recorded, new Counter(0), op);
+        on_exit call_function("dbg_http_hold_clear");
+
+        assertEq(1, call_function("dbg_quic_idle_close_held_client_sessions"), "client session closed");
+        conn.flushPendingWrites();
+        assertEq(0, recorded.waitForZero(HangGuard), "I/O thread recorded HTTP/3 connection close");
+        assertTrue(op.isClosed(), "poll operation is marked closed");
+        assertTrue(conn.isClosed(), "connection is marked closed");
+
+        checkClosedCall("stream.sendData", "HTTPCLIENT-STREAM-CLOSED",
+            sub () { stream.sendData(binary("a")); }, "HTTP3-IDLE-CLOSE");
+
+        # Empty end_stream on a closed connection is a no-op regardless of timing.
+        stream.sendData(binary(), True);
+    }
+
+    private auto runH3DispatchRace(code action) {
+        Counter reached(1);
+        Counter resume(1);
+        Counter worker_done(1);
+        Logger logger("h3-barrier", LoggerLevel::getLevelDebug());
+        SendBarrierAppender appender(reached, resume, HangGuard);
+        appender.open();
+        logger.addAppender(appender);
+
+        hash<auto> url = parse_url("https://127.0.0.1:" + port);
+        Http3ClientConnection conn(url, HangGuard, logger, DefaultMaxStreamsPerConnection, NOTHING, True);
+        on_exit {
+            if (resume.getCount() > 0) {
+                resume.dec();
+            }
+            worker_done.waitForZero(HangGuard);
+            try { conn.close(); } catch () {}
+        }
+        driveUntilReady(conn);
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(conn.getPollOperation());
+        Http3ClientStreamHandle stream(conn);
+        stream.startStreaming("POST", "/hold", NOTHING, True);
+        int sid = stream.getStreamId();
+
+        Queue result();
+        background sub () {
+            on_exit worker_done.dec();
+            try {
+                action(conn, op, stream, sid);
+                result.push("sent");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex);
+            }
+        }();
+
+        assertEq(0, reached.waitForZero(HangGuard), "send passed session check and reached dispatch barrier");
+        conn.getSocket().close();
+        resume.dec();
+        return result.get(HangGuard);
+    }
+
+    testH3CloseDuringDispatch() {
+        if (!has_h3) {
+            testSkip("HTTP/3 listener not available");
+        }
+
+        # 1. stream.sendData(non-empty) closed between isQuicSessionClosed() and sendQuicClientStreamData()
+        auto res = runH3DispatchRace(sub (Http3ClientConnection conn, Http3ClientPollOperation op,
+                Http3ClientStreamHandle stream, int sid) {
+            stream.sendData(binary("a"));
+        });
+        assertEq(NT_HASH, res.typeCode(), sprintf("stream.sendData(data) threw: %y", res));
+        assertEq("HTTPCLIENT-STREAM-CLOSED", res.err,
+            sprintf("stream.sendData(data) during H3 dispatch (%s: %s)", res.err, res.desc));
+
+        # 2. stream.sendData(empty, end_stream=True) is a no-op even if closed mid-dispatch
+        res = runH3DispatchRace(sub (Http3ClientConnection conn, Http3ClientPollOperation op,
+                Http3ClientStreamHandle stream, int sid) {
+            stream.sendData(binary(), True);
+        });
+        assertEq("sent", res, sprintf("stream.sendData(empty, True) during H3 dispatch is a no-op: %y", res));
+
+        # 3. stream.setTrailers() + stream.sendData(empty, end_stream=True) is a no-op even if closed mid-dispatch
+        res = runH3DispatchRace(sub (Http3ClientConnection conn, Http3ClientPollOperation op,
+                Http3ClientStreamHandle stream, int sid) {
+            stream.setTrailers({"x-test": "a"});
+            stream.sendData(binary(), True);
+        });
+        assertEq("sent", res,
+            sprintf("stream.sendData(empty, True) with trailers during H3 dispatch is a no-op: %y", res));
+
+        # 4. direct op.sendStreamData() closed between isQuicSessionClosed() and sendQuicClientStreamData()
+        res = runH3DispatchRace(sub (Http3ClientConnection conn, Http3ClientPollOperation op,
+                Http3ClientStreamHandle stream, int sid) {
+            op.sendStreamData(sid, binary("a"));
+        });
+        assertEq(NT_HASH, res.typeCode(), sprintf("op.sendStreamData() threw: %y", res));
+        assertEq("HTTP3-CONNECTION-CLOSED", res.err,
+            sprintf("op.sendStreamData() during H3 dispatch (%s: %s)", res.err, res.desc));
+
+        # 5. direct conn.sendTrailers() closed between isQuicSessionClosed() and sendQuicClientTrailers()
+        res = runH3DispatchRace(sub (Http3ClientConnection conn, Http3ClientPollOperation op,
+                Http3ClientStreamHandle stream, int sid) {
+            conn.sendTrailers(sid, {"x-test": "a"});
+        });
+        assertEq(NT_HASH, res.typeCode(), sprintf("conn.sendTrailers() threw: %y", res));
+        assertEq("HTTP3-CONNECTION-CLOSED", res.err,
+            sprintf("conn.sendTrailers() during H3 dispatch (%s: %s)", res.err, res.desc));
+    }
+
+    testH3UnrelatedErrorNotReclassified() {
+        if (!has_h3) {
+            testSkip("HTTP/3 listener not available");
+        }
+        hash<auto> url = parse_url("https://127.0.0.1:" + port);
+        Http3ClientConnection conn(url, HangGuard, NOTHING, DefaultMaxStreamsPerConnection, NOTHING, True);
+        on_exit {
+            try { conn.close(); } catch () {}
+        }
+        driveUntilReady(conn);
+        Http3ClientPollOperation op = cast<Http3ClientPollOperation>(conn.getPollOperation());
+
+        # Sending on an unknown stream ID on an active session must keep its QUIC error and not be
+        # reclassified as HTTP3-CONNECTION-CLOSED.
+        *hash<ExceptionInfo> err;
+        try {
+            op.sendStreamData(999999, binary("a"));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "unknown stream ID raises an error");
+        assertNeq("HTTP3-CONNECTION-CLOSED", err.err,
+            sprintf("unrelated QUIC error must not become HTTP3-CONNECTION-CLOSED (%s: %s)", err.err, err.desc));
+
+        err = NOTHING;
+        try {
+            conn.sendTrailers(999999, {"x-test": "a"});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertTrue(exists err, "unknown stream ID trailers raises an error");
+        assertNeq("HTTP3-CONNECTION-CLOSED", err.err,
+            sprintf("unrelated QUIC trailer error must not become HTTP3-CONNECTION-CLOSED (%s: %s)",
+                err.err, err.desc));
+    }
+}

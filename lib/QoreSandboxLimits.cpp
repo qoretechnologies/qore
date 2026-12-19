@@ -332,7 +332,7 @@ int qore_get_process_thread_cpu_times(QoreListNode* out, ExceptionSink* xsink) {
     QoreSandboxCallBudget::onEvent()).  Everything here is done with the watchdog lock held, which is a leaf: expiry
     sets the threads' bits in QoreSandboxCallBudget::fireEvent(), after the lock has been released.
 */
-class QoreSandboxBudgetTimer {
+class DLLLOCAL QoreSandboxBudgetTimer {
 public:
     //! the result of attaching a thread
     enum AttachResult {
@@ -422,7 +422,7 @@ public:
 
 #ifdef DEBUG
     //! Returns the CPU time in nanoseconds that the threads of a budget have used (debug builds, for tests)
-    static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
+    DLLLOCAL static int64 dbgMeasure(const QoreSandboxCallBudget* budget) {
         AutoLocker al(qore_watchdog.lck);
         return measure(budget);
     }
@@ -1417,6 +1417,32 @@ bool QoreSandboxBudgetStack::hasStackBudget() const {
         }
     }
     return false;
+}
+
+// sets cap to limit if limit is tighter (0 = no limit)
+static void qore_sandbox_tighten_cap(int64& cap, int64 limit) {
+    if (limit > 0 && (cap <= 0 || limit < cap)) {
+        cap = limit;
+    }
+}
+
+void QoreSandboxBudgetStack::tightenLimitCaps(int64& wall_time_ms, int64& cpu_time_ms, int64& stack_bytes,
+        int64& memory_bytes) const {
+    for (const Frame& frame : frames) {
+        if (const QoreSandboxCallBudget* budget = frame.budget) {
+            qore_sandbox_tighten_cap(wall_time_ms, budget->limit_ms);
+            qore_sandbox_tighten_cap(cpu_time_ms, budget->cpu_limit_ms);
+            qore_sandbox_tighten_cap(stack_bytes, budget->stack_bytes);
+            qore_sandbox_tighten_cap(memory_bytes, budget->memory_limit);
+        }
+    }
+    // a call whose limits could not be recorded enforces them by failing (see lose()); they cap as well
+    if (lost_owner) {
+        qore_sandbox_tighten_cap(wall_time_ms, lost_limit_ms);
+        qore_sandbox_tighten_cap(cpu_time_ms, lost_cpu_limit_ms);
+        qore_sandbox_tighten_cap(stack_bytes, lost_stack_bytes);
+        qore_sandbox_tighten_cap(memory_bytes, lost_memory_limit);
+    }
 }
 
 int64 QoreSandboxBudgetStack::findStackLimit(size_t limit) const {

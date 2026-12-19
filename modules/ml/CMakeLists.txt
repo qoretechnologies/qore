@@ -276,6 +276,7 @@ list(APPEND MODULE_DOX_INPUT
 )
 set(QORE_DOXYGEN_IMAGES
     "${CMAKE_SOURCE_DIR}/qlib/DataProviderML/ml-logo.svg"
+    "${CMAKE_SOURCE_DIR}/doxygen/onnx-logo.svg"
 )
 qore_binary_module_qore(${ml_module_name} "${VERSION}" "/${VERSION}")
 qore_install_qpp_metadata(${ml_module_name} ${ML_QPP_META_SRC})

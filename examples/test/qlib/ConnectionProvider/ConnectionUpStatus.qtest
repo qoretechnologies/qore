@@ -35,6 +35,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
+%requires FsUtil
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -48,6 +49,7 @@
 %requires HttpClientIo
 %requires WebSocketUtil
 %requires WebSocketHandler
+%requires ../../RefusedQuicPort.qm
 %requires WebSocketClient
 %requires ServerSentEventHandler
 %requires ServerSentEventClient
@@ -249,15 +251,33 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         int ws_port;
         int sse_port;
         #! a port where nothing listens
+        *RefusedTcpPort closed_refused;
         int closed_port;
+        #! the private directory of the test's UNIX domain sockets, removed with its sockets when the test ends
+        string sock_dir;
+    }
+
+    public {
+        #! the size of sun_path in struct sockaddr_un, including its terminating NUL: 108 on Linux, 104 on macOS and
+        #! the BSDs
+        const SunPathSize = PlatformOS == "Linux" ? 108 : 104;
+        #! the longest name that the test gives a socket in its directory: a socket prefix ("sp" or "cp") with
+        #! "-a@127.0.0.1:" and a port of 5 digits
+        const LongestSocketName = "cp-a@127.0.0.1:65535";
     }
 
     constructor() : Test("ConnectionUpStatus", "1.0") {
         Logger logger("server", LoggerLevel::getLevelError());
 
-        # a short path, as the path of a UNIX domain socket is limited (103 bytes on macOS); removed after the server
-        # stops
-        rest_socket = sprintf("/tmp/q7236-%s.sock", get_random_string(10));
+        # a private directory with a short name under the temporary directory, as the path of a UNIX domain socket is
+        # limited (sun_path); it is removed with all its sockets when the test ends, also after an error (the
+        # on_exit blocks below run first: the servers stop before their sockets are removed)
+        sock_dir = make_tmp_dir("q");
+        on_exit remove_tree(sock_dir);
+        # the longest socket path that the test derives must fit in sun_path
+        checkSocketPath(sock_dir + "/" + LongestSocketName);
+
+        rest_socket = socketPath("rest.sock");
         on_exit unlink(rest_socket);
         rest_server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         on_exit rest_server.stop();
@@ -285,11 +305,9 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         token_server.setDefaultHandler("token", token_handler);
         token_port = token_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        {
-            Socket s();
-            s.bind("127.0.0.1:0");
-            closed_port = s.getSocketInfo().port;
-        }
+        closed_refused = new RefusedTcpPort();
+        on_exit closed_refused.close();
+        closed_port = closed_refused.port;
 
         addTestCase("never checked", \neverCheckedTest());
         addTestCase("successful ping", \pingSuccessTest());
@@ -315,6 +333,21 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         addTestCase("SSE connection", \sseTest());
         addTestCase("SQLite connection", \sqliteTest());
         set_return_value(main());
+    }
+
+    #! throws an exception if the path does not fit in sun_path with its terminating NUL
+    private static checkSocketPath(string path) {
+        if (path.size() >= SunPathSize) {
+            throw "SOCKET-PATH-ERROR", sprintf("the socket path %y has %d bytes; at most %d fit in sun_path", path,
+                path.size(), SunPathSize - 1);
+        }
+    }
+
+    #! returns the path of a socket with the given name in the test's socket directory
+    private string socketPath(string name) {
+        string path = sock_dir + "/" + name;
+        checkSocketPath(path);
+        return path;
     }
 
     #! asserts that the connection was never checked
@@ -786,11 +819,20 @@ string sub own_ping(string url) {
         assertEq("OK", p.callFunction("do_ping", conn));
         assertUp(conn, start, "a lent IPv6 connection pinged by restricted code");
 
-        # the host "::1:<port>" with the default port: its URL without brackets would read as the lent target
+        # the host "::1:<port>" with the default port: its URL without brackets would read as the lent target; it is
+        # an IPv6 address only if the port has at most 4 digits, and otherwise the URL is refused before any check, as
+        # a host in brackets must be an IPv6 address (qore#8827)
         conn = new RestConnection("lent6", "test", own, {"monitor": False});
-        assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn, sprintf("http://[::1:%d]/", rest_port6)),
+        string err = rest_port6 <= 9999 ? "PERMISSION-DENIED" : "HTTP-CLIENT-URL-ERROR";
+        assertEq(err, p.callFunction("retarget", conn, sprintf("http://[::1:%d]/", rest_port6)),
             "an IPv6 host that names the lent port");
-        assertDown(conn, "^PERMISSION-DENIED: ", "a retargeted lent IPv6 connection");
+        assertDown(conn, "^" + err + ": ", "a retargeted lent IPv6 connection");
+        # a host of that form with a port of 4 digits, which is an IPv6 address whatever port the server has, reaches
+        # the check of the target
+        conn = new RestConnection("lent6", "test", own, {"monitor": False});
+        assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn, "http://[::1:1234]/"),
+            "an IPv6 host of the form \"::1:<port>\"");
+        assertDown(conn, "^PERMISSION-DENIED: ", "a lent IPv6 connection retargeted to \"::1:1234\"");
 
         # another IPv6 target: refused before any connection is attempted
         Socket listener();
@@ -817,7 +859,7 @@ string sub own_ping(string url) {
         assertUp(conn, start, "a lent UNIX socket connection pinged by restricted code");
 
         # another socket: refused before any connection is attempted
-        string other_path = sprintf("/tmp/q7236-%s.sock", get_random_string(10));
+        string other_path = socketPath("other.sock");
         Socket listener();
         listener.bind(other_path);
         on_exit {
@@ -837,7 +879,7 @@ string sub own_ping(string url) {
     lentSocketPathTest() {
         Program p(PO_NEW_STYLE | PO_NO_NETWORK);
         p.parse(RestrictedCode, "restricted-socket-paths");
-        string prefix = sprintf("/tmp/q7236-%s", get_random_string(6));
+        string prefix = socketPath("sp");
 
         # the evil sockets, each with a listener that must see no connection
         hash<string, Socket> listeners;
@@ -845,6 +887,7 @@ string sub own_ping(string url) {
             map ($1.value.close(), unlink($1.key)), listeners.pairIterator();
         }
         code listen = sub (string path) {
+            checkSocketPath(path);
             Socket s();
             # bindUNIX(): bind() reads a path with ":" as a host and port
             s.bindUNIX(path);
@@ -900,7 +943,7 @@ string sub own_ping(string url) {
         string socket_own = "http://socket=" + encode_url(rest_socket, True);
 
         # an evil UNIX socket and an evil TCP port, which must see no connection
-        string evil_path = sprintf("/tmp/q7236-%s-evil.sock", get_random_string(6));
+        string evil_path = socketPath("evil.sock");
         Socket evil_socket();
         evil_socket.bindUNIX(evil_path);
         evil_socket.listen();
@@ -961,7 +1004,7 @@ string sub own_ping(string url) {
     callerPathsTest() {
         Program p(PO_NEW_STYLE | PO_NO_NETWORK);
         p.parse(RestrictedCode, "restricted-paths");
-        string prefix = sprintf("/tmp/q7236-%s", get_random_string(6));
+        string prefix = socketPath("cp");
         string tcp_own = "http://127.0.0.1:" + rest_port;
         string socket_own = "http://socket=" + encode_url(rest_socket, True);
 
@@ -970,6 +1013,7 @@ string sub own_ping(string url) {
             map ($1.value.close(), unlink($1.key)), listeners.pairIterator();
         }
         code listen = sub (string path) {
+            checkSocketPath(path);
             Socket s();
             s.bindUNIX(path);
             s.listen();
@@ -992,13 +1036,21 @@ string sub own_ping(string url) {
             # a socket path with "%2e"
             (socket_own, "http://socket=" + encode_url(pct_path, True)),
         );
-        if (rest_port6) {
+        if (rest_port6 && rest_port6 <= 9999) {
             # the IPv6 host "::1:<port>" with the default port
             push cases, (sprintf("http://[::1]:%d", rest_port6), sprintf("http://[::1:%d]/", rest_port6));
+        } else if (rest_port6) {
+            # "::1:<port>" is not an IPv6 address when the port has 5 digits: the URL is refused before any check, as
+            # a host in brackets must be an IPv6 address (qore#8827)
+            assertThrows("PARSE-URL-ERROR", "^URL has a host in brackets that is not an IPv6 address;", \parse_url(),
+                sprintf("http://[::1:%d]/", rest_port6));
         }
-        # a host with "?" followed by a port and a path: the client's host is "127.0.0.1?x", but the URL without its
-        # path reads as host "127.0.0.1" with the default port and a query
-        push cases, ("http://127.0.0.1", sprintf("http://127.0.0.1?x:%d/", rest_port));
+        # a "?" followed by an "@" and a port: the client took the text up to the "@" for user information and
+        # connected to the port after the "@", while the URL without its path reads as the host before the "?" with
+        # the default port and a query; the user information ends at the "?", and as release 2.2.1 read it up to the
+        # "@", the URL is refused before any check (qore#8827)
+        assertThrows("PARSE-URL-ERROR", "ambiguous authority", \parse_url(),
+            sprintf("http://127.0.0.1?x:p@127.0.0.1:%d/", rest_port));
 
         code make_http = AbstractConnection sub (string url, *hash<auto> opts) {
             return new HttpConnection("http", "test", url, {"monitor": False}, opts ?? {});
@@ -1050,10 +1102,12 @@ string sub own_ping(string url) {
         }
 
         foreach hash<auto> kind in ({"name": "HTTP", "make": make_http}, {"name": "JSON-RPC", "make": make_jsonrpc}) {
-            # a proxy host with "?" followed by a port and a path reads as the proof's proxy without its path
+            # a proxy URL with "?" followed by user information and a port read as the proof's proxy without its path;
+            # the user information ends at the "?", and as release 2.2.1 read it up to the "@", the HTTP client refuses
+            # the URL, and the check of the JSON-RPC connection refuses it before (qore#8827)
             AbstractConnection pconn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": "http://127.0.0.1"});
-            assertEq("PERMISSION-DENIED", p.callFunction("proxy_ping", pconn, "http://127.0.0.1?x:3129/"),
-                kind.name + ": a proxy host with \"?\"");
+            assertEq(kind.name == "HTTP" ? "HTTP-CLIENT-URL-ERROR" : "PERMISSION-DENIED", p.callFunction("proxy_ping",
+                pconn, "http://127.0.0.1?x:p@127.0.0.1:3129/"), kind.name + ": a proxy host with \"?\"");
 
             string label = sprintf("%s: credentials in the proxy option", kind.name);
             AbstractConnection conn = kind.make("http://127.0.0.1:" + closed_port, {"proxy": proxy});

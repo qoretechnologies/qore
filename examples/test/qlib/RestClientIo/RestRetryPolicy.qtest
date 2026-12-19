@@ -70,6 +70,29 @@ class SignallingRetryPolicy inherits RestRetryPolicy {
     }
 }
 
+hashdecl CustomRetryErrorArg {
+    string detail;
+    int code;
+}
+
+#! Verifies subclasses overriding 1-arg isRetryableError(ex) keep working and receive widened args (qore#8916)
+class SubclassOverrideRetryPolicy inherits ControlledRetryPolicy {
+    public {
+        int override_calls = 0;
+    }
+
+    constructor(*hash<RestRetryOptions> opts) : ControlledRetryPolicy(opts) {
+    }
+
+    private bool isRetryableError(hash<ExceptionInfo> ex) {
+        ++override_calls;
+        if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429) {
+            return False;
+        }
+        return RestRetryPolicy::isRetryableError(ex);
+    }
+}
+
 class RestRetryPolicyTest inherits QUnit::Test {
     constructor() : Test("RestRetryPolicy", "1.0", \ARGV) {
         addTestCase("retry statuses recover", \testStatuses());
@@ -89,6 +112,7 @@ class RestRetryPolicyTest inherits QUnit::Test {
         addTestCase("suppressed retries fail once", \testSuppressed());
         addTestCase("suppressed retries send one request", \testSuppressedServer());
         addTestCase("suppressed retries connect once", \testSuppressedConnect());
+        addTestCase("hashdecl exception args are not masked and notify observer", \testHashdeclErrorArgs());
         set_return_value(main());
     }
 
@@ -483,5 +507,91 @@ class RestRetryPolicyTest inherits QUnit::Test {
         # each of the three attempts connected as often as the one attempt made with retries suppressed: the server
         # has counted the connections of four attempts in all
         assertEq(attempt_connections * 4, server.getConnections());
+    }
+
+    testHashdeclErrorArgs() {
+        # 1. Exact reproducer (qore#8916): non-retryable exception with hash<ExceptionInfo> arg must not raise
+        # INVALID-MEMBER in retryAfter()
+        RestRetryPolicy zero(<RestRetryOptions>{"max_retries": 0});
+        hash<ExceptionInfo> ex = failure(zero, hash<auto> sub (int ms) {
+            throw "MY-ERROR", "real error", <ExceptionInfo>{"err": "X", "desc": "y"};
+        });
+        assertEq("MY-ERROR", ex.err, "ExceptionInfo arg must not be masked by INVALID-MEMBER");
+        assertEq("real error", ex.desc);
+        assertEq(1, ex.arg.attempts);
+        assertEq("X", ex.arg.err);
+
+        # 2. Custom hashdecl arg and real RUNTIME-TYPE-ERROR (hash<RuntimeDiagnosticInfo> arg)
+        ex = failure(zero, hash<auto> sub (int ms) {
+            throw "CUSTOM-ERROR", "custom fail", <CustomRetryErrorArg>{"detail": "bad", "code": 422};
+        });
+        assertEq("CUSTOM-ERROR", ex.err, "custom hashdecl arg must not be masked by INVALID-MEMBER");
+        assertEq(1, ex.arg.attempts);
+        assertEq("bad", ex.arg.detail);
+
+        ex = failure(zero, hash<auto> sub (int ms) {
+            # {"a": "b"} is inferred as hash<string, string> at runtime, so assigning a list raises
+            # RUNTIME-TYPE-ERROR with a hash<RuntimeDiagnosticInfo> arg
+            hash<auto> h = {"a": "b"};
+            auto v = (1, 2);
+            h.x = v;
+            return h;
+        });
+        assertEq("RUNTIME-TYPE-ERROR", ex.err, "RuntimeDiagnosticInfo arg must not be masked by INVALID-MEMBER");
+        assertEq(1, ex.arg.attempts);
+
+        # 3. Retryable error with hashdecl arg: must retry AND invoke retry_callback with status_code == NOTHING
+        list<hash<RestRetryEvent>> events = ();
+        ControlledRetryPolicy retrying(<RestRetryOptions>{
+            "max_retries": 2,
+            "retry_max_delay": 0,
+            "retry_callback": sub (hash<RestRetryEvent> event) { push events, event; },
+        });
+        ex = failure(retrying, hash<auto> sub (int ms) {
+            throw "SOCKET-TIMEOUT", "timed out", <CustomRetryErrorArg>{"detail": "timeout", "code": 504};
+        });
+        assertEq("SOCKET-TIMEOUT", ex.err, "retryable hashdecl error must preserve SOCKET-TIMEOUT");
+        assertEq(3, ex.arg.attempts);
+        assertEq(2, events.size(), "notifyRetry() must not swallow INVALID-MEMBER and skip retry_callback");
+        assertEq((1, 2), map $1.attempt, events);
+        assertEq((NOTHING, NOTHING), map $1.status_code, events);
+        assertEq(("SOCKET-TIMEOUT", "SOCKET-TIMEOUT"), map $1.err, events);
+
+        # 4. REST-RESPONSE-ERROR with hashdecl arg lacking status_code: must not throw INVALID-MEMBER in
+        # isRetryableError(), retryAfter(), or notifyRetry()
+        ex = failure(retrying, hash<auto> sub (int ms) {
+            throw "REST-RESPONSE-ERROR", "weird response", <CustomRetryErrorArg>{"detail": "no status", "code": 0};
+        });
+        assertEq("REST-RESPONSE-ERROR", ex.err, "REST-RESPONSE-ERROR with hashdecl arg must not raise INVALID-MEMBER");
+        assertEq(1, ex.arg.attempts);
+
+        # 5. Positive control: standard REST-RESPONSE-ERROR with status_code 429 and Retry-After still works
+        list<hash<RestRetryEvent>> ctrl_events = ();
+        ControlledRetryPolicy ctrl(<RestRetryOptions>{
+            "max_retries": 1,
+            "retry_max_delay": 100ms,
+            "retry_callback": sub (hash<RestRetryEvent> event) { push ctrl_events, event; },
+        });
+        int ctrl_calls = 0;
+        hash<auto> ok = ctrl.execute(hash<auto> sub (int ms) {
+            if (++ctrl_calls == 1) {
+                throw "REST-RESPONSE-ERROR", "rate limited", {"status_code": 429, "headers": {"Retry-After": "1"}};
+            }
+            return {"ok": True};
+        });
+        assertTrue(ok.ok);
+        assertEq(1, ctrl_events.size());
+        assertEq(429, ctrl_events[0].status_code);
+        assertEq(1000, ctrl_events[0].delay_ms);
+
+        # 6. Subclass overriding 1-arg isRetryableError(ex) (like VoyageTransientRetryPolicy) still dispatches and
+        # receives the widened arg
+        SubclassOverrideRetryPolicy sub_policy(<RestRetryOptions>{"max_retries": 1, "retry_max_delay": 0});
+        ex = failure(sub_policy, hash<auto> sub (int ms) {
+            throw "REST-RESPONSE-ERROR", "hashdecl resp", <CustomRetryErrorArg>{"detail": "no status", "code": 0};
+        });
+        assertEq("REST-RESPONSE-ERROR", ex.err);
+        assertEq(1, sub_policy.override_calls);
+        assertEq(1, ex.arg.attempts);
     }
 }

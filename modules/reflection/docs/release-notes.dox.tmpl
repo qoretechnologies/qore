@@ -7,6 +7,13 @@
     This module is always delivered with %Qore and therefore mirrors the %Qore version.
 
     @section reflection_3_0 reflection Module Version 3.0
+    - the two-argument \c isAssignableFrom() method of @ref Qore::Reflection::Type "Type" retains
+      \c RET_VALUE_ONLY and no longer reports \c CONSTANT because it writes the \c may_not_match
+      output reference (issue #9044)
+    - a class, function or method of the \c UNCONTROLLED_API domain whose module does not enforce a restriction
+      class of @ref Qore::UNCONTROLLED_API_RESTRICTION_DOMAINS "UNCONTROLLED_API_RESTRICTION_DOMAINS" is refused
+      through reflection to code restricted from that class, as without reflection
+      (<a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>)
     - static method calls through reflection honor the functional-domain restrictions of the %Program that owns the
       class as well as those of the caller (see @ref reflection_caller_privilege, issue #8073)
     - copying an object through a reflected copy-method variant applies the same access rules as a direct copy
@@ -35,4 +42,8 @@
       hash's anchored namespace path (with type arguments for an instantiated generic @ref hashdecl "hashdecl") and
       the module providing it, so that \c DataProvider::HashDeclDataType objects, and data provider action output
       types based on them, can be serialized
+    - @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" evaluates an
+      initialization expression without an object, in the context of the class that declares the member, instead of
+      with the reflection object as \c self, and throws \c MEMBER-INITIALIZER-ERROR for an expression that needs an
+      object (issue #8987)
 */

@@ -1,0 +1,252 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+
+%exec-class PrivateInternalInheritanceTest
+
+#! records the messages that it logs
+class RecordingAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor(string name) : LoggerAppenderWithLayout(name, new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            messages += params;
+        }
+    }
+}
+
+#! inherits RestClient with private:internal inheritance (qore#9310)
+class InternalRestClient inherits private:internal RestClient {
+    constructor() {
+    }
+
+    #! logs through the logger interface that RestClient inherits
+    emit(string msg) {
+        logPreformatted(LoggerLevel::getLevelInfo(), msg);
+    }
+
+    #! sets the logger that RestClient logs with
+    useLogger(LoggerInterface logger) {
+        setLogger(logger);
+    }
+}
+
+#! inherits the wrapper of the logger interface with private:internal inheritance
+class InternalLoggerWrapper inherits private:internal Logger::LoggerWrapper {
+    constructor() {
+    }
+
+    constructor(LoggerInterface logger) : LoggerWrapper(logger) {
+    }
+
+    emit(string msg) {
+        logPreformatted(LoggerLevel::getLevelInfo(), msg);
+    }
+
+    emitDetail(string msg, ...) {
+        detail(msg, argv);
+    }
+}
+
+#! inherits Logger with private:internal inheritance
+class InternalLogger inherits private:internal Logger::Logger {
+    constructor(string name) : Logger(name, LoggerLevel::getLevelDetail()) {
+    }
+
+    #! the default implementation of LoggerInterface::detail(), which calls logArgs() of the object
+    emitInterfaceDetail(string msg) {
+        LoggerInterface::detail(msg);
+    }
+
+    attach(LoggerAppender app) {
+        addAppender(app);
+    }
+
+    emit(string msg) {
+        logPreformatted(LoggerLevel::getLevelInfo(), msg);
+    }
+}
+
+#! inherits an appender with private:internal inheritance: the appender looks up its methods for the object's class too
+class InternalAppender inherits private:internal Logger::LoggerAppenderWithLayout {
+    public {
+        list<string> got = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("internal", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            got += params;
+        }
+    }
+
+    nothing fire(string msg) {
+        open();
+        processEvent(EVENT_LOG, msg);
+    }
+}
+
+#! a subclass of a class with a private:internal parent: the object's class is not the class that declares the parent
+class DerivedFromInternalLogger inherits InternalLogger {
+    constructor() : InternalLogger("derived") {
+    }
+}
+
+#! private:internal inheritance of the classes that use the logger interface constructs and logs (qore#9310)
+/** The constructor of the logger interface looked up logArgs() with the access of the code that constructs the
+    object, which finds nothing through private:internal inheritance: an assertion failed in a debug build and a null
+    pointer was used for the first message that a release build logged
+*/
+class PrivateInternalInheritanceTest inherits QUnit::Test {
+    public {
+        #! the code of a sandbox that can only declare: the objects are made by its functions
+        const DeclareOnlyCode = "%new-style
+%requires RestClient
+%requires Logger
+class SandboxRestClient inherits private:internal RestClient {
+    constructor() {
+    }
+}
+class SandboxWrapper inherits private:internal Logger::LoggerWrapper {
+}
+class SandboxLogger inherits private:internal Logger::Logger {
+    constructor() : Logger('sandbox', LoggerLevel::getLevelInfo()) {
+    }
+}
+object sub make_rest_client() { return new SandboxRestClient(); }
+object sub make_wrapper() { return new SandboxWrapper(); }
+object sub make_logger() { return new SandboxLogger(); }
+";
+    }
+
+    constructor() : QUnit::Test("PrivateInternalInheritance", "1.0", \ARGV) {
+        addTestCase("RestClient", \restClientTest());
+        addTestCase("LoggerWrapper", \wrapperTest());
+        addTestCase("Logger", \loggerTest());
+        addTestCase("LoggerAppender", \appenderTest());
+        addTestCase("appender refused by a logger", \appenderRefusedTest());
+        addTestCase("derived class", \derivedTest());
+        addTestCase("declare-only code", \declareOnlyTest());
+        addTestCase("public inheritance", \publicInheritanceTest());
+        set_return_value(main());
+    }
+
+    #! runs the code and returns "ok" or the error of the exception that it raises: an abort or a crash is neither
+    private string outcome(code c) {
+        try {
+            c();
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! checks that the result is one of the allowed outcomes: "ok" or the error of a Qore exception
+    /** RestClient and LoggerWrapper call methods on their own object (ex: setSerialization(), getInternalLogger()),
+        which the run-time lookup of the object's class does not find behind private:internal inheritance: that is a
+        Qore exception, which is not the subject of this test (qore#9310 is the abort and the null pointer)
+    */
+    private checkSurvives(string what, string result, list<string> allowed) {
+        assertTrue(inlist(result, allowed), what + ": " + result);
+    }
+
+    restClientTest() {
+        checkSurvives("RestClient", outcome(sub () { InternalRestClient c(); }),
+            ("ok", "METHOD-DOES-NOT-EXIST"));
+        # again: nothing is left behind by the first
+        checkSurvives("RestClient again", outcome(sub () { InternalRestClient c(); }),
+            ("ok", "METHOD-DOES-NOT-EXIST"));
+    }
+
+    wrapperTest() {
+        InternalLoggerWrapper w();
+        assertEq("InternalLoggerWrapper", w.className());
+        InternalLoggerWrapper w2(new Logger("wrapper", LoggerLevel::getLevelInfo()));
+        assertEq("InternalLoggerWrapper", w2.className());
+        checkSurvives("emit", outcome(sub () { w.emit("message"); }), ("ok", "METHOD-DOES-NOT-EXIST"));
+        checkSurvives("emit with a logger", outcome(sub () { w2.emit("message"); }),
+            ("ok", "METHOD-DOES-NOT-EXIST"));
+        checkSurvives("emit detail", outcome(sub () { w2.emitDetail("detail %s", "x"); }),
+            ("ok", "METHOD-DOES-NOT-EXIST"));
+    }
+
+    #! the logger interface finds logArgs() of the class and logs through it
+    loggerTest() {
+        InternalLogger l("internal");
+        assertEq("InternalLogger", l.className());
+        RecordingAppender app("logger");
+        app.open();
+        l.attach(app);
+        l.emit("through logArgs");
+        assertEq(("through logArgs",), app.messages);
+        l.emit("again");
+        assertEq(("through logArgs", "again"), app.messages);
+        # LoggerInterface::detail() calls logArgs() of the object, which is found for the private:internal parent
+        l.emitInterfaceDetail("detail x");
+        assertEq(("through logArgs", "again", "detail x"), app.messages);
+    }
+
+    #! processEvent() finds ensureAtomicOperations() and processEventImpl() of the class
+    appenderTest() {
+        InternalAppender a();
+        assertEq("InternalAppender", a.className());
+        a.fire("one");
+        a.fire("two");
+        assertEq(("one", "two"), a.got);
+    }
+
+    #! an appender of a class with a private:internal appender parent is not an appender for a logger: it is refused
+    appenderRefusedTest() {
+        InternalAppender a();
+        Logger lg("refused", LoggerLevel::getLevelInfo());
+        auto o = a;
+        string r = outcome(sub () { call_object_method(lg, "addAppender", o); });
+        assertTrue(r != "ok", "the appender is refused: " + r);
+        assertEq(0, lg.getAppenders().size());
+    }
+
+    derivedTest() {
+        # Logger::constructor() stores the object in a member typed for Logger, which the object of a class with a
+        # private:internal Logger parent in its parent classes does not satisfy: a Qore exception
+        checkSurvives("derived", outcome(sub () { DerivedFromInternalLogger d(); }), ("ok", "RUNTIME-TYPE-ERROR"));
+    }
+
+    declareOnlyTest() {
+        Program p(PO_NO_TOP_LEVEL_STATEMENTS);
+        p.parse(DeclareOnlyCode, "declare-only");
+        assertEq("ok", outcome(sub () { p.callFunction("make_wrapper"); }), "wrapper");
+        assertEq("SandboxLogger", p.callFunction("make_logger").className());
+        checkSurvives("RestClient", outcome(sub () { p.callFunction("make_rest_client"); }),
+            ("ok", "METHOD-DOES-NOT-EXIST"));
+    }
+
+    publicInheritanceTest() {
+        # the lookup of the class is unchanged for public inheritance
+        RecordingAppender app("public");
+        app.open();
+        Logger lg("public", LoggerLevel::getLevelInfo());
+        lg.addAppender(app);
+        PublicWrapper w(lg);
+        w.logPreformatted(LoggerLevel::getLevelInfo(), "public");
+        assertEq(("public",), app.messages);
+    }
+}
+
+class PublicWrapper inherits Logger::LoggerWrapper {
+    constructor(LoggerInterface logger) : LoggerWrapper(logger) {
+    }
+}

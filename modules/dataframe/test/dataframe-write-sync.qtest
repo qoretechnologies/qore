@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - native file I/O: fsync, rename and directory listing of a written file
+
+%modern
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires dataframe
+
+%exec-class DataFrameWriteSyncTest
+
+#! The sync option of DataFrame::writeCSV() and DataFrame::writeParquet() (qore#9460)
+/** A file is synced to the disk before it replaces the target unless the option is False; it replaces the target
+    atomically in both cases.  The number of files synced is read from the debug hook
+    DataFrame::dbg_atomic_file_get_sync_count(), which a release build of the module does not have.
+*/
+class DataFrameWriteSyncTest inherits QUnit::Test {
+    public {
+        const SyncCount = "DataFrame::dbg_atomic_file_get_sync_count";
+    }
+
+    constructor() : Test("DataFrameWriteSyncTest", "1.0") {
+        addTestCase("CSV", \csvTest());
+        addTestCase("Parquet", \parquetTest());
+        addTestCase("a path that is not a regular file is never synced", \notRegularTest());
+        set_return_value(main());
+    }
+
+    #! a frame whose values differ for each generation, so that a write that leaves the file shows
+    static DataFrame::DataFrame frame(int gen = 0) {
+        return new DataFrame::DataFrame({"id": (1 + gen * 10, 2 + gen * 10, 3 + gen * 10),
+            "name": ("a" + gen, "b" + gen, "c" + gen)});
+    }
+
+    static int syncs() {
+        return call_function(SyncCount);
+    }
+
+    #! writes a frame of the generation given to the file with the options given, then returns how many files the
+    #! write synced
+    private int write(code writer, int gen, *hash<auto> options) {
+        int before = syncs();
+        writer(frame(gen), options);
+        return syncs() - before;
+    }
+
+    #! checks the sync counts of the writer and that each write replaced the file with the new frame
+    private check(string label, string path, code writer, code reader) {
+        if (!exists_function(SyncCount)) {
+            testSkip("the count needs the debug hook " + SyncCount + "()");
+        }
+        assertEq(1, write(writer, 1), label + ": synced by default");
+        assertEq(frame(1).toRecords(), reader(), label + ": written by default");
+        assertEq(1, write(writer, 2, {"sync": True}), label + ": synced with sync True");
+        assertEq(frame(2).toRecords(), reader(), label + ": the file replaced with sync True");
+        assertEq(0, write(writer, 3, {"sync": False}), label + ": not synced with sync False");
+        assertEq(frame(3).toRecords(), reader(), label + ": the file replaced with sync False");
+        assertEq(1, write(writer, 4, {"sync": NOTHING}), label + ": synced when sync is NOTHING");
+        assertEq(frame(4).toRecords(), reader(), label + ": the file replaced when sync is NOTHING");
+        assertEq((basename(path),), getEntries(dirname(path)), label + ": no temporary file is left");
+    }
+
+    static list<string> getEntries(string path) {
+        Dir d();
+        d.chdir(path);
+        return sort(d.list() ?? ());
+    }
+
+    csvTest() {
+        TmpDir tmp("dataframe-write-sync-csv");
+        string path = tmp.path + "/out.csv";
+        check("CSV", path,
+            sub (DataFrame::DataFrame df, *hash<auto> opts) {
+                df.writeCSV(path, cast<*hash<DataFrame::CsvOptions>>(opts));
+            },
+            auto sub () { return DataFrame::DataFrame::readCSV(path).toRecords(); });
+    }
+
+    parquetTest() {
+        TmpDir tmp("dataframe-write-sync-parquet");
+        string path = tmp.path + "/out.parquet";
+        check("Parquet", path,
+            sub (DataFrame::DataFrame df, *hash<auto> opts) {
+                df.writeParquet(path, cast<*hash<DataFrame::ParquetWriteOptions>>(opts));
+            },
+            auto sub () { return DataFrame::DataFrame::readParquet(path).toRecords(); });
+    }
+
+    notRegularTest() {
+        if (!exists_function(SyncCount)) {
+            testSkip("the count needs the debug hook " + SyncCount + "()");
+        }
+        if (!is_writable("/dev/null")) {
+            testSkip("/dev/null is not writable here");
+        }
+        assertEq(0, write(sub (DataFrame::DataFrame df, *hash<auto> opts) { df.writeCSV("/dev/null"); }, 1), "CSV");
+        assertEq(0, write(sub (DataFrame::DataFrame df, *hash<auto> opts) { df.writeParquet("/dev/null"); }, 1),
+            "Parquet");
+    }
+}

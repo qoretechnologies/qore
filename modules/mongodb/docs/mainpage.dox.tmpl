@@ -9,6 +9,9 @@
     The \c mongodb module provides MongoDB database connectivity for %Qore programs, allowing
     applications to interact with MongoDB servers for document storage, retrieval, and management.
 
+    This module is built only when %Qore is built with libmongoc (mongo-c-driver 1.x or 2.x), as is the
+    @ref mongodbdataproviderintro "MongoDbDataProvider" module that requires it.
+
     This module wraps the libmongoc C driver library to provide efficient and full-featured
     MongoDB connectivity including:
     - Connection management with connection pooling
@@ -20,7 +23,10 @@
     A call that waits for the server (connecting, the TLS handshake, reading or writing) ends as soon as the thread is
     cancelled (@ref Qore::cancel_thread() "cancel_thread()") or its @ref Qore::Program "Program" is interrupted
     (@ref Qore::SandboxManager::requestInterrupt() "SandboxManager::requestInterrupt()"), and so does the conversion
-    of a large list to BSON.  A hash or list nested too deeply to be converted to BSON, or a BSON document nested too
+    of a large list to BSON.  A call that a cancellation ends while it waits for the server raises the module's
+    exception for the driver's error of the interrupted I/O (ex: \c MONGODB-CLIENT-ERROR with a socket error), not
+    \c THREAD-CANCELLED; the cancellation request stays pending (@ref Qore::thread_cancelled() "thread_cancelled()"
+    returns @ref True).  A hash or list nested too deeply to be converted to BSON, or a BSON document nested too
     deeply to be converted to a hash, raises \c STACK-LIMIT-EXCEEDED.
 
     A document received from the server is converted to a hash with its strings (string values, code, symbols,
@@ -72,7 +78,7 @@ MongoDatabase db = client.getDatabase("example");
 MongoCollection users = db.getCollection("users");
 
 MongoCursor<hash<auto>> cursor = users.find({"status": "active"});
-while (*hash<auto> doc = cursor.next()) {
+while (exists (*hash<auto> doc = cursor.next())) {
     printf("User: %y\n", doc);
 }
 
@@ -100,6 +106,133 @@ list<hash<auto>> docs = users.aggregate((
     # Connect to replica set
     MongoClient client("mongodb://host1:27017,host2:27017,host3:27017/?replicaSet=myReplicaSet");
     @endcode
+
+    @subsection mongodberrors Error Descriptions
+
+    The description of an exception for an error of the MongoDB driver gives the operation that failed, the driver's
+    error text and the error's domain and code, as in <tt>ping failed: <i>text</i> (domain 13, code 13053)</tt>.
+    The text is masked with the values of the client's connection string first, as the driver's texts can contain
+    them; each masked value is replaced with <tt>***</tt>:
+    - the credentials (the password, the values of \c tlsCertificateKeyFilePassword and its former name
+      \c sslClientCertificateKeyPassword, and the value of \c authMechanismProperties with the value of each of its
+      properties, except those that never carry secrets: \c SERVICE_NAME, \c SERVICE_REALM, \c SERVICE_HOST,
+      \c CANONICALIZE_HOST_NAME, \c ENVIRONMENT and \c TOKEN_RESOURCE, and the name of each property that the
+      driver does not know: a driver before 2.0.0, and any driver for a connection string without \c authMechanism,
+      reads a token with a <tt>,</tt> as two properties, the second named with a part of the token; a driver before
+      2.0.0 also reads a value with a <tt>:</tt> or a <tt>&</tt> (once decoded) up to the end of the option, the
+      properties after it included, which are then a part of that value, and a backslash escapes the character after
+      it; and the properties after the service name in \c gssapiServiceName, which the
+      driver reads as the properties <tt>SERVICE_NAME:</tt><i>value</i>) are masked in every error text of the client
+      and of its databases, collections and cursors, as given in the connection string, percent-decoded and escaped as
+      in a JSON string, in any letter case
+    - a credential is masked wherever its text occurs, so a short one (a short password or value, or the name of a
+      property that the driver does not know, such as \c X in <tt>X:1</tt>) masks that text also where it is a part
+      of other words of an error text
+    - the credentials are taken from the driver's own parse of the connection string too (the password, the
+      credential options, the value of each property that is not public and the name of each property that the
+      driver does not know, as the driver read them), so that a text that the driver reads as a credential is masked
+      however it was written: a driver before 2.0.0 reads a value with a <tt>:</tt> or a <tt>&</tt> (once decoded) up
+      to the end of the option, the properties after it included, a backslash escapes the character after it, and a
+      part without a <tt>:</tt> joins the property after it into a name that the driver does not know
+    - the driver cuts a long error text to the size of its error buffer, and its structured log shortens texts to the
+      length that \c MONGODB_LOG_MAX_DOCUMENT_LENGTH gives and marks them with a final <tt>...</tt>, which can leave
+      the start of a credential at the end of the text: the end of a text of the size of the error buffer or longer,
+      and the end of a text before a final <tt>...</tt>, are masked too, whatever they are (as long as the longest
+      credential of a client, rounded up to 64 bytes), so that a text that ends with a guess cannot be used to check
+      it; a client without credentials masks no end of a text
+    - for an error in the parsing of the connection string, its other values are masked too (its scheme, its user
+      information and the values of its options), and so is each quoted part of the text that occurs in it, except the
+      name of an option that the driver knows, as a connection string that cannot be parsed can have a credential
+      anywhere
+    - the text between the first <tt>:</tt> after the scheme and the first <tt>@</tt> is a credential as a whole and
+      in each part between <tt>/</tt>, <tt>?</tt>, <tt>,</tt>, <tt>&</tt>, <tt>;</tt>, <tt>=</tt> and <tt>:</tt>, and
+      so are the name and the value of an option that the driver does not know (text that it read as an option, such
+      as a part of a credential after a <tt>&</tt> that is not percent-encoded); percent-encode <tt>&</tt> (as
+      <tt>%26</tt>) in the values of credential options: an unencoded <tt>&</tt> starts the next option, which the
+      driver reads as such, so that the text after it is not masked if it is the value of an option that it knows
+    - a connection string whose user information is ambiguous, of which a part of the password can be read as any
+      part of it, is refused by the @ref mongodb::MongoClient "MongoClient" constructor (a \c MONGODB-CLIENT-ERROR
+      exception with the fixed description <tt>the MongoDB URI is refused: the user information of the URI is
+      ambiguous; percent-encode '@', '/', '?', ',' and ';' in user names and passwords</tt>): one with more than one
+      <tt>@</tt>, with a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before its first <tt>@</tt>, or with a <tt>;</tt>,
+      before the driver parses it, so that the driver logs nothing about it, and one with an <tt>@</tt> that the
+      driver's parse has no user information for, right after the parse, before any other check (libmongoc 2.x ends
+      the user information at the first <tt>@</tt>, 1.x at the first <tt>@</tt> before the first <tt>/</tt> and reads
+      none if there is none, and 1.x separates options with <tt>&</tt> only); percent-encode <tt>@</tt>, <tt>/</tt>,
+      <tt>?</tt>, <tt>,</tt> and <tt>;</tt> in user names and passwords
+    - user names are not credentials and are not masked (as in the connection strings that Qore masks elsewhere);
+      note that \c MONGODB-AWS takes the access key ID as the user name and \c MONGODB-X509 the subject of the
+      certificate
+
+    The driver's log messages about a client are masked with the credentials of that client only, so that no other
+    client's credentials change them: those that the driver logs while the module calls it for the client (when it
+    parses the client's connection string, creates and destroys the client and its databases, collections and
+    cursors, and in each of their operations), and the entries of the client's structured log.  A log message that
+    the driver logs outside such a call, which cannot be told to be about one client, is masked with the credentials
+    of every client that exists, the credentials of all clients at once; a client's credentials are kept for this
+    only once the sandbox of the code that creates it (if any) has allowed its hosts (\c NETWORK-ACCESS-DENIED
+    otherwise): a numeric host as its connection would be checked, a host name if the sandbox could allow a
+    connection to it (a matching allowed host pattern, an allowed IP range or a default allow; every address that
+    it resolves to is checked when the client connects), and a Unix domain socket never, so that code whose sandbox
+    allows no connection at all cannot create a client.  The \c MONGODB_LOG_ALL,
+    \c MONGODB_LOG_COMMAND, \c MONGODB_LOG_TOPOLOGY, \c MONGODB_LOG_SERVER_SELECTION and \c MONGODB_LOG_CONNECTION
+    environment variables turn on the driver's structured log with libmongoc 1.30.0 or later (an older driver has no
+    structured log; warnings are written also without them): the module writes its entries where the driver would
+    (\c MONGODB_LOG_PATH: \c stderr, the default, \c stdout or a file), in the driver's format, with each text of an
+    entry masked.  A module built
+    with the headers of a libmongoc before 1.30.0, which cannot set its handler of the structured log, is not loaded
+    with a libmongoc of 1.30.0 or later (a \c MONGODB-DRIVER-ERROR exception): it would leave the structured log to
+    the driver's own handler, unmasked; it has to be built with the headers of the libmongoc it runs with.  The first
+    entry of a client (<tt>Client created</tt>) is written by the driver itself, before the client has the module's
+    handler; it has no values of the connection string.
+
+    @ref mongodb::MongoClient::getUri() "MongoClient::getUri()" gives the connection string as the driver read it,
+    made from the driver's own parse, with the same credentials replaced with <tt>***</tt>: a text that the driver
+    reads as a credential is never given, however it was written, and the other parts are given as the driver keeps
+    them (option names in lower case; \c readPreferenceTags, \c readConcernLevel and \c compressors, which the driver
+    keeps outside its options, are left out), but for text that can hold a secret that the user meant to give (a public
+    property value with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or a backslash, and a user name with a <tt>:</tt> or a
+    backslash), which is replaced too; a URI is given as its scheme only when a host, the database or a value that
+    would be given has an <tt>@</tt>, a backslash or a <tt>;</tt> (a driver before 2.0.0 does not end a value at a
+    <tt>;</tt>, so that it can hold the options after it; a URI whose user information is ambiguous is refused, see
+    above), as is a URI with an <tt>@</tt> or <tt>;</tt> in a percent-encoded option value, and an option that the
+    module does not know (such as one of a later driver, which could be a credential) is left out; so the
+    credentials cannot be retrieved from a client.
+
+    @section mongodbthreads Threads
+
+    A @ref mongodb::MongoClient "MongoClient" and the databases, collections and cursors taken from it can be used
+    from several threads: the calls of the MongoDB C driver made through a client, or through an object taken from
+    it, are made one at a time (the driver's client may be used by one thread at a time), as each holds a lock of the
+    client for the call.  A call that waits for the lock while another thread's call is in progress (which can be
+    waiting for the server) can be cancelled or interrupted like any other blocking call, and then ends with the
+    exception without making its call; a call that holds the lock and waits for the server's reply or a connection
+    ends at a cancellation or interrupt too, and releases the lock (the resolution of a host name and the driver's
+    waits between server selection attempts are not cancellable: they are bounded by the resolver's timeout and by
+    \c serverSelectionTimeoutMS).  The destruction of the last reference to a client, database, collection or cursor
+    waits for a call of the client in progress in another thread and cannot be cancelled itself: it is bounded by
+    the cancellation of the thread that makes the call, or by that call's timeouts, which apply to each exchange with
+    the server, not to the call: the wait for a reply is at most \c socketTimeoutMS (5 minutes by default;
+    \c socketTimeoutMS=0 also gives the default), and a call that makes several exchanges, such as
+    @ref mongodb::MongoCursor::toList() "MongoCursor::toList()", which gets every batch of the cursor, holds the lock
+    for all of them.
+    @ref mongodb::MongoCursor::close() "MongoCursor::close()" waits for a call of the cursor in another thread to
+    end; @ref mongodb::MongoCursor::next() "MongoCursor::next()" and
+    @ref mongodb::MongoCursor::toList() "MongoCursor::toList()" on a closed cursor raise a
+    \c MONGODB-CURSOR-ERROR exception.  A cursor shared by threads gives each document to one of them, and its end
+    is reported once: @ref mongodb::MongoCursor::next() "MongoCursor::next()" returns no value to the first call that
+    reaches it, and the driver then takes the cursor as complete, so every later call of
+    @ref mongodb::MongoCursor::next() "MongoCursor::next()", in the thread that reached the end or in any other (so
+    in every thread after the first to reach the end), raises a \c MONGODB-CURSOR-ERROR exception with the driver's
+    error <tt>Cannot advance a completed or failed cursor</tt> instead of returning no value.  An object exists as
+    long as a call of it is in progress, and a cursor, collection or database keeps its client (see
+    @ref mongodb::MongoCursor "MongoCursor").
+
+    The calls on one client do not run in parallel: for parallel work, use a client per thread.  The module does not
+    use the driver's client pool, which runs background threads of its own whose log messages and connections would
+    not be made in the module's calls for a client (see @ref mongodberrors and @ref mongodbsandbox).  The constant
+    \c mongodb::HAVE_THREAD_SAFE_CLIENT is @ref True in a module whose clients are safe to use from several threads
+    in this way.
 
     @section mongodbsandbox Sandboxed Code
 

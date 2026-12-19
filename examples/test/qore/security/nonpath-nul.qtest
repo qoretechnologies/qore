@@ -236,9 +236,15 @@ string sub run_backquote(string cmd) {
         assertThrows("PARSE-URL-ERROR", "URL contains a NUL character", \parse_url(), (url, QURL_DECODE));
         assertNothing(parseURL(url));
         assertThrows("PARSE-URL-ERROR", "URL contains a NUL character", \get_safe_url(), url);
-        # the password is masked in the whole string
-        assertEq("http://user:<masked>@127.0.0.1\x00.trusted.example:81/path", get_masked_url(url));
-        assertEq("http://a:<masked>@x\x00y", get_masked_url("http://a:b\x00c@x\x00y"));
+        # a URL that cannot be parsed is not given in any form, as the user information in it cannot be found
+        # reliably: no text of the user name, the password, the host or the path is given (qore#8959)
+        foreach string u in (url, "http://a:b\x00c@x\x00y") {
+            string masked = get_masked_url(u);
+            assertEq("<masked>", masked, u);
+            foreach string text in ("user", "secret", "127.0.0.1", "trusted", "path", "b\x00c", "x\x00y", "\x00") {
+                assertEq(-1, masked.find(text), u + ": " + text);
+            }
+        }
         # the URL without the NUL character
         assertEq("127.0.0.1", parse_url("http://user:secret@127.0.0.1:81/path").host);
 

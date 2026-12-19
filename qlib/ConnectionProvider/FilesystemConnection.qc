@@ -451,10 +451,12 @@ public class FilesystemConnection inherits AbstractConnectionWithInfo {
                 # (qore#7954)
                 if (!SandboxManager::callerMayReadExternalInfo()) {
                     throw "CONNECTION-ERROR", sprintf("connection %y (type %y) points to a non-existent, "
-                        "inaccessible, or read-only directory", name, urlh.protocol);
+                        "inaccessible, or read-only directory", name,
+                        get_masked_url_scheme(urlh.protocol));
                 }
                 throw "CONNECTION-ERROR", sprintf("connection %y (type %y url %y) points to non-existent, "
-                    "inaccessible, or read-only directory %y", name, urlh.protocol, safe_url, urlh.path);
+                    "inaccessible, or read-only directory %y", name, get_masked_url_scheme(urlh.protocol),
+                    safe_url, urlh.path);
             }
         }
         return dir;

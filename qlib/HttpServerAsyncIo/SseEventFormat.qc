@@ -166,5 +166,44 @@ public class SseEventFormat {
         }
         return binary(data);
     }
+
+    #! Calls the message callback of a heartbeat and returns the UTF-8 bytes of the message it returns
+    /** The heartbeat message of a handler that generates it for each heartbeat (see
+        @ref AbstractSseConnection::setHeartbeatMessageCallback()).  The message is sent as the callback returns it:
+        unlike the \c heartbeat_msg option of the ServerSentEventHandler module, it is not required to be a comment, as a message of a handler of release 2.2.1 could be any event stream text
+        (a JSON-RPC request in a \c data event, for example); only its encoding is converted.
+
+        An empty message is a heartbeat that is not sent, as in release 2.2.1: the result is an empty binary, which
+        the caller must tell from no value, and no warning is logged.
+
+        @param cb the callback that returns the heartbeat message
+        @param warn the callback that logs a warning, if any; exceptions that it raises are ignored
+
+        @return the UTF-8 bytes of the message; an empty binary if the callback returned an empty string (that
+        heartbeat is skipped); or no value if the callback raised an exception or returned text that cannot be
+        converted to UTF-8 (a warning is logged then), and the caller sends the message configured for the stream, so
+        that a failing callback does not leave the stream without a heartbeat
+
+        @since %HttpServerAsyncIo 1.0
+    */
+    static *binary callHeartbeatMessageCallback(code<string()> cb, *code<nothing(string)> warn) {
+        string desc;
+        try {
+            string msg = cb();
+            if (!msg.val()) {
+                return binary();
+            }
+            return toUtf8(msg);
+        } catch (hash<ExceptionInfo> ex) {
+            desc = sprintf("the heartbeat message callback failed: %s: %s", ex.err, ex.desc);
+        }
+        if (warn) {
+            try {
+                warn(desc + "; sending the heartbeat message of the stream");
+            } catch (hash<ExceptionInfo> ex) {
+                # logging must not change the outcome
+            }
+        }
+    }
 }
 }

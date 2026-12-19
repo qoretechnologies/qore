@@ -8,6 +8,10 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires FsUtil
 %requires QUnit
+%requires DataProvider
+%requires reflection
+%requires json
+%requires linenoise
 %requires ../../TestInterpreter.qm
 
 %exec-class QdpAppActionOptionsTest
@@ -21,7 +25,7 @@
     provider module has a scheme of its own, so a resolved connection ends with the error of its scheme.
 */
 public class QdpAppActionOptionsTest inherits QUnit::Test {
-    constructor() : Test("QdpAppActionOptionsTest", "1.0") {
+    constructor() : Test("QdpAppActionOptionsTest", "1.0", \ARGV) {
         addTestCase("a missing connection", \missingConnectionTest());
         addTestCase("missing required options", \missingOptionsTest());
         addTestCase("qorus_app_connection is the connection", \aliasTest());
@@ -29,6 +33,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         addTestCase("an unknown connection", \unknownConnectionTest());
         addTestCase("a connection that is not a name", \typeTest());
         addTestCase("an action without a connection", \noSchemeTest());
+        addTestCase("app action lookup-first skips factory scan without index", \lookupFirstWithoutIndexTest());
         set_return_value(main());
     }
 
@@ -65,6 +70,7 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         assertRegex("qdp: ERROR: " + pattern, r.err, name);
         assertFalse(regex(r.err, "unhandled|call stack|OPTION-ARG-ERROR|ACTION-ARG-ERROR|CONNECTION-ERROR"),
             name + ": no exception: " + r.err);
+        assertNRegex("BINARY-MODULE-SOURCE-FALLBACK", r.err, name + ": no module fallback warning");
     }
 
     missingConnectionTest() {
@@ -130,5 +136,159 @@ public class QdpAppActionOptionsTest inherits QUnit::Test {
         hash<auto> r = runQdp("'@Qore/record-limit' info");
         assertEq(0, r.rc, r.err);
         assertRegex("Name: record-limit", r.out);
+    }
+
+    #! Builds a tree-only QORE_MODULE_DIR with qdp's startup modules and a CsvUtil sentinel (qore#8930)
+    private string buildQdpSentinelModuleDir(string dir, string marker_path) {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        string mod_dir = dir + "/qdp-mods";
+        mkdir(mod_dir);
+        # Startup qlib modules required by bin/qdp; update this list if bin/qdp adds a new %requires dependency
+        foreach string entry in ((
+            "AsyncSocketIo", "BulkSqlUtil", "ConnectionProvider", "DataProvider",
+            "DatasourceProvider.qm", "DbDataProvider", "FileLocationHandler", "FtpClientIo",
+            "HttpClientIo", "HttpServer.qm", "HttpServerAsyncIo", "HttpServerUtil.qm",
+            "HttpUtil.qm", "Logger.qm", "Mapper.qm", "MapperUtil.qm", "Mime.qm",
+            "ProviderIndex", "ProviderIndexUtil", "QoreHistory", "RestHandler.qm",
+            "RestSchemaValidator.qm", "SqlUtil", "Util.qm", "WebSocketUtil.qm",
+        )) {
+            assertTrue(is_file(qlib_dir + "/" + entry) || is_dir(qlib_dir + "/" + entry),
+                sprintf("required qlib entry %y must exist", entry));
+            symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
+        }
+        # Load ProviderIndex so its optional native binary dependency (process, via %try-module process >= 2.2) is
+        # present in get_module_hash() when installed on this host.  ProviderIndex is symlinked as a directory above,
+        # exposing ProviderIndex.qmod (compiled against process when present, with no .without-process.qmod variant);
+        # hiding process under QORE_MODULE_DIR_ONLY=1 causes BINARY-MODULE-SOURCE-FALLBACK on stderr in the child.
+        # (xml, loaded by DataProvider.qm:47, and msgpack, loaded by ProviderIndexUtil.qm:35, are already loaded in
+        # the parent and are linked by the loop below.  With the AOT modules of this libqore's own build, hiding
+        # either is harmless (DataProvider.without-xml.qmod / ProviderIndexUtil.without-msgpack.qmod are loaded,
+        # qore#7005); when the source qlib's qmod links lead to another build of the tree, the loader substitutes this
+        # build's module (qore#7030) but not its variant, and hiding either gives BINARY-MODULE-SOURCE-FALLBACK.
+        # HttpServer.qm is linked as source, not HttpServer.qmod, so sysconf is not needed.)
+        load_module("ProviderIndex");
+        hash<auto> mhash = get_module_hash();
+        hash<string, bool> linked_bin;
+        foreach string bin_mod in (("reflection", "yaml", "json", "logger_bin", "i18n", "linenoise")) {
+            *string fn = mhash{bin_mod}.filename;
+            assertTrue(fn.val() && fn =~ /\.qmod$/,
+                sprintf("required binary module %y must be loaded as a .qmod (got %y)", bin_mod, fn));
+            string base = basename(fn);
+            symlink(realpath(fn), mod_dir + "/" + base);
+            linked_bin{base} = True;
+        }
+        # Link every native binary module (-api-X.Y.qmod) loaded in the parent (i.e. installed and loadable on this
+        # host, matching a normal install) without leaking AOT user .qmod files (which have no -api- suffix).
+        foreach hash<auto> m in (mhash.iterator()) {
+            if (m.filename.val() && m.filename =~ /-api-\d+\.\d+\.qmod$/) {
+                string base = basename(m.filename);
+                if (!linked_bin{base}) {
+                    symlink(realpath(m.filename), mod_dir + "/" + base);
+                    linked_bin{base} = True;
+                }
+            }
+        }
+        # Sentinel module in DataProvider::FactoryModuleList that is not loaded at qdp startup
+        File f();
+        f.open2(mod_dir + "/CsvUtil.qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\n"
+            "module CsvUtil {\n"
+            "    version = \"1.0\";\n"
+            "    desc = \"sentinel\";\n"
+            "    author = \"test\";\n"
+            "    url = \"http://qore.org\";\n"
+            "    license = \"MIT\";\n"
+            "    init = sub () {\n"
+            "        CsvUtil::mark();\n"
+            "    };\n"
+            "}\n"
+            "public namespace CsvUtil {\n"
+            "    public sub mark() {\n"
+            "        File mf();\n"
+            "        mf.open2(%y, O_CREAT | O_WRONLY | O_TRUNC);\n"
+            "        mf.write(\"loaded\");\n"
+            "    }\n"
+            "}\n", marker_path));
+        return mod_dir;
+    }
+
+    private hash<auto> runQdpWithSentinel(string mod_dir, *string index_dir, string args) {
+        TmpDir dir("qdp-sentinel-run-");
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string idx_env = exists index_dir
+            ? sprintf("-u QORE_DATA_PROVIDERS QORE_PROVIDER_INDEX_DIR=%s", quote(index_dir))
+            : "-u QORE_PROVIDER_INDEX_DIR -u QORE_DATA_PROVIDERS";
+        string cmd = sprintf("env %s QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=%s %s "
+            "--enable-debug %s %s > %s 2> %s < /dev/null",
+            idx_env, quote(mod_dir), quote(TestInterpreter::qore_interpreter()),
+            quote(get_script_dir() + "/../../../../bin/qdp"), args,
+            quote(out_path), quote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": ReadOnlyFile::readTextFile(out_path),
+            "err": ReadOnlyFile::readTextFile(err_path),
+        };
+    }
+
+    #! Verifies qdp showActions() and getDataProviderForAppAction() look up before factory scan (qore#8930)
+    lookupFirstWithoutIndexTest() {
+        TmpDir dir("qdp-lookup-first-");
+        string marker_path = dir.path + "/sentinel-loaded.txt";
+        string mod_dir = buildQdpSentinelModuleDir(dir.path, marker_path);
+
+        # 1a. Positive control (showActions): unknown app with unset index triggers factory scan (sentinel loads)
+        hash<auto> r_miss = runQdpWithSentinel(mod_dir, NOTHING, "'@NoSuchApp8930'");
+        checkUsageError(r_miss, "Application \"NoSuchApp8930\" is unknown; known applications:",
+            "showActions unknown app without index");
+        assertTrue(is_file(marker_path),
+            "premise: showActions() unknown app without index must trigger registerKnownFactories()");
+        unlink(marker_path);
+
+        # 1b. Positive control (getDataProviderForAppAction): unknown app with unset index triggers factory scan
+        hash<auto> r_act_miss = runQdpWithSentinel(mod_dir, NOTHING, "'@NoSuchApp8930/x' info");
+        checkUsageError(r_act_miss, "Application \"NoSuchApp8930\" is unknown$",
+            "getDataProviderForAppAction unknown app without index");
+        assertEq("qdp: ERROR: Application \"NoSuchApp8930\" is unknown", trim(r_act_miss.err),
+            "exact error text for unknown app in getDataProviderForAppAction() without index");
+        assertTrue(is_file(marker_path),
+            "premise: getDataProviderForAppAction() unknown app without index must trigger registerKnownFactories()");
+        unlink(marker_path);
+
+        # 2. showActions() for already-registered Db app with unset QORE_PROVIDER_INDEX_DIR skips factory scan
+        hash<auto> r_show = runQdpWithSentinel(mod_dir, NOTHING, "'@Db'");
+        assertEq(0, r_show.rc, r_show.err);
+        assertEq("", trim(r_show.err), "showActions() stderr must be empty (no module fallback warnings)");
+        assertRegex("Application \"Db\":", r_show.out);
+        assertFalse(is_file(marker_path), "showActions() must not call registerKnownFactories() on catalog hit");
+
+        # 3. getDataProviderForAppAction() for already-registered Db app without index skips factory scan
+        hash<auto> r_act = runQdpWithSentinel(mod_dir, NOTHING, "'@Db/select-sql' info");
+        assertEq(1, r_act.rc, r_act.err);
+        assertRegex("@Db/select-sql requires the option \"connection\"", r_act.err);
+        assertNRegex("BINARY-MODULE-SOURCE-FALLBACK", r_act.err,
+            "getDataProviderForAppAction() no module fallback warning");
+        assertFalse(is_file(marker_path),
+            "getDataProviderForAppAction() must not call registerKnownFactories() on catalog hit");
+
+        # 4. showActions(): unknown app with configured empty QORE_PROVIDER_INDEX_DIR skips factory scan
+        string empty_idx = dir.path + "/empty-index";
+        mkdir(empty_idx);
+        hash<auto> r_idx = runQdpWithSentinel(mod_dir, empty_idx, "'@NoSuchApp8930'");
+        checkUsageError(r_idx, "Application \"NoSuchApp8930\" is unknown; known applications:",
+            "showActions unknown app with configured index");
+        assertFalse(is_file(marker_path),
+            "configured QORE_PROVIDER_INDEX_DIR must prevent registerKnownFactories() fallback in showActions()");
+
+        # 5. getDataProviderForAppAction(): unknown app with configured empty QORE_PROVIDER_INDEX_DIR skips factory scan
+        hash<auto> r_act_idx = runQdpWithSentinel(mod_dir, empty_idx, "'@NoSuchApp8930/x' info");
+        checkUsageError(r_act_idx, "Application \"NoSuchApp8930\" is unknown$",
+            "getDataProviderForAppAction unknown app with configured index");
+        assertEq("qdp: ERROR: Application \"NoSuchApp8930\" is unknown", trim(r_act_idx.err),
+            "exact error text for unknown app in getDataProviderForAppAction() with configured index");
+        assertFalse(is_file(marker_path),
+            "configured QORE_PROVIDER_INDEX_DIR must prevent registerKnownFactories() fallback in "
+            "getDataProviderForAppAction()");
     }
 }

@@ -10,6 +10,7 @@
 %requires QoreLlmTypes
 %requires QoreLlmUtils
 %requires QoreGuardrails
+%requires json
 %requires Util
 %requires QUnit
 
@@ -32,6 +33,21 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         addTestCase("PiiDetector - multiple PII", \piiMultipleTest());
         addTestCase("PiiDetector - selective types", \piiSelectiveTypesTest());
         addTestCase("PiiDetector - invalid action", \piiInvalidActionTest());
+        addTestCase("PiiDetector - violations never carry the value found", \piiNoValueInViolationsTest());
+        addTestCase("PiiDetector - redactText()", \piiRedactTextTest());
+        addTestCase("PiiDetector - overlapping values are redacted whole", \piiOverlapTest());
+        addTestCase("GuardrailEngine - a redacting rule removes what it redacts from earlier violations",
+            \engineRedactEarlierViolationsTest());
+        addTestCase("GuardrailEngine - a redacting rule removes what it redacts from lists in earlier metadata",
+            \engineRedactEarlierListsTest());
+        addTestCase("GuardrailEngine - redacting rules after a critical violation still redact earlier violations",
+            \engineShortCircuitRedactTest());
+        addTestCase("GuardrailEngine - a redacting rule redacts the redacted text of earlier violations",
+            \engineRedactEarlierRedactedTextTest());
+        addTestCase("GuardrailEngine - a redacting rule removes the values it finds where they are quoted",
+            \engineRedactLiteralQuoteTest());
+        addTestCase("GuardrailEngine - a non-redacting rule leaves earlier violations as they are",
+            \engineNoRedactEarlierViolationsTest());
 
         # Prompt Injection Detector tests
         addTestCase("PromptInjectionDetector - ignore instructions", \injIgnoreTest());
@@ -179,6 +195,327 @@ public class QoreGuardrailsTest inherits QUnit::Test {
                 new PiiDetector(GS_CRITICAL, {"action": "invalid"});
             }
         );
+    }
+
+    # one value of each PII type, and the type that reports it
+    const PiiSamples = (
+        ("type": "email", "value": "jane.doe@example.com"),
+        ("type": "phone", "value": "555-123-4567"),
+        ("type": "ssn", "value": "123-45-6789"),
+        ("type": "credit_card", "value": "4111 1111 1111 1111"),
+        ("type": "iban", "value": "GB82 WEST 1234 5698 7654 32"),
+        ("type": "phone_intl", "value": "+44 20 7946 0958"),
+        ("type": "uk_nin", "value": "AB 12 34 56 C"),
+        ("type": "employee_id", "value": "EMP-123456"),
+    );
+
+    piiNoValueInViolationsTest() {
+        foreach string action in (("block", "redact", "warn")) {
+            foreach hash<auto> sample in (PiiSamples) {
+                PiiDetector pii(GS_HIGH, {
+                    "action": action,
+                    "types": (sample.type,),
+                    "custom_patterns": ({"name": "employee_id", "pattern": "EMP-\\d{6}"},),
+                });
+                string what = sprintf("%s %s", action, sample.type);
+                hash<GuardrailResult> r = pii.evaluate("Contact me: " + sample.value + " today");
+                assertEq(1, r.violations.size(), what);
+                assertEq(sample.type + " detected", r.violations[0].detail, what);
+                assertEq({"pii_type": sample.type}, r.violations[0].metadata, what);
+                # nothing of the result but the text that the action keeps holds the value
+                assertEq(-1, index(sprintf("%y", r.violations), sample.value), what);
+                if (action == "redact") {
+                    assertEq(-1, index(r.modified_text, sample.value), what);
+                    assertEq(-1, index(sprintf("%y", r), sample.value), what);
+                } else {
+                    assertEq(NOTHING, r.modified_text, what);
+                    assertEq(-1, index(sprintf("%y", r), sample.value), what);
+                }
+            }
+        }
+    }
+
+    piiRedactTextTest() {
+        string text = "write to jane.doe@example.com or call 555-123-4567";
+        PiiDetector redact(GS_HIGH, {"action": "redact"});
+        assertTrue(redact.redacts());
+        assertEq("write to [EMAIL_REDACTED] or call [PHONE_REDACTED]", redact.redactText(text));
+        assertEq("no personal data here", redact.redactText("no personal data here"));
+        # the same text as the result of evaluate()
+        assertEq(redact.evaluate(text).modified_text, redact.redactText(text));
+        foreach string action in (("block", "warn")) {
+            PiiDetector pii(GS_HIGH, {"action": action});
+            assertFalse(pii.redacts(), action);
+            assertEq(text, pii.redactText(text), action);
+        }
+    }
+
+    # values in which a value of another type is found, and the text that redacts them
+    const OverlapSamples = (
+        # a phone number in an international one
+        ("value": "+44 555 123 4567 8901", "types": ("phone", "phone_intl"), "label": "PHONE_INTL"),
+        # an SSN in an international phone number
+        ("value": "+44 123-45-6789 1234", "types": ("phone_intl", "ssn"), "label": "PHONE_INTL"),
+        # a phone number in a card number (Luhn-valid)
+        ("value": "4111 5551234567", "types": ("phone", "credit_card"), "label": "CREDIT_CARD"),
+        # a phone number in the local part of an e-mail address
+        ("value": "555-123-4567.x@example.com", "types": ("email", "phone"), "label": "EMAIL"),
+        # a phone-shaped run in a (mod-97 valid) IBAN
+        ("value": "GB31 WEST 5551234567AB 12", "types": ("iban", "phone"), "label": "IBAN"),
+        # a UK National Insurance number in the last groups of a (mod-97 valid) IBAN
+        ("value": "CH75 0076 2011 AB12 3456 C", "types": ("iban", "uk_nin"), "label": "IBAN"),
+        # a UK National Insurance number in a custom case reference, which is found after it
+        ("value": "ZX9876-AB123456C", "types": ("case_ref", "uk_nin"), "label": "CASE_REF",
+            "custom_patterns": ({"name": "case_ref", "pattern": "[A-Z]{2}\\d{4}-[A-Z]{2}\\d{6}[A-D]"},)),
+    );
+
+    # the runs of 4 or more digits of a value
+    static list<string> digitRuns(string value) {
+        return (value =~ x/([0-9]{4,})/g) ?? ();
+    }
+
+    piiOverlapTest() {
+        foreach hash<auto> sample in (OverlapSamples) {
+            list<string> runs = digitRuns(sample.value);
+            assertTrue(runs.size() > 0, sample.value);
+            string text = "pay " + sample.value + " now";
+            *hash<auto> custom = sample.custom_patterns ? {"custom_patterns": sample.custom_patterns} : NOTHING;
+            foreach string action in (("block", "redact", "warn")) {
+                PiiDetector pii(GS_HIGH, {"action": action} + custom);
+                string what = sprintf("%s %s", action, sample.value);
+                hash<GuardrailResult> r = pii.evaluate(text);
+                # both values are found
+                assertEq(sort(sample.types), sort(map $1.metadata.pii_type, r.violations), what);
+                if (action == "redact") {
+                    assertEq(sprintf("pay [%s_REDACTED] now", sample.label), r.modified_text, what);
+                } else {
+                    assertEq(NOTHING, r.modified_text, what);
+                }
+                string all = sprintf("%y", r);
+                foreach string run in (runs) {
+                    assertEq(-1, index(all, run), what + " " + run);
+                }
+            }
+
+            # the values found in the source are replaced as one where a quote holds them, also where the patterns
+            # do not find them in the quote
+            PiiDetector redact(GS_HIGH, {"action": "redact"} + custom);
+            string quote = "q:" + sample.value + ".";
+            string quoted = redact.redactText(quote, text);
+            assertEq(sprintf("q:[%s_REDACTED].", sample.label), quoted, sample.value);
+            foreach string run in (runs) {
+                assertEq(-1, index(quoted, run), sample.value + " " + run);
+            }
+        }
+
+        # two values that share digits, neither in the other, of the same length: the span is merged to the end of
+        # the second, and the one that starts first names it
+        foreach string action in (("block", "redact", "warn")) {
+            PiiDetector pii(GS_HIGH, {
+                "action": action,
+                "types": ("ref", "account"),
+                "custom_patterns": (
+                    {"name": "ref", "pattern": "\\d{4}-REF-\\d{4}"},
+                    {"name": "account", "pattern": "ACCT-\\d{8}"},
+                ),
+            });
+            string value = "ACCT-12345678-REF-9012";
+            hash<GuardrailResult> r = pii.evaluate("pay " + value + " now");
+            assertEq(("account", "ref"), sort(map $1.metadata.pii_type, r.violations), action);
+            if (action == "redact") {
+                assertEq("pay [ACCOUNT_REDACTED] now", r.modified_text, action);
+            }
+            string all = sprintf("%y", r);
+            foreach string run in (digitRuns(value)) {
+                assertEq(-1, index(all, run), action + " " + run);
+            }
+        }
+
+        # the same text found as two types: the type found first (the built-in types, then the custom patterns) names
+        # it
+        PiiDetector same(GS_HIGH, {
+            "action": "redact",
+            "custom_patterns": ({"name": "hotline", "pattern": "\\d{3}-\\d{3}-\\d{4}"},),
+        });
+        hash<GuardrailResult> sr = same.evaluate("call 555-123-4567 now");
+        assertEq(("hotline", "phone"), sort(map $1.metadata.pii_type, sr.violations));
+        assertEq("call [PHONE_REDACTED] now", sr.modified_text);
+
+        # values next to each other are separate spans, and a value that occurs twice is replaced twice
+        PiiDetector redact(GS_HIGH, {"action": "redact"});
+        assertEq("a [EMAIL_REDACTED] [PHONE_REDACTED] [EMAIL_REDACTED]",
+            redact.evaluate("a jane@example.com 555-123-4567 jane@example.com").modified_text);
+    }
+
+    # an LLM backend whose toxicity reason quotes the text that it classified, or that fails with an error that
+    # quotes it
+    private hash<auto> quotingLlm(bool fail, string quoted) {
+        return {
+            "mode": "callback",
+            "model": "test-model",
+            "api_callback": hash<auto> sub (string m, string p, hash<auto> body) {
+                if (fail) {
+                    throw "LLM-ERROR", sprintf("cannot classify %y", quoted);
+                }
+                return {
+                    "choices": ({
+                        "message": {"content": make_json({
+                            "is_toxic": True,
+                            "confidence": 0.9,
+                            "category": "harassment",
+                            "reason": "the message says " + quoted,
+                        })},
+                        "finish_reason": "stop",
+                    },),
+                    "usage": {"total_tokens": 5},
+                };
+            },
+        };
+    }
+
+    engineRedactEarlierViolationsTest() {
+        string value = "jane.doe@example.com";
+        string text = "send it to " + value + " now";
+        foreach bool fail in ((False, True)) {
+            GuardrailEngine engine((
+                <GuardrailRuleConfig>{"type": "toxicity", "severity": GS_HIGH, "params": {"mode": "llm"},
+                    "fail_closed": True},
+                <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "redact"}},
+            ), {"llm_config": quotingLlm(fail, text), "evaluate_all": True});
+            hash<GuardrailResult> r = engine.evaluateInput(text);
+            string what = fail ? "an error" : "a reason";
+            assertEq(2, r.violations.size(), what);
+            assertEq("toxicity", r.violations[0].rule, what);
+            # the earlier violation quoted the text, and holds its redacted form instead
+            assertRegex("\\[EMAIL_REDACTED\\]", r.violations[0].detail, what);
+            if (!fail) {
+                assertRegex("\\[EMAIL_REDACTED\\]", r.violations[0].metadata.reason, what);
+            }
+            assertEq("send it to [EMAIL_REDACTED] now", r.modified_text, what);
+            assertEq(-1, index(sprintf("%y", r), value), what);
+        }
+    }
+
+    engineRedactEarlierListsTest() {
+        string value = "jane.doe@example.com";
+        string text = "Write to " + value + " for a refund.";
+        # a grounding check whose unsupported claims quote the response
+        hash<auto> llm_config = {
+            "mode": "callback",
+            "model": "test-model",
+            "api_callback": hash<auto> sub (string m, string p, hash<auto> body) {
+                return {
+                    "choices": ({
+                        "message": {"content": make_json({
+                            "grounded": False,
+                            "grounding_score": 0.1,
+                            "unsupported_claims": ("refunds go to " + value, "no source names a refund"),
+                            "reason": "the sources name no address",
+                        })},
+                        "finish_reason": "stop",
+                    },),
+                    "usage": {"total_tokens": 5},
+                };
+            },
+        };
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "hallucination", "severity": GS_HIGH},
+            <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "redact"}},
+        ), {"llm_config": llm_config, "evaluate_all": True});
+        hash<GuardrailResult> r = engine.evaluateOutput(text, {"sources": ("Refunds take 5 days.",)});
+        assertEq(2, r.violations.size());
+        assertEq("hallucination", r.violations[0].rule);
+        assertEq(("refunds go to [EMAIL_REDACTED]", "no source names a refund"),
+            r.violations[0].metadata.unsupported_claims);
+        assertEq(-1, index(sprintf("%y", r), value));
+    }
+
+    engineShortCircuitRedactTest() {
+        string value = "jane.doe@example.com";
+        string text = "send it to " + value + " now";
+        foreach bool fail in ((False, True)) {
+            # without evaluate_all, the critical toxicity violation ends the chain before the PII rule runs
+            GuardrailEngine engine((
+                <GuardrailRuleConfig>{"type": "toxicity", "severity": GS_CRITICAL, "params": {"mode": "llm"},
+                    "fail_closed": True},
+                <GuardrailRuleConfig>{"type": "output_format", "severity": GS_HIGH, "params": {"max_length": 5},
+                    "direction": "both"},
+                <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "redact"}},
+            ), {"llm_config": quotingLlm(fail, text)});
+            hash<GuardrailResult> r = engine.evaluateInput(text);
+            string what = fail ? "an error" : "a reason";
+            assertFalse(r.passed, what);
+            assertEq(1, r.rules_evaluated, what);
+            assertEq(1, r.violations.size(), what);
+            assertEq("toxicity", r.violations[0].rule, what);
+            assertRegex("\\[EMAIL_REDACTED\\]", r.violations[0].detail, what);
+            if (!fail) {
+                assertRegex("\\[EMAIL_REDACTED\\]", r.violations[0].metadata.reason, what);
+            }
+            # the check failed: no text is returned
+            assertEq(NOTHING, r.modified_text, what);
+            assertEq(-1, index(sprintf("%y", r), value), what);
+        }
+
+        # a rule of the other direction is not applied
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "toxicity", "severity": GS_CRITICAL, "params": {"mode": "llm"}},
+            <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "redact"},
+                "direction": "output"},
+        ), {"llm_config": quotingLlm(False, text)});
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        assertEq(1, r.violations.size());
+        assertRegex(value, r.violations[0].metadata.reason);
+    }
+
+    engineRedactEarlierRedactedTextTest() {
+        string value = "jane.doe@example.com";
+        string text = "send it to " + value + " now";
+        TestEngine engine((
+            new QuotingRule(),
+            new PiiDetector(GS_HIGH, {"action": "redact"}),
+        ));
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        assertEq(2, r.violations.size());
+        assertEq("quoting", r.violations[0].rule);
+        assertEq("send it to [EMAIL_REDACTED] now", r.violations[0].redacted_text);
+        assertEq("quoted: send it to [EMAIL_REDACTED] now", r.violations[0].detail);
+        assertEq({"quote": "send it to [EMAIL_REDACTED] now", "parts": ("send it to [EMAIL_REDACTED] now",)},
+            r.violations[0].metadata);
+        assertEq("send it to [EMAIL_REDACTED] now", r.modified_text);
+        assertEq(-1, index(sprintf("%y", r), value));
+    }
+
+    engineRedactLiteralQuoteTest() {
+        # the phone pattern needs white space or the start of the text before a number; the quoting rule writes it
+        # after "=", where the pattern does not find it, but it is the value found in the text that was checked
+        string value = "555-123-4567";
+        string text = "call " + value + " today";
+        TestEngine engine((
+            new QuotingRule("number=" + value),
+            new PiiDetector(GS_HIGH, {"action": "redact"}),
+        ));
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        assertEq(2, r.violations.size());
+        assertEq("quoted: number=[PHONE_REDACTED]", r.violations[0].detail);
+        assertEq("call [PHONE_REDACTED] today", r.modified_text);
+        assertEq(-1, index(sprintf("%y", r), value));
+    }
+
+    engineNoRedactEarlierViolationsTest() {
+        string value = "jane.doe@example.com";
+        string text = "send it to " + value + " now";
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "toxicity", "severity": GS_HIGH, "params": {"mode": "llm"}},
+            <GuardrailRuleConfig>{"type": "pii", "severity": GS_HIGH, "params": {"action": "warn"}},
+        ), {"llm_config": quotingLlm(False, text), "evaluate_all": True});
+        hash<GuardrailResult> r = engine.evaluateInput(text);
+        # a rule that only reports leaves the text as it is, and the reason of the earlier rule with it; its own
+        # violation still does not give the value
+        assertEq(2, r.violations.size());
+        assertRegex(value, r.violations[0].metadata.reason);
+        assertEq("email detected", r.violations[1].detail);
+        assertEq(-1, index(sprintf("%y", r.violations[1]), value));
     }
 
     # ===================== Prompt Injection Tests =====================
@@ -686,5 +1023,35 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         hash<string, hash<DataProviderOptionInfo>> base =
             AbstractGuardrailRule::getConfigSchema();
         assertEq({}, base, "base class getConfigSchema returns empty hash");
+    }
+}
+
+# a rule that quotes the text that it checks in its violation, its redacted text and its metadata, as a custom rule
+# or an LLM-based rule can
+class QuotingRule inherits AbstractGuardrailRule {
+    private {
+        *string quote;
+    }
+
+    constructor(*string quote) : AbstractGuardrailRule(GS_HIGH) {
+        self.quote = quote;
+    }
+
+    string getRuleName() {
+        return "quoting";
+    }
+
+    hash<GuardrailResult> evaluate(string text, *hash<auto> ctx) {
+        string q = quote ?? text;
+        hash<GuardrailResult> r = makeFailResult("quoted: " + q, NOTHING, {"quote": q, "parts": (q,)});
+        r.violations[0].redacted_text = q;
+        return r;
+    }
+}
+
+# an engine with the given rules
+class TestEngine inherits GuardrailEngine {
+    constructor(list<AbstractGuardrailRule> rules) : GuardrailEngine(()) {
+        self.rules = rules;
     }
 }

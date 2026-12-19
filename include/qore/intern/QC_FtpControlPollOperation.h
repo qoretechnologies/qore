@@ -33,9 +33,11 @@
 
 #define _QORE_CLASS_FTPCONTROLPOLLOPERATION_H
 
+#include <qore/Qore.h>
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/QoreSocketObject.h"
 
+#include <cassert>
 #include <string>
 
 //! FTP control channel I/O states
@@ -134,6 +136,12 @@ public:
     //! Returns true if the connection is closed
     DLLLOCAL bool isClosed() const { return ctrl_state == FtpCtrlState::CLOSED; }
 
+    //! Returns true if currently in (or aborted during) TCP connect or TLS upgrade
+    DLLLOCAL bool isConnecting() const {
+        return ctrl_state == FtpCtrlState::CONNECTING || ctrl_state == FtpCtrlState::SSL_UPGRADE
+            || aborted_while_connecting;
+    }
+
     //! Returns the last FTP response code
     DLLLOCAL int getLastResponseCode() const { return last_code; }
 
@@ -156,6 +164,7 @@ private:
     SocketPollOperationBase* current_op = nullptr;  //!< current inner operation (ref'd)
 
     FtpCtrlState ctrl_state = FtpCtrlState::CONNECTING;
+    bool aborted_while_connecting = false;
     FtpCtrlPhase phase = FtpCtrlPhase::GREETING;
 
     // Connection parameters
@@ -217,6 +226,15 @@ private:
 DLLLOCAL extern qore_classid_t CID_FTPCONTROLPOLLOPERATION;
 DLLLOCAL extern QoreClass* QC_FTPCONTROLPOLLOPERATION;
 DLLLOCAL QoreClass* initFtpControlPollOperationClass(QoreNamespace& ns);
+
+//! returns the text of an FTP server's reply for an error message, valid in the default encoding (qore#9064)
+/** The reply is the server's bytes: a byte that is not valid in the default encoding is escaped as \c \\xNN
+
+    @param reply the reply, or nullptr if there is none
+
+    @return the text of the reply, or \c "no response" if there is none
+*/
+DLLLOCAL std::string qore_ftp_reply_text(const QoreString* reply);
 
 //! Composite poll operation for FTP PORT mode: accept + optional SSL upgrade
 /** State machine: ACCEPTING → [SSL_UPGRADE →] COMPLETE

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Python tests that start Qore start the Qore under test, never the qore first on PATH (qore#8820).
 
-qore_executable.py selects it: QORE_BINARY, else QORE_TEST_BUILD_DIR, else the build of the source tree, else the test
+qore_executable.py selects it: QORE_TEST_BUILD_DIR, else QORE_BINARY, else the build of the source tree, else the test
 is skipped; an explicit selection without an executable fails and names its path.  The cases here put a decoy qore
 first on PATH, which records that it ran, and check the selection and each test that starts Qore (the HTTPClient
 tests and the Qore A2aClient case of the A2A SDK interop test, which runs here against stubs of its SDK packages).
@@ -29,6 +29,9 @@ ENTRY_POINTS = (
     (HTTP_CLIENT / "test_tls_error_output.py", "test_trusted_certificate"),
 )
 A2A_TEST = TEST_ROOT / "qlib" / "A2aServerHandler" / "a2a-integration" / "test_a2a_sdk_interop.py"
+A2A_SCRIPT = TEST_ROOT / "qlib" / "A2aServerHandler" / "a2a-integration" / "run_integration_test.sh"
+MCP_SCRIPT = TEST_ROOT / "qlib" / "McpServerHandler" / "mcp-integration" / "run_integration_test.sh"
+BUILD_TOOLS_PATH = TEST_ROOT / "cmake" / "build_tools.py"
 # the modules that test_a2a_sdk_interop.py imports from the A2A SDK and its server
 A2A_STUB_MODULES = ("httpx", "uvicorn", "starlette", "starlette.applications", "a2a", "a2a.types", "a2a.server",
                     "a2a.server.request_handlers", "a2a.server.agent_execution",
@@ -85,7 +88,8 @@ class Fixture:
 
     def environment(self, **variables):
         environ = {name: value for name, value in os.environ.items()
-                   if name not in ("QORE_BINARY", "QORE_TEST_BUILD_DIR", "QORE_TEST_VALGRIND_DIR")}
+                   if name not in ("QORE_BINARY", "QORE_TEST_BUILD_DIR", "QORE_TEST_VALGRIND_DIR",
+                                   "QORE_QCC_EXECUTABLE", "QORE_QPP_EXECUTABLE")}
         environ["PATH"] = os.pathsep.join((str(self.decoy.parent), environ.get("PATH", "")))
         environ.update(variables)
         return environ
@@ -112,10 +116,10 @@ class SelectionTest(unittest.TestCase):
             self.select(QORE_BINARY=str(missing))
         self.assertIn(str(missing), str(raised.exception))
 
-    def test_explicit_binary_comes_before_the_build_dir(self):
+    def test_build_dir_comes_before_explicit_binary(self):
         chosen = build(self.fixture.root / "chosen", self.fixture.log)
         test_build = build(self.fixture.root / "test-build", self.fixture.log)
-        self.assertEqual(str(chosen / "qore"),
+        self.assertEqual(str(test_build / "qore"),
                          self.select(QORE_BINARY=str(chosen / "qore"), QORE_TEST_BUILD_DIR=str(test_build)))
 
     def test_explicit_build_dir_is_used(self):
@@ -144,6 +148,95 @@ class SelectionTest(unittest.TestCase):
         with self.assertRaises(unittest.SkipTest) as raised:
             self.select()
         self.assertIn("QORE_BINARY", str(raised.exception))
+
+    def test_empty_explicit_selection_fails(self):
+        build(self.tree / "build", self.fixture.log)
+        for variable in ("QORE_BINARY", "QORE_TEST_BUILD_DIR"):
+            with self.subTest(variable=variable):
+                with self.assertRaises(QORE_EXECUTABLE.QoreExecutableError) as raised:
+                    self.select(**{variable: ""})
+                self.assertIn(variable, str(raised.exception))
+
+    def test_bare_explicit_binary_fails(self):
+        build(self.tree / "build", self.fixture.log)
+        old_cwd = os.getcwd()
+        try:
+            # even when a ./qore exists in cwd, a bare command name is rejected
+            os.chdir(self.fixture.decoy.parent)
+            with self.assertRaises(QORE_EXECUTABLE.QoreExecutableError) as raised:
+                self.select(QORE_BINARY="qore")
+            self.assertIn("QORE_BINARY", str(raised.exception))
+        finally:
+            os.chdir(old_cwd)
+
+    def test_older_tool_than_libqore_is_accepted(self):
+        # qore and qcc load libqore at run time, so a tool older than libqore is valid (qore#8820 fu2)
+        tree_build = build(self.tree / "build", self.fixture.log)
+        lib = tree_build / "libqore.so"
+        exe = tree_build / "qore"
+        now = lib.stat().st_mtime
+        os.utime(exe, (now - 10, now - 10))
+        os.utime(lib, (now + 10, now + 10))
+        self.assertEqual(str(exe), self.select())
+
+    def test_tool_set_comes_from_one_complete_build(self):
+        # build/ has qore but no qcc; build-debug/ has both: both tools must come from build-debug/
+        partial = build(self.tree / "build", self.fixture.log)
+        complete = build(self.tree / "build-debug", self.fixture.log)
+        recorder(complete / "qcc", self.fixture.log)
+        tools = QORE_EXECUTABLE.select_build_tools(
+            (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")),
+            source_root=self.tree,
+            environ=self.fixture.environment(),
+        )
+        self.assertEqual(complete / "qcc", tools["qcc"])
+        self.assertEqual(complete / "qore", tools["qore"])
+        self.assertNotEqual(partial / "qore", tools["qore"])
+
+    def test_partial_explicit_tool_skips_when_companion_missing(self):
+        # with only QORE_BINARY set and no qcc next to it, a qcc+qore test skips rather than failing (qore#8820 fu3 N1)
+        qore_only = build(self.fixture.root / "qore-only", self.fixture.log)
+        with self.assertRaises(unittest.SkipTest):
+            QORE_EXECUTABLE.select_build_tools(
+                (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")),
+                source_root=self.tree,
+                environ=self.fixture.environment(QORE_BINARY=str(qore_only / "qore")),
+            )
+
+    def test_build_tools_shares_selection_rules(self):
+        spec = importlib.util.spec_from_file_location("build_tools", BUILD_TOOLS_PATH)
+        build_tools = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build_tools)
+        chosen = build(self.fixture.root / "chosen", self.fixture.log)
+        test_build = build(self.fixture.root / "test-build", self.fixture.log)
+        old_env = os.environ.copy()
+        try:
+            # QORE_TEST_BUILD_DIR beats per-tool variables (qore#8698)
+            os.environ.clear()
+            os.environ.update(self.fixture.environment(
+                QORE_BINARY=str(chosen / "qore"),
+                QORE_TEST_BUILD_DIR=str(test_build),
+            ))
+            self.assertEqual(test_build / "qore", build_tools.build_tool(self.tree, "qore", "QORE_BINARY"))
+            # empty explicit settings fail rather than being ignored
+            for variable in ("QORE_BINARY", "QORE_TEST_BUILD_DIR"):
+                with self.subTest(empty=variable):
+                    os.environ.clear()
+                    os.environ.update(self.fixture.environment(**{variable: ""}))
+                    with self.assertRaises(AssertionError):
+                        build_tools.build_tool(self.tree, "qore", "QORE_BINARY")
+            # tool-set selection skips a build missing qcc and takes both from the complete build
+            build(self.tree / "build", self.fixture.log)
+            complete = build(self.tree / "build-debug", self.fixture.log)
+            recorder(complete / "qcc", self.fixture.log)
+            os.environ.clear()
+            os.environ.update(self.fixture.environment())
+            selected = build_tools.build_tools(self.tree, (("qcc", "QORE_QCC_EXECUTABLE"), ("qore", "QORE_BINARY")))
+            self.assertEqual(complete / "qcc", selected["qcc"])
+            self.assertEqual(complete / "qore", selected["qore"])
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
 
     def test_child_environment(self):
         with_library = build(self.fixture.root / "with", self.fixture.log)
@@ -224,6 +317,119 @@ class EntryPointTest(unittest.TestCase):
                 self.assertFalse(results[0]["passed"], output)
                 self.assertIn(str(incomplete / "qore"), results[0]["message"])
                 self.assertEqual([], self.fixture.ran())
+
+    def _copy_into_tree(self, tree, *files):
+        source_root = TEST_ROOT.parents[1]
+        dst_helper = tree / "examples" / "test" / "runner" / "qore_executable.py"
+        dst_helper.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(RUNNER / "qore_executable.py", dst_helper)
+        copied = []
+        for src in files:
+            rel = src.relative_to(source_root)
+            dst = tree / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied.append(dst)
+        return copied
+
+    def test_no_selection_skips_and_does_not_run_decoy(self):
+        empty_tree = self.fixture.root / "empty-tree"
+        empty_tree.mkdir()
+        copied_http = self._copy_into_tree(empty_tree, *(p for p, _ in ENTRY_POINTS))
+        for dst, (_, method) in zip(copied_http, ENTRY_POINTS):
+            with self.subTest(test=dst.name):
+                self.fixture.log.unlink(missing_ok=True)
+                process = self.run_test(dst, method)
+                self.assertEqual(0, process.returncode, process.stdout + process.stderr)
+                self.assertIn("skipped=1", process.stderr)
+                self.assertEqual([], self.fixture.ran())
+        (copied_a2a,) = self._copy_into_tree(empty_tree, A2A_TEST)
+        with self.subTest(test=copied_a2a.name):
+            self.fixture.log.unlink(missing_ok=True)
+            stubs = self.fixture.root / "stubs-empty"
+            for name in A2A_STUB_MODULES:
+                parts = name.split(".")
+                module = stubs.joinpath(*parts, "__init__.py") if any(
+                    other.startswith(name + ".") for other in A2A_STUB_MODULES
+                ) else stubs.joinpath(*parts[:-1], parts[-1] + ".py")
+                module.parent.mkdir(parents=True, exist_ok=True)
+                module.write_text(STUB)
+            process = subprocess.run([sys.executable, "-I", "-W", "error", "-c", A2A_DRIVER, str(stubs), str(copied_a2a)],
+                                     capture_output=True, text=True, timeout=120, env=self.fixture.environment())
+            self.assertEqual(0, process.returncode, process.stdout + process.stderr)
+            self.assertIn("SKIP", process.stdout)
+            line = next(line for line in process.stdout.splitlines() if line.startswith("RESULTS "))
+            results = json.loads(line[len("RESULTS "):])
+            self.assertEqual(1, len(results), process.stdout)
+            self.assertTrue(results[0].get("skipped"), results)
+            self.assertTrue(results[0].get("passed"), results)
+            self.assertEqual([], self.fixture.ran())
+
+    def test_a2a_integration_script_uses_selected_or_tree_build_never_path(self):
+        tree = self.fixture.root / "a2a-tree"
+        tree.mkdir()
+        (script,) = self._copy_into_tree(tree, A2A_SCRIPT)
+        stub_py = self.fixture.root / "stub-python"
+        stub_py.write_text(
+            "#!/bin/sh\n"
+            "if [ \"$1\" = \"-c\" ] && [ \"$2\" = \"import httpx\" ]; then exit 0; fi\n"
+            f"exec '{sys.executable}' \"$@\"\n"
+        )
+        stub_py.chmod(0o755)
+        tmp = self.fixture.root / "tmp-a2a"
+        tmp.mkdir()
+        base_env = {"PYTHON": str(stub_py), "TMPDIR": str(tmp)}
+        # nothing selected and no tree build: must fail without running the decoy qore on PATH
+        self.fixture.log.unlink(missing_ok=True)
+        proc = subprocess.run(["bash", str(script), "--test", "server"], capture_output=True, text=True,
+                              timeout=30, env=self.fixture.environment(**base_env))
+        self.assertNotEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        self.assertEqual([], self.fixture.ran(), proc.stdout + proc.stderr)
+        # tree build present and QORE_BINARY unset: must run the tree build's qore, never the decoy
+        tree_build = build(tree / "build", self.fixture.log)
+        self.fixture.log.unlink(missing_ok=True)
+        proc = subprocess.run(["bash", str(script), "--test", "server"], capture_output=True, text=True,
+                              timeout=30, env=self.fixture.environment(**base_env))
+        self.assertEqual([str(tree_build / "qore")], self.fixture.ran(), proc.stdout + proc.stderr)
+
+    def test_mcp_integration_script_uses_selected_or_tree_build_never_path(self):
+        tree = self.fixture.root / "mcp-tree"
+        tree.mkdir()
+        (script,) = self._copy_into_tree(tree, MCP_SCRIPT)
+        venv_dir = self.fixture.root / "mcp-venvs"
+        fake_py = venv_dir / "2026-07-28" / "bin" / "python"
+        fake_py.parent.mkdir(parents=True, exist_ok=True)
+        fake_py.write_text(
+            "#!/bin/sh\n"
+            "case \"$2\" in\n"
+            "  *'LATEST_PROTOCOL_VERSION'*) echo 2026-07-28; exit 0 ;;\n"
+            "  *'version(\"mcp\")'*) echo 2.0.0; exit 0 ;;\n"
+            "  *'import mcp'*) exit 0 ;;\n"
+            "esac\n"
+            "exit 0\n"
+        )
+        fake_py.chmod(0o755)
+        tmp = self.fixture.root / "tmp-mcp"
+        tmp.mkdir()
+        base_env = {"PYTHON": sys.executable, "VENVDIR": str(venv_dir), "TMPDIR": str(tmp)}
+        # nothing selected and no tree build: must fail without running the decoy qore on PATH
+        self.fixture.log.unlink(missing_ok=True)
+        proc = subprocess.run(["bash", str(script), "--protocol", "2026-07-28", "--direction", "server"],
+                              capture_output=True, text=True, timeout=30, env=self.fixture.environment(**base_env))
+        self.assertNotEqual(0, proc.returncode, proc.stdout + proc.stderr)
+        self.assertEqual([], self.fixture.ran(), proc.stdout + proc.stderr)
+        # QORE_BINARY set: must run QORE_BINARY, never the decoy on PATH
+        self.fixture.log.unlink(missing_ok=True)
+        proc = subprocess.run(["bash", str(script), "--protocol", "2026-07-28", "--direction", "server"],
+                              capture_output=True, text=True, timeout=30,
+                              env=self.fixture.environment(**base_env, QORE_BINARY=str(self.selected / "qore")))
+        self.assertEqual([str(self.selected / "qore")], self.fixture.ran(), proc.stdout + proc.stderr)
+        # tree build present and QORE_BINARY unset: must run the tree build's qore, never the decoy
+        tree_build = build(tree / "build", self.fixture.log)
+        self.fixture.log.unlink(missing_ok=True)
+        proc = subprocess.run(["bash", str(script), "--protocol", "2026-07-28", "--direction", "server"],
+                              capture_output=True, text=True, timeout=30, env=self.fixture.environment(**base_env))
+        self.assertEqual([str(tree_build / "qore")], self.fixture.ran(), proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

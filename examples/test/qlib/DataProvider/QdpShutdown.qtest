@@ -44,22 +44,34 @@ public class QdpShutdownTest inherits QUnit::Test {
     private hash<auto> runQdp(string args) {
         TmpDir tmp_dir("qdp-shutdown-");
         string marker = tmp_dir.path + "/shutdown.txt";
+        string mode_path = tmp_dir.path + "/exec-mode.txt";
         string out_path = tmp_dir.path + "/out.txt";
         string err_path = tmp_dir.path + "/err.txt";
         # the marker module lives in this test's directory
         string cmd = sprintf("QORE_MODULE_DIR=%s:${QORE_MODULE_DIR} QORE_TEST_QDP_SHUTDOWN_MARKER=%s "
-            "%s --enable-debug %s -m QdpShutdownMarker %s > %s 2> %s",
+            "QORE_TEST_EXEC_MODE_FILE=%s %s %s %s -m QdpShutdownMarker %s > %s 2> %s",
             shellQuote(get_script_dir()),
             shellQuote(marker),
+            shellQuote(mode_path),
             shellQuote(getQoreBinary()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
             shellQuote(getQdpPath()),
             args,
             shellQuote(out_path),
             shellQuote(err_path));
         int rc = system(cmd);
+        bool has_marker = hstat(marker).type == "REGULAR";
+        if (has_marker) {
+            assertTrue(is_file(mode_path), "child qdp process must report its active exec mode");
+            string expected_mode = string(TestInterpreter::expected_exec_mode(get_script_path()));
+            string actual_mode = trim(ReadOnlyFile::readTextFile(mode_path));
+            assertEq(expected_mode, actual_mode,
+                sprintf("child qdp exec mode must match requested mode (expected=%s actual=%y)",
+                    expected_mode, actual_mode));
+        }
         return {
             "rc": rc,
-            "marker": hstat(marker).type == "REGULAR",
+            "marker": has_marker,
             "err": ReadOnlyFile::readTextFile(err_path),
         };
     }

@@ -60,7 +60,10 @@ public:
         }
     }
 
-    DLLLOCAL const char* getUrlPath() const;
+    DLLLOCAL QoreStringNode* copyUrlPath() const;
+    DLLLOCAL QoreStringNode* copyUserName() const;
+    DLLLOCAL QoreStringNode* copyPassword() const;
+    DLLLOCAL QoreStringNode* copyHostName() const;
 
 protected:
     DLLLOCAL virtual ~QoreFtpClientClass() {}

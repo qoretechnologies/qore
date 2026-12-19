@@ -1,0 +1,100 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 raw socket framing of 500 no-response fallback on HEAD
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+
+%exec-class HttpServerHeadNoResponseTest
+
+#! Returns reply_sent without code >= 200 and without sending any response, hitting translateToRequestResult()'s 500 path
+class NoResponseHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"reply_sent": True};
+    }
+}
+
+#! Verifies HTTP/1.1 no-response 500 fallback sends no message body on HEAD requests (qore#9031)
+class HttpServerHeadNoResponseTest inherits QUnit::Test {
+    public {
+        const Timeout = 10s;
+    }
+
+    private {
+        HttpServer hs;
+        int port;
+    }
+
+    constructor() : QUnit::Test("HttpServerHeadNoResponseTest", "1.0", \ARGV) {
+        addTestCase("h1: no-response 500 fallback sends body on GET and zero body bytes on HEAD (qore#9031)",
+            \testNoResponse500Head());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hs = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("head-no-response", LoggerLevel::getLevelError()),
+        });
+        hs.setDefaultHandler("no-resp", new NoResponseHandler());
+        port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        hs.stop();
+        delete hs;
+    }
+
+    private binary readUntilClose(Socket c) {
+        binary data = binary();
+        while (c.isOpen()) {
+            try {
+                binary chunk = c.recvBinary(0, Timeout);
+                if (!chunk.size()) {
+                    break;
+                }
+                data += chunk;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-NOT-OPEN") {
+                    break;
+                }
+                rethrow;
+            }
+        }
+        return data;
+    }
+
+    testNoResponse500Head() {
+        # Positive control: GET receives 500 with the error body
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("GET /no-resp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(500, h.status_code, "GET: 500 status");
+            binary body = readUntilClose(c);
+            assertGt(0, body.size(), "GET: 500 includes error body");
+            assertTrue(body.toString("utf8").find("returned without sending a response") >= 0,
+                "GET: body comes from translateToRequestResult() no-response 500 fallback");
+        }
+
+        # Under test: HEAD receives 500 headers and ZERO body bytes on the wire before EOF
+        {
+            Socket c();
+            c.connect("127.0.0.1:" + port);
+            on_exit c.close();
+            c.send("HEAD /no-resp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            hash<auto> h = c.readHTTPHeader(Timeout);
+            assertEq(500, h.status_code, "HEAD: 500 status");
+            binary body = readUntilClose(c);
+            assertEq(0, body.size(), "HEAD: 500 must send zero body bytes on the wire (RFC 9110 section 9.3.2)");
+        }
+    }
+}

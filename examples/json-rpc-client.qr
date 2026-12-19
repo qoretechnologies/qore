@@ -1,0 +1,120 @@
+#!/usr/bin/env qore
+
+# a generic JSON-RPC client
+# usage: json-rpc-client.qr [-u URL] method [parameters...]
+# each parameter is a Qore value expression (ex: 1, '{"moe": 1}', '("a", "b")'), a key=value pair for a hash, or else
+# a string
+
+%requires json
+
+%exec-class JsonRpcClientApp
+
+class JsonRpcClientApp {
+    public {
+        #! the default URL of the server
+        const DefaultUrl = "http://localhost:8081/JSON";
+
+        #! command-line options
+        const Opts = {
+            "url": "url,u=s",
+            "json": "json,x",
+            "verb": "verbose,v",
+            "help": "help,h",
+        };
+    }
+
+    private {
+        hash<auto> opt;
+    }
+
+    constructor() {
+        GetOpt g(Opts);
+        opt = g.parse3(\ARGV);
+        if (opt.help || !ARGV) {
+            usage();
+        }
+
+        string method = shift ARGV;
+        list<auto> args = map makeArg($1), ARGV;
+
+        # the call information; callArgsWithInfo() takes a reference<auto>, so the variable takes any type
+        auto info;
+        hash<auto> rs;
+        try {
+            JsonRpcClient rpc({"url": opt.url ?? DefaultUrl});
+            rs = rpc.callArgsWithInfo(\info, method, args);
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("%s: %s\n", ex.err, ex.desc);
+            exit(1);
+        }
+
+        if (opt.verb) {
+            if (opt.json) {
+                printf("outgoing message:\n%s\n", info.request);
+            } else {
+                printf("args: %N\n", args);
+            }
+        }
+        if (opt.json) {
+            printf("response:\n%s\n", info.response);
+            return;
+        }
+
+        if (rs.error) {
+            stderr.printf("ERROR: %s\n", rs.error.message);
+            exit(1);
+        }
+        if (!exists rs.result) {
+            print("OK\n");
+        } else if (rs.result.typeCode() == NT_STRING) {
+            print(rs.result);
+            if (rs.result !~ /\n$/) {
+                print("\n");
+            }
+        } else {
+            printf("%N\n", rs.result);
+        }
+    }
+
+    #! returns the value of an argument
+    private static auto makeArg(string arg) {
+        if (arg == "") {
+            return;
+        }
+
+        # an integer
+        if (arg =~ /^-?[0-9]+$/) {
+            return arg.toInt();
+        }
+
+        # a Qore value expression, evaluated in a Program that can do nothing else
+        Program prog(PO_NEW_STYLE | PO_LOCKDOWN);
+        try {
+            prog.parse(sprintf("auto sub get() { return %s; }", arg), "arg");
+            auto rv = prog.callFunction("get");
+            # a float is sent as given, to keep its formatting
+            if (exists rv && rv.typeCode() != NT_FLOAT) {
+                return rv;
+            }
+            return arg;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+
+        # a key=value pair
+        *list<*string> kv = arg =~ x/^([^=]+)=(.*)$/;
+        if (kv) {
+            return {kv[0]: kv[1]};
+        }
+        return arg;
+    }
+
+    private static usage() {
+        printf("usage: %s [options] <method> [parameters...]
+  -u,--url=arg       sets the JSON-RPC URL (default: %s)
+  -x,--json          shows the literal JSON response
+  -v,--verbose       shows more information
+  -h,--help          this help text
+", get_script_name(), DefaultUrl);
+        exit(1);
+    }
+}

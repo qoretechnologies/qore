@@ -190,12 +190,22 @@ printf(\"%d %y\\n\", big, fl);
         return out;
     }
 
-    #! returns the body of the LLVM function of a Qore function in dumped IR (its normal entry)
+    #! returns the code of the LLVM functions of a Qore function in dumped IR: its normal (standard) entry and its fast entry
+    /** A function with a fast entry has its code there (qore#8304): its standard entry binds the arguments and calls the
+        fast entry, which -O0 code does not inline into it, so the calls of the function's code, with and without the
+        continuation, are in the fast entry; the standard entry of a function without one has the code itself
+    */
     private string body(string ir, string name) {
         *list<*string> found = regex_extract(ir, "(?s)\ndefine [^\n]*@" + name
             + "_[^\n]*\\(ptr %ctx, ptr [^\n]*%xsink\\)[^\n]*\n(.*?)\n\\}");
         assertTrue(!!found, name + ": its LLVM function is in the IR");
-        return found[0] ?? "";
+        string rv = found[0] ?? "";
+        # the fast entry has the native arguments of the function before the context
+        *list<*string> fast = regex_extract(ir, "(?s)\ndefine [^\n]*@" + name + "_[^\n]*_fast_[^\n]*\n(.*?)\n\\}");
+        if (fast) {
+            rv += "\n" + (fast[0] ?? "");
+        }
+        return rv;
     }
 
     #! runs an executable and returns its output

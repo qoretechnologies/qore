@@ -142,10 +142,12 @@ string sub take_snapshot(DbDataProvider::DatasourceConnection conn) {
         return p;
     }
 
-    #! a sandbox that allows every network and filesystem access and denies raw datasources (the default)
+    #! a sandbox that allows every network (connections and binds: a bind policy that was not set counts as a network
+    #! restriction) and filesystem access and denies raw datasources (the default)
     static SandboxManager open() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         return sm;
     }

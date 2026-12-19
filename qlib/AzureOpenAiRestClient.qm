@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires OpenAiRestClient
@@ -140,15 +140,20 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
-    The Microsoft Entra token exchange of the \c entra_client_credentials mode verifies the token endpoint with the
-    trust options of the client (or of the provider's
-    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" or \c provider_options) and
-    their \c ssl_verify_cert @ref True "True" only; it has no opt-out, and it takes neither a pinned certificate nor
-    a client certificate.
+    The Microsoft Entra token exchange of the \c entra_client_credentials mode, of the clients and of the provider,
+    takes the options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of
+    the TLS options of the client (or of the provider's
+    @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options" or \c provider_options): the
+    trust options and a setting that turns verification on; it has no opt-out, and it takes neither a pinned
+    certificate nor a client certificate.  The managed-identity endpoint of the \c entra_managed_identity mode is
+    given the same options, which apply only when it is reached over \c https (see @ref azureauthintro "AzureAuth").
 
     @section azureopenairestclientrelnotes Release Notes
 
@@ -191,7 +196,13 @@ public class AzureOpenAiRestClientBase {
         #! Immutable authentication and deployment configuration
         hash<auto> azure_options;
 
-        #! The trust options that verify the Entra token endpoint, if any
+        #! The TLS options of the Entra token exchange, if any
+        /** The options that @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" gives of
+            the client's options: the trust options (\c ssl_trust_store, \c ssl_ca_file or \c ssl_ca_path) and
+            \c ssl_verify_cert @ref True "True" for a setting that turns verification on, which a pinned client always
+            has; the asynchronous client takes them with the pin of its connection manager, also of a shared one
+            (@ref RestClientIo::RestClientIo::getCredentialTlsOptions() "getCredentialTlsOptions()")
+        */
         *hash<auto> tls_trust;
 
         #! Default audience for this client's endpoint; recalculated when a client is copied to another URL
@@ -202,7 +213,9 @@ public class AzureOpenAiRestClientBase {
     /** @param options Azure client options */
     constructor(hash<auto> options) {
         azure_options = options{AzureOptions};
-        tls_trust = options{RestClient::ServiceTlsTrustOptions};
+        # the Entra token exchange carries the client secret to another server: it takes the trust options and a
+        # setting that turns verification on, never an opt-out, the pin or the client certificate (qore#8724)
+        tls_trust = RestClient::rest_credential_tls_options(options);
         default_entra_scope = options.url.val() && AzureOpenAiRestClientBase::getProjectPath(options.url).val()
             ? DefaultFoundryEntraScope : DefaultEntraScope;
     }
@@ -280,7 +293,7 @@ public class AzureOpenAiRestClientBase {
             string resource = scope;
             resource =~ s/\/\.default$//;
             token = AzureAuth::getEntraTokenManagedIdentity(resource,
-                azure_options.azure_managed_identity_client_id ?? azure_options.azure_client_id);
+                azure_options.azure_managed_identity_client_id ?? azure_options.azure_client_id, NOTHING, tls_trust);
         }
         return {"authorization": "Bearer " + token};
     }
@@ -337,6 +350,9 @@ public class AzureOpenAiRestClientIo inherits RestClientIo::RestClientIo, AzureO
     constructor(hash<auto> options, *HttpClientIo::HttpClientConnectionManager shared_mgr)
             : RestClientIo(AzureOpenAiRestClientBase::getOptions(options), shared_mgr),
             AzureOpenAiRestClientBase(options) {
+        # the Entra token exchange is verified for a client whose connection manager pins a certificate, also a
+        # shared manager (qore#8723)
+        tls_trust = getCredentialTlsOptions();
         *string project = AzureOpenAiRestClientBase::getProjectPath(getUrl());
         if (project) {
             setConnectionPath(project);
@@ -799,7 +815,7 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
                 string resource = entra_scope;
                 resource =~ s/\/\.default$//;
                 string token = AzureAuth::getEntraTokenManagedIdentity(
-                    resource, client_id);
+                    resource, client_id, NOTHING, getEntraTokenTlsOptions());
                 return {"Authorization": "Bearer " + token};
             }
         }

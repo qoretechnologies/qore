@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2025 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     NamedScopes are children of a program object.  there is a parse
     lock per program object to ensure that objects are added (or backed out)
@@ -44,6 +44,15 @@
 #include <vector>
 #include <string>
 
+#ifdef DEBUG
+// the fault point of the copy chains of a namespace (see qore_class_copy_fault_point() in Function.h), declared here
+// too, as this header does not include Function.h
+DLLLOCAL void qore_class_copy_fault_point();
+#define QORE_NAMED_SCOPE_COPY_FAULT_POINT() qore_class_copy_fault_point()
+#else
+#define QORE_NAMED_SCOPE_COPY_FAULT_POINT()
+#endif
+
 // for parsing namespace/class scope resolution
 class NamedScope {
 protected:
@@ -75,10 +84,18 @@ public:
     }
 
     DLLLOCAL NamedScope(const NamedScope& old) : del(true), ostr(strdup(old.ostr)) {
+        if (!ostr) {
+            throw std::bad_alloc();
+        }
         if (old.strlist) {
-            strlist = new nslist_t(*old.strlist);
-        } else {
-            strlist = nullptr;
+            // the destructor does not run if the constructor throws: the string copied is freed here (qore#9051)
+            try {
+                QORE_NAMED_SCOPE_COPY_FAULT_POINT();
+                strlist = new nslist_t(*old.strlist);
+            } catch (...) {
+                free(ostr);
+                throw;
+            }
         }
     }
 

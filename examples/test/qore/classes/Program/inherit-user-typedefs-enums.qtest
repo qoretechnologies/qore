@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+# ProgramControl::createEvalProgram() is checked through Program::getProgram()
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class InheritUserTypedefsEnumsTest
+
+#! qore#8910: a child Program that does not inherit the user classes, hashdecls or constants of its parent does not
+#! inherit the user typedefs and enums of the parent's namespaces either
+class InheritUserTypedefsEnumsTest inherits QUnit::Test {
+    private {
+        # a public typedef naming a class, one naming a hashdecl and one naming an enum, a public and a private enum,
+        # a typedef of the private enum, and a nested namespace with the same kinds of declarations
+        const Source = "class K { string m() { return \"K\"; } } public typedef TK = K;"
+            "hashdecl H { int i; } public typedef TH = H; public enum E { A = \"a\" }"
+            "public typedef TE = E; enum PE { P = \"p\" } public typedef TPE = PE;"
+            "public namespace N { public class NK { string m() { return \"NK\"; } } public typedef NT = NK;"
+            "public enum NE { X = \"x\" } public typedef NTE = NE; }";
+
+        const NewStyle = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES;
+    }
+
+    constructor() : QUnit::Test("InheritUserTypedefsEnums", "1.0", \ARGV) {
+        addTestCase("inherited by default", \inheritedByDefault());
+        addTestCase("PO_NO_USER_API", \noUserApi());
+        addTestCase("single options", \singleOptions());
+        addTestCase("a typedef of an enum", \typedefOfEnum());
+        addTestCase("a non-public enum", \nonPublicEnum());
+        addTestCase("a nested namespace", \nestedNamespace());
+        addTestCase("a grandchild", \grandchild());
+        addTestCase("a Program of a ProgramControl", \programControl());
+        addTestCase("system declarations", \systemDeclarations());
+        addTestCase("PO_NO_ENUM keeps the value namespace of a system enum", \systemEnumValues());
+        set_return_value(main());
+    }
+
+    private Program makeParent() {
+        Program p(NewStyle | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Source, "parent");
+        return p;
+    }
+
+    private Program makeChild(Program parent, int opts) {
+        return parent.callFunction("create_object", "Program", NewStyle | PO_NO_CHILD_PO_RESTRICTIONS | opts);
+    }
+
+    #! returns the error code of parsing the code in the child and calling its function f(), or NOTHING if it runs; a
+    #! reference to an enum value in an expression is resolved when it runs, one to its type when the code is parsed
+    private *string parseErr(Program child, string code) {
+        try {
+            child.parse(code, "child");
+            child.callFunction("f");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    inheritedByDefault() {
+        Program parent = makeParent();
+        Program c = makeChild(parent, 0);
+        c.parse("string sub f() { TK k(); TH h(); return k.m() + E::A + h.i.toString() + N::NE::X; }", "child");
+        # positive control: the declarations are visible without a restriction
+        assertEq("Kax", c.callFunction("f"));
+        assertNothing(parseErr(makeChild(parent, 0), "TE sub f() { return E::A; }"));
+        assertNothing(parseErr(makeChild(parent, 0), "N::NT sub f() { return new N::NK(); }"));
+        # the controls of the snippets that the cases below refuse, to show that it is the options that refuse them
+        assertNothing(parseErr(makeChild(parent, 0), "string sub f() { TK k(); return k.m(); }"));
+        assertNothing(parseErr(makeChild(parent, 0), "TH sub f() { return cast<TH>({\"i\": 1}); }"));
+        assertNothing(parseErr(makeChild(parent, 0), "E sub f() { return E::A; }"));
+        assertNothing(parseErr(makeChild(parent, 0), "list<TE> sub f() { return (); }"));
+        assertNothing(parseErr(makeChild(parent, 0), "string sub f() { N::NT k(); return k.m(); }"));
+        assertNothing(parseErr(makeChild(parent, 0), "N::NTE sub f() { return cast<N::NTE>(\"x\"); }"));
+        assertNothing(parseErr(makeChild(parent, 0), "string sub f() { return N::NE::X; }"));
+    }
+
+    noUserApi() {
+        Program parent = makeParent();
+        # the reproduction of the issue: neither the typedef of the class nor the enum is known in the child
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API),
+            "string sub f() { TK k(); return k.m(); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API), "TH sub f() { return cast<TH>({\"i\": 1}); }"));
+        assertNothing(parseErr(makeChild(parent, PO_NO_USER_API), "int sub f() { return 1; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API), "E sub f() { return E::A; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API), "TE sub f() { return E::A; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API), "string sub f() { return E::A; }"),
+            "the enum value is not visible");
+    }
+
+    singleOptions() {
+        Program parent = makeParent();
+        # the typedef names a class or a hashdecl that the child does not inherit
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CLASSES),
+            "string sub f() { TK k(); return k.m(); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_HASHDECLS),
+            "TH sub f() { return cast<TH>({\"i\": 1}); }"));
+        # the enum stays with these options
+        assertNothing(parseErr(makeChild(parent, PO_NO_INHERIT_USER_CLASSES), "string sub f() { return E::A; }"));
+        assertNothing(parseErr(makeChild(parent, PO_NO_INHERIT_USER_HASHDECLS), "string sub f() { return E::A; }"));
+        # the enum is a user constant
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS),
+            "string sub f() { return E::A; }"));
+        # typedefs follow PO_NO_INHERIT_USER_CONSTANTS too, as a typedef of an enum could be used to cast to its values
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS),
+            "string sub f() { TK k(); return k.m(); }"));
+    }
+
+    noEnum() {
+        Program parent = makeParent();
+        # PO_NO_ENUM leaves out the user enums of the parent and the names of their values; a typedef of a user enum is
+        # not covered by it (it follows the class, hashdecl and constant options, see PO_NO_ENUM)
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_ENUM), "string sub f() { return E::A; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_ENUM), "E sub f() { return cast<E>(\"a\"); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_ENUM), "string sub f() { return N::NE::X; }"));
+        assertNothing(parseErr(makeChild(parent, PO_NO_ENUM), "string sub f() { TK k(); return k.m(); }"));
+    }
+
+    typedefOfEnum() {
+        Program parent = makeParent();
+        # a typedef that names an enum is not inherited when the enum is not: the child cannot use the type of an
+        # enum that it did not inherit, to build or to test a value of it
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS),
+            "TE sub f() { return cast<TE>(\"a\"); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS),
+            "list<TE> sub f() { return (); }"));
+        # the options that do not concern the enum leave it
+        assertNothing(parseErr(makeChild(parent, PO_NO_INHERIT_USER_FUNC_VARIANTS|PO_NO_INHERIT_GLOBAL_VARS),
+            "TE sub f() { return cast<TE>(\"a\"); }"));
+    }
+
+    nonPublicEnum() {
+        Program parent = makeParent();
+        # a private enum is not inherited by a child (a debugger's Program gets it), neither is the name of its values
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, 0), "PE sub f() { return PE::P; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, 0), "string sub f() { return PE::P; }"));
+        # a public typedef carries the type that it names, as one of a private class does
+        assertNothing(parseErr(makeChild(parent, 0), "TPE sub f() { return cast<TPE>(\"p\"); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API),
+            "TPE sub f() { return cast<TPE>(\"p\"); }"));
+    }
+
+    nestedNamespace() {
+        Program parent = makeParent();
+        # a nested user namespace is copied under a single option and its typedefs and enums are filtered like those
+        # of the root namespace; with PO_NO_USER_API the namespace is not copied at all
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CLASSES),
+            "string sub f() { N::NT k(); return k.m(); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS),
+            "string sub f() { return N::NE::X; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS),
+            "N::NTE sub f() { return cast<N::NTE>(\"x\"); }"));
+        assertNothing(parseErr(makeChild(parent, PO_NO_INHERIT_USER_HASHDECLS),
+            "string sub f() { return N::NE::X; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(parent, PO_NO_USER_API),
+            "string sub f() { N::NT k(); return k.m(); }"));
+    }
+
+    grandchild() {
+        # a Program that did not inherit them has nothing to pass on: the grandchild gets the typedef that its parent
+        # declares itself, but neither the typedefs nor the enums of the grandparent
+        Program parent = makeParent();
+        Program child = makeChild(parent, PO_NO_USER_API);
+        child.parse("public typedef MyInt = int;", "child");
+        assertNothing(parseErr(makeChild(child, 0), "MyInt sub f() { return 1; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(child, 0), "string sub f() { TK k(); return k.m(); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(child, 0), "string sub f() { return E::A; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(makeChild(child, 0), "TE sub f() { return cast<TE>(\"a\"); }"));
+        # a child with the options also has none of the enums of its parent for its own child
+        Program c2 = makeChild(parent, PO_NO_INHERIT_USER_CONSTANTS);
+        Program gc2 = makeChild(c2, 0);
+        assertEq("PARSE-EXCEPTION", parseErr(gc2, "string sub f() { return E::A; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(gc2, "TE sub f() { return cast<TE>(\"a\"); }"));
+        # the grandchild of a child that inherited them gets them
+        Program c3 = makeChild(parent, 0);
+        assertNothing(parseErr(makeChild(c3, 0), "string sub f() { return E::A; }"));
+    }
+
+    programControl() {
+        # the Program that a ProgramControl creates for a debugger gets the declarations that are not public, but the
+        # inheritance options win: a debugger that asks for a Program without the user API does not get them
+        Program parent = makeParent();
+        Program c = parent.getProgram().createEvalProgram(NewStyle|PO_NO_USER_API);
+        assertEq("PARSE-EXCEPTION", parseErr(c, "string sub f() { TK k(); return k.m(); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(parent.getProgram().createEvalProgram(NewStyle|PO_NO_USER_API),
+            "TE sub f() { return cast<TE>(\"a\"); }"));
+        assertEq("PARSE-EXCEPTION", parseErr(parent.getProgram().createEvalProgram(NewStyle|PO_NO_USER_API),
+            "string sub f() { return E::A; }"));
+        assertEq("PARSE-EXCEPTION", parseErr(
+            parent.getProgram().createEvalProgram(NewStyle|PO_NO_INHERIT_USER_CONSTANTS),
+            "PE sub f() { return PE::P; }"));
+        # without the options it gets everything, also what is not public
+        Program all = parent.getProgram().createEvalProgram(NewStyle);
+        all.parse("string sub f() { return PE::P + E::A + (new K()).m(); }", "child");
+        assertEq("paK", all.callFunction("f"));
+    }
+
+    systemDeclarations() {
+        # the system declarations are not user declarations: PO_NO_USER_API leaves them
+        Program parent = makeParent();
+        Program c = makeChild(parent, PO_NO_USER_API);
+        c.parse("string sub f() { Mutex m(); return m.className(); }", "child");
+        assertEq("Mutex", c.callFunction("f"));
+    }
+
+    systemEnumValues() {
+        # PO_NO_ENUM and PO_NO_USER_API leave out the user enums, but the namespace that holds the members of a system
+        # enum is not that of a user enum: it is not dropped with them (it was not before qore#8910)
+        Program parent = makeParent();
+        string code = "string sub f() { return Qore::PasswordHashAlgorithm::Scrypt.toString(); }";
+        foreach int opts in (0, PO_NO_ENUM, PO_NO_USER_API, PO_NO_INHERIT_USER_CONSTANTS) {
+            Program c = makeChild(parent, opts);
+            c.parse(code, "child");
+            assertEq("scrypt", c.callFunction("f"), sprintf("options %x", opts));
+        }
+    }
+}

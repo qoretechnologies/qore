@@ -69,13 +69,23 @@ MongoClient client("mongodb://user:password@localhost:27017/mydb?authSource=admi
 MongoClient client("mongodb://host1:27017,host2:27017/?replicaSet=rs0");
     @endcode
 
-    @throw MONGODB-CLIENT-ERROR failed to parse URI or create client
+    @throw MONGODB-CLIENT-ERROR failed to parse URI or create client; the description of an error of the parsing
+    masks the values of the URI (see @ref mongodberrors); an ambiguous URI, of which a part of the password could be
+    read as any other part (more than one <tt>@</tt>, a <tt>/</tt>, <tt>?</tt> or <tt>,</tt> before the first
+    <tt>@</tt>, a <tt>;</tt>, or an <tt>@</tt> but no user name and no password in the driver's parse), is refused
+    with the description <tt>the MongoDB URI is refused: the user information of the URI is ambiguous;
+    percent-encode '@', '/', '?', ',' and ';' in user names and passwords</tt>, before the driver parses it (or, for
+    the last case, before any other check), so that neither the driver nor the module gives any text of it
     @throw INVALID-ENCODING the URI is not valid text in its encoding (it is converted to UTF-8 for the driver)
     @throw FILESYSTEM-ACCESS-DENIED the sandbox of the calling program does not allow a file named by the
     \c tlsCAFile or \c tlsCertificateKeyFile option of the URI to be read
     @throw SANDBOX-PATH-ERROR the sandbox of the calling program cannot resolve the path of such a file
     @throw NETWORK-ACCESS-DENIED a sandbox governs the calling program, and the URI selects an authentication
-    mechanism for which the driver connects to other hosts by itself (see @ref mongodbsandbox)
+    mechanism for which the driver connects to other hosts by itself (see @ref mongodbsandbox), or the sandbox does
+    not allow a host of the URI (the description is then <tt>the sandbox of the calling program does not allow a host
+    of the MongoDB URI</tt>): the hosts are checked before the client is created, a numeric host as its connection,
+    a host name as before a connection (it passes if the sandbox could allow a connection to it), and a Unix domain
+    socket is not allowed; every address that a host name resolves to is checked when the client connects
 
     @note The files named by the \c tlsCAFile and \c tlsCertificateKeyFile options are read when the client is
     created and for each connection, on behalf of the calling program, so its filesystem sandbox applies each time; a
@@ -160,7 +170,10 @@ MongoDatabase MongoClient::getDatabase(string name) {
             "MONGODB-CLIENT-ERROR", xsink)) {
         return QoreValue();
     }
-    mongoc_database_t* db = client->getDatabase(utf8_name->c_str());
+    mongoc_database_t* db = client->getDatabase(utf8_name->c_str(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     if (!db) {
         // the message is UTF-8, as the name given to the driver is
         QoreStringNode* desc = new QoreStringNode(QCS_UTF8);
@@ -168,17 +181,235 @@ MongoDatabase MongoClient::getDatabase(string name) {
         xsink->raiseException("MONGODB-CLIENT-ERROR", desc);
         return QoreValue();
     }
-    return new QoreObject(QC_MONGODATABASE, getProgram(), new QoreMongoDatabase(db, client->refSelf()));
+    // the handle is destroyed if the objects that take it cannot be made (qoretechnologies/qore#9298); the
+    // allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
+    // client is taken if it fails
+    QoreMongoHandleHolder<mongoc_database_t, mongoc_database_destroy> handle(db, &client->getDriverLock(),
+        client->getErrorMask().get(), QMDH_DATABASE);
+    qore_mongo_dbg_object_allocation();
+    ReferenceHolder<QoreMongoDatabase> priv(new QoreMongoDatabase(handle.get(), client->refSelf()), xsink);
+    handle.release();
+    qore_mongo_dbg_object_allocation();
+    QoreObject* rv = new QoreObject(QC_MONGODATABASE, getProgram(), *priv);
+    priv.release();
+    return rv;
 }
 
-//! Returns the connection URI string
-/** @return the MongoDB connection URI
+//! Returns the connection URI string with its credentials masked
+/** @return the MongoDB connection URI as the driver read it, made from the driver's own parse of the URI given to the
+    constructor, with the value of each credential replaced with <tt>***</tt>: the password, the values of the
+    \c tlsCertificateKeyFilePassword and \c sslClientCertificateKeyPassword options and the value of each property of
+    \c authMechanismProperties except those that never carry secrets (the credentials of @ref mongodberrors); a
+    property whose name the driver does not know (which can be a part of a token with a <tt>,</tt>) is replaced whole,
+    name and value.  As the URI is made from what the driver read, a text that the driver reads as a credential is
+    never given, however it was written (percent-encoding, a <tt>\\</tt> escape, a <tt>:</tt>, <tt>&</tt> or <tt>@</tt>
+    in a value); the hosts, the user name, the database and the other options are given as the driver keeps them,
+    percent-encoded but for the unreserved characters of RFC 3986, with the option names in the driver's form (in
+    lower case, ex: \c appname), and \c gssapiServiceName as the \c SERVICE_NAME property that the driver makes of it;
+    an option that the driver ignores is not given, nor are \c readPreferenceTags, \c readConcernLevel and
+    \c compressors, which the driver keeps outside its options.  Text that can hold a secret that the user meant to
+    give is replaced too: a value of a public property with a <tt>:</tt>, <tt>,</tt>, <tt>&</tt> or <tt>\\</tt>
+    (which a driver before 2.0.0 reads as taking the properties after it), and a user name with a <tt>:</tt> or
+    <tt>\\</tt>.  A libmongoc 2.x driver ends the user information at the first <tt>@</tt> of the URI, and a 1.x
+    driver at the first <tt>@</tt> before the first <tt>/</tt> (it reads none if there is none), and a 1.x driver
+    separates options with <tt>&</tt> only, so a password can be read as any part of the URI after it: a URI is given
+    as its scheme only (<tt>mongodb://***</tt>) when a host, the database or a value that would be given has an
+    <tt>@</tt>, a <tt>\\</tt> or a <tt>;</tt> (a URI whose user information is ambiguous is refused by the
+    constructor); so is a URI with an <tt>@</tt> or <tt>;</tt> in a percent-encoded option value.  An option that the
+    module does not know (such as one of a later driver, which could be a credential) is left out.  So the
+    credentials cannot be retrieved from the client.
 
     @par Example:
     @code{.py}
-string uri = client.getUri();
+MongoClient client("mongodb://user:secret@localhost:27017/db?authSource=admin");
+string uri = client.getUri(); # "mongodb://user:***@localhost:27017/db?authsource=admin"
     @endcode
 */
 *string MongoClient::getUri() [flags=CONSTANT] {
+    // a std::bad_alloc becomes MEMORY-ALLOCATION-ERROR at the call of builtin code (qore#7466); the masked copy of the
+    // URI is not made then, and nothing of the URI is given
     return client->getUri();
+}
+
+//! Waits until a number of threads wait for the lock of the client's driver calls (debug builds only, for tests)
+/** @param n the number of threads
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgWaitForLockWaiters(int n) {
+#ifdef DEBUG
+    client->getDriverLock().dbgWaitForWaiters((int)n, xsink);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgWaitForLockWaiters() is only available in debug builds");
+#endif
+}
+
+//! Makes the next wakeups of waits for the lock of the client's driver calls end as cancellations (debug builds only)
+/** A cancellation can end a wait after the wakeup of a release was taken; this makes the next \a n wakeups end so,
+    for the module's tests
+
+    @param n the number of wakeups
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgFailLockWakeups(int n) {
+#ifdef DEBUG
+    client->getDriverLock().dbgFailWakeups((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgFailLockWakeups() is only available in debug builds");
+#endif
+}
+
+//! Returns the number of MongoDB clients whose driver client exists (debug builds only, for the module's tests)
+/** @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static int MongoClient::dbgLiveClients() {
+#ifdef DEBUG
+    return QoreMongoClient::dbg_live.load();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgLiveClients() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Makes a call of the driver on the client inside another one in this thread (debug builds only, for tests)
+/** The lock of the client's driver calls is not recursive: the inner take of the lock is refused with a
+    \c MONGODB-LOCK-ERROR exception, and the outer call releases the lock when it ends
+
+    @throw MONGODB-LOCK-ERROR the nested take of the lock is refused
+    @throw MONGODB-DEBUG-ERROR the nested take of the lock was not refused, or the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+nothing MongoClient::dbgNestedDriverCall() {
+#ifdef DEBUG
+    QoreMongoDriverCall outer(&client->getDriverLock(), xsink);
+    if (!outer) {
+        return QoreValue();
+    }
+    QoreMongoDriverCall inner(&client->getDriverLock(), xsink);
+    // refused, with the exception: the outer call keeps the lock until it ends here
+    if (inner) {
+        xsink->raiseException("MONGODB-DEBUG-ERROR", "a nested take of the lock of a client was not refused");
+    }
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgNestedDriverCall() is only available in debug builds");
+#endif
+}
+
+//! Makes the next allocations of objects of the module that take a handle of the driver fail (debug builds only)
+/** A factory of a MongoDatabase, MongoCollection or MongoCursor object allocates twice after it has the driver's
+    handle: the object's private data (a failure there leaves the handle to its holder, which destroys it), then the
+    object (a failure there leaves the handle to the private data, which destroys it).  The next \a n of these
+    allocations, after \a skip of them, raise \c std::bad_alloc, as an allocation failure there would
+    (qoretechnologies/qore#9278, qoretechnologies/qore#9298)
+
+    @param n the number of allocations to fail (0: none)
+    @param skip the number of allocations to make before them
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgFailObjectAllocations(int n, int skip = 0) {
+#ifdef DEBUG
+    qore_mongo_dbg_fail_object_allocations((int)n, (int)skip);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgFailObjectAllocations() is only available in debug builds");
+#endif
+}
+
+//! Returns the number of the driver's handles of each kind that the module's objects hold (debug builds only)
+/** @return a hash with the keys \c "client", \c "database", \c "collection" and \c "cursor"
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static hash<auto> MongoClient::dbgLiveHandles() {
+#ifdef DEBUG
+    return qore_mongo_dbg_live_handles();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR", "MongoClient::dbgLiveHandles() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Returns the kinds of the driver's handles destroyed since the last call, in their order (debug builds only)
+/** @return a list of \c "client", \c "database", \c "collection" and \c "cursor"
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static list<string> MongoClient::dbgTakeDestructions() {
+#ifdef DEBUG
+    return qore_mongo_dbg_take_destructions();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgTakeDestructions() is only available in debug builds");
+    return QoreValue();
+#endif
+}
+
+//! Makes the next conversions of the targets of weak references to BSON pause (debug builds only, for tests)
+/** Each of the next \a n conversions of the target of a weak reference (in a document or another argument given to
+    the module) pauses after it has read the target, while the converting thread holds a reference to it, until
+    dbgResumeWeakRefConversions() is called; a test releases the other references of the target meanwhile, so that
+    the target is freed in the converting thread (qoretechnologies/qore#9298)
+
+    @param n the number of conversions to pause
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgPauseWeakRefConversions(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_pause_weakref_conversions((int)n);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgPauseWeakRefConversions() is only available in debug builds");
+#endif
+}
+
+//! Waits until a number of conversions paused by dbgPauseWeakRefConversions() are paused (debug builds only)
+/** @param n the number of paused conversions
+
+    @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgWaitWeakRefConversionsPaused(int n) {
+#ifdef DEBUG
+    qore_mongo_dbg_wait_weakref_conversions_paused((int)n, xsink);
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgWaitWeakRefConversionsPaused() is only available in debug builds");
+#endif
+}
+
+//! Resumes the conversions paused by dbgPauseWeakRefConversions(), and pauses no others (debug builds only)
+/** @throw MONGODB-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
+
+    @internal
+*/
+static nothing MongoClient::dbgResumeWeakRefConversions() {
+#ifdef DEBUG
+    qore_mongo_dbg_resume_weakref_conversions();
+#else
+    xsink->raiseException("MONGODB-DEBUG-ERROR",
+        "MongoClient::dbgResumeWeakRefConversions() is only available in debug builds");
+#endif
 }

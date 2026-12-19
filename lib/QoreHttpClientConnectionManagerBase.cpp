@@ -30,7 +30,6 @@
 */
 
 #include <qore/Qore.h>
-// inet_pton(), AF_INET6 and struct in6_addr from the platform's network headers (arpa/inet.h or ws2tcpip.h)
 #include "qore/intern/QoreLibIntern.h"
 #include <qore/HttpClientConnectionManager.h>
 #include <qore/QoreAbstractLoggerInterface.h>
@@ -48,6 +47,7 @@
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/HttpClientConnectionManagerTestHooks.h"
 
 #include <chrono>
@@ -118,26 +118,33 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
     // to 65535.  User information ("user:pass@") is not supported: the proxy credentials are given separately in
     // Options::proxy_authorization (qore#8674)
     if (!opts_.proxy_url.empty()) {
-        const char* url = opts_.proxy_url.c_str();
-        // a scheme is a letter followed by letters, digits, '+', '-' or '.' (RFC 3986 section 3.1); a "://" later in
-        // the URL, as in a URL without a scheme with "://" in its path or query, is no scheme separator, and the
-        // text before it, which can contain the password for the proxy, is no scheme to give in an error
-        // (qore#8674)
-        const char* scheme_end = nullptr;
-        if ((*url >= 'a' && *url <= 'z') || (*url >= 'A' && *url <= 'Z')) {
-            size_t scheme_len = strspn(url, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+-.");
-            if (!strncmp(url + scheme_len, "://", 3)) {
-                scheme_end = url + scheme_len;
-            }
+        // the URL is parsed as a C string, which would be cut at a NUL character, so that the text before a NUL
+        // character in the host gave the proxy; a URL with a NUL character is refused, as parse_url() refuses it, and
+        // the message gives no text of the URL, which can contain the password for the proxy (qore#8674)
+        if (q_check_secret_no_nul(opts_.proxy_url.data(), opts_.proxy_url.size(), "proxy URL", "proxy URLs",
+                "HTTPCLIENT-OPTION-ERROR", xsink)) {
+            return;
         }
+        const char* url = opts_.proxy_url.c_str();
+        // the text before the first "://" outside the fragment must be a valid scheme, with the rule of parse_url():
+        // that text can contain the password for the proxy, and the URL is refused with a fixed message that gives no
+        // text of it, as parse_url() refuses it, and not read as a URL without a scheme, which would connect without
+        // TLS to the host after the "://" (qore#8674, qore#8959)
+        if (q_url_has_invalid_scheme(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL cannot be parsed: %s",
+                q_url_invalid_scheme_text);
+            return;
+        }
+        size_t scheme_len = q_url_scheme_end(opts_.proxy_url);
+        const char* scheme_end = scheme_len ? url + scheme_len - 3 : nullptr;
         bool ssl = false;
         const char* host_start;
         if (scheme_end) {
             // a scheme is case-insensitive (RFC 3986 section 3.1)
             std::string scheme(url, scheme_end - url);
-            if (!strcasecmp(scheme.c_str(), "https")) {
+            if (!qore_ascii_strcasecmp(scheme.c_str(), "https")) {
                 ssl = true;
-            } else if (strcasecmp(scheme.c_str(), "http")) {
+            } else if (qore_ascii_strcasecmp(scheme.c_str(), "http")) {
                 // the proxy URL is not given in errors, since it can contain the password for the proxy; the scheme
                 // has only scheme characters and comes before the authority, so it cannot hold the password, and it
                 // is the only text of the URL given in an error, and only when it is short
@@ -170,6 +177,19 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 "supported; the proxy credentials are given separately");
             return;
         }
+        // when the authority ends at a raw '/', '?' or '#' before the '@' that release 2.2.1 took for the end of the
+        // user information, a user name and a password that looks like a port before it would be read as the host and
+        // the port, where it read another host; such a URL is refused with the rule of parse_url() and the same fixed
+        // message, which gives no text of the URL, so that the parsers cannot read it differently; a URL in which
+        // release 2.2.1 read no user information, as it ended the authority at the same '?' or '/' ("user:1234?x@y"
+        // or "host:3128?u=a@b"), is read with the host and the port before it, as parse_url() and RFC 3986 read it;
+        // parse_url() reads user information only in the authority that is checked here, and a URL in which it reads
+        // any is refused, so that a change of either parser cannot make them read a URL differently (qore#8827)
+        if (q_url_authority_is_ambiguous(opts_.proxy_url, (host_start - url) + hostport.size())
+                || q_url_parser_reads_user_info(opts_.proxy_url)) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_ambiguous_authority_text);
+            return;
+        }
 
         // Split host:port; an IPv6 address literal is given in brackets: "[::1]:3128" (RFC 3986 section 3.2.2), and
         // the host is kept without them (qore#8645)
@@ -184,21 +204,22 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
                 xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
                 return;
             }
-            proxy_host = hostport.substr(1, close - 1);
-            // the address must be an IPv6 address; a zone after the first '%' is taken verbatim and kept in the host
-            // ("fe80::1%eth0"), as parse_url() and format_url_host() take it, and it must not be empty; the RFC 6874
-            // "%25" delimiter is not decoded, since "%251" is the zone "251" for them (qore#8789) (qore#8674)
-            {
-                size_t pct = proxy_host.find('%');
-                std::string addr = proxy_host.substr(0, pct);
-                // the characters of a zone are not checked: it only reaches getaddrinfo(), which fails cleanly
-                bool ok = pct == std::string::npos || pct + 1 < proxy_host.size();
-                struct in6_addr in6;
-                if (!ok || inet_pton(AF_INET6, addr.c_str(), &in6) != 1) {
-                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR",
-                        "invalid IPv6 address literal in the proxy URL");
+            // the address must be an IPv6 address; a zone after the first '%' is kept in the host after a single '%'
+            // ("fe80::1%eth0"): after the RFC 6874 delimiter "%25" it is percent-decoded ("[fe80::1%25eth0]"),
+            // otherwise it is taken verbatim ("[fe80::1%eth0]"), and it must be one or more unreserved characters,
+            // with the function that parse_url() uses, so that the parsers read the host alike (qore#8674,
+            // qore#8827, qore#8789)
+            switch (q_url_parse_ip_literal(hostport.data() + 1, close - 1, &proxy_host)) {
+                case QoreUrlIpLiteral::Ok:
+                    break;
+                case QoreUrlIpLiteral::InvalidZone:
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL: "
+                        "a zone must not be empty and must have only unreserved characters (letters, digits, '-', "
+                        "'.', '_' and '~'), which can be percent-encoded after the RFC 6874 delimiter \"%%25\"");
                     return;
-                }
+                default:
+                    xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "invalid IPv6 address literal in the proxy URL");
+                    return;
             }
             if (close + 1 < hostport.size()) {
                 port_str = hostport.substr(close + 2);
@@ -496,13 +517,52 @@ void qore_http_manager_ops::detachAndDerefImpl(HttpClientConnectionManagerBase* 
     conn->deref(xsink);
 }
 
+namespace {
+
+// The public virtual acquire methods have no timing argument. Pass the connect flag through the synchronous
+// call without changing their ABI or sharing state between requests on the same manager. A nested request
+// gets its own scope, and the base acquire takes the flag before entering any pool or protocol callbacks.
+struct HttpAcquireTiming {
+    static thread_local HttpAcquireTiming* current;
+    HttpAcquireTiming* previous = current;
+    HttpClientConnectionManagerBase* manager;
+    ExceptionSink* xsink;
+    bool streaming_send;
+    bool did_connect = false;
+
+    HttpAcquireTiming(HttpClientConnectionManagerBase* manager, ExceptionSink* xsink, bool streaming_send, bool timed)
+            : manager(manager), xsink(xsink), streaming_send(streaming_send) {
+        // An untimed nested request must also hide the outer request's flag.
+        current = timed ? this : nullptr;
+    }
+
+    ~HttpAcquireTiming() {
+        current = previous;
+    }
+
+    static bool* take(HttpClientConnectionManagerBase* manager, ExceptionSink* xsink, bool streaming_send) {
+        if (!current || current->manager != manager || current->xsink != xsink
+                || current->streaming_send != streaming_send) {
+            return nullptr;
+        }
+        bool* flag = &current->did_connect;
+        current = nullptr;
+        return flag;
+    }
+};
+
+thread_local HttpAcquireTiming* HttpAcquireTiming::current = nullptr;
+
+}
+
 HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionRef(
         const char* scheme, const char* host, int port, ExceptionSink* xsink) {
     SocketSyncPoll::assertNotOnIoThread("HttpClientConnectionManagerBase", "acquireConnection", xsink);
     if (*xsink) {
         return nullptr;
     }
-    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true, /*streaming_send=*/false, xsink);
+    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true,
+        /*streaming_send=*/false, xsink, HttpAcquireTiming::take(this, xsink, false));
 }
 
 HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionForStreamingSendRef(
@@ -512,7 +572,8 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionForS
     if (*xsink) {
         return nullptr;
     }
-    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true, /*streaming_send=*/true, xsink);
+    return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/true,
+        /*streaming_send=*/true, xsink, HttpAcquireTiming::take(this, xsink, true));
 }
 
 HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionAsyncRef(
@@ -524,8 +585,8 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::acquireConnectionAsyn
     return qore_http_manager_ops(this).acquireConnectionChecked(scheme, host, port, /*wait_for_ready=*/false, /*streaming_send=*/false, xsink);
 }
 
-HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink) {
-    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionImpl(scheme, host, port, wait_for_ready, streaming_send, xsink);
+HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect) {
+    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionImpl(scheme, host, port, wait_for_ready, streaming_send, xsink, did_connect);
     // a connection is returned only without an exception, so that a caller that checks for either does not leak its
     // reference and the stream slot reserved for it (with the streaming-send slot, for a streaming-send acquire)
     if (conn && *xsink) {
@@ -539,7 +600,21 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionCheckedImpl(Ht
     return conn;
 }
 
-HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink) {
+HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionRefForSinkImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool streaming_send, HttpClientEventSink* event_sink, ExceptionSink* xsink) {
+    bool timed = event_sink && event_sink->hasOperationWarning();
+    int64_t start_us = timed ? q_get_monotonic_us() : 0;
+    HttpAcquireTiming timing(b, xsink, streaming_send, timed);
+    HttpClientConnectionBase* conn = streaming_send
+        ? b->acquireConnectionForStreamingSendRef(scheme, host, port, xsink)
+        : b->acquireConnectionRef(scheme, host, port, xsink);
+    if (timing.did_connect) {
+        int64_t dt = q_get_monotonic_us() - start_us;
+        event_sink->recordOperationWarning("connect", dt > 0 ? dt : 0);
+    }
+    return conn;
+}
+
+HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpClientConnectionManagerBase* b, const char* scheme, const char* host, int port, bool wait_for_ready, bool streaming_send, ExceptionSink* xsink, bool* did_connect) {
     // All three protocols (H1, H2, H3) are supported as of Phase P5.
 
 #ifdef DEBUG
@@ -577,12 +652,15 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
     // asynchronous acquisition created is pooled while it is still connecting, and another caller can reserve a
     // stream of it.  The wait runs without the pool lock and the creation of the key, so that it holds no other
     // acquisition; an asynchronous caller gets the connection as it is and waits for it without blocking (qore#8278).
-    auto pool_hit = [b, host, port, wait_for_ready, streaming_send, xsink](HttpClientConnectionBase* conn,
+    auto pool_hit = [b, host, port, wait_for_ready, streaming_send, xsink, did_connect](HttpClientConnectionBase* conn,
             bool recheck) -> HttpClientConnectionBase* {
         // a connection that was ready once is not waited for: one that has closed since then is reported by the
         // submit of the request, as before
         if (!wait_for_ready || conn->wasReady()) {
             return conn;
+        }
+        if (did_connect) {
+            *did_connect = true;
         }
 #ifdef DEBUG
         if (void (*hook)(HttpClientConnectionBase*, bool) = qore_http_manager_pool_hit_wait_hook.load()) {
@@ -598,8 +676,8 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
             return conn;
         }
         if (!*xsink) {
-            xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms", host, port,
-                b->opts_.connect_timeout_ms);
+            xsink->raiseException("HTTPCLIENT-CONNECT-ERROR", "connection to %s:%d timed out after %d ms",
+                qore_msg_text(host).c_str(), port, b->opts_.connect_timeout_ms);
         }
         // the caller gets no connection: the reservation taken for it (with the streaming-send slot, for a
         // streaming-send acquisition) and its reference are released here, once (qore#7309); the connection is not
@@ -860,6 +938,9 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
         // 4. Create the connection OUTSIDE the pool lock.  Constructor
         // does DNS resolution + controller submission, both of which
         // can block.
+        if (did_connect) {
+            *did_connect = true;
+        }
         ReferenceHolder<HttpClientConnectionBase> conn(
             b->createConnection(key, host, port, ssl_required, xsink,
                 wait_for_ready), xsink);
@@ -1005,7 +1086,7 @@ HttpClientConnectionBase* qore_http_manager_ops::acquireConnectionImplImpl(HttpC
 
 bool qore_http_manager_ops::isIdempotentMethod(const char* method) {
     for (const char* m : {"GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE"}) {
-        if (!strcasecmp(method, m)) {
+        if (!qore_ascii_strcasecmp(method, m)) {
             return true;
         }
     }
@@ -1092,7 +1173,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                 if (opts_.protocol_required) {
                     xsink->raiseException("HTTPCLIENT-HTTP3-SSL-REQUIRED", "HTTP/3 was required for this client, "
                         "but it runs over QUIC, which requires TLS, and the request target 'http://%s:%d' is not "
-                        "a TLS target", host, port);
+                        "a TLS target", qore_msg_text(host).c_str(), port);
                     return nullptr;
                 }
                 // an opportunistic HTTP/3 upgrade applies to the origin that advertised it, not to a plaintext one
@@ -1106,7 +1187,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     if (opts_.protocol_required) {
                         xsink->raiseException("HTTPCLIENT-PROXY-ERROR", "HTTP/2 was required for this client, but "
                             "the request target 'http://%s:%d' is not a TLS target, and cleartext HTTP/2 cannot be "
-                            "sent through an HTTP proxy", host, port);
+                            "sent through an HTTP proxy", qore_msg_text(host).c_str(), port);
                         return nullptr;
                     }
                     protocol = HttpClientProtocol::H1;
@@ -1227,7 +1308,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                         xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                             "ALPN negotiation through proxy to %s:%d "
                             "timed out after %d ms",
-                            host, port, opts_.connect_timeout_ms);
+                            qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
                     }
                     ExceptionSink dx;
                     h1->setManager(nullptr);
@@ -1314,7 +1395,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
                     xsink->raiseException("HTTPCLIENT-NEGOTIATE-TIMEOUT",
                         "ALPN negotiation with %s:%d timed out after %d ms "
                         "(neg state: %s)",
-                        host, port, opts_.connect_timeout_ms, neg_state);
+                        qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms, neg_state);
                 }
                 ExceptionSink dx;
                 neg->closeConnection(&dx);
@@ -1378,7 +1459,7 @@ HttpClientConnectionBase* HttpClientConnectionManagerBase::createConnection(
             if (!*xsink) {
                 xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                     "connection to %s:%d timed out after %d ms",
-                    host, port, opts_.connect_timeout_ms);
+                    qore_msg_text(host).c_str(), port, opts_.connect_timeout_ms);
             }
             conn->setManager(nullptr);
             ExceptionSink dx;
@@ -2037,7 +2118,8 @@ private:
 }
 
 QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, int timeout_ms, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* retry) {
-    HttpClientConnectionBase* conn = b->acquireConnectionRef(scheme, host, port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false,
+        event_sink, xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -2102,13 +2184,19 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     }
     QoreObject* future_obj = const_cast<QoreObject*>(future_v.get<const QoreObject>());
     future_obj->ref();
+    std::shared_ptr<HttpClientRequestPhaseState> req_phase = event_sink
+        ? event_sink->takeRequestPhaseState(future_obj) : nullptr;
 
     int effective_timeout = timeout_ms > 0 ? timeout_ms : b->opts_.request_timeout_ms;
+    int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
     QoreValue result = q_future_get_blocking(future_obj,
         effective_timeout, xsink);
     future_obj->deref(xsink);
 
     if (*xsink) {
+        if (event_sink && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
+            event_sink->recordTimeoutWarning(q_get_monotonic_us(), wait_start_us, req_phase.get());
+        }
         // The wait ended without a response: the thread was cancelled, the
         // request timed out, or the wait was otherwise interrupted.  Leaving
         // the Future pending does NOT stop the request — it is still live on
@@ -2240,7 +2328,8 @@ int64_t HttpClientConnectionManagerBase::requestStreaming(const char* method,
 }
 
 int64_t qore_http_manager_ops::requestStreamingOnceImpl(HttpClientConnectionManagerBase* b, const char* method, const char* scheme, const char* host, int port, const char* path, const QoreHashNode* headers, const void* body, size_t body_len, QoreChannel*& channel_out, ExceptionSink* xsink, HttpClientEventSink* event_sink, bool* reused, bool* retry, HttpClientConnectionBase** conn_out) {
-    HttpClientConnectionBase* conn = b->acquireConnectionRef(scheme, host, port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(b).acquireConnectionRefForSink(scheme, host, port, false,
+        event_sink, xsink);
     if (!conn || *xsink) {
         return -1;
     }

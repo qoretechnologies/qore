@@ -35,6 +35,7 @@
 #include <qore/AsyncCompletionAction.h>
 #include <qore/HttpClientConnectionManager.h>
 #include "qore/intern/QC_SSLTrustStore.h"
+#include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QoreChannel.h"
 #include "qore/intern/QoreHttp2ClientConnection.h"
 #include "qore/intern/QC_Http2ClientPollOperationBase.h"
@@ -194,7 +195,7 @@ int Http2ClientConnection::buildAndSubmit(ExceptionSink* xsink) {
     if (n <= 0 || (size_t)n >= sizeof(target_str)) {
         xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
             "target host:port string too long: host='%s' port=%d",
-            target_host.c_str(), target_port);
+            qore_msg_text(target_host.c_str()).c_str(), target_port);
         return -1;
     }
 
@@ -454,9 +455,13 @@ QoreHashNode* Http2ClientConnection::submitRequest(const char* method, const cha
     ReferenceHolder<QoreObject> future_obj(
         qore_new_future_impl_object(pgm, future_holder.release()), xsink);
 
-    PromiseAction* action = new PromiseAction(promise_raw, /* promise_obj */ nullptr);
+    HttpClientPromiseAction* action = new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
+        event_sink ? *future_obj : nullptr);
     // the events of this request are reported to the sink of the client that issued it
     action->setEventSink(event_sink);
+    if (event_sink) {
+        event_sink->registerRequestPhaseState(*future_obj, action->getPhaseStateShared());
+    }
 
     int64_t stream_id = poll_op_priv->submitRequest(method, path, headers,
         body, body_len, /* streaming */ false, action,
@@ -538,6 +543,7 @@ int64_t Http2ClientConnection::submitRequestStreaming(const char* method, const 
     QoreChannel* ch = *ch_holder;
 
     // Create ChannelAction — poll op takes ownership via submitRequest
+    ch->markSendStart(q_get_monotonic_us());
     ChannelAction* action = new ChannelAction(ch);
     action->setEventSink(event_sink);
 
@@ -604,6 +610,7 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
     if (streaming_recv) {
         // Streaming receive via Channel
         ch_holder = new QoreChannel(-1);
+        ch_holder->markSendStart(q_get_monotonic_us());
         action = new ChannelAction(*ch_holder);
     } else {
         // Non-streaming receive via Promise/Future
@@ -618,7 +625,12 @@ QoreHashNode* Http2ClientConnection::submitRequestStreamingSend(const char* meth
         if (*xsink) {
             return nullptr;
         }
-        action = new PromiseAction(promise_raw, nullptr);
+        HttpClientPromiseAction* pa = new HttpClientPromiseAction(promise_raw, nullptr,
+            event_sink ? *future_obj : nullptr);
+        if (event_sink) {
+            event_sink->registerRequestPhaseState(*future_obj, pa->getPhaseStateShared());
+        }
+        action = pa;
         promise_holder.release()->deref(xsink);
     }
     action->setEventSink(event_sink);
@@ -826,11 +838,10 @@ void Http2ClientConnection::closeConnection(ExceptionSink* xsink) {
         return;
     }
 
-    // Disarm the raw connection_priv back-pointer BEFORE cancel.  The
-    // I/O thread's cancel processing calls abort() which reads
-    // connection_priv — without this disarm, abort() can dereference a
-    // destroyed connection if the app thread destroys us after cancel
-    // returns (the H2 cancel-abort race — see project_h2_cancel_race.md).
+    // Cut the poll op's link to this connection BEFORE cancel.  The
+    // I/O thread's cancel processing calls abort() which marks
+    // the connection closed through the link — without the cut, abort() would mark a connection that the app
+    // thread is closing (and may destroy after cancel returns) (the H2 cancel-abort race — see project_h2_cancel_race.md).
     poll_op_priv->disarmConnectionPriv();
 
     // Cancel and close the op in the global AsyncIoController — this
@@ -840,11 +851,10 @@ void Http2ClientConnection::closeConnection(ExceptionSink* xsink) {
     // doCancelIntern → callAbort, so we must NOT call abort() again here.
     //
     // NOTE: we must always cancel even if isClosed() is true.  The I/O
-    // thread's setError() calls connection_priv->setClosed() (which sets
-    // the state to CLOSED) before nulling connection_priv.  If we skip
-    // the cancel based on isClosed(), the poll op remains in the I/O
-    // controller's cache with a stale connection_priv pointer — the I/O
-    // thread would access freed memory when it later processes the entry.
+    // thread's setError() marks the connection closed (which sets
+    // the state to CLOSED) through the link.  If we skip the cancel based
+    // on isClosed(), the poll op remains in the I/O controller's cache and
+    // the I/O thread processes it later.
     if (submitted_to_controller && sock_priv) {
         ExceptionSink cancel_xsink;
         ReferenceHolder<QoreObject> ctl_obj_holder(

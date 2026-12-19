@@ -7,6 +7,7 @@
 %enable-all-warnings
 
 %include ../../qore/classes/FtpServer.qc
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/TestConnectProxy.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -19,6 +20,7 @@
 %requires HttpServer
 %requires Mime
 %requires ../../LoaderWarnings.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class QgetTest
 
@@ -214,7 +216,9 @@ public class QgetTest inherits QUnit::Test {
 
     connectionErrors() {
         TmpDir tmp("qget-test-");
-        hash<auto> result = runQget(tmp.path, sprintf("http://127.0.0.1:%d/x", get_free_port()));
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        hash<auto> result = runQget(tmp.path, sprintf("http://127.0.0.1:%d/x", refused.port));
         assertEq(4, result.rc);
         assertRegex("✘ ", result.err);
     }
@@ -328,7 +332,9 @@ public class QgetTest inherits QUnit::Test {
         assertRegex("✔ 2 downloads", result.err);
 
         # a failure does not stop the other downloads; the lowest exit code is returned
-        result = runQget(tmp.path, url("/missing") + " " + sprintf("http://127.0.0.1:%d/x", get_free_port()) + " "
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        result = runQget(tmp.path, url("/missing") + " " + sprintf("http://127.0.0.1:%d/x", refused.port) + " "
             + url("/files/empty.bin"));
         assertEq(4, result.rc, result.err);
         assertTrue(is_file(tmp.path + "/empty.bin"));
@@ -336,7 +342,7 @@ public class QgetTest inherits QUnit::Test {
     }
 
     deprecatedOptions() {
-        TestConnectProxy proxy();
+        TestConnectProxy proxy(NOTHING, NOTHING, NOTHING, NOTHING, False, True);
         on_exit proxy.shutdown();
         TmpDir tmp("qget-test-");
         hash<auto> result = runQget(tmp.path, sprintf("-P http://127.0.0.1:%d -o p.txt %s", proxy.getPort(),

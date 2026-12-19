@@ -1,0 +1,24 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+
+#! Library code that reads the action catalog for its callers (DeferredOutputTypeSandbox.qtest)
+module DeferredOutputTypeModuleReader {
+    version = "1.0";
+    desc = "reads the action catalog for its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! Contains the module's definitions
+public namespace DeferredOutputTypeModuleReader {
+#! Returns True if the action "act" of the application has its output type resolved
+public bool sub read(string app) {
+    hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act");
+    return exists info.output_type && !exists info.get_output_type;
+}
+}

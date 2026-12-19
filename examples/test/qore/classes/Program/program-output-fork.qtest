@@ -1,0 +1,147 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork while another thread writes to a Program output queue
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%requires QUnit
+%exec-class ProgramOutputForkTest
+
+class ProgramOutputForkTest inherits QUnit::Test {
+    # Fill a pipe from a host thread. Reading one byte proves that the writer has taken the standard
+    # File lock, but cannot free enough space for the write to finish before fork().
+    private busyOutput(File dest, string name) {
+        Queue output();
+        Program p(PO_NEW_STYLE, True);
+        p.setOutput(output);
+        p.parse("sub emit(string s) { " + name + ".write(s); }"
+            + "sub bytes() { " + name + ".write(<62>); }"
+            + "sub emitInteger() { " + name + ".writei1(99); }"
+            + "sub stream() { " + name + "_stream.write(<64>); }", "file-fork");
+        hash<PipeInfo> data = File::getPipe();
+        hash<PipeInfo> result = File::getPipe();
+        File saved();
+        saved.open2("/dev/null", O_WRONLY);
+        saved.redirect(dest);
+        dest.redirect(data.write);
+        on_exit dest.redirect(saved);
+        string chunk = strmul("a", 4194304);
+        Queue done();
+        background sub () {
+            done.push(dest.write(chunk));
+        }();
+        on_error data.read.close();
+        binary first = data.read.readBinary(1, 30s);
+        int pid = fork();
+        if (!pid) {
+            foreach string method in ("emit", "bytes", "emitInteger", "stream") {
+                try {
+                    if (method == "emit") {
+                        p.callFunction(method, "child");
+                    } else {
+                        p.callFunction(method);
+                    }
+                    result.write.write("unexpected");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.write.write(ex.err + " ");
+                }
+            }
+            Qore::exit(0);
+        }
+        result.write.close();
+        string report;
+        try {
+            int remaining = chunk.size() - first.size();
+            while (remaining > 0) {
+                binary block = data.read.readBinary(min(remaining, 65536), 30s);
+                remaining -= block.size();
+            }
+            assertEq(chunk.size(), done.get(30s));
+            while (*binary msg = result.read.readBinary(4096, 10s)) {
+                report += msg.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        assertEq(strmul("PROGRAM-OUTPUT-ERROR ", 4), report, name);
+        p.callFunction("emit", "parent");
+        hash<auto> event = output.get(10s);
+        assertEq(name, event.stream);
+        assertEq("parent", event.text);
+    }
+
+    busyFiles() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        busyOutput(stdout, "stdout");
+        busyOutput(stderr, "stderr");
+    }
+
+    constructor() : Test("ProgramOutputFork", "1.0") {
+        addTestCase("inherited capture refuses child writes and survives in the parent", \forkOutput());
+        addTestCase("inherited capture refuses writes with busy standard Files", \busyFiles());
+        set_return_value(main());
+    }
+
+    forkOutput() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        Queue output();
+        Program p(PO_NEW_STYLE, True);
+        p.setOutput(output);
+        p.parse("sub emit(string s) { print(s); }", "output-fork");
+        hash<PipeInfo> result = File::getPipe();
+        Queue stop();
+        Counter running(1);
+        background sub () {
+            on_exit running.dec();
+            while (!stop.size()) {
+                p.callFunction("emit", "writer");
+                if (output.size() >= 128) {
+                    output.clear();
+                }
+            }
+        }();
+        on_exit {
+            stop.push(True);
+            running.waitForZero(30s);
+        }
+        assertEq("writer", output.get(30s).text);
+        int pid = fork();
+        if (!pid) {
+            string report;
+            try {
+                p.callFunction("emit", "child");
+                report = "write succeeded";
+            } catch (hash<ExceptionInfo> ex) {
+                report = ex.err;
+            }
+            # Release the owner and Program references in the child before reporting success.
+            delete output;
+            delete p;
+            result.write.write(report);
+            Qore::exit(0);
+        }
+        assertGt(0, pid);
+        result.write.close();
+        stop.push(True);
+        assertEq(0, running.waitForZero(30s));
+        string report;
+        try {
+            while (*binary data = result.read.readBinary(4096, 30s)) {
+                report += data.toString();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            kill(pid, SIGKILL);
+            rethrow;
+        }
+        assertEq("PROGRAM-OUTPUT-ERROR", report);
+        output.clear();
+        p.callFunction("emit", "parent");
+        assertEq("parent", output.get(30s).text);
+    }
+}

@@ -273,8 +273,9 @@ class DatasourcePoolStorageTest inherits QUnit::Test {
                 # the same thread gets a connection once the storage can grow
                 try {
                     pool.beginTransaction();
-                    push l, storage(pool);
-                    pool.rollback();
+                    on_exit pool.rollback();
+                    # debug-builtin-guard: storage() above already skipped without library debugging
+                    push l, call_function("dbg_dsp_storage_info", pool);
                 } catch (hash<ExceptionInfo> ex) {
                     push l, ex.err;
                 }

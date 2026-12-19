@@ -249,26 +249,18 @@ class WebSocketH2PerfTest inherits QUnit::Test {
             }
         };
 
-        try {
-            WebSocketClient wsc = createH2Client(cb);
-            on_exit {
-                wsc.disconnect();
-                delete wsc;
-            }
-
-            assertTrue(wsc.isHttp2(), "probe: WebSocket should connect over HTTP/2");
-            wsc.send("probe-ping");
-            done.waitForZero(10s);
-
-            if (!got_echo) {
-                testSkip("HTTP/2 WebSocket echo not working on this platform");
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            testSkip(sprintf("HTTP/2 WebSocket probe failed: %s: %s", ex.err, ex.desc));
+        WebSocketClient wsc = createH2Client(cb);
+        on_exit {
+            wsc.disconnect();
+            delete wsc;
         }
 
+        assertTrue(wsc.isHttp2(), "probe: WebSocket should connect over HTTP/2");
+        wsc.send("probe-ping");
+        assertEq(0, done.waitForZero(10s), "probe: timed out after 10s waiting for HTTP/2 WebSocket echo");
+        assertTrue(got_echo, "probe: HTTP/2 WebSocket echo message not received");
+
         h2_echo_works = True;
-        assertTrue(True);
     }
 
     #! Test 1: Single Connection Throughput

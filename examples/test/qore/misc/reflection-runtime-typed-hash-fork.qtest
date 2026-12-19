@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - fork() while other threads create and release runtime hashdecls
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ReflectionRuntimeTypedHashForkTest
+
+#! The live count of runtime hashdecls works in a child of fork() made while other threads create and release them (qore#8764)
+/** The count of a Program is an atomic that the Program and its hashdecls share, with no process-wide lock, so a
+    child of fork() cannot inherit it locked by a thread that no longer exists.  Two threads create and release
+    runtime typed hashes in a loop while the parent forks repeatedly; each child creates and releases typed hashes of
+    its own and checks the change of the count, and reports through a pipe (a child that hangs or aborts reports
+    nothing, and is killed after a timeout).
+*/
+class ReflectionRuntimeTypedHashForkTest inherits QUnit::Test {
+    public {
+        const Timeout = 60s;
+        const Forks = 25;
+    }
+
+    constructor() : QUnit::Test("ReflectionRuntimeTypedHashFork", "1.0") {
+        addTestCase("fork while threads create and release", \forkTest());
+        set_return_value(main());
+    }
+
+    private static hash<auto> field(string name, string type) {
+        return {"name": name, "type": new Type(type)};
+    }
+
+    private static string childCheck() {
+        try {
+            int base = TypedHash::getRuntimeCount();
+            list<TypedHash> l = (map TypedHash::create((field("v", "int"),), "C"), (0..2));
+            if (TypedHash::getRuntimeCount() - base != 3) {
+                return "created";
+            }
+            l = ();
+            if (TypedHash::getRuntimeCount() != base) {
+                return "released";
+            }
+            return "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    forkTest() {
+        if (!Option::HAVE_FORK) {
+            testSkip("fork() is not available");
+        }
+        # the IR interpreter analyzes a function under a lock of the function when it first runs it, a lock that has no
+        # fork handler: a child of a fork() made while another thread was analyzing a function that the child runs
+        # first would wait for ever (an existing hazard that this test is not about), so the functions that the
+        # threads and the children run are analyzed before the threads start
+        assertEq("ok", childCheck());
+        Counter stop(1);
+        Counter running(2);
+        # both workers complete an iteration before the first fork, so that the forks are made while they churn
+        Counter started(2);
+        Mutex m();
+        list<string> errors = ();
+        int iterations = 0;
+        code churn = sub () {
+            on_exit running.dec();
+            bool signaled = False;
+            try {
+                while (stop.getCount()) {
+                    TypedHash th = TypedHash::create((field("a", "int"), field("b", "string")), "Churn");
+                    hash<auto> h = th.doCast({"a": 1, "b": "x"});
+                    m.lock();
+                    on_exit m.unlock();
+                    ++iterations;
+                    if (!signaled) {
+                        signaled = True;
+                        started.dec();
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                m.lock();
+                on_exit m.unlock();
+                errors += ex.err + ": " + ex.desc;
+            }
+            if (!signaled) {
+                started.dec();
+            }
+        };
+        background churn();
+        background churn();
+        on_exit {
+            if (stop.getCount()) {
+                stop.dec();
+            }
+            running.waitForZero(Timeout);
+        }
+        assertEq(0, started.waitForZero(Timeout), "both workers completed an iteration");
+        int before = iterations;
+        assertGe(2, before);
+        for (int i = 0; i < Forks; ++i) {
+            hash<PipeInfo> result = File::getPipe();
+            int pid = fork();
+            if (!pid) {
+                result.write.write(childCheck());
+                Qore::exit(0);
+            }
+            assertGt(0, pid);
+            result.write.close();
+            string child_result;
+            bool ended = False;
+            while (result.read.isDataAvailable(Timeout)) {
+                *binary data = result.read.readBinary(4096);
+                if (!data) {
+                    ended = True;
+                    break;
+                }
+                child_result += data.toString();
+            }
+            if (!ended) {
+                kill(pid, SIGKILL);
+            }
+            assertTrue(ended, "the child ended: " + i);
+            assertEq("ok", child_result, "child " + i);
+        }
+        stop.dec();
+        assertEq(0, running.waitForZero(Timeout), "the workers ended");
+        assertEq(0, errors.size(), "the workers raised no exception: " + errors.join("; "));
+        assertGt(before, iterations, "the workers churned while the parent forked");
+    }
+}

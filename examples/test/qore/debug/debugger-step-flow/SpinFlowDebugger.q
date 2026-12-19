@@ -2,7 +2,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# a debugger of debugger-step-flow.qtest that another thread attaches while spin_loop() of StepFlowTarget.q runs in a
+# a debugger of the DebuggerStepFlow tests that a thread attaches while spin_loop() of StepFlowTarget.q runs in a
 # thread of its own: it requests a break at the second step event of the statement on <line>, and stops the loop
 # after the fourth one; then spin_loop() is called again with the debugger attached, with the same request
 #

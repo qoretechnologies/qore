@@ -127,6 +127,15 @@ QoreHashNode* HttpAcceptPollOperationPriv::continuePoll(ExceptionSink* xsink) {
         // Drive the current inner operation
         QoreHashNode* info = current_op->continuePoll(xsink);
         if (*xsink) {
+            // the stage that failed is recorded before the state is overwritten: an inner accept that accepted a
+            // connection and then failed its TLS handshake failed for that connection, not for the listener
+            // (qore#9470); in AcceptState::SSL_HANDSHAKE the connection was recorded as accepted already
+            if (accept_state == AcceptState::ACCEPTING) {
+                SocketAcceptPollOperation* accept_op = dynamic_cast<SocketAcceptPollOperation*>(current_op);
+                if (accept_op && accept_op->connectionAccepted()) {
+                    connection_accepted.store(true, std::memory_order_release);
+                }
+            }
             accept_state = AcceptState::COMPLETE;
             return nullptr;
         }
@@ -229,6 +238,7 @@ QoreValue HttpAcceptPollOperationPriv::getOutput() const {
         h->setKeyValue("negotiated_protocol", QoreValue(), &xsink);
     }
     h->setKeyValue("http_version", new QoreStringNode(http_version), &xsink);
+    h->setKeyValue("connection_accepted", connectionAccepted(), &xsink);
 
     return h.release();
 }
@@ -297,6 +307,8 @@ QoreHashNode* HttpAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink* x
         accept_state = AcceptState::COMPLETE;
         return nullptr;
     }
+    // a connection was accepted: a failure from here on is a failure of that connection (qore#9470)
+    connection_accepted.store(true, std::memory_order_release);
 
     // Extract the QoreSocketObject from the Socket QoreObject
     QoreSocketObject* sock = reinterpret_cast<QoreSocketObject*>(
@@ -341,9 +353,22 @@ QoreHashNode* HttpAcceptPollOperationPriv::handleAcceptComplete(ExceptionSink* x
     peer_info = qore_http_accept_get_numeric_addr_info(client_sock, true);
     socket_info = qore_http_accept_get_numeric_addr_info(client_sock, false);
 
+#ifdef DEBUG
+    // test hook: the setup of the accepted connection fails, as when its peer reset it right after it was accepted
+    // (setsockopt() then fails with EINVAL on macOS and BSD): a failure of the connection, not of the listener
+    // (qore#9470)
+    if (listener_sock && qore_socket_object_private(listener_sock).dbgTakeAcceptSetupError()) {
+        xsink->raiseException("SOCKET-SETSOCKOPT-ERROR", "dbg_force_accept_setup_error(): the setup of the accepted "
+            "connection failed");
+        closeFailedClientSocket();
+        accept_state = AcceptState::COMPLETE;
+        return nullptr;
+    }
+#endif
     // Set TCP_NODELAY for immediate response sending
     qore_socket_object_private(client_sock).setNoDelayForAsyncPoll(1, xsink);
     if (*xsink) {
+        closeFailedClientSocket();
         accept_state = AcceptState::COMPLETE;
         return nullptr;
     }
@@ -458,15 +483,37 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
         return -1;
     }
 
-    // Wrap in a QoreObject for DGC visibility
+    // Wrap in a QoreObject for DGC visibility; the object owns the reference that the operation was created with
     QoreObject* ssl_op_obj = new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), ssl_op);
     ssl_op->setSelf(ssl_op_obj);
+    // the members of the object, as Socket::startPollUpgradeServerToSSL() sets them: the operation reads the socket of
+    // its poll information from the "sock" member
+    qore_poll_op_set_member(ssl_op_obj, "sock", getReferencedClientSocketObj(), xsink);
+    if (!*xsink) {
+        qore_poll_op_set_member(ssl_op_obj, "goal", new QoreStringNode("upgrade-server-ssl"), xsink);
+    }
+    if (*xsink) {
+        ssl_op_obj->deref(xsink);
+        accept_state = AcceptState::COMPLETE;
+        return -1;
+    }
+    // current_op holds a reference of its own, as the accept operation's does (from getReferencedPrivateData()):
+    // releaseCurrentOp() releases it and the object separately, and the object's destructor still uses the operation
+    ssl_op->ref();
     // set with op_lock held: abort() reads them from other threads
     AutoLocker al(op_lock);
     current_op_obj = ssl_op_obj;
     current_op = ssl_op;
 
     return 0;
+}
+
+void HttpAcceptPollOperationPriv::closeFailedClientSocket() {
+    // the connection is closed at once, and does not wait for the release of the operation; an error of the close
+    // does not replace the exception of the failed setup, which the caller reports
+    ExceptionSink close_xsink;
+    client_sock->closeIo(&close_xsink);
+    close_xsink.clear();
 }
 
 int HttpAcceptPollOperationPriv::checkAlpn(ExceptionSink* xsink) {
@@ -571,7 +618,14 @@ qclass HttpAcceptPollOperationBase [
     @param ssl_verify_flags SSL verification flags for client certificate verification
     @param accept_all_certificates if True, accept all client certificates including self-signed
     @param http_version HTTP version mode: "auto", "1.0", "1.1", "2.0", "2", or "h2c"
-    @param perform_ssl_handshake if False, defer SSL handshake to the caller
+    @param perform_ssl_handshake if False, defer SSL handshake to the caller: the accept operation then accepts the
+    TCP connection only, also when the listening socket has a certificate (which otherwise makes it run the
+    handshake), and the caller runs the handshake of the accepted socket, for example with
+    @ref Qore::Socket::startPollUpgradeServerToSSL() "Socket::startPollUpgradeServerToSSL()" in an operation with a
+    deadline of its own
+
+    @throw HTTPACCEPTPOLLOPERATIONBASE-ERROR \a accept_operation is not a socket poll operation, it requires worker
+    dispatch, or \a perform_ssl_handshake is @ref False and it has already accepted a connection
 */
 HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, object accept_operation,
         bool ssl_required, *object certificate, *object private_key, int ssl_verify_flags,
@@ -594,6 +648,25 @@ HttpAcceptPollOperationBase::constructor(Socket[QoreSocketObject] listener, obje
         xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR",
             "accept_operation requires worker dispatch and cannot be used by HttpAcceptPollOperationBase");
         return;
+    }
+    // a deferred handshake: the accept operation accepts the TCP connection only, even if the listening socket has a
+    // certificate; the caller runs the handshake as an operation with its own deadline, and a peer that does not
+    // complete it holds only its own connection, not the accept operation (qore#9470)
+    if (!perform_ssl_handshake) {
+        SocketAcceptPollOperation* accept_op = dynamic_cast<SocketAcceptPollOperation*>(*accept_priv);
+        if (accept_op) {
+            if (accept_op->acceptWithoutTls()) {
+                xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "accept_operation has already accepted a "
+                    "connection; the TLS handshake cannot be deferred");
+                return;
+            }
+        } else if (ssl_required) {
+            // another accept operation could run a handshake without a deadline of its own, and its stage is unknown
+            xsink->raiseException("HTTPACCEPTPOLLOPERATIONBASE-ERROR", "accept_operation (class '%s') is not a "
+                "SocketAcceptPollOperation, so the TLS handshake of the accepted connection cannot be deferred",
+                accept_cls->getName());
+            return;
+        }
     }
 
     // NOTE: We intentionally do NOT set the "sock" member to the listener Socket here.
@@ -709,10 +782,25 @@ nothing HttpAcceptPollOperationBase::abort() {
 }
 
 //! Returns the output of the operation
-/** @return a hash with keys: sock, ssl, is_http2, negotiated_protocol, http_version
+/** @return a hash with keys: sock, ssl, secure, is_http2, peer_info, socket_info, negotiated_protocol, http_version
+    and connection_accepted (see connectionAccepted())
 */
 hash<auto> HttpAcceptPollOperationBase::getOutput() [flags=RET_VALUE_ONLY] {
     return priv->getOutput();
+}
+
+//! Returns True once a connection was accepted from the listener's backlog, whatever happened to it afterwards
+/** An operation that fails with this @ref True failed for the connection that it accepted (a TLS handshake that
+    failed, because the peer sent no TLS, closed the connection or sent an alert, for example, or a protocol that was
+    refused), so the listener accepts connections; one that fails with this @ref False failed before a connection was
+    accepted, as for a listener that runs out of descriptors
+
+    @return @ref True once a connection was accepted from the listener's backlog
+
+    @since %Qore 3.0
+*/
+bool HttpAcceptPollOperationBase::connectionAccepted() [flags=RET_VALUE_ONLY] {
+    return priv->connectionAccepted();
 }
 
 //! Returns True if this is an SSL connection

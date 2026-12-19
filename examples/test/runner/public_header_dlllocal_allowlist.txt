@@ -34,7 +34,7 @@ include/qore/DateTimeNode.h|DateTimeNode|DateTimeNode(qore_date_private* n_priv)
 include/qore/ExceptionSink.h|QoreStackLocation|QoreStackLocation() # constructor
 include/qore/HttpClientConnectionManager.h|HttpClientConnectionManagerBase|virtual HttpClientConnectionBase* createConnection( const std::string& key, const char* host, int port, bool ssl_required, ExceptionSink* xsink, bool wait_for_ready = true) # virtual
 include/qore/ModuleManager.h|ModuleManager|ModuleManager() # constructor
-include/qore/ModuleManager.h|QoreModuleCommandContext|QoreModuleCommandContext(Origin origin, const QoreProgram* issuer, const QoreProgram* target, const QoreParseOptions& po, bool sandboxed) # constructor
+include/qore/ModuleManager.h|QoreModuleCommandContext|QoreModuleCommandContext(Origin origin, const QoreProgram* issuer, const QoreProgram* target, const QoreParseOptions& po, bool sandboxed, int64 sandbox_classes) # constructor
 include/qore/ParseOptionMap.h|ParseOptionMap|ParseOptionMap& operator=(const ParseOptionMap&) # operator
 include/qore/ParseOptionMap.h|ParseOptionMap|ParseOptionMap() # constructor
 include/qore/ParseOptionMap.h|ParseOptionMap|ParseOptionMap(const ParseOptionMap&) # constructor
@@ -74,6 +74,7 @@ include/qore/QoreEncoding.h|QoreEncodingManager|~QoreEncodingManager() # destruc
 include/qore/QoreEncoding.h|QoreEncoding|QoreEncoding(const char* code, const char* desc = nullptr, unsigned char minwidth = 1, unsigned char maxwidth = 1, mbcs_length_t l = nullptr, mbcs_end_t e = nullptr, mbcs_pos_t p = nullptr, mbcs_charlen_t c = nullptr, mbcs_get_unicode_t gu = nullptr, bool ascii_compat = true) # constructor
 include/qore/QoreEncoding.h|QoreEncoding|~QoreEncoding() # destructor
 include/qore/QoreEnumDecl.h|QoreEnumMember|QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent = nullptr) # constructor
+include/qore/QoreEnumDecl.h|QoreEnumMember|QoreEnumMember(const char* name, QoreValue val, const QoreEnumDecl* parent, uint64_t identity) # constructor
 include/qore/QoreEnumDecl.h|QoreEnumMember|~QoreEnumMember() # destructor
 include/qore/QoreFile.h|QoreFile|QoreFile& operator=(const QoreFile&) # operator
 include/qore/QoreFile.h|QoreFile|QoreFile(const QoreFile&) # constructor

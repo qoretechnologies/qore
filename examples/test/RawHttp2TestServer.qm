@@ -24,6 +24,8 @@
 
 %modern
 
+%requires ./TestConnectionCount.qm
+
 module RawHttp2TestServer {
     version = "1.0";
     desc    = "a cleartext HTTP/2 server that tests drive frame by frame";
@@ -93,9 +95,14 @@ public class RawHttp2Listener {
         @throw RAW-HTTP2-TIMEOUT no connection was accepted in time
     */
     RawHttp2Connection accept(timeout to = 10s, bool enable_connect_protocol = False) {
-        *Socket s = sock.accept(to);
-        if (!s) {
-            throw "RAW-HTTP2-TIMEOUT", sprintf("no connection was accepted within %y", to);
+        Socket s;
+        try {
+            s = TestConnectionCount::acceptOwn(sock, to);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-ACCEPT-TIMEOUT") {
+                throw "RAW-HTTP2-TIMEOUT", sprintf("no connection was accepted within %y", to);
+            }
+            rethrow;
         }
         RawHttp2Connection conn(s);
         conn.handshake(to, enable_connect_protocol);

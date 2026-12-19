@@ -18,7 +18,10 @@ gives no Program's information).  `lent_program_info_failed` counts the records 
 `QoreLentProgramInfoHelper` pushes a record for a call, decided in the calling code's context before the call switches
 to the target (`qore_lent_call_needs_record()` in `lib/thread.cpp`): no record if the calling code may read external
 information, if the target is restricted itself and has a temporary directory of its own, or if the target is the
-borrower's own Program.  A helper that cannot push refuses the call (`outOfMemory()`).
+borrower's own Program.  A helper that cannot push refuses the call (`outOfMemory()`).  The push itself is
+`qore_push_lent_program_record()`, which `ProgramThreadCountContextHelper` also calls when the code of a Program that
+module code created is entered for a caller (qore#8703, `design/sandbox-provenance.md`): its records are the same
+records, so every check below that reads them applies to the code of such a Program too.
 
 The host attestation's walk of the chain (`qore_walk_call_chain()`, `design/host-attestation.md`) counts each record's
 target and borrower as frames and fails while `lent_program_info_failed` is not 0: `HostAttestation::check()` answers

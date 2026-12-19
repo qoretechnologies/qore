@@ -172,6 +172,14 @@ musl's libc is earlier in the lookup order. Its allocator is the process's, and 
 `realpath()`, the C++ runtime) kept musl's allocator. Memory allocated by one and freed by the other would corrupt the
 heap, so the option is not used in a build with jemalloc, and neither is `-fno-semantic-interposition`.
 
+jemalloc is configured with `--with-malloc-conf=retain:false`. Its default on 64-bit Linux, `opt.retain`, keeps the
+address space of the memory that it has released and never gives it back to the kernel, and a request larger than any
+free run of it maps new address space. The buffer of a read that grows by doubling therefore left the address space of
+each of its sizes reserved: the address space of a failed HTTP body read stayed in the process, and in a process whose
+address space was limited the next reads found none (qore#9058,
+`examples/test/qore/classes/Socket/SocketRecvGrowFailureAddressSpace.qtest`). With `retain:false` the address space
+returns to the kernel once the memory has decayed; the `MALLOC_CONF` environment variable still overrides it.
+
 ## Checks with modules
 
 module-jni (the JVM loading `libqore`, and `libqore` calling into the JVM) and module-python (its embedding tests
@@ -183,10 +191,56 @@ is that `libqore` uses its own copies of the C++ standard library template insta
 supply. That change is the linker's, so it comes from `-Bsymbolic-functions`; the compiler could already inline the
 instantiations, which have vague linkage.
 
+## Binary modules (qore#9078)
+
+Every binary module built with `QORE_BINARY_MODULE_INTERN2` in `cmake/QoreMacros.cmake` (the in-tree modules, and
+external modules built with the installed macros) is linked with `-Wl,-Bsymbolic-functions` on Linux with GCC or
+Clang, checked with `check_cxx_source_compiles()` (cached as `QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS`). Configuring
+with `-DQORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS=0` links the modules without it (the check runs only when the variable
+is not defined). The setting is kept in the cache (`-U QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS` runs the check again),
+and an external module, which has a cache of its own, needs it on its own configuration. The option is a link option
+of each module: an external module built and installed with older macros keeps binding its calls of the template
+instances that it exports to the first definitions in the global scope until it is rebuilt with the current macros.
+
+A module defines and exports the instances of the C++ standard library templates that it uses, such as those of
+`std::regex`: the libstdc++ headers give the `std` namespace default visibility, so `-fvisibility=hidden` does not hide
+them. A module is loaded after the libraries that `qore` depends on, which come first in the global lookup scope, so
+without the option the module's calls of those instances are bound at run time to the first definition there. libLLVM,
+which `libqore` links for the JIT, is built with `-fno-exceptions` and has instances of `std::regex` whose errors call
+`abort()` instead of throwing. jsoncons in the json module compiles the `pattern` of a schema with `std::regex`, so an
+invalid pattern ended the process instead of raising `JSON-SCHEMA-ERROR`
+(`examples/test/modules/json/JsonSchemaInvalidPattern.qtest`).
+
+`-Bsymbolic-functions` binds calls only: a module's references to data, among them the virtual tables through which
+its virtual calls go, can still resolve to another object's copy (the new json module's `std::regex` objects use
+libLLVM's virtual table of `std::_Sp_counted_ptr_inplace` for their automaton). The virtual functions that this
+reaches in libLLVM today do not throw; a virtual function that throws, of a template class instance that libLLVM also
+has, would still end the process there.
+
+The bug was latent while `libqore` itself used `std::regex` (in `lib/QoreURL.cpp`): its instances, built with
+exceptions, came before libLLVM's in the lookup order and served the modules' calls. Removing that use exposed it.
+
+The other objects do not need the option:
+- `libqore` is linked with `-Bsymbolic-functions` (above); where it is not (musl with jemalloc, or
+  `QORE_DISABLE_SYMBOLIC_FUNCTIONS=ON`) its own definitions are
+  still found before those of the libraries that it depends on, which are later in the lookup order.
+- The `qore` executable binds its calls of its own functions when it is linked.
+- AOT modules built by `qcc` are linked with a version script that exports only their entry points, so their other
+  symbols are local, and they contain no instances of C++ templates.
+
 ## Platforms
 
-ELF on Linux only (glibc and musl, but not with jemalloc).
-- On Mach-O, the static linker binds a dynamic library's references to its own symbols when the library is linked,
-  unless it is linked with `-interposable`.
+ELF on Linux only (glibc and musl; `libqore` not with jemalloc, the binary modules also with it).
+- On Mach-O, the static linker binds a dynamic library's references to its own non-weak symbols when the library is
+  linked, unless it is linked with `-interposable`. dyld still coalesces exported weak definitions, such as the
+  instances of C++ templates, across images, so the binary modules would be exposed in the same way if libLLVM
+  exported instances that the modules use and that throw. libc++ marks most functions of its templates hidden
+  (`_LIBCPP_HIDE_FROM_ABI`), and the macOS libLLVM that `libqore` links (MacPorts LLVM 22, checked with `nm -gU`)
+  exports no `std::regex` symbols, so the modules' calls of their `std::regex` instances are not bound to libLLVM's.
+  Nor does it export a weak definition of a libc++ function: its weak exports whose names mention `std::__1` (127 with
+  MacPorts LLVM 21 and 22, `nm -gU -m`) are instances of LLVM's own templates, their type information and virtual
+  tables, with libc++ types in their signatures (`llvm::IntervalMap<..., std::__1::monostate, ...>`, for example),
+  and two empty tag constants, `std::__1::piecewise_construct` and `std::__1::nullopt`.  A module defines none of
+  LLVM's instances, so dyld has none of a module's copies to choose them over.
 - The Windows DLL model exports differently.
 - Other ELF systems (FreeBSD and the like) are not tested with the options and do not get them.

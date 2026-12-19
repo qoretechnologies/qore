@@ -14,6 +14,7 @@
 %requires JsonLd
 %requires Util
 %requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
 %exec-class JsonLdContextTest
 
 class TestContextHandler inherits AbstractHttpRequestHandler {
@@ -778,13 +779,15 @@ class JsonLdContextTest inherits QUnit::Test {
         }
 
         # errors
+        RefusedTcpPort refused();
+        on_exit refused.close();
         list<list<string>> errors = (
             (base_url + "/loader/loop", "maximum redirects \\(10\\) exceeded"),
             (base_url + "/loader/error", "HTTP 500 loading"),
             (base_url + "/loader/missing", "HTTP 404 loading"),
             (base_url + "/loader/invalid", "failed to parse JSON"),
             ("ftp://localhost/x.jsonld", "unsupported URL scheme"),
-            (sprintf("http://localhost:%d/x.jsonld", get_free_port()), "HTTPCLIENT-CONNECT-ERROR"),
+            (sprintf("http://127.0.0.1:%d/x.jsonld", refused.port), "HTTPCLIENT-CONNECT-ERROR"),
         );
         foreach list<string> error in (errors) {
             try {

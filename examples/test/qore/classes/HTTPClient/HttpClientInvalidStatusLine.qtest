@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The status line of an HTTP/1.x response must be "HTTP/" DIGIT "." DIGIT SP 3DIGIT [ SP [ reason-phrase ] ] (RFC 9112
@@ -13,6 +14,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 
@@ -158,7 +160,13 @@ class ScriptedServer {
         while (!stopped) {
             *Socket s;
             try {
-                s = tls ? listener.acceptSSL(Timeout) : listener.accept(Timeout);
+                s = listener.accept(Timeout);
+                if (s && TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
+                if (s && tls) {
+                    s.upgradeServerToSSL(Timeout);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed by stop()
                 break;
@@ -426,7 +434,7 @@ class HttpClientInvalidStatusLineTest inherits QUnit::Test {
             Socket client();
             client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), Timeout);
             on_exit client.close();
-            Socket conn = listener.accept(Timeout);
+            Socket conn = TestConnectionCount::acceptMatching(listener, client, Timeout);
             on_exit conn.close();
             listener.close();
             conn.send(i.data);
@@ -475,7 +483,7 @@ class HttpClientInvalidStatusLineTest inherits QUnit::Test {
             on_exit done.dec();
             try {
                 foreach string d in (data) {
-                    Socket s = listener.accept(Timeout);
+                    Socket s = TestConnectionCount::acceptOwn(listener, Timeout);
                     on_exit s.close();
                     s.send(d);
                 }

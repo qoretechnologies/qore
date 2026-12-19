@@ -19,8 +19,10 @@
 #! += on float locals in native code
 /** <tt>local += value</tt> on a local declared \c float of the frame is a native float add (AddAssignFloat) when the
     value is proven to be a float, an int or a bool: a constant, a typed arithmetic result, a typed local, or the call
-    of a user function or static method whose variant is fixed at parse time and returns float.  Every other float
-    lvalue and operand takes the generic lvalue path (qore_rt_lv_path_compound()).  The scenario must print in every
+    of a user function or static method whose variant is fixed at parse time and returns float; and, for a local known
+    to be assigned, the result of a call without arguments through a code<float()> local, which AddAssignFloat
+    converts as += does (a char as its one-character string).  Every other float lvalue and operand takes the generic
+    lvalue path (qore_rt_lv_path_compound()).  The scenario must print in every
     tier and as a compiled executable what the AST tier prints, with and without the native add (including -0.0,
     infinities, NaN, overflow, int rounding and no fused multiply-add); the LLVM IR of the functions shows where the
     lvalue path is used.
@@ -43,16 +45,16 @@ class IRFloatLocalAddTest inherits QUnit::Test {
         #! the functions whose += is a native float add
         const Native = ("localAdd", "constantAdd", "intAdd", "boolAdd", "falseAdd", "productAdd", "callAdd",
             "loopAdd", "resultAdd", "unassignedAdd", "unassignedLoopAdd", "selfAdd", "badReturnAdd",
-            "unassignedResult", "tryAdd");
+            "unassignedResult", "tryAdd", "callbackAdd");
 
         #! the functions whose += takes the lvalue path: operands read from a global and a thread-local variable,
         #! whose parse does not prove them assigned, a call whose variant is chosen at runtime, a call of another
         #! Program's function, a local that remove leaves without a value, an optional and a soft float, an untyped
-        #! operand, a callback's result (its signature does not prove the value), a reference, a thread-local
-        #! variable, a local passed by reference in the operand; the += of capturedAdd() and otherThreadAdd() is in a
-        #! closure, whose LLVM function has no name of its own to look for
+        #! operand, a reference, a thread-local variable, a local passed by reference in the operand; the += of
+        #! capturedAdd() and otherThreadAdd() is in a closure, whose LLVM function has no name of its own to look for
+        #! (callbackAdd() adds a callback's result natively, converting a char as += does: see IRFloatCallbackAdd)
         const Generic = ("variableAdd", "overloadAdd", "moduleAdd", "removedAdd", "optionalAdd", "softAdd",
-            "mixedAdd", "callbackAdd", "referenceAdd", "threadLocalAdd", "rhsChangesLocal");
+            "mixedAdd", "referenceAdd", "threadLocalAdd", "rhsChangesLocal");
     }
 
     constructor() : QUnit::Test("IRFloatLocalAddTest", "1.0", \ARGV) {

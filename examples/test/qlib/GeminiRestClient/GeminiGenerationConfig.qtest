@@ -10,6 +10,25 @@
 %requires VertexAiRestClient
 %exec-class GeminiGenerationConfigTest
 
+hashdecl CustomGeminiErrorArg {
+    string detail;
+    int code;
+}
+
+hashdecl CustomGeminiBodyOnlyArg {
+    string body;
+}
+
+class ThrowingCacheRest inherits RestClientIo::RestClientIo {
+    constructor() : RestClientIo({"url": "http://localhost", "data": "json"}) {
+    }
+    hash<RestClient::RestResponseInfo> restDoRequestWithTimeout(string method, string path, auto body,
+            *hash<auto> hdr, int timeout_ms) {
+        throw "CUSTOM-VERTEX-ERROR", "cache create failed",
+            <CustomGeminiErrorArg>{"detail": "quota", "code": 429};
+    }
+}
+
 class CaptureGenerationRest inherits RestClientIo::RestClientIo {
     public {
         hash<auto> body;
@@ -40,9 +59,10 @@ class CaptureGeminiProvider inherits GeminiRestClient::GeminiLlmProvider {
 
 class CaptureVertexProvider inherits VertexAiRestClient::VertexAiLlmProvider {
     private {
-        CaptureGenerationRest rest;
+        RestClientIo::RestClientIo rest;
     }
-    constructor(hash<QoreLlmUtils::LlmBackendConfig> config, CaptureGenerationRest rest) : VertexAiLlmProvider(config) {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config, RestClientIo::RestClientIo rest)
+            : VertexAiLlmProvider(config) {
         self.rest = rest;
     }
     RestClientIo::RestClientIo createRestClient() {
@@ -69,6 +89,8 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
         addTestCase("alternative response records do not narrow unconstrained enum fields", \alternativeEnums());
         addTestCase("Vertex shares repeated response definitions without changing their expanded schema",
             \responseReferences());
+        addTestCase("GeminiBodyShape error detail and Vertex cache create handle hashdecl args",
+            \errorDetailHashdeclArgTest());
         set_return_value(main());
     }
 
@@ -616,5 +638,125 @@ class GeminiGenerationConfigTest inherits QUnit::Test {
         VertexAiRestClient::VertexAiLlmProviderFactory vertex();
         assertTrue(gemini.getInfo().supports_reasoning_effort);
         assertTrue(vertex.getInfo().supports_reasoning_effort);
+    }
+
+    errorDetailHashdeclArgTest() {
+        # Direct calls with hashdecl exception args must not raise INVALID-MEMBER (qore#8916)
+        hash<CustomGeminiErrorArg> custom_arg = <CustomGeminiErrorArg>{"detail": "quota", "code": 429};
+        hash<ExceptionInfo> ex_custom = <ExceptionInfo>{"err": "E", "desc": "upstream fail", "arg": custom_arg};
+        assertEq("upstream fail", GeminiBodyShape::requestErrorDetail(ex_custom));
+
+        hash<ExceptionInfo> ex_nested = <ExceptionInfo>{
+            "err": "E",
+            "desc": "nested fail",
+            "arg": <ExceptionInfo>{"err": "X", "desc": "y"},
+        };
+        assertEq("nested fail", GeminiBodyShape::requestErrorDetail(ex_nested));
+
+        # Hashdecl body without error/message members
+        hash<ExceptionInfo> ex_hbody = <ExceptionInfo>{
+            "err": "E",
+            "desc": "body hashdecl",
+            "arg": {"status_code": 400, "body": custom_arg},
+        };
+        assertEq("body hashdecl", GeminiBodyShape::requestErrorDetail(ex_hbody));
+
+        # Hashdecl nested inside body.error without message/status members (pins {} + bh.error widening)
+        hash<ExceptionInfo> ex_herr = <ExceptionInfo>{
+            "err": "E",
+            "desc": "nested error hashdecl",
+            "arg": {"status_code": 400, "body": {"error": custom_arg}},
+        };
+        assertEq("nested error hashdecl", GeminiBodyShape::requestErrorDetail(ex_herr));
+
+        # Hashdecl arg with body string but no status_code member
+        hash<ExceptionInfo> ex_body_only = <ExceptionInfo>{
+            "err": "E",
+            "desc": "raw fail",
+            "arg": <CustomGeminiBodyOnlyArg>{"body": "plain text error"},
+        };
+        assertEq("raw fail (HTTP ?: plain text error)", GeminiBodyShape::requestErrorDetail(ex_body_only));
+
+        # Positive control: standard JSON error payload formats status and message
+        hash<ExceptionInfo> ex_ok = <ExceptionInfo>{
+            "err": "REST-RESPONSE-ERROR",
+            "desc": "HTTP 400",
+            "arg": {"status_code": 400, "body": {"error": {"message": "bad req"}}},
+        };
+        assertEq("HTTP 400 (HTTP 400: bad req)", GeminiBodyShape::requestErrorDetail(ex_ok));
+
+        # getToolSchemaTooComplexInfo(): hashdecl arg / body / body.error must return NOTHING, never INVALID-MEMBER
+        hash<auto> tool_req = {
+            "tools": ({"functionDeclarations": ({"name": "f1", "description": "d"},)},),
+        };
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_custom),
+            "getToolSchemaTooComplexInfo with hashdecl ex.arg returns NOTHING");
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_nested),
+            "getToolSchemaTooComplexInfo with hash<ExceptionInfo> ex.arg returns NOTHING");
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_hbody),
+            "getToolSchemaTooComplexInfo with hashdecl body returns NOTHING");
+        assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_herr),
+            "getToolSchemaTooComplexInfo with hashdecl body.error returns NOTHING");
+
+        # Non-hash ex.arg, body, and body.error shapes must return NOTHING, never PSEUDO-METHOD-DOES-NOT-EXIST
+        # or RUNTIME-TYPE-ERROR (pins typeCode() != NT_HASH guards at GeminiBodyShape.qm:2556 and :2564)
+        foreach auto bad_arg in (("plain string", ("a", "b"), NOTHING)) {
+            assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, <ExceptionInfo>{
+                "err": "E",
+                "desc": "non-hash arg",
+                "arg": bad_arg,
+            }), sprintf("getToolSchemaTooComplexInfo with non-hash ex.arg %y returns NOTHING", bad_arg));
+        }
+        foreach auto bad_body in (("plain text 400", ("a", "b"), NOTHING)) {
+            assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, <ExceptionInfo>{
+                "err": "REST-RESPONSE-ERROR",
+                "desc": "HTTP 400",
+                "arg": {"status_code": 400, "body": bad_body},
+            }), sprintf("getToolSchemaTooComplexInfo with non-hash body %y returns NOTHING", bad_body));
+        }
+        foreach auto bad_err in (("text error", ("a", "b"), NOTHING)) {
+            assertNothing(GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, <ExceptionInfo>{
+                "err": "REST-RESPONSE-ERROR",
+                "desc": "HTTP 400",
+                "arg": {"status_code": 400, "body": {"error": bad_err}},
+            }), sprintf("getToolSchemaTooComplexInfo with non-hash body.error %y returns NOTHING", bad_err));
+        }
+
+        # Positive control: getToolSchemaTooComplexInfo() recognizes HTTP 400 too-many-states rejection
+        hash<ExceptionInfo> ex_too_complex = <ExceptionInfo>{
+            "err": "REST-RESPONSE-ERROR",
+            "desc": "HTTP 400",
+            "arg": {
+                "status_code": 400,
+                "body": {"error": {"status": "INVALID_ARGUMENT", "message": "Schema has too many states for serving"}},
+            },
+        };
+        *hash<GeminiBodyShape::GeminiToolSchemaTooComplexInfo> tinfo =
+            GeminiBodyShape::getToolSchemaTooComplexInfo(tool_req, ex_too_complex);
+        assertEq(1, tinfo.tool_count);
+        assertEq(400, tinfo.status_code);
+        assertEq("INVALID_ARGUMENT", tinfo.provider_status);
+
+        # VertexAiLlmProvider::createCachedContent() uses doCacheRequest(..., retry=False) -> callCancellable(),
+        # which does not widen ex.arg; a hashdecl arg must surface as LLM-ERROR wrapping the original error
+        ThrowingCacheRest throwing_rest();
+        CaptureVertexProvider vprov(<QoreLlmUtils::LlmBackendConfig>{
+            "model": "gemini-2.5-flash",
+            "max_retries": 0,
+            "provider_options": {"gcp_project_id": "test-project"},
+        }, throwing_rest);
+        *string caught_err;
+        *string inner_err;
+        try {
+            vprov.createCachedContent(
+                (<QoreLlmUtils::ChatMessage>{"role": "user", "content": "cache me"},),
+                NOTHING,
+                <GeminiBodyShape::GeminiCachedContentOptions>{"ttl_seconds": 60});
+        } catch (hash<ExceptionInfo> ex) {
+            caught_err = ex.err;
+            inner_err = ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("err") ? ex.arg.err : NOTHING;
+        }
+        assertEq("LLM-ERROR", caught_err, "Vertex createCachedContent must wrap as LLM-ERROR, not INVALID-MEMBER");
+        assertEq("CUSTOM-VERTEX-ERROR", inner_err, "original error must be preserved in ex.arg");
     }
 }

@@ -545,6 +545,7 @@ enum HTTP3Mode : int {
     - set_global_tls_verify_mode()
     - get_global_tls_verify_mode()
     - @ref Qore::Option::HAVE_GLOBAL_TLS_VERIFY_MODE "HAVE_GLOBAL_TLS_VERIFY_MODE"
+    - @ref tls_verification_migration
 
     A TLS client connection without the name of a target host (for example over a UNIX domain socket, or on a
     connection accepted from a peer) cannot verify the host name of the peer, and with

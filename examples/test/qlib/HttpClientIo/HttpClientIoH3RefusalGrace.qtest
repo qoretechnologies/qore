@@ -1,0 +1,349 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - ICMP port unreachable on connected UDP sockets and the reads of QUIC client sockets
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestCertificates.qm
+%requires ../../DnsTestServer.qm
+%requires ../../RefusedQuicPort.qm
+
+%exec-class HttpClientIoH3RefusalGraceTest
+
+#! Runs a QUIC client operation and a QUIC server operation in the test's thread
+/** Each wait is for an event of an operation (Socket::poll()) or for the timer of an operation that gives one; the
+    hang guard of the test bounds every wait
+*/
+class QuicPair {
+    public {
+        #! the client operation
+        AbstractPollOperation cop;
+        #! the poll information of the client operation
+        *hash<SocketPollInfo> cinfo;
+        #! the server operation
+        AbstractPollOperation sop;
+        #! the poll information of the server operation
+        *hash<SocketPollInfo> sinfo;
+        #! the server's socket
+        Socket server;
+    }
+
+    private {
+        #! the end of the hang guard (monotonic microseconds)
+        int end_us;
+    }
+
+    constructor(AbstractPollOperation cop, AbstractPollOperation sop, Socket server, timeout hang_guard) {
+        self.cop = cop;
+        self.sop = sop;
+        self.server = server;
+        end_us = clock_get_monotonic_us() + hang_guard * 1000;
+        sinfo = sop.continuePoll();
+    }
+
+    #! Runs the client until the server has received its first datagram, then the server until the client has a
+    #! datagram to read; the client is not run once the server has received a datagram
+    /** The client's timers are not waited for, so a pass of the client that has ended the grace period of a refusal
+        is not followed by another before the server's answer is queued on the client's socket
+    */
+    runUntilAnswerQueued() {
+        cinfo = runClient();
+        # the client runs while it resolves the server's name, until its first datagram reaches the server
+        while (True) {
+            list<hash<SocketPollInfo>> ready = poll((cinfo - "poll_timeout_ms", sinfo - "poll_timeout_ms"));
+            if (isReady(ready, sinfo)) {
+                break;
+            }
+            if (isReady(ready, cinfo)) {
+                cinfo = runClient();
+            }
+        }
+        # the server answers, and the client is not run until the answer is queued
+        while (True) {
+            sinfo = sop.continuePoll();
+            if (!sinfo) {
+                throw "TEST-ERROR", "the server operation ended before the client had an answer to read";
+            }
+            list<hash<SocketPollInfo>> ready = poll((cinfo - "poll_timeout_ms", sinfo), sinfo.poll_timeout_ms);
+            if (isReady(ready, cinfo)) {
+                return;
+            }
+        }
+    }
+
+    #! Runs the client once
+    /** @throw TEST-CLIENT-ERROR the client failed; the argument is the error
+    */
+    *hash<SocketPollInfo> runClient() {
+        *hash<SocketPollInfo> rv = cop.continuePoll();
+        if (!rv && cop instanceof Http3ClientPollOperationBase) {
+            Http3ClientPollOperationBase h3 = cast<Http3ClientPollOperationBase>(cop);
+            if (h3.hasError()) {
+                *hash<auto> err = h3.getError();
+                throw "TEST-CLIENT-ERROR", sprintf("%s: %s", err.err, err.desc), err;
+            }
+        }
+        return rv;
+    }
+
+    #! Runs both operations until done returns True
+    runUntil(code done) {
+        while (!done()) {
+            list<hash<SocketPollInfo>> items = ();
+            *int to;
+            foreach *hash<SocketPollInfo> i in ((cinfo, sinfo)) {
+                if (i) {
+                    items += i;
+                    if (exists i.poll_timeout_ms && (!exists to || i.poll_timeout_ms < to)) {
+                        to = i.poll_timeout_ms;
+                    }
+                }
+            }
+            if (!items) {
+                throw "TEST-ERROR", "both operations have ended";
+            }
+            poll(items, to);
+            # an operation runs at any event or timer: a pass without an event reads nothing
+            if (cinfo) {
+                cinfo = runClient();
+            }
+            if (sinfo) {
+                sinfo = sop.continuePoll();
+            }
+        }
+    }
+
+    #! Waits for an event of the given items, or for the given time at most
+    private list<hash<SocketPollInfo>> poll(list<hash<SocketPollInfo>> items, *int timeout_ms) {
+        int remaining_ms = (end_us - clock_get_monotonic_us()) / 1000;
+        if (remaining_ms <= 0) {
+            throw "TEST-TIMEOUT", "the hang guard of the test expired";
+        }
+        return Socket::poll(items, exists timeout_ms && timeout_ms < remaining_ms ? max(timeout_ms, 0) : remaining_ms);
+    }
+
+    #! Returns True if the item of the given operation is among the ready ones
+    private static bool isReady(list<hash<SocketPollInfo>> ready, *hash<SocketPollInfo> info) {
+        return info && (select ready, $1.socket == info.socket);
+    }
+}
+
+#! A QUIC client handshake whose first datagram was refused (ICMP port unreachable) fails only if the peer sends
+#! nothing before the end of the grace period of the refusal
+/** A pass of the handshake that starts at or after the end of the grace period reads the datagrams queued on its
+    socket before it fails the handshake: a server that answered before the pass, which a busy I/O thread can start
+    late, completes the handshake.  The debug hooks \c QORE_QUIC_TEST_INJECT_ECONNREFUSED (the first read of each
+    handshake reports a refusal) and \c QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS=0 (the grace period ends with the
+    refusal) make the pass after the server's answer start after the end of the grace period; the cases that need
+    them skip in other builds.  A port that stays closed still fails the handshake after the grace period.
+*/
+public class HttpClientIoH3RefusalGraceTest inherits QUnit::Test {
+    public {
+        #! the hang guard of a case: a bound on the waits for events, never a timing assertion
+        const HangGuard = 60s;
+        #! the grace period of a refusal for a closed port, with the debug hook
+        const ClosedGraceMs = 200;
+        #! the grace period of a refusal in a build without the debug hook
+        const DefaultGraceMs = 1500;
+        #! the upper bound of a handshake with a closed port: generous, for a slow host such as under valgrind
+        const ClosedBoundMs = 30000;
+        #! the name, whose first label makes the DNS server answer with ::1 and 127.0.0.1
+        const Host = "dual.h3refusal.test";
+    }
+
+    private {
+        *DnsTestServer dns;
+        string old_servers;
+        hash<string, *string> old_env;
+    }
+
+    constructor() : Test("HttpClientIoH3RefusalGraceTest", "1.0") {
+        addTestCase("one address: an answer queued at the end of the grace period", \singleAnswerTest());
+        addTestCase("one address: an answer read within the grace period", \singleAnswerInGraceTest());
+        addTestCase("address race: an answer queued at the end of the grace period", \raceAnswerTest());
+        addTestCase("one address: a closed port fails after the grace period", \closedPortTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # each variable is read by its literal name, as the scan of live-provider-optin.qtest requires
+        old_env."QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS" = getenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS");
+        old_env."QORE_QUIC_TEST_INJECT_ECONNREFUSED" = getenv("QORE_QUIC_TEST_INJECT_ECONNREFUSED");
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            dns = new DnsTestServer();
+            old_servers = call_function("dbg_cares_set_servers", dns.getServer());
+        }
+    }
+
+    globalTearDown() {
+        # the DNS server is started only with library debugging
+        if (Option::HAVE_LIBRARY_DEBUGGING && dns) {
+            call_function("dbg_cares_set_servers", old_servers);
+            dns.stop();
+        }
+        restoreEnv();
+    }
+
+    setUp() {
+        restoreEnv();
+    }
+
+    #! A server whose answer to the first datagram is queued when the grace period has ended completes the handshake
+    singleAnswerTest() {
+        if (!checkHooks()) {
+            return;
+        }
+        setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", "0");
+        setenv("QORE_QUIC_TEST_INJECT_ECONNREFUSED", "1");
+        Socket server = getServer();
+        on_exit server.close();
+        Socket client();
+        on_exit client.close();
+        client.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        QuicPair p(client.startPollQuicConnect("127.0.0.1", server.getSocketInfo().port), server.startPollQuicAccept(),
+            server, HangGuard);
+
+        p.runUntilAnswerQueued();
+        assertEq("handshake-recv", p.cop.getState(), "the handshake waits for the server");
+        # the grace period of the refusal has ended: the pass reads the answer instead of failing
+        try {
+            p.cinfo = p.cop.continuePoll();
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("the pass after the end of the grace period failed: %s: %s", ex.err, ex.desc));
+            return;
+        }
+        assertEq(True, exists p.cinfo, "the handshake goes on");
+        p.runUntil(bool sub () { return p.cop.getState() == "reading"; });
+        assertEq("reading", p.cop.getState(), "the handshake completed");
+    }
+
+    #! An answer read before the grace period ends completes the handshake (the grace period still applies)
+    singleAnswerInGraceTest() {
+        if (!checkHooks()) {
+            return;
+        }
+        setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", string(HangGuard.durationMilliseconds() * 2));
+        setenv("QORE_QUIC_TEST_INJECT_ECONNREFUSED", "1");
+        Socket server = getServer();
+        on_exit server.close();
+        Socket client();
+        on_exit client.close();
+        client.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        QuicPair p(client.startPollQuicConnect("127.0.0.1", server.getSocketInfo().port), server.startPollQuicAccept(),
+            server, HangGuard);
+
+        p.runUntilAnswerQueued();
+        p.cinfo = p.cop.continuePoll();
+        assertEq(True, exists p.cinfo, "the handshake goes on");
+        p.runUntil(bool sub () { return p.cop.getState() == "reading"; });
+        assertEq("reading", p.cop.getState(), "the handshake completed");
+    }
+
+    #! The last attempt of an address race whose answer is queued when the grace period has ended wins the race
+    /** The name resolves to \c ::1 and \c 127.0.0.1; IPv4 is avoided, so the attempt to \c ::1 is made first: its
+        refusal fails it at once, as another attempt is left, and the attempt to the server on \c 127.0.0.1, the last
+        one, waits for the grace period of its refusal
+    */
+    raceAnswerTest() {
+        if (!checkHooks()) {
+            return;
+        }
+        setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", "0");
+        setenv("QORE_QUIC_TEST_INJECT_ECONNREFUSED", "1");
+        Socket server = getServer();
+        on_exit server.close();
+        # an unbound socket: the operation races the addresses of the name
+        Socket client();
+        on_exit client.close();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractHttpPollConnection conn();
+        Http3ClientPollOperationBase op(client, Host, server.getSocketInfo().port, conn, AF_UNSPEC, 0, AF_INET);
+        on_exit op.abort();
+        QuicPair p(op, server.startPollQuicAccept(), server, HangGuard);
+
+        p.runUntilAnswerQueued();
+        assertFalse(op.hasError(), "no error before the server's answer");
+        # the grace period of the refusal has ended: the pass reads the answer instead of failing
+        try {
+            p.cinfo = p.runClient();
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("the pass after the end of the grace period failed: %s", ex.desc));
+            return;
+        }
+        p.runUntil(bool sub () { return op.isHandshakeComplete(); });
+        assertTrue(op.isHandshakeComplete(), "the handshake completed");
+        assertEq(AF_INET, op.getAddressFamily(), "the attempt to 127.0.0.1 won");
+    }
+
+    #! A port that stays closed fails the handshake with QUIC-CONNECT-REFUSED after the grace period
+    closedPortTest() {
+        int grace_ms = DefaultGraceMs;
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            grace_ms = ClosedGraceMs;
+            setenv("QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS", string(grace_ms));
+        }
+        # the system refuses the datagrams sent to the port
+        RefusedUdpPort refused();
+        on_exit refused.close();
+        Socket client();
+        on_exit client.close();
+        client.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation op = client.startPollQuicConnect("127.0.0.1", refused.port);
+        int start_us = clock_get_monotonic_us();
+        int end_us = start_us + ClosedBoundMs * 1000;
+        try {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                int remaining_ms = (end_us - clock_get_monotonic_us()) / 1000;
+                if (remaining_ms <= 0) {
+                    break;
+                }
+                # the operation's timer is the end of the grace period once the refusal is read
+                int to = exists info.poll_timeout_ms ? max(0, min(info.poll_timeout_ms, remaining_ms)) : remaining_ms;
+                Socket::poll((info,), to);
+            }
+            fail("the handshake with a closed port did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("QUIC-CONNECT-REFUSED", ex.err, ex.desc);
+            assertRegex(sprintf("did not recover within %d ms", grace_ms), ex.desc);
+        }
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertGe(grace_ms, elapsed_ms, "not before the end of the grace period");
+        assertLt(ClosedBoundMs, elapsed_ms, "within the bound");
+        assertEq("closed", op.getState());
+    }
+
+    #! Returns True if the build has the debug hooks of the refusal; skips the case otherwise
+    private bool checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("QORE_QUIC_TEST_INJECT_ECONNREFUSED and QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS need a DEBUG build");
+            return False;
+        }
+        return True;
+    }
+
+    #! Returns a UDP socket on 127.0.0.1 with the test certificate, for a QUIC server
+    private Socket getServer() {
+        Socket server();
+        server.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        server.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        server.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return server;
+    }
+
+    #! Restores the test hooks of the process
+    private restoreEnv() {
+        foreach hash<auto> i in (old_env.pairIterator()) {
+            if (exists i.value) {
+                setenv(i.key, i.value);
+            } else {
+                unsetenv(i.key);
+            }
+        }
+    }
+}

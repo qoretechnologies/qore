@@ -11,6 +11,7 @@
 %requires Util
 %requires QUnit
 %requires ../../../TestSocketDir.qm
+%requires ../../../TestSocketRecv.qm
 
 %exec-class SocketTest
 
@@ -1379,7 +1380,7 @@ class SocketTest inherits QUnit::Test {
         s1.send(str);
         s1.close();
 
-        string str0 = s2.recv(-1);
+        string str0 = TestSocketRecv::recv_until_close(s2);
         assertEq(str, str0);
     }
 
@@ -1511,7 +1512,7 @@ class SocketTest inherits QUnit::Test {
             string test_msg = get_random_string();
             s3.send(test_msg);
 
-            string msg = s2.recv(-1);
+            string msg = s2.recv(test_msg.size());
             assertEq(test_msg, msg);
 
             spop = s3.startPollSend(test_msg);
@@ -1902,7 +1903,7 @@ class SocketTest inherits QUnit::Test {
         assertEq(SOCK_POLLOUT, new_list[1].events);
         assertEq(s2, new_list[1].socket);
 
-        string msg = s1.recv(-1);
+        string msg = s1.recv(test_msg.size());
         assertEq(test_msg, msg);
 
         new_list = Socket::poll(poll_list, 5s);

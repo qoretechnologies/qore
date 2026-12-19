@@ -45,6 +45,7 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
             "constant-only object held by another one: global set, static set, assigned",
             "constant-only object holding another one: global set, static set, assigned",
             "constant-only object in a list: global set, static set, assigned",
+            "constant-only object in a pseudo-method reference's list: global set, static set, assigned",
             "constant-only object: global set, static set, assigned",
             "first read: class constant released, namespace constant released, top-level constant released, "
                 "literal [1, \"two\"]",
@@ -52,6 +53,7 @@ class ConstantTeardownDestructorsTest inherits QUnit::Test {
             "global: ok",
             "namespace variable: ok",
             "object in nested lists held by a global: nested",
+            "object moved out of a captured variable to a global: moved",
             "objects handed to a global: hand, queue size 0",
             "sole constant object: ok",
             "top-level local: ok",

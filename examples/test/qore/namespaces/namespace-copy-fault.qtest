@@ -1,0 +1,98 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# namespace-copy-fault.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The copies of a namespace into a Program that inherits it, and the merge of a module's global variables into a
+# Program, fail at every allocation of their copy chains without a leak (qore#9051): each fault point of the chains
+# (typedefs with their parse-time types and scopes, global variables, subnamespaces, the merge of global variables)
+# throws in turn, through the debug hook dbg_namespace_copy_fault(); run it under valgrind for the leak check
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+#! a generic class outside the namespace copied, which its typedefs name with a wildcard bound
+public class NamespaceCopyFaultBox<T> {
+}
+
+#! the namespace copied: typedefs whose parse-time types have subtypes, global variables and subnamespaces
+public namespace NamespaceCopyFaultNs {
+    public typedef Names = list<string>;
+    public typedef Counts = hash<string, int>;
+    public typedef MaybeInt = *int;
+    public typedef Nested = list<hash<string, list<int>>>;
+    public typedef Alias = Names;
+    public hashdecl Info {
+        int value = 1;
+    }
+    # qualified names: their scopes have lists of names
+    public typedef QualifiedInfos = list<hash<NamespaceCopyFaultNs::Info>>;
+    public typedef QualifiedRows = NamespaceCopyFaultNs::Inner::Rows;
+    # a type argument with a wildcard bound: its parse-time type holds the bound
+    public typedef BoundedBox = NamespaceCopyFaultBox<? extends int>;
+    public our int count;
+    public our *string label;
+    public our list<string> names;
+
+    public namespace Inner {
+        public typedef Rows = list<list<string>>;
+        public typedef MaybeCounts = *hash<string, int>;
+        public our hash<string, int> totals;
+
+        public namespace Deep {
+            public typedef Cells = list<*int>;
+            public our int depth;
+        }
+    }
+
+    public namespace Second {
+        public our float ratio;
+    }
+}
+
+%exec-class NamespaceCopyFaultTest
+
+class NamespaceCopyFaultTest inherits QUnit::Test {
+    constructor() : QUnit::Test("NamespaceCopyFault", "1.0") {
+        addTestCase("a copy of a namespace fails at each fault point without a leak", sub () {
+            # the fault points of the copy of NamespaceCopyFaultNs: a point lost (or added) in a copy chain changes it
+            stepFaults("::NamespaceCopyFaultNs", False, 98);
+        });
+        addTestCase("a merge of global variables fails at each fault point without a leak", sub () {
+            # two fault points for each of the 3 public global variables of NamespaceCopyFaultNs itself
+            stepFaults("::NamespaceCopyFaultNs", True, 6);
+        });
+        set_return_value(main());
+    }
+
+    #! Fails the copy or the merge at each of its fault points in turn, then makes it with no fault
+    /** @param path the namespace
+        @param merge True to merge the namespace's global variables into a list, False to copy the namespace
+        @param points the number of fault points of the chains of the namespace
+    */
+    private stepFaults(string path, bool merge, int points) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_namespace_copy_fault() is only in a debug build of the library");
+        }
+        # the copy without a fault
+        hash<auto> full = call_function("dbg_namespace_copy_fault", path, 0, merge);
+        assertFalse(full.fault);
+        assertEq(points, full.points);
+        assertEq(full.var_refs_before, full.var_refs_after);
+        # each fault point in turn: the copy stops there with std::bad_alloc, and what it made is released
+        for (int step = 1; step <= full.points; ++step) {
+            hash<auto> h = call_function("dbg_namespace_copy_fault", path, step, merge);
+            string label = sprintf("step %d of %d", step, full.points);
+            assertTrue(h.fault, label);
+            assertEq(step, h.points, label);
+            # every reference to a global variable that the copy made is released
+            assertEq(h.var_refs_before, h.var_refs_after, label);
+        }
+        # the step after the last fault point is not reached
+        hash<auto> past = call_function("dbg_namespace_copy_fault", path, full.points + 1, merge);
+        assertFalse(past.fault);
+        assertEq(full.points, past.points);
+    }
+}

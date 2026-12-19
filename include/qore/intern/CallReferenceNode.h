@@ -134,14 +134,25 @@ public:
     /** a call through the reference runs with the permissions of the context that created it: the functional domains
         declared on a user function or method in Qore source are checked against these options
     */
-    DLLLOCAL const QoreParseOptions* getCreatorParseOptions() const {
-        return has_creator_po ? &creator_po : nullptr;
+    DLLLOCAL const QoreCallRefCreatorOptions* getCreatorParseOptions() const {
+        return has_creator_po ? &creator : nullptr;
     }
 
     //! returns the effective parse options of the code that created the reference if it is the code of a Program that
     //! is not a module's, or nullptr (qore#7056)
+    /** Such code has no relief of the domains that a module declares (see QoreCallRefCreatorOptions)
+    */
     DLLLOCAL const QoreParseOptions* getNonModuleCreatorParseOptions() const {
-        return has_creator_po && creator_non_module ? &creator_po : nullptr;
+        assert(!has_creator_po || !creator_non_module || creator.po == creator.class_po);
+        return has_creator_po && creator_non_module ? &creator.po : nullptr;
+    }
+
+    //! returns true if the code that created the reference is the code of a library module (qore#9172)
+    /** A method that library code calls through a reference that other code created is not called by library code
+        (see qore_caller_of_builtin_caller_is_library_code())
+    */
+    DLLLOCAL bool creatorIsLibraryCode() const {
+        return creator_library;
     }
 
     //! returns the Program whose code a call of the reference runs, or nullptr for builtin code (qore#6520)
@@ -209,11 +220,13 @@ private:
         CCC_CARRIED = 3,
     };
 
-    QoreParseOptions creator_po;
+    QoreCallRefCreatorOptions creator;
     bool has_creator_po = false;
     //! true if the code that created the reference is the code of a Program that is not a module's, whose options
-    //! are \c creator_po (see qore_callable_origin_restrictions_po(), qore#7056)
+    //! are \c creator (see qore_callable_origin_restrictions_po(), qore#7056)
     bool creator_non_module = false;
+    //! true if the code that created the reference is the code of a library module (see creatorIsLibraryCode())
+    bool creator_library = false;
     //! true if the reference was created on a thread whose chain origin was not clean (qore#8257); see
     //! qore_capture_call_reference_origin()
     bool attest_unclean_origin = false;
@@ -226,6 +239,10 @@ private:
     /** @param applied true if the caller applies the record itself
     */
     DLLLOCAL bool creatorContextIsCurrentCarried(ThreadData* td, const QoreProgram* pgm, bool applied) const;
+
+    //! the part of creatorContextIsCurrent() after the kind of the creator's Program matched that of \a pgm: the
+    //! library code relation (qore#9172), the creator's options and the decision on its code (qore#9013)
+    DLLLOCAL bool creatorOptionsAreCurrent(ThreadData* td, const QoreProgram* pgm) const;
 
     //! creatorContextIsCurrent() after the provenance check
     template <bool carried_applied>
@@ -1390,6 +1407,12 @@ private:
     ResolvedCallReferenceNode::getProgram().  Returns nullptr for builtin code, which has no Program.
 */
 DLLLOCAL const QoreProgram* qore_call_reference_code_program(const ResolvedCallReferenceNode* rcr);
+
+//! returns true if the given call reference runs a method of a class whose owning Program has been deleted (qore#8592)
+/** The class has then no Program (qore_call_reference_code_program() returns nullptr, as for builtin code), and the
+    restrictions of its code are unknown (see qore_class_private::ownerDeleted())
+*/
+DLLLOCAL bool qore_call_reference_code_owner_deleted(const ResolvedCallReferenceNode* rcr);
 
 //! Raises the exception for a call of a value that is not a call reference or a closure, as the AST interpreter
 //! raises it (CallReferenceCallNode::evalImpl()); every execution mode uses it (issue #5784)

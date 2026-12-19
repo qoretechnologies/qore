@@ -1,0 +1,23 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Q8919Child.qm - a child module that reads a lazy shared value when it is initialized (qore#8919)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires Q8919Reg
+
+module Q8919Child {
+    version = "1.0";
+    desc = "test module: child of Q8919Parent that reads Q8919Reg::v when it is initialized";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    init = sub () {
+        Q8919Reg::childRead();
+    };
+}
+
+#! a child module
+public namespace Q8919Child {
+    public const Loaded = True;
+}

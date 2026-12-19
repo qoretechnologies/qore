@@ -34,6 +34,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestSocketRecv.qm
 
 %exec-class HttpClientEarlyResponseTest
 
@@ -166,14 +167,14 @@ class EarlyPeer {
             listener.setCertificate(new SSLCertificate(CertPem));
             listener.setPrivateKey(new SSLPrivateKey(KeyPem));
         }
-        listener.bind("localhost:0", True);
+        listener.bind("127.0.0.1:0", True);
         listener.listen();
         port = listener.getPort();
         background serve(plans);
     }
 
     string getUrl() {
-        return sprintf("%s://localhost:%d", tls ? "https" : "http", port);
+        return sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port);
     }
 
     int getPort() {
@@ -261,7 +262,7 @@ class EarlyPeer {
                     case "eof": {
                         # the client closes or resets the connection, so the read may also fail
                         try {
-                            conn.recvBinary(-1, PeerTimeout);
+                            TestSocketRecv::recv_binary_until_close(conn, PeerTimeout);
                         } catch (hash<ExceptionInfo> ex) {
                         }
                         what = "eof";

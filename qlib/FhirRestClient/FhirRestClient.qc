@@ -965,13 +965,14 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
         if (resp.status_code < 200 || resp.status_code >= 300) {
             if (resp.body.typeCode() == NT_HASH && resp.body.resourceType == "OperationOutcome") {
                 throw "FHIR-OPERATION-OUTCOME", getOperationOutcomeSummary(resp.body), {
-                    "headers": resp.headers,
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    "headers": RestClient::RestDiagnostics::redact(resp.headers),
                     "outcome": resp.body,
                     "status_code": resp.status_code,
                 };
             }
             throw "FHIR-REST-ERROR", sprintf("FHIR REST request failed with HTTP status %d",
-                resp.status_code), resp;
+                resp.status_code), RestClient::RestDiagnostics::redact(resp);
         }
         return resp;
     }
@@ -1011,7 +1012,7 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
             if (link.protocol.lwr() != base.protocol.lwr() || link.host.lwr() != base.host.lwr()
                     || getUrlPort(link) != getUrlPort(base)) {
                 throw "FHIR-PAGINATION-ERROR",
-                    sprintf("FHIR Bundle pagination link targets a different endpoint: %y", url);
+                    sprintf("FHIR Bundle pagination link targets a different endpoint: %y", get_masked_url(url));
             }
 
             path = link.path;
@@ -1099,7 +1100,7 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
 
         # the argument may be a typed hash (ex: RestClient::RestResponseInfo), which cannot be accessed with keys
         # that it does not declare
-        hash<auto> arg = {} + ex.arg;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         # RestClientIo raises the decoded body; RestClient raises it in "deserialized_body"
         foreach auto body in ((arg.body, arg.deserialized_body)) {
             if (body.typeCode() == NT_HASH && body.resourceType == "OperationOutcome") {

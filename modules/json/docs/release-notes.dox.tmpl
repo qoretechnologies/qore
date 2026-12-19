@@ -6,6 +6,14 @@
 
     @section json_v3_0_0 json Module Version 3.0.0
 
+    - @ref Qore::Json::make_json() "make_json()" escapes the control characters of a string in time linear in its
+      length; it took time quadratic in their number, so a large string of them could exhaust the CPU
+      (<a href="https://github.com/qoretechnologies/qore/issues/9240">issue 9240</a>)
+    - @ref Qore::Json::make_json() "make_json()" writes the control characters BEL and VT as \c \\u0007 and
+      \c \\u000b (\c \\a and \c \\v are not JSON escapes), and JSON in an encoding that is not compatible with ASCII
+      (ex: UTF-16, UTF-32, EBCDIC, ISO-2022-JP, Shift_JIS) is written in UTF-8 and converted: it was not valid in its
+      encoding, and in UTF-16 and UTF-32 its control characters were not escaped
+      (<a href="https://github.com/qoretechnologies/qore/issues/9494">issue 9494</a>)
     - @ref Qore::Json::make_json() "make_json()" and @ref Qore::Json::JsonStreamWriter "JsonStreamWriter" write a
       float with a decimal point whatever numeric locale an embedding application or a module has set with
       \c setlocale(); a decimal comma made invalid JSON
@@ -105,7 +113,7 @@
       - change request lifecycle (submit, accept, reject, revoke)
       - logistics events, audit trail, subscriptions
       - OAuth 2.0 / OpenID Connect authentication
-      - ConnectionProvider integration with \c 1r:// and \c 1rs:// URL schemes
+      - ConnectionProvider integration with \c onerecord:// and \c onerecords:// URL schemes
     - added the @ref onerecordserverhandlerintro "OneRecordServerHandler" module for
       ONE Record server support:
       - REST handler with full URL routing for all ONE Record API v2.2.0 endpoints

@@ -1427,7 +1427,12 @@ public:
 
     //! receive a certain number of bytes with a timeout value and return a QoreStringNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
-        @param bufsize number of bytes to read from the socket; if <= 0, read all data available from the socket until the socket is closed from the other side
+        @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        string and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms timeout in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param prc output parameter: 0 for OK, not 0 for error
 
@@ -1439,7 +1444,12 @@ public:
 
     //! receive a certain number of bytes with a timeout value and return a QoreStringNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
-        @param bufsize number of bytes to read from the socket; if <= 0, read all data available from the socket until the socket is closed from the other side
+        @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        string and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param xsink if an error occurs, the Qore-language exception information will be added here
 
@@ -1451,7 +1461,12 @@ public:
 
     //! receive a certain number of bytes with a timeout value and return a BinaryNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
-        @param bufsize number of bytes to read from the socket; if <= 0, read all data available from the socket until the socket is closed from the other side
+        @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        binary and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms timeout in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param prc output parameter: 0 for OK, not 0 for error
 
@@ -1461,7 +1476,12 @@ public:
 
     //! receive a certain number of bytes with a timeout value and return a BinaryNode, caller owns the reference count returned
     /** The socket must be connected before this call is made.
-        @param bufsize number of bytes to read from the socket; if <= 0, read all data available from the socket until the socket is closed from the other side
+        @param bufsize number of bytes to read from the socket; if <= 0, returns as soon as any data is available
+        (at most about 2 MiB — 32 non-blocking reads of 64 KiB — per call, plus any data already in the Socket's
+        internal read-ahead buffer), waiting up to \a timeout_ms only when no data is available; returns an empty
+        binary and closes the socket on peer EOF with no data remaining (or returns the remaining data and closes the
+        socket if data and EOF arrive together, so a subsequent call fails with \c SOCKET-NOT-OPEN); never waits for
+        the peer to close (loop while isOpen() until an empty result to read until close)
         @param timeout_ms timeout in milliseconds, -1=never timeout, 0=do not block, return immediately if there is no data waiting
         @param xsink if an error occurs, the Qore-language exception information will be added here
 
@@ -1557,7 +1577,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1572,7 +1595,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1589,7 +1615,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1606,7 +1635,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1624,7 +1656,10 @@ public:
         @param method the method string to use in the header - no validity checking is made on this string
         @param path the path string to use in the header, if the path is empty then '/' is sent
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param send_callback the callback for the chunked message body
         @param source the event source code for socket events
         @param timeout_ms the maximum amount of time the socket can block on a single send as an integer in milliseconds
@@ -1639,7 +1674,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1655,7 +1693,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1671,7 +1712,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events
@@ -1689,7 +1733,10 @@ public:
         @param code the HTTP response code
         @param desc the text description for the response code
         @param http_version should be either "1.0" or "1.1"
-        @param headers a hash of headers to send (key: value)
+        @param headers a hash of headers to send (key: value); a name must be an ASCII HTTP token: a name
+        that is empty, not a token or a pseudo-header field name is refused before anything is sent, with
+        SOCKET-SEND-ERROR (the forms without an ExceptionSink return -1), and no character of the name is given
+        (since Qore 3.0)
         @param data optional message body to send (may be 0)
         @param size the length of the message body (may be 0)
         @param source the event source code for socket events

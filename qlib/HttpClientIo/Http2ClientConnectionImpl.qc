@@ -131,6 +131,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
     /** The capacity check is performed atomically inside poll_op.submitRequest()
         under the stream_lock.
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise) {
@@ -194,17 +195,22 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @ref Qore::Socket::getHttp2StreamTakenBytes()), so that a large send that a slow or loaded peer takes does not
         fail while it is taken.  A send that raises took none of the data, so it can be made again
 
+        @throw HTTP2-CONNECTION-CLOSED if the connection or its HTTP/2 session is closed
         @throw HTTP2-ERROR if the stream ID is not found
         @throw HTTP2-FLOW-CONTROL if the stream's send buffer did not drain within \a drain_timeout; nothing was sent
-        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (a draining connection completes the
-        streams in progress)
+        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (nor closed; a draining connection
+        completes the streams in progress)
         @throw HTTP2-STREAM-CLOSED if the stream closed without an error and \a data is not empty or
         \a end_stream is not set; an empty send with \a end_stream set on such a stream is a no-op
         @throw HTTP2-STREAM-RESET if the server reset the stream with an error
     */
     sendStreamData(int stream_id, data data, bool end_stream = False, timeout drain_timeout = 0) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP2-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
+        throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP2-STATE-ERROR",
                 sprintf("cannot send data in state: %y", self.getConnectionState());
         }
@@ -284,18 +290,35 @@ public class Http2ClientConnection inherits HttpClientConnection {
         poll_op.releaseStream(stream_id);
     }
 
+    #! Raises HTTP2-CONNECTION-CLOSED if the connection or its poll operation is closed
+    /** A closed connection is reported as closed whether or not the I/O thread has recorded the end yet: once it has,
+        the connection and its poll operation are closed, and the state checks of the sends would raise
+        HTTP2-STATE-ERROR, while before then a send on the closed session raises HTTP2-CONNECTION-CLOSED; the error
+        that the poll operation recorded, if any, is the exception's argument (qore#9387)
+    */
+    private:internal throwIfClosed() {
+        if (self.isClosed() || poll_op.isClosed()) {
+            throw "HTTP2-CONNECTION-CLOSED", "HTTP/2 connection is closed", poll_op.getError();
+        }
+    }
+
     #! Sends trailers that end the request body of a streaming request
     /** @param stream_id the HTTP/2 stream ID
         @param trailers the trailer fields
 
-        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining
+        @throw HTTP2-CONNECTION-CLOSED if the connection or its HTTP/2 session is closed
+        @throw HTTP2-STATE-ERROR if the connection is neither ready nor draining (nor closed)
         @throw HTTP2-ERROR if the trailers cannot be sent
 
         @since HttpClientIo 1.0
     */
     sendTrailers(int stream_id, hash<string, string> trailers) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP2-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
+        throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP2-STATE-ERROR",
                 sprintf("cannot send trailers in state: %y", self.getConnectionState());
         }
@@ -306,7 +329,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
         log(LoggerLevel::DEBUG, "sending trailers on stream %d", stream_id);
-        getSocketIntern().sendHttp2Trailers(stream_id, trailers);
+        try {
+            getSocketIntern().sendHttp2Trailers(stream_id, trailers);
+        } catch (hash<ExceptionInfo> ex) {
+            if ((ex.err == "HTTP2-ERROR" && ex.desc == "no HTTP/2 session active")
+                    || ex.err == "SOCKET-CLOSED") {
+                throw "HTTP2-CONNECTION-CLOSED", "HTTP/2 connection is closed", poll_op.getError();
+            }
+            rethrow;
+        }
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
         }
@@ -386,14 +417,16 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @note The capacity check is performed atomically inside
         poll_op.submitRequestStreaming() under stream_lock, so there is no TOCTOU gap.
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestStreaming(string method, string path, *hash<auto> headers, *data body,
             Channel channel, bool streaming = False, *EventNotifier notifier,
             bool sse_install_eligible = False) {
         checkRequestBody(method, headers, body, streaming);
         if (!self.isReady()) {
+            # nothing was sent: the request can be sent again on another connection (qore#9143)
             throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState());
+                sprintf("connection not ready: state=%y", self.getConnectionState()), {"request_sent": False};
         }
         *AsyncSocketIoController ctl;
         {
@@ -402,7 +435,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)", method, path, streaming);
+        log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
+            method, http_client_diagnostic_target(path), streaming);
         int stream_id = poll_op.submitRequestStreaming(method, path, headers, body, channel,
             max_concurrent_streams, streaming, notifier, sse_install_eligible);
 
@@ -426,13 +460,15 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
         @return the stream ID
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
     int submitRequestSse(string method, string path, *hash<auto> headers, *data body,
             Queue queue, *EventNotifier notifier) {
         checkRequestBody(method, headers, body);
         if (!self.isReady()) {
+            # nothing was sent: the request can be sent again on another connection (qore#9143)
             throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState());
+                sprintf("connection not ready: state=%y", self.getConnectionState()), {"request_sent": False};
         }
         *AsyncSocketIoController ctl;
         {
@@ -441,7 +477,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
 
-        log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
         int stream_id = poll_op.submitRequestSse(method, path, headers, body, queue,
             max_concurrent_streams, notifier);
 
