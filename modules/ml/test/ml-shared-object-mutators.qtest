@@ -594,6 +594,17 @@ string sub attack_tensor_view(ML::OnnxModel m, ML::Tensor t, string how) {
     b.run();
     return "ran";
 }
+
+string sub attack_empty_softmax_view(ML::OnnxModel m, ML::Tensor t) {
+    ML::Tensor v = t.softmax(0);
+    ML::OnnxIoBinding b = m.createBinding();
+    try {
+        b.bindOutputTensor("a_out", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    return "allowed";
+}
 ', "tenant-direct-ml");
 
         # Tenant-parsed direct mutator calls
@@ -638,6 +649,39 @@ string sub attack_tensor_view(ML::OnnxModel m, ML::Tensor t, string how) {
             tenant.callFunction("attack_tensor_view", model, host_t, how);
             assertEq(((1.0,),), host_t.toList(), sprintf("shared Tensor data unchanged after '%s' via getBuffer()", how));
         }
+
+        # pinnedHost() on Apple Silicon / Metal returns a zero-copy view sharing the host buffer and must propagate
+        # shared backing (refused by bindOutputTensor() and detached by getBuffer()); on CUDA it returns a fresh
+        # page-locked copy, so neither path can mutate the shared Tensor
+        {
+            ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+            shareObj(host_t);
+            *ML::Tensor pinned;
+            try {
+                pinned = host_t.pinnedHost();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "ML-TENSOR-DEVICE-ERROR") {
+                    rethrow;
+                }
+            }
+            if (exists pinned) {
+                string res_direct = tenant.callFunction("attack_tensor_view", model, pinned, "direct");
+                if (PlatformOS == "Darwin") {
+                    assertEq("refused:SHARED-OBJECT-ERROR", res_direct,
+                        "shared Tensor pinnedHost() on Metal must be refused by bindOutputTensor()");
+                }
+                assertEq(((1.0,),), host_t.toList(), "shared Tensor data unchanged after pinnedHost() direct attack");
+
+                tenant.callFunction("attack_tensor_view", model, pinned, "buffer");
+                assertEq(((1.0,),), host_t.toList(), "shared Tensor data unchanged after pinnedHost().getBuffer() attack");
+            }
+        }
+
+        # Zero-element softmax() fast path returns a view over the same buffer and must propagate shared backing
+        ML::Tensor empty_t(data: new buffer<float32>(()), shape: (0, 2));
+        shareObj(empty_t);
+        assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_empty_softmax_view", model, empty_t),
+            "0-element softmax() view of shared Tensor must be refused by bindOutputTensor()");
     }
 
     private binary identityModel() {

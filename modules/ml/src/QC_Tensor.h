@@ -47,10 +47,16 @@ public:
     //! Creates a tensor by taking ownership of one reference to @a n_buffer.
     DLLLOCAL QoreTensor(QoreBufferNode* n_buffer, std::vector<int64_t> n_shape);
 
-    //! Creates a tensor by taking a reference to @a n_buffer.
-    DLLLOCAL QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_shape);
-
     DLLLOCAL virtual ~QoreTensor();
+
+    //! Creates a zero-copy Tensor view sharing @a src's backing buffer and propagating shared-backing status
+    //! structurally from (@a src, @a src_obj) (qore#9139)
+    DLLLOCAL static QoreTensor* createSharedView(const QoreTensor* src, const QoreObject* src_obj,
+            std::vector<int64_t> n_shape) {
+        QoreTensor* view = new QoreTensor(src->getBuffer(), std::move(n_shape));
+        view->propagateSharedBackingFrom(src, src_obj);
+        return view;
+    }
 
     //! Creates a tensor from a Qore value and optional shape and dtype metadata.
     DLLLOCAL static QoreTensor* fromValue(QoreValue data, const QoreListNode* shape,
@@ -93,11 +99,13 @@ public:
     //! Concatenates row-major tensors along their first dimension.
     DLLLOCAL static QoreTensor* concatRows(const QoreListNode* tensors, ExceptionSink* xsink);
 
-    //! Creates a zero-copy tensor with a different shape.
-    DLLLOCAL QoreTensor* reshape(const QoreListNode* shape, ExceptionSink* xsink) const;
+    //! Creates a zero-copy tensor with a different shape, propagating shared backing from (@c this, @a self).
+    DLLLOCAL QoreTensor* reshape(const QoreListNode* shape, const QoreObject* self, ExceptionSink* xsink) const;
 
-    //! Creates a tensor containing a contiguous range of first-dimension rows.
-    DLLLOCAL QoreTensor* sliceRows(int64_t offset, int64_t count, bool zero_copy, ExceptionSink* xsink) const;
+    //! Creates a tensor containing a contiguous range of first-dimension rows, propagating shared backing when
+    //! @a zero_copy is true.
+    DLLLOCAL QoreTensor* sliceRows(int64_t offset, int64_t count, bool zero_copy, const QoreObject* self,
+        ExceptionSink* xsink) const;
 
     //! Returns the underlying buffer with a new reference.
     DLLLOCAL QoreBufferNode* refBuffer() const;
@@ -142,12 +150,23 @@ public:
         shared_backing = v;
     }
 
+    //! Propagates shared-backing status from (@a src, @a src_obj) onto a newly constructed zero-copy view (qore#9139)
+    DLLLOCAL void propagateSharedBackingFrom(const QoreTensor* src, const QoreObject* src_obj) {
+        if (src && src->isSharedOrBackedByShared(src_obj)) {
+            shared_backing = true;
+        }
+    }
+
     //! Returns true if \a self is shared or this tensor shares backing storage with a shared Tensor (qore#9139)
     DLLLOCAL bool isSharedOrBackedByShared(const QoreObject* self) const {
         return shared_backing || qore_object_is_shared(self);
     }
 
 private:
+    //! Private zero-copy constructor over an existing buffer: callers outside QoreTensor must use createSharedView()
+    //! so shared-backing status is propagated structurally (qore#9139)
+    DLLLOCAL QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_shape);
+
     QoreBufferNode* buffer = nullptr;
     std::vector<int64_t> shape;
     bool shared_backing = false;
@@ -179,7 +198,8 @@ DLLLOCAL QoreTensor* qore_ml_make_device_tensor(const QoreTensor* host,
 //! Returns a copy of host backed by page-locked (pinned) host memory for faster
 //! host<->device DMA; raises ML-TENSOR-DEVICE-ERROR when the build has no device runtime
 //! or the buffer is a bit-packed bool buffer.
-DLLLOCAL QoreTensor* qore_ml_make_pinned_tensor(const QoreTensor* host, ExceptionSink* xsink);
+DLLLOCAL QoreTensor* qore_ml_make_pinned_tensor(const QoreTensor* host, const QoreObject* host_obj,
+    ExceptionSink* xsink);
 
 #ifdef HAVE_METAL
 //! Uploads a host tensor's data to a Metal MTLBuffer with MTLStorageModeShared
