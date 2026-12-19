@@ -492,7 +492,9 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
 
         @return the REST response
 
-        @since OpenAiDataProvider 1.7
+        @since
+        - OpenAiDataProvider 1.7
+        - OpenAiDataProvider 1.8 the \c retry_io parameter
     */
     private hash<auto> doRestRawCommand(string method, string path, data body, string content_type,
             *hash<auto> hdr, bool retry_io = True) {

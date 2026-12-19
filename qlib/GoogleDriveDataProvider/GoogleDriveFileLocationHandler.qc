@@ -132,8 +132,26 @@ public class GoogleDriveFileLocationHandler inherits FileLocationHandler::Abstra
             contents = convert_encoding(contents, opts.encoding);
         }
         string name = GoogleDriveFileLocationHandler::getName(location);
-        prov.put(name, opts.container, binary(contents),
-            opts.content_type ?? (get_mime_type_from_ext(name) ?? MimeTypeOctetStream));
+        # the content type is checked by put() before anything is sent (qore#9094)
+        prov.put(name, opts.container, binary(contents), GoogleDriveFileLocationHandler::getContentType(name, opts));
+    }
+
+    #! Returns the content type of a file to write
+    /** @param name the name of the file
+        @param opts write options
+
+        @return the \c content_type option, or the type inferred from the name if the option is missing, empty or
+        \c "auto", as for the upload data providers
+
+        @throw PART-ERROR the \c content_type option is not a media type (see
+        @ref GoogleDriveDataProviderBase::checkMimeType())
+
+        @since GoogleDriveDataProvider 1.1
+    */
+    static string getContentType(string name, *hash<auto> opts) {
+        string mime = GoogleDriveDataProviderBase::getMimeType({"mime_type": opts.content_type}, name);
+        GoogleDriveDataProviderBase::checkMimeType(mime);
+        return mime;
     }
 
     #! Returns an output stream that uploads what is written to it through a Drive resumable upload
@@ -146,6 +164,8 @@ public class GoogleDriveFileLocationHandler inherits FileLocationHandler::Abstra
 
         @return an output stream for writing to the file
 
+        @throw PART-ERROR the \c content_type option is not a media type; it is raised before the upload starts
+
         @note
         - OutputStream::close() must be called to close the stream after writing terminates, or the upload
           never completes and the background thread is held open
@@ -155,7 +175,9 @@ public class GoogleDriveFileLocationHandler inherits FileLocationHandler::Abstra
     private FileLocationHandler::OutputStreamWrapper getOutputStreamImpl(string scheme, string location,
             *hash<auto> opts) {
         string name = GoogleDriveFileLocationHandler::getName(location);
-        string mime = opts.content_type ?? (get_mime_type_from_ext(name) ?? MimeTypeOctetStream);
+        # the content type is checked here, so that the caller gets the error before the upload starts in the
+        # background (qore#9094)
+        string mime = GoogleDriveFileLocationHandler::getContentType(name, opts);
         *string folder = opts.container;
 
         StreamPipe pipe(sync_close: False);

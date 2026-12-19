@@ -1262,10 +1262,8 @@ aωb\r
         return bytes;
     }
 
-    # issue #6307: the boundary is random, and it must not occur in the parts (RFC 2046 section 5.1.1), so a
-    # message's boundary is replaced when a part that contains it is added, including a nested multipart
-    # a form-data part name, filename or content type with a NUL, CR or LF character is refused with PART-ERROR by
-    # every method that adds a part, and a name or filename with a double quote or backslash is escaped (issue #9094)
+    # issue #9094: a form-data part name, filename or content type with a NUL, CR or LF character is refused with
+    # PART-ERROR by every method that adds a part, and a name or filename with a double quote or backslash is escaped
     formDataPartHeaderValueTest() {
         MultiPartFormDataMessage fd();
         foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "a\x00b") {
@@ -1315,6 +1313,8 @@ aωb\r
         }
     }
 
+    # issue #6307: the boundary is random, and it must not occur in the parts (RFC 2046 section 5.1.1), so a
+    # message's boundary is replaced when a part that contains it is added, including a nested multipart
     boundaryNotInPartsTest() {
         # nested multiparts with the same boundary
         MultiPartAlternativeMessage inner("same-boundary");

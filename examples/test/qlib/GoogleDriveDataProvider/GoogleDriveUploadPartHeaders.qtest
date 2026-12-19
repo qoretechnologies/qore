@@ -19,6 +19,7 @@
 %requires DataProvider
 %requires RestClientIo
 %requires GoogleRestClient
+%requires FileLocationHandler
 %requires GoogleDriveDataProvider
 
 %exec-class GoogleDriveUploadPartHeadersTest
@@ -68,6 +69,8 @@ public class GoogleDriveUploadPartHeadersTest inherits QUnit::Test {
     constructor() : Test("GoogleDriveUploadPartHeadersTest", "1.0") {
         addTestCase("content type of the part", \contentTypeTest());
         addTestCase("refused content types", \refusedContentTypeTest());
+        addTestCase("file location handler content types", \locationHandlerContentTypeTest());
+        addTestCase("file location handler refused content types", \locationHandlerRefusedTest());
         set_return_value(main());
     }
 
@@ -154,6 +157,56 @@ public class GoogleDriveUploadPartHeadersTest inherits QUnit::Test {
                 mime);
             assertThrows("PART-ERROR", \transfer.putStream(), ("x.txt", NOTHING, new BinaryInputStream(big), mime),
                 mime);
+        }
+        assertEq(0, handler.requests.size());
+    }
+
+    #! A write through the file location handler sends the content type option, or the type inferred from the name
+    #! if the option is missing, empty or "auto", as the providers do
+    locationHandlerContentTypeTest() {
+        GoogleDriveFileLocationHandler loc(rest);
+        foreach hash<auto> opt in ({"content_type": "text/csv"}, {"content_type": ""}, {"content_type": "auto"}, {}) {
+            string expected = opt.content_type.val() && opt.content_type != "auto" ? opt.content_type : MimeTypeText;
+            handler.requests = ();
+            loc.writeFile("conn", "x.txt", "abc", opt);
+            assertEq(1, handler.requests.size());
+            assertEq(expected, getContentPartHeaders()."content-type", sprintf("writeFile %y", opt));
+
+            handler.requests = ();
+            FileLocationHandler::OutputStreamWrapper os = loc.getOutputStream("conn", "x.txt", opt);
+            {
+                on_exit os.close();
+                os.write(binary("abc"));
+            }
+            os.waitForIo();
+            assertEq(1, handler.requests.size());
+            assertEq(expected, getContentPartHeaders()."content-type", sprintf("getOutputStream %y", opt));
+        }
+    }
+
+    #! A content type option that is not a media type is refused by both write paths of the file location handler
+    #! before anything is sent; the stream path refuses it in the caller's thread, before the upload starts
+    locationHandlerRefusedTest() {
+        handler.requests = ();
+        GoogleDriveFileLocationHandler loc(rest);
+        list<string> bad = (map "text/plain" + $1, Bad) + ("text plain", "text/");
+        foreach string mime in (bad) {
+            assertThrows("PART-ERROR", \loc.writeFile(), ("conn", "x.txt", "abc", {"content_type": mime}), mime);
+
+            *hash<ExceptionInfo> err;
+            try {
+                FileLocationHandler::OutputStreamWrapper os = loc.getOutputStream("conn", "x.txt",
+                    {"content_type": mime});
+                # not refused when the stream is created: the upload is ended so that no thread is left waiting
+                os.close();
+                try {
+                    os.waitForIo();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq("PART-ERROR", err.err, sprintf("getOutputStream %y", mime));
         }
         assertEq(0, handler.requests.size());
     }
