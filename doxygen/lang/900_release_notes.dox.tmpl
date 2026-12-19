@@ -4623,6 +4623,10 @@
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
       subclass's private member (<a href="https://github.com/qoretechnologies/qore/issues/8754">issue 8754</a>)
 
+    - @ref restclientintro "RestClient" and @ref restclientiointro "RestClientIo" renew an OAuth2 token whose expiry
+      is known before a request from 10 minutes before it expires, or halfway through its remaining lifetime if
+      that is shorter, where it was renewed only after it expired
+      (see @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()")
     - \c qdbg and \c qdbg-remote no longer report an error for a history file that does not exist yet, as before the
       end of their first session (see @ref DebugLinenoiseCmdLine::DebugLinenoiseCommandLine "DebugLinenoiseCmdLine")
       (<a href="https://github.com/qoretechnologies/qore/issues/9496">issue 9496</a>)

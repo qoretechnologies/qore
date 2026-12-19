@@ -28,7 +28,7 @@
 
 %requires Logger
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.13
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.2";
+    version = "1.4";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -165,7 +165,8 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
 
     %RestClientIo supports OAuth2 token acquisition and automatic refresh:
     - \c client_credentials and \c password grant types with automatic login
-    - Token refresh via refresh tokens (proactive for stale tokens, reactive via 401 retry)
+    - Token refresh via refresh tokens, or a new token for \c client_credentials (proactive before a request, reactive
+      via 401 retry)
     - Concurrent refresh serialization — only one thread refreshes at a time
     - Configurable basic auth for token requests
 
@@ -174,6 +175,12 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     \c token_type, and \c oauth2_refresh_token only when those values change, plus
     \c oauth2_token_expiry when an expiry is available. Refresh tokens are optional for
     \c client_credentials; token-type changes that differ only in case are not persisted.
+
+    A token whose expiry is known (from the \c expires_in value of the token response, the
+    \c oauth2_token_expiry option or the \c oauth2_token_expiry_hint option) is renewed before a request from
+    @ref RestClient::RestClient::Oauth2TokenRefreshWindow "10 minutes" before it expires, or halfway through its
+    remaining lifetime if that is shorter, so a token that lives only a few minutes is not renewed before every
+    request (see @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()").
 
     @par OAuth2 Example
     @code{.py}
@@ -243,6 +250,13 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_4 Version 1.4
+    - an OAuth2 token whose expiry is known is renewed before a request from 10 minutes before it expires, or
+      halfway through its remaining lifetime if that is shorter, where it was renewed only after it expired (see
+      @ref restclientio_oauth2)
+    - the \c oauth2_token_expiry_hint option gives the expiry of a \c token given when the client is created, where
+      it was ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -798,6 +812,7 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c oauth2_token_auth_secret_only: if \c True, use only the secret for Basic auth
         - \c oauth2_token_expiry_hint: hint for token expiry in seconds
         - \c oauth2_token_expiry: known expiry timestamp for an initial token; enables proactive pre-expiry refresh
+          (see @ref restclientio_oauth2)
         - \c oauth2_refresh_token: initial refresh token
         - \c negotiate_auth: enables Kerberos/SPNEGO HTTP Negotiate authentication for request/response APIs,
           SSE reader/stream APIs, and polling pings
@@ -880,6 +895,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         private:internal {
+            #! The time from which the token is renewed before a request
+            /** set with \c oauth2_token_expiry; see
+                @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()"
+            */
+            *date oauth2_token_refresh_time;
+
             #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
             /** @since RestClientIo 1.0
             */
@@ -1601,6 +1622,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             setupNegotiateAuth(opts);
 
+            # the lifetime hint is set before a token that is given, whose expiry it gives when none is set
+            if (exists opts.oauth2_token_expiry_hint) {
+                oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint.toInt();
+            }
             if (opts.token) {
                 string tt = opts.token_type ?? "Bearer";
                 setToken(tt, opts.token, NOTHING, opts.oauth2_token_expiry);
@@ -1707,9 +1732,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             if (exists opts.oauth2_token_auth_secret_only) {
                 oauth2_token_auth_secret_only = opts.oauth2_token_auth_secret_only.toBool();
-            }
-            if (exists opts.oauth2_token_expiry_hint) {
-                oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint.toInt();
             }
             if (opts.oauth2_refresh_token) {
                 refresh_token = opts.oauth2_refresh_token;
@@ -5902,9 +5924,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 self.refresh_token = new_refresh_token;
             }
             if (token_expiry) {
-                oauth2_token_expiry = token_expiry;
+                setTokenExpiryIntern(token_expiry);
             } else if (oauth2_token_expiry_hint) {
-                oauth2_token_expiry = now_us() + seconds(oauth2_token_expiry_hint);
+                setTokenExpiryIntern(now_us() + seconds(oauth2_token_expiry_hint));
             }
             token_timestamp = now_us();
         }
@@ -5992,7 +6014,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
                 }
                 if (new_opts.oauth2_token_expiry) {
-                    oauth2_token_expiry = new_opts.oauth2_token_expiry;
+                    setTokenExpiryIntern(new_opts.oauth2_token_expiry);
                 }
                 if (new_opts.username) {
                     username = new_opts.username;
@@ -6225,11 +6247,28 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Returns True if the token needs to be refreshed
+        /** A token is renewed before a request from the time that
+            @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()" gives for its
+            expiry
+        */
         private bool requiresRefresh() {
             AutoReadLock al(config_lock);
-            return token_val.val() && (refresh_token.val() || oauth2_grant_type == "client_credentials")
-                && oauth2_token_expiry.val()
-                && ((now_us() + RestClient::RestClient::Oauth2TokenRefreshWindow) > oauth2_token_expiry);
+            if (!token_val.val() || !(refresh_token.val() || oauth2_grant_type == "client_credentials")
+                || !oauth2_token_expiry.val()) {
+                return False;
+            }
+            date now = now_us();
+            if (oauth2_token_refresh_time) {
+                return now >= oauth2_token_refresh_time;
+            }
+            return (now + RestClient::RestClient::Oauth2TokenRefreshWindow) > oauth2_token_expiry;
+        }
+
+        #! Sets the expiry of the token, and the time from which it is renewed before a request; config_lock must be
+        #! held for writing
+        private:internal setTokenExpiryIntern(date expiry) {
+            oauth2_token_expiry = expiry;
+            oauth2_token_refresh_time = RestClient::RestClient::getTokenRefreshTime(now_us(), expiry);
         }
 
         #! Checks if an initial OAuth2 login is needed
