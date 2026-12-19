@@ -440,6 +440,8 @@ public:
                 note->copyLocation(*first_omitted);
                 // and so its location is seen by the code that sees that exception's (qore#9255)
                 note->loc_pids = first_omitted->loc_pids;
+                // and its text (the error code) is that of the code that raised that exception (qore#9181)
+                note->host_origin = first_omitted->host_origin;
                 if (dropped_sandboxed) {
                     note->sandboxed = true;
                     note->sandboxed_pgm_id = dropped_pgm_id;

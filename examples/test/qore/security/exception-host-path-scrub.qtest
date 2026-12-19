@@ -120,6 +120,25 @@ hash<ExceptionInfo> sub catch_mixed(string host_path, string own_path) {
     throw \"NO-ERROR\";
 }
 
+#! the exception of an error of the library whose chain the borrower sets in its own catch block: its own text
+hash<ExceptionInfo> sub catch_own_set_chain(string host_path, string own_path) {
+    try {
+        try {
+            HostPathRaiser::raise_text(\"host: \" + host_path, NOTHING);
+        } catch () {
+            set_exception_chain(<ExceptionInfo>{
+                \"err\": \"OWN-SET-CHAIN-ERROR\",
+                \"desc\": \"own: \" + own_path,
+                \"arg\": own_path,
+            });
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
 #! the exception of a method of an object that the host lends
 hash<ExceptionInfo> sub catch_holder(object h) {
     try {
@@ -647,6 +666,13 @@ sub escape(string path) {
             assertEq("HOST-SET-CHAIN-ERROR", ex.next.err, m.key);
             assertEq("chained: second.dat", ex.next.desc, m.key);
             assertEq("second.dat", ex.next.arg, m.key);
+            checkNoHostName(ex, m.key);
+            # a chain that the borrower sets in its own catch block is its own text
+            ex = p.callFunction("catch_own_set_chain", host_file, own);
+            assertEq("host: secret.dat", ex.desc, m.key);
+            assertEq("OWN-SET-CHAIN-ERROR", ex.next.err, m.key);
+            assertEq("own: " + own, ex.next.desc, m.key);
+            assertEq(own, ex.next.arg, m.key);
         }
     }
 

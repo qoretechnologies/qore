@@ -91,7 +91,7 @@ public sub raise_err(string err) {
 public sub raise_set_chain(string path1, string path2) {
     try {
         throw "HOST-TOP-ERROR", "top: " + path1, path1;
-    } catch (hash<ExceptionInfo> ex) {
+    } catch () {
         set_exception_chain(<ExceptionInfo>{
             "err": "HOST-SET-CHAIN-ERROR",
             "desc": "chained: " + path2,

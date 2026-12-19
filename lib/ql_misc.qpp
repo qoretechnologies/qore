@@ -5062,7 +5062,9 @@ try {
     - The exceptions of a chain given by code that is sandboxed or acts for sandboxed code are reported as such, as
       are the exceptions of a chain that replaces a chain with an exception of such code; code restricted with
       @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gives the paths of the exceptions and of their call stacks
-      with the file names of the sources only (see @ref no-external-info "%no-external-info").
+      with the file names of the sources only, and receives the paths in the text of a chain that trusted code gives
+      by their file names, as for an exception that trusted code raises, but the text of a chain that it gives itself
+      unchanged (see @ref no-external-info "%no-external-info").
 
     @see @ref exception_chain
 
