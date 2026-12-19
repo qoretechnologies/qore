@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.2";
+    version = "1.3";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -243,6 +243,11 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_3 Version 1.3
+    - the owners of the asynchronous requests and event streams are the engine's identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not a \c uniqueHash() method that a subclass
+      can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -7897,7 +7902,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             "spop": self,
             # a request timeout of 0 means no deadline; a negative controller timeout means none
             "to": to_ms > 0 ? milliseconds(to_ms) : -1,
-            "owner": "restclientio-async:" + self.uniqueHash(),
+            "owner": "restclientio-async:" + get_object_unique_hash(self),
             "has_on_complete": True,
         });
     }
@@ -8495,7 +8500,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 "to": start_timeout_ms
                     ? milliseconds(start_timeout_ms)
                     : (rcio.getTimeout() > 0 ? milliseconds(rcio.getTimeout()) : -1),
-                "owner": "restclientio-sse-observable:" + self.uniqueHash(),
+                "owner": "restclientio-sse-observable:" + get_object_unique_hash(self),
                 "has_on_complete": True,
             });
         } catch (hash<ExceptionInfo> ex) {

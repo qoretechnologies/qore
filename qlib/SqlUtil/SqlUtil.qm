@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.16.0";
+    version = "3.18.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -825,6 +825,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_18_0 SqlUtil v3.18.0
+    - the register of the datasources that the host lends with
+      @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" is keyed by the engine's identity of the
+      datasource (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method
+      that a subclass can declare, so that one datasource can neither replace nor return the lend of another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @section sqlutilv3_16_0 SqlUtil v3.16.0
     - a registered datasource serializer refuses code restricted from external information or database access and
@@ -11376,7 +11383,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         # returns True if the datasource is lent to the Program, which exists
         static bool isLent(Qore::SQL::AbstractDatasource ds, int pgm) {
-            string key = ds.uniqueHash();
+            string key = get_object_unique_hash(ds);
             # the strong references that the registry takes while it is locked, released after it is unlocked (see
             # SqlUtilLentDatasource::prune())
             list<auto> keep = ();
@@ -11385,7 +11392,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         # lends the datasource to the Program
         static lend(Qore::SQL::AbstractDatasource ds, Program pgm) {
-            string key = ds.uniqueHash();
+            string key = get_object_unique_hash(ds);
             # released after the registry is unlocked (see isLent())
             list<auto> keep = ();
             lendIntern(key, ds, pgm, \keep);
@@ -11393,7 +11400,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         # returns the datasource from the Program, or from all Programs
         static bool giveBack(Qore::SQL::AbstractDatasource ds, *Program pgm) {
-            string key = ds.uniqueHash();
+            string key = get_object_unique_hash(ds);
             # released after the registry is unlocked (see isLent())
             list<auto> keep = ();
             return giveBackIntern(key, pgm, \keep);

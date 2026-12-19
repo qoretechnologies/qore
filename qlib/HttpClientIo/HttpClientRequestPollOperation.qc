@@ -574,7 +574,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 "spop": self,
                 # the operation raises its own timeout errors first; a negative value means no timeout
                 "to": getDeadlineUs() ? getDeadlineWaitMs() + PollTimeoutMs : -1,
-                "owner": "httpclient-request:" + self.uniqueHash(),
+                "owner": "httpclient-request:" + get_object_unique_hash(self),
                 "has_on_complete": True,
             });
         }

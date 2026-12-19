@@ -338,7 +338,7 @@ class ProviderIndexAppTypes {
         @return the description, which refers to the types of the app's type table
     */
     hash<DataTypeInfo> describe(string action, string option, auto type) {
-        *string key = type instanceof AbstractDataProviderType ? type.uniqueHash() : NOTHING;
+        *string key = type instanceof AbstractDataProviderType ? get_object_unique_hash(type) : NOTHING;
         if (key && (*hash<auto> description = described{key})) {
             option_types{action}{option} = key;
             return description.type_info;

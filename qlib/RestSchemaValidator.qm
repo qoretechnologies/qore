@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
+    - the clients and catalog types that a validator caches are keyed by the engine's identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
+      subclass can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
     - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
@@ -2376,7 +2381,7 @@ public namespace RestSchemaValidator {
             if (!defaults || !AbstractRestSchemaObject::isPlainData(defaults)) {
                 return;
             }
-            string client_key = (required ? "rest-client-Y-" : "rest-client-N-") + rest.uniqueHash();
+            string client_key = (required ? "rest-client-Y-" : "rest-client-N-") + get_object_unique_hash(rest);
             if (tenant) {
                 client_key = AbstractRestSchemaValidator::getTenantCacheKey(client_key);
             }
@@ -2407,7 +2412,7 @@ public namespace RestSchemaValidator {
             *string client_key;
             if (AbstractRestSchemaObject::isPlainData(defaults)) {
                 # the identity of the client only finds the entry; the defaults decide whether it is used
-                client_key = (required ? "rest-client-Y-" : "rest-client-N-") + rest.uniqueHash();
+                client_key = (required ? "rest-client-Y-" : "rest-client-N-") + get_object_unique_hash(rest);
                 if (tenant) {
                     client_key = AbstractRestSchemaValidator::getTenantCacheKey(client_key);
                 }
@@ -4372,7 +4377,7 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             if (SandboxManager::isSharedObject(self) && !SandboxManager::isSharedObject(so)) {
                 return False;
             }
-            string key = so.uniqueHash();
+            string key = get_object_unique_hash(so);
             # a weak reference to an object that has been destroyed gives no object, and an object created since can
             # have the same unique hash
             *AbstractRestSchemaObject holder = opaque_type_cache_holders{key};
@@ -4399,7 +4404,7 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             @code{.py}
 setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
     stopOpaqueTypeCaches();
-    catalog_types{so.uniqueHash()} = t;
+    catalog_types{get_object_unique_hash(so)} = t;
 }
             @endcode
 

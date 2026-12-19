@@ -29,7 +29,7 @@
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.0";
+    version = "1.1";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -52,6 +52,11 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_1 HttpClientStreamingIo v1.1
+    - the poll key and owner of the notifier of an event stream are the engine's identity of the observable
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not a \c uniqueHash() method that a subclass
+      can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection httpclientstreamingio_v1_0 HttpClientStreamingIo v1.0
     - initial release

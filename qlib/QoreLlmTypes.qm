@@ -31,7 +31,7 @@
 %requires json
 
 module QoreLlmTypes {
-    version = "1.0.0";
+    version = "1.0.1";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreLlmUtils and LLM provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -135,6 +135,11 @@ module QoreLlmTypes {
     thread of the executor (@ref QoreLlmUtils::AbstractLlmProvider::supportsAsyncChat() "supportsAsyncChat()").
 
     @section qorellmtypesrelnotes Release Notes
+
+    @subsection qorellmtypes_1_0_1 QoreLlmTypes 1.0.1
+    - the owner of an asynchronous operation is the engine's identity of the operation
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not a \c uniqueHash() method that a subclass
+      can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection qorellmtypes_1_0 QoreLlmTypes 1.0
     - initial release
@@ -3743,7 +3748,7 @@ class LlmAsyncNotifierWatch inherits Qore::AbstractPollOperation<auto> {
         Qore::AsyncIoController::submit(operation_info: <SocketPollOperationInfo>{
             "sock": notifier,
             "spop": op,
-            "owner": "QoreLlmUtils::LlmAsyncOperation:" + op.uniqueHash(),
+            "owner": "QoreLlmUtils::LlmAsyncOperation:" + get_object_unique_hash(op),
             # the request that signals the notifier has its own deadline
             "to": -1s,
             "has_on_complete": True,

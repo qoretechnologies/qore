@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""The DataProvider, A2A and MCP server modules key their tables of objects by the engine's identity (qore#9517).
+"""The library modules key their tables of objects by the engine's identity (qore#9517, qore#9539).
 
 An observer, a data type and a server-sent event connection is an object of a class that other code writes: such a
 class can declare uniqueHash() (a method of the class wins over the pseudo-method of the same name), so a table keyed
 by obj.uniqueHash() can be made to replace, remove or match another object's entry.  These modules therefore use
-get_object_unique_hash(), which never calls a method of the object.
+get_object_unique_hash(), which never calls a method of the object: also for the proofs of HttpClientIo, the cookie jar
+of a connection manager, the type and schema caches of Swagger, OpenApi3, RestSchemaValidator and ProviderIndex, the
+register of lent datasources of SqlUtil and the owner keys of the asynchronous operations of the client modules
+(qore#9539).
 
 This test fails on a call of uniqueHash() in the sources of these modules, except the calls listed in ALLOWED, whose
 value names an object in a message and keys nothing.  Comments and the contents of strings are not code and are
@@ -23,10 +26,12 @@ ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 
 #! the module directories whose sources are checked
-MODULE_DIRS = ["DataProvider", "A2aServerHandler", "McpServerHandler"]
+MODULE_DIRS = ["DataProvider", "A2aServerHandler", "McpServerHandler", "HttpClientIo", "HttpClientStreamingIo",
+               "ProviderIndex"]
 
 #! the module files whose sources are checked, relative to qlib
-MODULE_FILES = []
+MODULE_FILES = ["Swagger.qm", "OpenApi3.qm", "RestSchemaValidator.qm", "RestClientIo.qm", "QoreLlmTypes.qm",
+                "Qorize.qm", "SqlUtil/SqlUtil.qm"]
 
 #! a call of uniqueHash(): the receiver is a name (a.b.c) or the result of an expression (cast<T>(x), f(), h{k}),
 #! which is reported as "<expr>"

@@ -582,7 +582,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             AutoLock al(m);
             notifier_active = True;
             remove tid;
-            poll_key = sprintf("HttpClientStreamingIo::SseObservable:%s", self.uniqueHash());
+            poll_key = sprintf("HttpClientStreamingIo::SseObservable:%s", get_object_unique_hash(self));
         }
 
         try {
@@ -596,7 +596,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
             controller.submit(<SocketPollOperationInfo>{
                 "sock": notifier,
                 "spop": poll_op,
-                "owner": self.uniqueHash(),
+                "owner": get_object_unique_hash(self),
                 "key": poll_key,
                 "has_on_complete": True,
                 # SSE streams are long-lived; use idle_timeout_ms and

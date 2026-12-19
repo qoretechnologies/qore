@@ -1435,7 +1435,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             Mutex al = HttpClientDeferredLog::lock(manager_id_lock);
             on_exit HttpClientDeferredLog::unlock(al);
             owner_id = sprintf("HttpClientConnectionManager:%d:%s",
-                ++next_manager_id, self.uniqueHash());
+                ++next_manager_id, get_object_unique_hash(self));
         }
 
         # Parse proxy URL if provided
@@ -2027,7 +2027,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Returns @ref True if the cookie jar is the manager's own, which holds the cookies of the host (qore#7837)
     private:internal bool isOwnJar(*CookieJar jar) {
-        return jar && cookie_jar && jar.uniqueHash() == cookie_jar.uniqueHash();
+        return jar && cookie_jar && get_object_unique_hash(jar) == get_object_unique_hash(cookie_jar);
     }
 
     #! Raises an exception if restricted code that does not own the manager uses its secrets for a request (qore#7837)
