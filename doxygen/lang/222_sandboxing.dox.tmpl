@@ -2056,8 +2056,10 @@ authenticate();
       too (such as @ref Qore::SQL::Datasource::clearMutationObserver() "Datasource::clearMutationObserver()" or
       @ref Qore::Socket::clearWarningQueue() "Socket::clearWarningQueue()"); nor can it attach code or storage to a
       registered %Program: the methods of @ref Qore::Program "Program" that import, parse, commit or load into it
-      refuse it, as do the methods of @ref Qore::ProgramControl "ProgramControl" that change a %Program that no
-      sandbox governs
+      refuse it, as do the methods of the debugging API (@ref Qore::ProgramControl "ProgramControl",
+      @ref Qore::Breakpoint "Breakpoint" and @ref Qore::DebugProgram "DebugProgram") that change a %Program that no
+      sandbox governs (with \c SANDBOX-ACCESS-ERROR, as their objects are not the registered one).  A registration
+      that accepts the %Program while such a method runs waits for its end, and fails if the method was refused then
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
       its use, which stays allowed

@@ -7169,11 +7169,8 @@ private:
         // depend on whether its lock is free now: the walk waits for a lock of another thread when it may wait, and
         // fails as busy otherwise, as for any lock that it cannot wait for
         if (!checked) {
-            int handle = opriv->isSandboxedProgramHandle();
-            if (handle == -1 && !no_wait) {
-                opriv->waitForUnlocked();
-                handle = opriv->isSandboxedProgramHandle();
-            }
+            // with no lock held, the walk waits for the lock of another thread, however often it is taken (qore#6948)
+            int handle = opriv->isSandboxedProgramHandle(!no_wait);
             if (handle < 0) {
                 setFailure(QRMR_BUSY, obj);
                 return false;

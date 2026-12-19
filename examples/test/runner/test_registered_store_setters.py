@@ -60,8 +60,14 @@ CODE_BY_NAME = {"Program", "Expression"}
 REMOVAL_NAME = re.compile(r"::(clear|remove|deregister|unregister|unset|delete)\w*\(")
 
 #! the helpers of the rule
-HELPER = re.compile(r"\bQoreRegisteredStore\b|\bqore_registered_object_store(_args)?\s*\(|\bpromise_store\s*\(|"
+HELPER = re.compile(r"\bQoreRegistered(?:Store|Attach)\b|\bqore_registered_object_store(_args)?\s*\(|\bpromise_store\s*\(|"
                     r"\bqore_check_registered_object_change\s*\(")
+
+#! the pinned form of the rule: the object is pinned from the check to the end of the store, so that a registration
+#! that accepts it meanwhile waits for the store (QoreRegisteredStore, QoreRegisteredAttach); a bare call of
+#! qore_registered_object_store() checks once and pins nothing (qore#6948)
+PINNED = re.compile(r"\bQoreRegistered(?:Store|Attach)\s+\w+\s*\(")
+UNPINNED = re.compile(r"\bqore_registered_object_store(?:_args)?\s*\(")
 
 #! the parameter types that hold only plain scalar data
 SCALAR = {"int", "softint", "bool", "softbool", "string", "softstring", "float", "softfloat", "number", "softnumber",
@@ -235,13 +241,27 @@ class RegisteredStoreSetterTest(unittest.TestCase):
     def test_attach_by_name_is_checked(self):
         # the methods that attach code to a Program by name (qore#6948): never listed, always checked
         methods = storing_methods()
-        for name in ("importFunction", "importGlobalVariable", "importClass", "importHashDecl", "parseCommit",
-                     "loadModule", "loadApplyToUserModule", "loadApplyToPrivateUserModule", "importSystemApi",
+        for name in ("importFunction", "importGlobalVariable", "importClass", "importHashDecl", "parse",
+                     "parsePending", "parseCommit", "loadModule", "loadModuleWarn", "loadUserModuleWithProgram",
+                     "loadUserModuleWithProgramWarn", "loadApplyToUserModule", "loadApplyToUserModuleWarn",
+                     "loadApplyToPrivateUserModule", "loadApplyToPrivateUserModuleWarn", "importSystemClasses",
+                     "importSystemHashDecls", "importSystemConstants", "importSystemFunctions", "importSystemApi",
                      "issueModuleCmd"):
             found = [k for k in methods if k[1].startswith("Program::%s(" % name)]
             self.assertTrue(found, "Program::%s() not found" % name)
             for k in found:
-                self.assertRegex(methods[k][0], HELPER, "%s %s makes no registered-object check" % k)
+                self.assertRegex(methods[k][0], PINNED, "%s %s makes no pinned registered-object check" % k)
+
+    def test_code_by_name_checks_are_pinned(self):
+        # a method of a class whose methods attach code by name checks with the pinned form: a registration that
+        # accepted the object between a bare check and the attach would not see what was attached, and the walk does
+        # not read code attached by name (qore#6948)
+        bare = []
+        for key, (body, scalar) in sorted(storing_methods().items()):
+            if key[1].split("::", 1)[0] in CODE_BY_NAME and UNPINNED.search(body):
+                bare.append("%s %s" % key)
+        self.assertEqual(bare, [], "methods that check with a bare qore_registered_object_store() call instead of "
+                         "QoreRegisteredStore or QoreRegisteredAttach")
 
 
 #! the functions of qore_future_private that may store a value in the state: the checked paths

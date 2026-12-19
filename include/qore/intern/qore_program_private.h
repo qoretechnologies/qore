@@ -10198,10 +10198,37 @@ public:
         return dpgm->priv->checkProgramIsolation(xsink);
     }
 
+    //! refuses a change of every Program that the debugger debugs to code that the debugging API may not change it
+    //! for (see qore_program_control_check_change(), qore#6948)
+    DLLLOCAL static int checkProgramChange(QoreDebugProgram* dpgm, const char* what, ExceptionSink* xsink) {
+        return dpgm->priv->checkProgramChange(what, xsink);
+    }
+
     //! requests or checks the jump of a stopped thread to a statement (qore#5566)
     DLLLOCAL static int jumpThread(QoreDebugProgram* dpgm, QoreProgram* pgm, int tid, unsigned long statement_id,
             std::string& reason, bool check_only = false) {
         return dpgm->priv->jumpThread(pgm, tid, statement_id, reason, check_only);
+    }
+
+    DLLLOCAL int checkProgramChange(const char* what, ExceptionSink* xsink) {
+        // referenced under the lock and checked after it is released, as in checkProgramIsolation()
+        std::vector<QoreProgram*> pgms;
+        {
+            QoreAutoRWReadLocker al(&tlock);
+            pgms.reserve(qore_program_map.size());
+            for (auto& i : qore_program_map) {
+                i.first->ref();
+                pgms.push_back(i.first);
+            }
+        }
+        int rc = 0;
+        for (QoreProgram* pgm : pgms) {
+            if (!rc && qore_program_control_check_change(pgm, what, xsink)) {
+                rc = -1;
+            }
+            pgm->deref(xsink);
+        }
+        return rc;
     }
 
     DLLLOCAL int checkProgramIsolation(ExceptionSink* xsink) {

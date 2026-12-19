@@ -76,6 +76,19 @@ string sub program_set_global_code() {
 string sub program_set_global_host_queue() {
     return program_set_global(host_queue());
 }
+
+#! a global variable of the tenant, which it imports into the Program that its host lends it
+our auto tg = 'tenant';
+
+#! the tenant imports its global variable into the Program that its host lends it
+string sub program_import_global() {
+    return run(sub () { host_program().importGlobalVariable('tg'); return 'done'; });
+}
+
+#! the tenant loads a module into the Program that its host lends it
+string sub program_load_module() {
+    return run(sub () { host_program().loadModule('Util'); return 'done'; });
+}
 ";
     }
 
@@ -90,6 +103,11 @@ string sub program_set_global_host_queue() {
         addTestCase("a registration of another thread waits for the store of plain data", \storeOtherThreadDataTest());
         addTestCase("a registration of another thread fails when the recheck of the store refuses its value",
             \storeOtherThreadRefusedTest());
+        addTestCase("a registration of another thread fails when tenant code imports into the Program meanwhile",
+            \attachImportRaceTest());
+        addTestCase("a registration of another thread fails when tenant code loads a module into the Program meanwhile",
+            \attachLoadRaceTest());
+        addTestCase("a registration of another thread waits for an import of the host", \attachHostRaceTest());
         set_return_value(main());
     }
 
@@ -273,6 +291,56 @@ string sub program_set_global_host_queue() {
 %endif
     }
 
+    #! another thread of the host registers the Program that it lends its tenant between the check and the import of
+    #! the tenant's global variable: the walk does not read what an import attaches by name, so the import pins the
+    #! Program as a store does, and its end judges the import as for a registered Program: the tenant gets the
+    #! refusal, and the registration, which waited for the import, fails with it (qore#6948)
+    attachImportRaceTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        hash<auto> r = registerDuringStore(t, "attach-import", hp, "program_import_global");
+        assertTrue(r.hooked, "the import made a pinned check");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertRegex("builtin method is storing a value", r.reg_ex.desc);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-import-%d", getpid())));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the same with a module that the tenant loads into the Program
+    attachLoadRaceTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        hash<auto> r = registerDuringStore(t, "attach-load", hp, "program_load_module");
+        assertTrue(r.hooked, "the load made a pinned check");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-load-%d", getpid())));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the host's own import into its Program while another thread of the host registers it: the registration waits
+    #! for the import and accepts the Program with it
+    attachHostRaceTest() {
+%ifdef QoreDebug
+        Program hp = hostProgram();
+        hash<auto> r = registerDuringCall("attach-host", hp, sub () { hp.importGlobalVariable("lent_queue"); });
+        assertTrue(r.hooked, "the import made a pinned check");
+        assertEq(NOTHING, r.reg_ex);
+        assertEq(NOTHING, r.call_ex);
+        assertTrue(SandboxManager::isRegisteredObject(hp));
+        assertEq(hp, get_app_registry(sprintf("q6948fu8-attach-host-%d", getpid())));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
 %ifdef QoreDebug
     #! runs the tenant's setter \a func with the hook that lets a thread of the host, started before, register \a obj,
     #! and returns once that registration waits for the store; returns the result of the setter and the registration's
@@ -281,9 +349,24 @@ string sub program_set_global_host_queue() {
         tenant: a thread started there would register as the tenant)
     */
     private hash<auto> registerDuringStore(Program t, string name, auto obj, string func, auto arg) {
+        *string store;
+        hash<auto> r = registerDuringCall(name, obj, sub () {
+            store = exists arg ? t.callFunction(func, arg) : t.callFunction(func);
+        });
+        if (r.call_ex) {
+            throw r.call_ex.err, r.call_ex.desc, r.call_ex.arg;
+        }
+        return r + {"store": store};
+    }
+
+    #! runs \a call with the hook that lets a thread of the host, started before, register \a obj, and returns once
+    #! that registration waits for the store of the first builtin method that \a call runs that checks it; returns
+    #! whether the hook ran, the registration's exception and the call's
+    private hash<auto> registerDuringCall(string name, auto obj, code call) {
         Counter done(1);
         Queue go();
         *hash<ExceptionInfo> reg_ex;
+        bool hooked;
         background sub () {
             on_exit done.dec();
             if (!go.get()) {
@@ -304,6 +387,7 @@ string sub program_set_global_host_queue() {
         }
         int waiting_before = dbg_registered_store_pin_waiters();
         dbg_registered_store_hook(sub () {
+            hooked = True;
             go.push(True);
             # the registration marks the object and then waits for this store
             date deadline = now_us() + 60s;
@@ -315,9 +399,18 @@ string sub program_set_global_host_queue() {
             }
         });
         on_exit dbg_registered_store_hook();
-        string store = exists arg ? t.callFunction(func, arg) : t.callFunction(func);
+        *hash<ExceptionInfo> call_ex;
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            call_ex = ex;
+        }
+        # no store checked the object: the registering thread is not started
+        if (!hooked) {
+            go.push(False);
+        }
         done.waitForZero();
-        return {"store": store, "reg_ex": reg_ex};
+        return {"hooked": hooked, "reg_ex": reg_ex, "call_ex": call_ex};
     }
 %endif
 }

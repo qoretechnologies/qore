@@ -2131,7 +2131,8 @@ while (wh) {
 *hash<ExceptionInfo> Program::parse(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
     // a change of an object that a process-wide registration accepted is checked (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "parse code into", xsink)) {
+    QoreRegisteredAttach ra(self, "parse code into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
@@ -2211,7 +2212,8 @@ pgm.parseCommit();
 *hash<ExceptionInfo> Program::parsePending(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
     // a change of an object that a process-wide registration accepted is checked (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "parse code into", xsink)) {
+    QoreRegisteredAttach ra(self, "parse code into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
@@ -2275,7 +2277,8 @@ nothing Program::parseCommit() {
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "commit code into", xsink)) {
+    QoreRegisteredAttach ra(self, "commit code into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     p->parseCommit(xsink);
@@ -2324,7 +2327,8 @@ while (exists wh) {
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "commit code into", xsink)) {
+    QoreRegisteredAttach ra(self, "commit code into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     ExceptionSink wsink;
@@ -2464,7 +2468,8 @@ nothing Program::parseRollback() {
         return QoreValue();
     }
     // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "roll back the pending code of", xsink)) {
+    QoreRegisteredAttach ra(self, "roll back the pending code of", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     p->parseRollback(xsink);
@@ -2796,7 +2801,8 @@ int Program::skipPendingStatements() {
         return QoreValue();
     }
     // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "skip the pending statements of", xsink)) {
+    QoreRegisteredAttach ra(self, "skip the pending statements of", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     return qore_program_private::skipPendingStatements(*p, xsink);
@@ -2834,7 +2840,8 @@ nothing Program::importFunction(string function_name) [flags=NAMED_ARGS] {
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import a function into", xsink)) {
+    QoreRegisteredAttach ra(self, "import a function into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another function
@@ -2891,7 +2898,8 @@ nothing Program::importFunction(string function_name, string import_as, *softboo
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import a function into", xsink)) {
+    QoreRegisteredAttach ra(self, "import a function into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the names are looked up and created as C strings, which would be cut at a NUL character and name another
@@ -2943,7 +2951,8 @@ nothing Program::importGlobalVariable(string variable_name, bool readonly = Fals
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import a global variable into", xsink)) {
+    QoreRegisteredAttach ra(self, "import a global variable into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
@@ -2986,7 +2995,8 @@ nothing Program::importGlobalVariable(
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import a global variable into", xsink)) {
+    QoreRegisteredAttach ra(self, "import a global variable into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     TempEncodingHelper tmp(variable_name, QCS_DEFAULT, xsink);
@@ -3055,7 +3065,8 @@ nothing Program::importClass(string class_name, *string import_as, *softbool inj
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import a class into", xsink)) {
+    QoreRegisteredAttach ra(self, "import a class into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the names are looked up and created as C strings, which would be cut at a NUL character and name another class
@@ -3122,7 +3133,8 @@ nothing Program::importHashDecl(string hashdecl_name, *string import_as, bool re
     }
     // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
     // name either (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import a hashdecl into", xsink)) {
+    QoreRegisteredAttach ra(self, "import a hashdecl into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the names are looked up and created as C strings, which would be cut at a NUL character and name another
@@ -4413,7 +4425,8 @@ pgm.loadModule("mysql");
 Program::loadModule(string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module in", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4472,7 +4485,8 @@ pgm.loadModule("mysql");
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module in", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4538,7 +4552,8 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 Program::loadUserModuleWithProgram(string module_name, Qore::Program[QoreProgram] program,
         int warning_mask = WARN_MODULES) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // a change of an object that a process-wide registration accepted is checked (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module into", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4608,7 +4623,8 @@ pgm.loadUserModuleWithProgram("MyModule", p);
         Qore::Program[QoreProgram] program, int warning_mask = WARN_MODULES)
         [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // a change of an object that a process-wide registration accepted is checked (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module into", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4681,7 +4697,8 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
         int warning_mask = WARN_MODULES, bool reexport = False) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module in", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4758,7 +4775,8 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
         int warning_mask = WARN_MODULES, bool reexport = False) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module in", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4833,7 +4851,8 @@ Program::loadApplyToPrivateUserModule(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module in", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4905,7 +4924,8 @@ Program::loadApplyToPrivateUserModule(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "load a module in", xsink)) {
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -4974,7 +4994,8 @@ pgm.importSystemClasses();
 Program::importSystemClasses() {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import system classes into", xsink)) {
+    QoreRegisteredAttach ra(self, "import system classes into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5013,7 +5034,8 @@ pgm.importSystemHashDecls();
 Program::importSystemHashDecls() {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import system hashdecls into", xsink)) {
+    QoreRegisteredAttach ra(self, "import system hashdecls into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5052,7 +5074,8 @@ pgm.importSystemConstants();
 Program::importSystemConstants() {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import system constants into", xsink)) {
+    QoreRegisteredAttach ra(self, "import system constants into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5092,7 +5115,8 @@ pgm.importSystemFunctions();
 Program::importSystemFunctions() {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import system functions into", xsink)) {
+    QoreRegisteredAttach ra(self, "import system functions into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5137,7 +5161,8 @@ pgm.importSystemApi();
 Program::importSystemApi() {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "import the system API into", xsink)) {
+    QoreRegisteredAttach ra(self, "import the system API into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -5462,7 +5487,8 @@ bool Program::unsubscribeThreadEvents(int id) [dom=THREAD_CONTROL,EMBEDDED_LOGIC
         return QoreValue();
     }
     // removing a queue that a Program that a process-wide registration accepted uses is a change of it (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "remove a thread event subscription from", xsink)) {
+    QoreRegisteredAttach ra(self, "remove a thread event subscription from", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     if (getProgram() == p) {
@@ -5822,7 +5848,8 @@ pgm.issueModuleCmd("jni", "define-class " + java_class_path_name + " " + byte_co
 nothing Program::issueModuleCmd(string module_name, string command) [dom=MODULES; flags=NAMED_ARGS] {
     // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
     // governs (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "issue a module command in", xsink)) {
+    QoreRegisteredAttach ra(self, "issue a module command in", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -6259,7 +6286,8 @@ nothing Program::saveObject(object obj) {
 */
 bool Program::clearObject(object obj) {
     // a change of an object that a process-wide registration accepted is checked (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "clear a saved object of", xsink)) {
+    QoreRegisteredAttach ra(self, "clear a saved object of", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -6300,7 +6328,8 @@ int Program::clearObjectCache() {
         return QoreValue();
     }
     // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "clear the object cache of", xsink)) {
+    QoreRegisteredAttach ra(self, "clear the object cache of", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     return qore_program_private::get(*p)->clearSavedObjects(xsink);
@@ -6321,7 +6350,8 @@ int Program::clearObjectCache(date cutoff) {
         return QoreValue();
     }
     // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
-    if (qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, "clear the object cache of", xsink)) {
+    QoreRegisteredAttach ra(self, "clear the object cache of", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the stored timestamps are UTC epochs (q_epoch()); compare against the cutoff's UTC epoch

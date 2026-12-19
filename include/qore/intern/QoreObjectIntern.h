@@ -192,6 +192,15 @@ public:
     //! Ends the store of the arguments; see recheck(const QoreValue*, size_t, ExceptionSink*)
     DLLLOCAL int recheck(const QoreListNode* args, ExceptionSink* xsink);
 
+    //! Ends a change that stores no value that a walk could judge (code or storage attached by name: an import, a
+    //! load, a parse, a commit; or a removal): if the object was registered meanwhile, the change is checked as for a
+    //! registered object while the object is still pinned, and if it is refused, the walk that waits for the pin fails
+    //! (the walk does not read code attached by name, so it could not refuse it itself); returns -1 if it was refused
+    /** An exception that the method raised (a change that failed in part) is kept: the refusal is then not raised,
+        and the walk fails all the same
+    */
+    DLLLOCAL int recheck(QoreRegisteredChangeKind kind, const char* what, ExceptionSink* xsink);
+
     //! Returns 2 if the calling thread pinned \a obj, 1 if another thread did, 0 if it is not pinned; called with the
     //! lock of the pin table of \a obj held
     DLLLOCAL static int pinnedBy(const QoreRegisteredStore* head, const QoreObject* obj, int tid);
@@ -220,6 +229,46 @@ private:
         return 0;
 #endif
     }
+};
+
+//! The pinned check of a builtin method that attaches code or storage to \a self by name, or removes what it uses,
+//! with no value to mark: an import, a module load, a parse or a commit into a Program (qore#6948)
+/** As QoreRegisteredStore, with the recheck made when the object goes out of scope, so that it ends the change on
+    every return of the method:
+    @code{.cpp}
+QoreRegisteredAttach ra(self, "import a function into", xsink);
+if (ra.check()) {
+    return QoreValue();
+}
+// attach the code
+    @endcode
+*/
+class QoreRegisteredAttach : public QoreRegisteredStore {
+public:
+    DLLLOCAL QoreRegisteredAttach(const QoreObject* self, const char* what, ExceptionSink* xsink)
+            : QoreRegisteredStore(self), what(what), xsink(xsink) {
+    }
+
+    //! Ends the change (see QoreRegisteredStore::recheck(QoreRegisteredChangeKind, const char*, ExceptionSink*))
+    DLLLOCAL ~QoreRegisteredAttach() {
+        if (passed) {
+            recheck(QRCK_ATTACH, what, xsink);
+        }
+    }
+
+    //! Checks the change; returns -1 if an exception was raised (nothing is changed)
+    DLLLOCAL int check() {
+        if (QoreRegisteredStore::check(QRCK_ATTACH, nullptr, 0, what, xsink)) {
+            return -1;
+        }
+        passed = true;
+        return 0;
+    }
+
+private:
+    const char* what;
+    ExceptionSink* xsink;
+    bool passed = false;
 };
 
 //! Waits until no builtin method of another thread is storing a value in \a obj that it did not check, as \a obj was
@@ -1061,13 +1110,15 @@ public:
     DLLLOCAL bool markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t));
 
     //! Returns 1 if the object is a handle of a sandboxed Program and holds nothing else (no members), 0 if not, -1 if
-    //! another thread holds its lock now, -2 if the calling thread does; decided with its read lock held, taken only
-    //! if it is free, but for an object whose class does not inherit Program, which is none (0) at once (qore#6948)
+    //! another thread holds its lock now and \a wait is false, -2 if the calling thread does; decided with its read
+    //! lock held, which is waited for if \a wait is true (a walk that holds no lock, as for any lock that it reads)
+    //! and taken only if it is free otherwise, but for an object whose class does not inherit Program, which is none
+    //! (0) at once (qore#6948)
     /** A marking walk of a registration of code that no sandbox governs leaves such an object unmarked: the Program is
         an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
         of the registry
     */
-    DLLLOCAL int isSandboxedProgramHandle();
+    DLLLOCAL int isSandboxedProgramHandle(bool wait = false);
 
     //! Returns the WG_SHARED and WG_REGISTERED bits of the object (qore#7882)
     DLLLOCAL uint8_t getShareBits() const {

@@ -2353,7 +2353,7 @@ bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPr
     return cid == CID_PROGRAM && pd && qore_program_is_sandboxed(static_cast<const QoreProgram*>(pd));
 }
 
-int qore_object_private::isSandboxedProgramHandle() {
+int qore_object_private::isSandboxedProgramHandle(bool wait) {
     // only an object of a class that inherits Program can be one; its class does not change, so this needs no lock, and
     // the lock of another object that a thread holds does not make the walk busy (qore#6948)
     if (!theclass->getClass(CID_PROGRAM)) {
@@ -2364,7 +2364,11 @@ int qore_object_private::isSandboxedProgramHandle() {
         return -2;
     }
     QoreVarRWLock& lock = rml;
-    if (qore_var_rwlock_ops(&lock).tryrdlock()) {
+    if (wait) {
+        // the walk holds no lock: it waits for the lock of another thread, as for any lock that it reads; a
+        // registration of a Program that is busy for a while is not refused for it (qore#6948)
+        qore_var_rwlock_ops(&lock).rdlock();
+    } else if (qore_var_rwlock_ops(&lock).tryrdlock()) {
         return -1;
     }
     ON_BLOCK_EXIT_OBJ(lock, &QoreVarRWLock::unlock);
@@ -2779,6 +2783,26 @@ int QoreRegisteredStore::recheck(const QoreListNode* args, ExceptionSink* xsink)
                 rc = -1;
                 break;
             }
+        }
+    }
+    if (pinned) {
+        unpin(rc != 0);
+    }
+    return rc;
+}
+
+int QoreRegisteredStore::recheck(QoreRegisteredChangeKind kind, const char* what, ExceptionSink* xsink) {
+    // judged while the object is still pinned, as recheck(const QoreValue*, size_t, ExceptionSink*) does: a walk does
+    // not read code attached by name (a function, a class, a module), so the change itself is judged again
+    int rc = 0;
+    if (registeredMeanwhile()) [[unlikely]] {
+        if (*xsink) {
+            // the method failed (in part): its exception is reported, and the walk fails all the same
+            ExceptionSink rsink;
+            rc = qore_check_registered_object_change(self, kind, nullptr, 0, what, &rsink) ? -1 : 0;
+            rsink.clear();
+        } else {
+            rc = qore_check_registered_object_change(self, kind, nullptr, 0, what, xsink) ? -1 : 0;
         }
     }
     if (pinned) {
