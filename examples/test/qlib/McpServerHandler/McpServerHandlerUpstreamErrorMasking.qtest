@@ -1,0 +1,859 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires RestClient
+%requires McpClient
+%requires McpServerHandler
+
+%exec-class McpServerHandlerUpstreamErrorMaskingTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! The dummy credentials that the upstream service echoes in its errors
+const Token = "Zq9390DummyTokenValue7781abc";
+const Password = "Pw9390DummyPasswordValue42xyz";
+#! A detail of the error that is not sensitive: the client still sees it
+const Detail = "upstream-detail-9390";
+
+#! The upstream HTTP service of the tools and resource readers: every request fails with an error body
+/** \c /json: a JSON error with the credentials in sensitive keys; \c /text: a plain text error with the credentials
+    in name/value pairs; \c /direct-text, \c /direct-html and \c /direct-errdesc: bodies that RestClient gives in
+    the description of its exception (text that it cannot deserialize, and a JSON \c err / \c desc error);
+    \c /octets: a binary body with the credentials; \c /large: a JSON error of some 30 KB, many
+    times the bound, with the credentials at its end
+*/
+#! An application that gives its clients the details of its errors (qore#9312): its formatToolError() returns the
+#! exception as it is, so the handler's own masking of the texts that the client gets is what is tested (qore#9390)
+class DetailMcpServerHandler inherits McpServerHandler {
+    public {
+        #! False: the default formatToolError(), which gives only the error code
+        bool detail = True;
+
+        #! True: the details without the exception argument, as DebugMcpServer gives them
+        bool drop_arg = False;
+    }
+
+    constructor(LoggerInterface logger, AbstractAuthenticator auth) : McpServerHandler(logger, auth) {
+    }
+
+    hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+        if (drop_arg) {
+            hash<ExceptionInfo> rv = ex;
+            remove rv.arg;
+            return rv;
+        }
+        return detail ? ex : McpServerHandler::formatToolError(ex);
+    }
+}
+
+class UpstreamService inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("upstream-9390", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        server.waitForAsyncIo();
+    }
+
+    stop() {
+        server.stop();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path ?? "";
+        path =~ s/^\///;
+        path =~ s/\?.*//;
+        switch (path) {
+            case "json":
+                return <HttpResponseInfo>{
+                    "code": 400,
+                    "hdr": {"Content-Type": MimeTypeJson, "X-Upstream-Token": Token},
+                    "body": make_json(UpstreamService::getJsonError()),
+                };
+            case "text":
+                return <HttpResponseInfo>{
+                    "code": 401,
+                    "hdr": {"Content-Type": MimeTypeText},
+                    "body": sprintf("%s: login failed; password=%s&access_token=%s", Detail, Password, Token),
+                };
+            case "octets":
+                return <HttpResponseInfo>{
+                    "code": 403,
+                    "hdr": {"Content-Type": "application/octet-stream"},
+                    "body": binary(sprintf("%s access_token=%s password=%s", Detail, Token, Password)),
+                };
+            # bodies that RestClient gives in the description of its exception (qore#9390 review)
+            case "direct-text":
+                return <HttpResponseInfo>{
+                    "code": 401,
+                    "hdr": {"Content-Type": MimeTypeText},
+                    "body": "login failed; access_token=" + Token,
+                };
+            case "direct-html":
+                return <HttpResponseInfo>{
+                    "code": 500,
+                    "hdr": {"Content-Type": "text/html"},
+                    "body": sprintf("<html><body>Session %s expired; Authorization: Bearer %s</body></html>", Token,
+                        Token),
+                };
+            case "direct-errdesc":
+                return <HttpResponseInfo>{
+                    "code": 400,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"err": "UPSTREAM", "desc": sprintf("%s: bad token %s password=%s", Detail,
+                        Token, Password)}),
+                };
+            # an upstream JSON error whose error code is a hash or a list, which RestClient throws as it is
+            case "direct-errhash":
+                return <HttpResponseInfo>{
+                    "code": 400,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"err": {"error": "UPSTREAM", "access_token": Token},
+                        "desc": "upstream failure"}),
+                };
+            case "direct-errlist":
+                return <HttpResponseInfo>{
+                    "code": 400,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json({"err": ("UPSTREAM", "access_token=" + Token), "desc": "upstream failure"}),
+                };
+            case "large": {
+                hash<auto> h = {"error": Detail};
+                for (int i = 0; i < 300; ++i) {
+                    h{sprintf("field%04d", i)} = strmul("v", 90);
+                }
+                h += {"access_token": Token, "password": Password};
+                return <HttpResponseInfo>{
+                    "code": 500,
+                    "hdr": {"Content-Type": MimeTypeJson},
+                    "body": make_json(h),
+                };
+            }
+        }
+        return <HttpResponseInfo>{"code": 404, "body": "not found"};
+    }
+
+    static hash<auto> getJsonError() {
+        return {
+            "error": "invalid_grant",
+            "detail": Detail,
+            "access_token": Token,
+            "password": Password,
+        };
+    }
+}
+
+#! A failed tool call, task, resource read or prompt request gives the client the texts of its exception masked and
+#! bounded (qore#9390)
+/** A tool whose upstream HTTP request fails with its response body in the \c response-body or \c response_body_raw
+    key of the argument of its exception gets the body in the description of its error, which the client gets; a
+    resource reader's exception argument is given in the JSON-RPC error that the client gets; and RestClient gives the
+    body of an error response in the description of its exception, which every error that the client gets gives.  No
+    error may give the credentials that the upstream service echoes, and none may grow with the size of the upstream
+    body; the error code, a JSON-RPC error code and a detail that is not sensitive are kept, a description without
+    credential words is given as it is, and an error code of any type ends as an error, never as a type error or a
+    task that never ends.
+*/
+class McpServerHandlerUpstreamErrorMaskingTest inherits QUnit::Test {
+    public {
+        #! the most characters of upstream data in an error, and the marker after them (see the module docs)
+        const MaxExcerpt = 1024;
+        const OmittedMarker = "characters omitted>";
+        #! the most characters of an error code or a description, after masking (see the module docs)
+        const MaxErrorText = 2048;
+
+        #! the upstream paths whose bodies RestClient gives in the description of its exception
+        const DirectPaths = ("direct-text", "direct-html", "direct-errdesc");
+
+        #! the upstream paths whose JSON errors have a hash or a list as the error code, which RestClient throws
+        const ErrCodePaths = ("direct-errhash", "direct-errlist");
+
+        #! the modern protocol version and the client capabilities of a modern task call
+        const ModernVersion = McpClient::McpVersion::V2026_07_28;
+        const ModernMeta = {
+            McpClient::MCP_MetaProtocolVersion: ModernVersion,
+            McpClient::MCP_MetaClientInfo: {"name": "McpServerHandlerUpstreamErrorMaskingClient", "version": "1.0"},
+            McpClient::MCP_MetaClientCapabilities: {
+                "extensions": {McpClient::MCP_ExtensionTasks: {}},
+            },
+        };
+
+        const ClientInfo = {
+            "protocolVersion": McpClient::McpVersion::V2025_11_25,
+            "capabilities": {},
+            "clientInfo": {"name": "McpServerHandlerUpstreamErrorMaskingClient", "version": "1.0"},
+        };
+    }
+
+    private {
+        DetailMcpServerHandler handler;
+        UpstreamService upstream;
+        HttpServer server;
+        HTTPClient hc;
+        string session;
+        string mcp_url;
+    }
+
+    constructor() : Test("McpServerHandlerUpstreamErrorMaskingTest", "1.0", \ARGV) {
+        addTestCase("tool error: JSON response-body", \toolJsonBodyTest());
+        addTestCase("tool error: text response_body_raw", \toolRawBodyTest());
+        addTestCase("tool error: raw octets with response headers", \toolRawOctetsTest());
+        addTestCase("tool error: large bodies are bounded", \toolLargeBodyTest());
+        addTestCase("resource read error: the exception argument", \resourceReadTest());
+        addTestCase("tool error without upstream data", \toolPlainErrorTest());
+        addTestCase("tool error: RestClient called directly", \directToolTest());
+        addTestCase("resource read error: RestClient called directly", \directResourceTest());
+        addTestCase("prompt error: RestClient called directly", \directPromptTest());
+        addTestCase("legacy task error: RestClient called directly", \legacyTaskTest());
+        addTestCase("modern task error: RestClient called directly", \modernTaskTest());
+        addTestCase("resource read error: JSON-RPC code and plain argument", \resourcePlainTest());
+        addTestCase("protocol errors of a tool and a prompt", \protocolErrorTest());
+        addTestCase("resource read error: body text in the argument", \resourceBodyArgTest());
+        addTestCase("upstream error codes that are hashes or lists", \errCodeTest());
+        addTestCase("integer error codes", \intCodeTest());
+        addTestCase("a tool error with a hash description and a response body", \hashDescTest());
+        addTestCase("body text below the top level of the argument", \nestedArgTest());
+        addTestCase("a credential in the upstream status message", \statusMessageTest());
+        addTestCase("the default formatToolError() gives only the error code", \defaultFormatTest());
+        addTestCase("a formatToolError() that drops the argument", \dropArgTest());
+
+        upstream = new UpstreamService();
+        on_exit upstream.stop();
+        string url = upstream.url;
+        handler = new DetailMcpServerHandler(new Logger("mcp-9390", LoggerLevel::getLevelInfo()),
+            new PermissiveAuthenticator());
+        # the response-body key, as the data providers and the info output of RestClient give it
+        handler.registerTool("json_body", "upstream JSON error", NOTHING, auto sub (auto args) {
+            McpServerHandlerUpstreamErrorMaskingTest::callRest(url, args.path ?? "json");
+        });
+        # the response_body_raw key, as RestClientIo gives it
+        handler.registerTool("raw_body", "upstream text error", NOTHING, auto sub (auto args) {
+            McpServerHandlerUpstreamErrorMaskingTest::callRaw(url, args.path ?? "text");
+        });
+        # the raw octets of the body and the response headers, as RestClientIo gives them
+        handler.registerTool("raw_octets", "upstream error with raw octets", NOTHING, auto sub (auto args) {
+            McpServerHandlerUpstreamErrorMaskingTest::callRaw(url, args.path ?? "text", True);
+        });
+        handler.registerTool("plain", "no upstream data", NOTHING, auto sub (auto args) {
+            throw "PLAIN-ERROR", "plain failure", {"status": Detail};
+        });
+        handler.registerResource("test://json", "json", "upstream JSON error", "application/json",
+            auto sub (hash<auto> cx, string uri) {
+                # the exception of RestClient as it is: its argument has the body and the headers of the response
+                RestClient rc({"url": url, "timeout": HangGuard});
+                on_exit rc.disconnect();
+                return rc.get("json").body;
+            });
+        handler.registerResource("test://large", "large", "upstream large error", "application/json",
+            auto sub (hash<auto> cx, string uri) {
+                RestClient rc({"url": url, "timeout": HangGuard});
+                on_exit rc.disconnect();
+                return rc.get("large").body;
+            });
+
+        # code that calls RestClient directly and lets its exception go
+        handler.registerTool("rest_direct", "upstream error from RestClient", NOTHING, auto sub (auto args) {
+            return McpServerHandlerUpstreamErrorMaskingTest::getDirect(url, args.path);
+        });
+        handler.registerTool("rest_task", "upstream error from RestClient in a task", NOTHING,
+            auto sub (auto args) {
+                return McpServerHandlerUpstreamErrorMaskingTest::getDirect(url, args.path);
+            }, NOTHING, {"execution": {"taskSupport": McpClient::MCP_TaskSupportOptional}}, NOTHING);
+        foreach string path in (DirectPaths + ErrCodePaths) {
+            handler.registerResource("test://" + path, path, "upstream error from RestClient", "text/plain",
+                McpServerHandlerUpstreamErrorMaskingTest::getDirectReader(url, path));
+            handler.registerPrompt(path, "upstream error from RestClient", NOTHING,
+                McpServerHandlerUpstreamErrorMaskingTest::getDirectPrompt(url, path));
+        }
+        # readers whose exception arguments have the text of the body, as HTTPClient, RestClientIo and the async path
+        # of RestClient give them
+        handler.registerResource("test://httpclient-html", "httpclient-html", "upstream error from HTTPClient",
+            "text/plain", auto sub (hash<auto> cx, string uri) {
+                HTTPClient c({"url": url, "timeout": HangGuard});
+                on_exit c.disconnect();
+                return c.send(NOTHING, "GET", "direct-html", NOTHING, True).body;
+            });
+        handler.registerResource("test://io-shape", "io-shape", "a RestClientIo-shaped error", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                string body = sprintf("Session %s expired", Token);
+                throw "REST-RESPONSE-ERROR", "HTTP 401 response received", {
+                    "status_code": 401,
+                    "headers": {"content-type": "text/plain"},
+                    "body": body,
+                    "response_body_raw": binary(body),
+                    "decoded_body": body,
+                    "request_body": sprintf("password=%s", Password),
+                };
+            });
+        # a reader whose structured argument is larger than the bound, with a credential at its start
+        handler.registerResource("test://bigarg", "bigarg", "a large structured argument", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                hash<auto> h = {"access_token": Token};
+                for (int i = 0; i < 40; ++i) {
+                    h{sprintf("field%02d", i)} = strmul("v", 90);
+                }
+                throw "READER-ERROR", "large argument", h;
+            });
+        # a tool and a prompt that fail with protocol errors, which reach the client as JSON-RPC errors
+        handler.registerTool("protocol", "fails with a protocol error", NOTHING, auto sub (auto args) {
+            throw "MCP-SESSION-ERROR", sprintf("%s: bad token %s", Detail, Token), {"password": Password};
+        });
+        handler.registerPrompt("protocol", "fails with a protocol error", NOTHING,
+            auto sub (hash<auto> cx, *hash<auto> args) {
+                throw "MCP-CAPABILITY-ERROR", sprintf("%s: bad token %s", Detail, Token), {"password": Password};
+            });
+        # a tool that fails with an integer error code, also as a task
+        handler.registerTool("int_code", "fails with an integer error code", NOTHING, auto sub (auto args) {
+                throw 401, "int failure";
+            }, NOTHING, {"execution": {"taskSupport": McpClient::MCP_TaskSupportOptional}}, NOTHING);
+        # a tool whose description is a hash, with a response body in its argument
+        handler.registerTool("hash_desc", "fails with a hash description", NOTHING, auto sub (auto args) {
+            throw "UPSTREAM", {"access_token": Token, "note": Detail}, {"response-body": {"error": "bad"}};
+        });
+        # a reader and a tool whose exception arguments have message bodies below the top level
+        handler.registerResource("test://nested", "nested", "body text below the top level", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                throw "READER-ERROR", "nested", McpServerHandlerUpstreamErrorMaskingTest::getNestedArg();
+            });
+        handler.registerTool("protocol_nested", "a protocol error with nested body text", NOTHING,
+            auto sub (auto args) {
+                throw "MCP-SESSION-ERROR", "nested", McpServerHandlerUpstreamErrorMaskingTest::getNestedArg();
+            });
+        # a reader whose upstream response has a credential in its HTTP status message
+        handler.registerResource("test://status-msg", "status-msg", "a credential in the status message",
+            "text/plain", auto sub (hash<auto> cx, string uri) {
+                throw "REST-RESPONSE-ERROR", "upstream body", {
+                    "status_code": 401,
+                    "status_message": "Unauthorized; access_token=" + Token,
+                    "headers": {"content-type": "text/plain"},
+                };
+            });
+        # a reader that fails with a JSON-RPC error code, and one with an argument without credentials
+        handler.registerResource("test://coded", "coded", "fails with a JSON-RPC code", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                throw "READER-ERROR", "plain reader failure", -32042;
+            });
+        handler.registerResource("test://plain", "plain", "fails with a plain argument", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                throw "READER-ERROR", "plain reader failure", {"status": Detail};
+            });
+
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("mcp-server-9390", LoggerLevel::getLevelInfo()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("mcp", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        mcp_url = sprintf("http://127.0.0.1:%d", port);
+        hc = new HTTPClient({"url": mcp_url, "timeout": HangGuard});
+        on_exit hc.disconnect();
+        hash<auto> info;
+        hash<auto> init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ClientInfo}, \info);
+        if (init.result.protocolVersion != McpClient::McpVersion::V2025_11_25) {
+            throw "TEST-ERROR", sprintf("initialize failed: %y", init);
+        }
+        session = info."response-headers"{McpSessionHeader.lwr()};
+        post({"jsonrpc": "2.0", "method": "notifications/initialized"});
+
+        set_return_value(main());
+    }
+
+    #! returns an exception argument with message bodies below the top level
+    static hash<auto> getNestedArg() {
+        return {
+            "info": {"response-body": sprintf("Session %s expired", Token)},
+            "list": ({"Body": sprintf("Session %s expired", Token)},),
+            "deep": {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"i": sprintf("Session %s", Token)}}}}}}}}},
+        };
+    }
+
+    #! calls the upstream service with RestClient and lets its exception go
+    static auto getDirect(string url, string path) {
+        RestClient rc({"url": url, "timeout": HangGuard});
+        on_exit rc.disconnect();
+        return rc.get(path).body;
+    }
+
+    #! returns a resource reader that calls the upstream service with RestClient
+    static code getDirectReader(string url, string path) {
+        return auto sub (hash<auto> cx, string uri) {
+            return McpServerHandlerUpstreamErrorMaskingTest::getDirect(url, path);
+        };
+    }
+
+    #! returns a prompt handler that calls the upstream service with RestClient
+    static code getDirectPrompt(string url, string path) {
+        return auto sub (hash<auto> cx, *hash<auto> args) {
+            return McpServerHandlerUpstreamErrorMaskingTest::getDirect(url, path);
+        };
+    }
+
+    #! calls the upstream service with RestClient and throws its error with the info output as the argument
+    static callRest(string url, string path) {
+        RestClient rc({"url": url, "timeout": HangGuard});
+        on_exit rc.disconnect();
+        hash<auto> info;
+        try {
+            rc.get(path, NOTHING, \info);
+        } catch (hash<ExceptionInfo> ex) {
+            throw ex.err, ex.desc, info;
+        }
+    }
+
+    #! calls the upstream service with HTTPClient and throws its error with the raw body as \c response_body_raw,
+    #! as RestClientIo gives it
+    static callRaw(string url, string path, *bool octets) {
+        HTTPClient c({"url": url, "timeout": HangGuard});
+        on_exit c.disconnect();
+        try {
+            c.send(NOTHING, "GET", path, NOTHING, True);
+        } catch (hash<ExceptionInfo> ex) {
+            hash<auto> arg = {
+                "status_code": ex.arg.status_code,
+                "response_body_raw": ex.arg.body,
+            };
+            if (octets) {
+                arg += {
+                    "headers": ex.arg.headers,
+                    "response_body_raw": ex.arg.body.typeCode() == NT_BINARY ? ex.arg.body : binary(ex.arg.body),
+                };
+            }
+            throw "UPSTREAM-ERROR", sprintf("HTTP %d response received", ex.arg.status_code), arg;
+        }
+        throw "TEST-ERROR", "the upstream request did not fail";
+    }
+
+    toolJsonBodyTest() {
+        string text = callTool("json_body", {"path": "json"});
+        hash<auto> err = parse_json(text);
+        assertEq("HTTP-CLIENT-RECEIVE-ERROR", err.err);
+        checkClean(err.desc, "tool JSON body");
+        assertRegex(Detail, err.desc, "the detail of the body is given");
+        assertRegex("invalid_grant", err.desc, "the error of the body is given");
+        assertRegex("^HTTP status code 400 received", err.desc, "the description is kept");
+    }
+
+    toolRawBodyTest() {
+        string text = callTool("raw_body", {"path": "text"});
+        hash<auto> err = parse_json(text);
+        assertEq("UPSTREAM-ERROR", err.err);
+        assertEq("HTTP 401 response received (", err.desc.substr(0, 28), "the description is kept");
+        checkClean(err.desc, "tool raw body");
+        # the text of a body is given by its size only: it can hold a credential that no masking finds
+        assertRegex("^HTTP 401 response received \\(string of [0-9]+ bytes\\)$", err.desc,
+            "the text of the body is given by its size");
+    }
+
+    toolRawOctetsTest() {
+        # the octets of a text body are given by their size only
+        hash<auto> err = parse_json(callTool("raw_octets", {"path": "text"}));
+        assertEq("UPSTREAM-ERROR", err.err);
+        checkClean(err.desc, "tool text octets");
+        assertRegex("^HTTP 401 response received \\(binary of [0-9]+ bytes\\)$", err.desc,
+            "the octets of a text body are given by their size");
+        # a binary body is given by its size only
+        err = parse_json(callTool("raw_octets", {"path": "octets"}));
+        checkClean(err.desc, "tool binary octets");
+        assertRegex("^HTTP 403 response received \\(binary of [0-9]+ bytes\\)$", err.desc,
+            "a binary body is given by its size");
+    }
+
+    toolLargeBodyTest() {
+        foreach string tool in ("json_body", "raw_body", "raw_octets") {
+            string text = callTool(tool, {"path": "large"});
+            hash<auto> err = parse_json(text);
+            checkClean(err.desc, tool + " large");
+            # the description, the parentheses and the marker beside the excerpt
+            assertTrue(err.desc.length() < MaxExcerpt + 200, sprintf("%s: the description is bounded: %d "
+                "characters", tool, err.desc.length()));
+            if (tool == "json_body") {
+                assertRegex(Detail, err.desc, tool + ": the detail at the start of the body is given");
+            }
+        }
+        # the deserialized body has more data than the bound: its text is cut with a marker
+        string text = callTool("json_body", {"path": "large"});
+        hash<auto> err = parse_json(text);
+        assertRegex(OmittedMarker, err.desc, "the marker of the cut is given");
+    }
+
+    resourceReadTest() {
+        foreach string uri in ("test://json", "test://large") {
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 20, "method": "resources/read", "params": {"uri": uri}});
+            assertTrue(exists r.error, uri + ": the read fails");
+            string msg = r.error.message;
+            assertRegex("^HTTP-CLIENT-RECEIVE-ERROR: HTTP status code ", msg, uri + ": the error code and the "
+                "description are kept");
+            checkClean(msg, uri);
+            assertTrue(msg.length() < MaxExcerpt + 400, sprintf("%s: the message is bounded: %d characters", uri,
+                msg.length()));
+            if (uri == "test://json") {
+                assertRegex("X-Upstream-Token|x-upstream-token", msg, "the name of the sensitive header is kept");
+            }
+        }
+    }
+
+    toolPlainErrorTest() {
+        hash<auto> err = parse_json(callTool("plain", {}));
+        assertEq({"err": "PLAIN-ERROR", "desc": "plain failure"}, err, "an error without upstream data is kept");
+    }
+
+    directToolTest() {
+        foreach string path in (DirectPaths) {
+            hash<auto> err = parse_json(callTool("rest_direct", {"path": path}));
+            checkClean(make_json(err), "tool " + path);
+            checkDirect(path, err.err, err.desc, "tool " + path);
+        }
+    }
+
+    directResourceTest() {
+        foreach string path in (DirectPaths) {
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 30, "method": "resources/read",
+                "params": {"uri": "test://" + path}});
+            assertTrue(exists r.error, path + ": the read fails");
+            checkClean(make_json(r), "resource " + path);
+            assertTrue(r.error.message.length() < MaxErrorText * 2 + MaxExcerpt, sprintf("resource %s: the message "
+                "is bounded: %d characters", path, r.error.message.length()));
+            *list<string> m = (r.error.message =~ x/^([^:]+): (.*)$/s);
+            checkDirect(path, m[0], m[1], "resource " + path);
+        }
+    }
+
+    directPromptTest() {
+        foreach string path in (DirectPaths) {
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 40, "method": "prompts/get", "params": {"name": path}});
+            assertTrue(exists r.error, path + ": the prompt fails");
+            checkClean(make_json(r), "prompt " + path);
+            *list<string> m = (r.error.message =~ x/^MCP-PROMPT-ERROR: ([^:]+): (.*)$/s);
+            checkDirect(path, m[0], m[1], "prompt " + path);
+        }
+    }
+
+    legacyTaskTest() {
+        foreach string path in (DirectPaths) {
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 50, "method": "tools/call",
+                "params": {"name": "rest_task", "arguments": {"path": path}, "task": {}}});
+            string task_id = r.result.task.taskId;
+            # tasks/result waits for the task
+            hash<auto> res = post({"jsonrpc": "2.0", "id": 51, "method": "tasks/result",
+                "params": {"taskId": task_id}});
+            assertTrue(exists res.error, path + ": the task fails");
+            checkClean(make_json(res), "legacy task " + path);
+            if (path == "direct-errdesc") {
+                assertRegex(Detail, res.error.message, "legacy task " + path + ": the detail is given");
+            } else {
+                assertRegex("its body is not given", res.error.message, "legacy task " + path + ": a summary");
+            }
+        }
+    }
+
+    modernTaskTest() {
+        foreach string path in (DirectPaths) {
+            hash<auto> r = modernPost("tools/call", {"name": "rest_task", "arguments": {"path": path},
+                "task": {}});
+            assertEq(McpClient::McpResultType::Task, r.result.resultType, path + ": the call runs as a task");
+            hash<auto> task = pollTask(r.result.task.taskId);
+            assertEq("failed", task.status, path + ": the task fails");
+            checkClean(make_json(task), "modern task " + path);
+            *list<string> m = (task.error.message =~ x/^([^:]+): (.*)$/s);
+            checkDirect(path, m[0], m[1], "modern task " + path);
+        }
+    }
+
+    resourcePlainTest() {
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 60, "method": "resources/read",
+            "params": {"uri": "test://coded"}});
+        assertEq(-32042, r.error.code, "the JSON-RPC code of the reader is given");
+        assertRegex("^READER-ERROR: plain reader failure", r.error.message, "the description is given as it is");
+        r = post({"jsonrpc": "2.0", "id": 61, "method": "resources/read", "params": {"uri": "test://plain"}});
+        assertEq("READER-ERROR: plain reader failure ({status: \"" + Detail + "\"})", r.error.message,
+            "a description and an argument without credentials are given as they are");
+    }
+
+    resourceBodyArgTest() {
+        foreach string uri in ("test://httpclient-html", "test://io-shape", "test://bigarg") {
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 90, "method": "resources/read", "params": {"uri": uri}});
+            assertTrue(exists r.error, uri + ": the read fails");
+            checkClean(make_json(r), uri);
+            assertTrue(r.error.message.length() < MaxErrorText + MaxExcerpt + 200, sprintf("%s: the message is "
+                "bounded: %d characters", uri, r.error.message.length()));
+        }
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 91, "method": "resources/read",
+            "params": {"uri": "test://io-shape"}});
+        assertRegex("body: \"string of [0-9]+ bytes\"", r.error.message, "the text of a body is given by its size");
+        r = post({"jsonrpc": "2.0", "id": 92, "method": "resources/read", "params": {"uri": "test://bigarg"}});
+        assertRegex(OmittedMarker, r.error.message, "a large argument is cut");
+    }
+
+    protocolErrorTest() {
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 80, "method": "tools/call",
+            "params": {"name": "protocol", "arguments": {}}});
+        assertTrue(exists r.error, "a tool's protocol error is a JSON-RPC error");
+        checkClean(make_json(r), "tool protocol error");
+        assertRegex("^MCP-SESSION-ERROR: " + Detail + ": bad token <masked>", r.error.message,
+            "tool protocol error: the masked description");
+        r = post({"jsonrpc": "2.0", "id": 81, "method": "prompts/get", "params": {"name": "protocol"}});
+        assertTrue(exists r.error, "a prompt's protocol error is a JSON-RPC error");
+        checkClean(make_json(r), "prompt protocol error");
+        assertRegex("^MCP-CAPABILITY-ERROR: " + Detail + ": bad token <masked>", r.error.message,
+            "prompt protocol error: the masked description");
+    }
+
+    errCodeTest() {
+        foreach string path in (ErrCodePaths) {
+            # a tool's error result: the error code as a masked text
+            hash<auto> err = parse_json(callTool("rest_direct", {"path": path}));
+            checkClean(make_json(err), "tool " + path);
+            checkErrCode(err.err, "tool " + path);
+            assertRegex("^upstream failure", err.desc, "tool " + path + ": the description");
+
+            # a resource read, also in a batch
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 100, "method": "resources/read",
+                "params": {"uri": "test://" + path}});
+            checkErrCodeMessage(r.error.message, "resource " + path);
+            list<auto> l = post(({"jsonrpc": "2.0", "id": 101, "method": "resources/read",
+                "params": {"uri": "test://" + path}},));
+            checkErrCodeMessage(l[0].error.message, "batch resource " + path);
+
+            # a prompt
+            r = post({"jsonrpc": "2.0", "id": 102, "method": "prompts/get", "params": {"name": path}});
+            checkErrCodeMessage(r.error.message, "prompt " + path);
+            assertRegex("^MCP-PROMPT-ERROR: ", r.error.message, "prompt " + path + ": the prompt error");
+
+            # a legacy task fails, and tasks/result gives its error
+            r = post({"jsonrpc": "2.0", "id": 103, "method": "tools/call",
+                "params": {"name": "rest_task", "arguments": {"path": path}, "task": {}}});
+            hash<auto> res = post({"jsonrpc": "2.0", "id": 104, "method": "tasks/result",
+                "params": {"taskId": r.result.task.taskId}});
+            checkErrCodeMessage(res.error.message, "legacy task " + path);
+
+            # a modern task fails
+            r = modernPost("tools/call", {"name": "rest_task", "arguments": {"path": path}, "task": {}});
+            hash<auto> task = pollTask(r.result.task.taskId);
+            assertEq("failed", task.status, "modern task " + path + ": the task fails");
+            checkErrCodeMessage(task.error.message, "modern task " + path);
+        }
+    }
+
+    intCodeTest() {
+        hash<auto> err = parse_json(callTool("int_code", {}));
+        assertEq({"err": 401, "desc": "int failure"}, err, "an integer error code is given as it is");
+        hash<auto> r = modernPost("tools/call", {"name": "int_code", "arguments": {}, "task": {}});
+        hash<auto> task = pollTask(r.result.task.taskId);
+        assertEq("failed", task.status, "modern task: the task fails");
+        assertEq("401: int failure", task.error.message, "modern task: the error");
+        r = post({"jsonrpc": "2.0", "id": 110, "method": "tools/call",
+            "params": {"name": "int_code", "arguments": {}, "task": {}}});
+        hash<auto> res = post({"jsonrpc": "2.0", "id": 111, "method": "tasks/result",
+            "params": {"taskId": r.result.task.taskId}});
+        assertRegex("err: 401, desc: \"int failure\"", res.error.message, "legacy task: the error");
+        assertNRegex("RUNTIME-TYPE-ERROR", res.error.message, "legacy task: no type error");
+    }
+
+    hashDescTest() {
+        hash<auto> err = parse_json(callTool("hash_desc", {}));
+        checkClean(make_json(err), "tool hash description");
+        assertEq("UPSTREAM", err.err, "tool hash description: the error code");
+        assertRegex(Detail, err.desc, "tool hash description: the detail is given");
+        assertRegex("access_token: \"<masked>\"", err.desc, "tool hash description: masked by key");
+    }
+
+    nestedArgTest() {
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 120, "method": "resources/read",
+            "params": {"uri": "test://nested"}});
+        checkClean(make_json(r), "resource nested");
+        assertRegex("response-body: \"string of [0-9]+ bytes\"", r.error.message,
+            "resource nested: a body below the top level is given by its size");
+        assertRegex("Body: \"string of [0-9]+ bytes\"", r.error.message,
+            "resource nested: a body in a list is given by its size");
+        r = post({"jsonrpc": "2.0", "id": 121, "method": "tools/call",
+            "params": {"name": "protocol_nested", "arguments": {}}});
+        checkClean(make_json(r), "tool protocol nested");
+        assertRegex("^MCP-SESSION-ERROR: nested", r.error.message, "tool protocol nested: the error");
+    }
+
+    statusMessageTest() {
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 130, "method": "resources/read",
+            "params": {"uri": "test://status-msg"}});
+        checkClean(make_json(r), "status message");
+        assertRegex("^REST-RESPONSE-ERROR: HTTP 401 Unauthorized; access_token=<masked>", r.error.message,
+            "the status message is masked");
+    }
+
+    defaultFormatTest() {
+        # the application gives its clients no details: every error of its code is the error code only (qore#9312),
+        # and an error code that is not a string or an integer a masked text (qore#9390)
+        handler.detail = False;
+        on_exit handler.detail = True;
+        string masked = McpServerHandler::ToolErrorMaskedDesc;
+
+        hash<auto> err = parse_json(callTool("json_body", {"path": "json"}));
+        assertEq({"err": "HTTP-CLIENT-RECEIVE-ERROR", "desc": masked}, err, "tool: the error code only");
+        err = parse_json(callTool("int_code", {}));
+        assertEq({"err": 401, "desc": masked}, err, "tool: an integer error code only");
+        err = parse_json(callTool("rest_direct", {"path": "direct-errhash"}));
+        checkClean(make_json(err), "tool direct-errhash");
+        checkErrCode(err.err, "default tool direct-errhash");
+        assertEq(masked, err.desc, "tool direct-errhash: the masked description");
+
+        foreach string uri in ("test://json", "test://io-shape", "test://nested", "test://status-msg") {
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 140, "method": "resources/read", "params": {"uri": uri}});
+            checkClean(make_json(r), "default resource " + uri);
+            assertRegex(": " + masked + "$", r.error.message, uri + ": the error code only");
+        }
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 141, "method": "prompts/get", "params": {"name": "direct-text"}});
+        assertEq("MCP-PROMPT-ERROR: REST-RESPONSE-ERROR: " + masked, r.error.message, "prompt: the error code only");
+
+        r = post({"jsonrpc": "2.0", "id": 142, "method": "tools/call",
+            "params": {"name": "rest_task", "arguments": {"path": "direct-text"}, "task": {}}});
+        hash<auto> res = post({"jsonrpc": "2.0", "id": 143, "method": "tasks/result",
+            "params": {"taskId": r.result.task.taskId}});
+        checkClean(make_json(res), "default legacy task");
+        assertRegex("REST-RESPONSE-ERROR.*" + masked, res.error.message, "legacy task: the error code only");
+
+        r = modernPost("tools/call", {"name": "rest_task", "arguments": {"path": "direct-text"}, "task": {}});
+        hash<auto> task = pollTask(r.result.task.taskId);
+        assertEq("failed", task.status, "modern task: the task fails");
+        assertEq("REST-RESPONSE-ERROR: " + masked, task.error.message, "modern task: the error code only");
+    }
+
+    dropArgTest() {
+        # the application gives its clients the description of an error without its argument: the description of
+        # a REST error response is its summary all the same, as the body in it can hold a credential that no masking
+        # finds (qore#9390)
+        handler.drop_arg = True;
+        on_exit handler.drop_arg = False;
+        foreach string path in (DirectPaths) {
+            hash<auto> err = parse_json(callTool("rest_direct", {"path": path}));
+            checkClean(make_json(err), "drop-arg tool " + path);
+            hash<auto> r = post({"jsonrpc": "2.0", "id": 150, "method": "resources/read",
+                "params": {"uri": "test://" + path}});
+            assertTrue(exists r.error, path + ": the read fails");
+            checkClean(make_json(r), "drop-arg resource " + path);
+        }
+    }
+
+    #! checks the masked text of an upstream error code that is a hash or a list
+    private checkErrCode(auto err, string label) {
+        assertEq(NT_STRING, err.typeCode(), label + ": the error code is a text");
+        assertRegex("UPSTREAM", err ?? "", label + ": the error code");
+        assertRegex("<masked>", err ?? "", label + ": the error code is masked");
+    }
+
+    #! checks a client error message for an upstream error code that is a hash or a list
+    private checkErrCodeMessage(*string msg, string label) {
+        assertTrue(exists msg, label + ": an error is given");
+        checkClean(msg ?? "", label);
+        assertNRegex("RUNTIME-TYPE-ERROR", msg ?? "", label + ": no type error");
+        assertRegex("UPSTREAM.*<masked>", msg ?? "", label + ": the masked error code");
+        assertRegex("upstream failure", msg ?? "", label + ": the description");
+    }
+
+    #! checks the error code and the description that the client gets for the error of an upstream path
+    private checkDirect(string path, *string err, *string desc, string label) {
+        if (path == "direct-errdesc") {
+            # the upstream's own error: its description is masked, and its detail kept
+            assertEq("UPSTREAM", err, label + ": the error code");
+            assertRegex("^" + Detail + ": bad token <masked>", desc, label + ": the masked description");
+        } else {
+            # the body in the description: a summary of the response instead
+            assertEq("REST-RESPONSE-ERROR", err, label + ": the error code");
+            assertRegex("^HTTP (401|500) .* response received; its body is not given \\(text/(plain|html)",
+                desc ?? "", label + ": the summary of the response");
+        }
+    }
+
+    #! posts a modern (stateless) MCP request; returns the parsed response
+    private hash<auto> modernPost(string method, *hash<auto> params) {
+        HTTPClient c({"url": mcp_url, "timeout": HangGuard});
+        on_exit c.disconnect();
+        hash<auto> p = (params ?? {}) + {"_meta": ModernMeta};
+        hash<auto> hdr = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: ModernVersion,
+            McpClient::McpMethodHeader: method,
+        };
+        if (*string name = McpClient::mcp_name_header_value(method, p)) {
+            hdr{McpClient::McpNameHeader} = McpClient::mcp_encode_header_value(name);
+        }
+        hash<auto> resp = c.send(make_json({"jsonrpc": "2.0", "id": 70, "method": method, "params": p}), "POST",
+            "/", hdr, False);
+        auto body = resp.body;
+        return parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+    }
+
+    #! polls a modern task until it ends; the deadline is a hang guard only
+    private hash<auto> pollTask(string task_id) {
+        date deadline = microseconds(clock_get_monotonic_us()) + HangGuard;
+        while (True) {
+            hash<auto> task = modernPost("tasks/get", {"taskId": task_id}).result;
+            if (task.status != "working" && task.status != "input_required") {
+                return task;
+            }
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
+                throw "TEST-ERROR", sprintf("task %y did not end: %y", task_id, task);
+            }
+            usleep(25ms);
+        }
+    }
+
+    private checkClean(string str, string label) {
+        assertFalse(str.find(Token) >= 0, label + ": no token: " + str);
+        assertFalse(str.find(Password) >= 0, label + ": no password: " + str);
+        # no part of the credentials either
+        assertNRegex("Zq9390|Pw9390", str, label + ": no part of a credential");
+    }
+
+    #! calls a tool and returns the text of its error result
+    private string callTool(string name, hash<auto> args) {
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": name, "arguments": args}});
+        assertTrue(r.result.isError, name + ": the call fails");
+        return r.result.content[0].text;
+    }
+
+    #! posts a JSON-RPC message; returns the parsed response, if any
+    private auto post(auto msg, *reference<hash<auto>> info) {
+        hash<auto> hdr = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpSessionHeader} = session;
+        }
+        hash<auto> my_info;
+        hash<auto> resp = hc.send(make_json(msg), "POST", "/", hdr, False, \my_info);
+        info = my_info;
+        auto body = resp.body;
+        if (!body.val()) {
+            return;
+        }
+        return parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+    }
+}
+
