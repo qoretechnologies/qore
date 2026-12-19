@@ -181,7 +181,14 @@ def runtime_matched_script(kind, nargs, n0, n1):
     params = param + rest
     # the other variant, which the calls do not match: its first parameter takes another type
     other_params = "%s %s%s" % (other, pname, rest)
-    args = ", ".join("l[(i + %d) %% 4]" % k if k else "l[i % 4]" for k in range(nargs))
+    if kind == "object" and nargs > RUNTIME_MATCHED_MANY_NARGS:
+        # Only the first argument selects the variant. Compiling hundreds of distinct index expressions
+        # twice per Program under Callgrind can exhaust the subprocess timeout (#9308). Pass one object
+        # to the remaining parameters, still binding every slot and growing the same argument list.
+        decl += "\nT spare();"
+        args = "l[i % 4]" + ", spare" * (nargs - 1)
+    else:
+        args = ", ".join("l[(i + %d) %% 4]" % k if k else "l[i % 4]" for k in range(nargs))
     return """%%modern
 %(decl)s
 int sub f(%(params)s) { %(body)s }
@@ -391,6 +398,17 @@ foreach string script in (ARGV) {
 
 class ParseAllocCallsTest(unittest.TestCase):
     """The count of the allocation calls in a callgrind output file"""
+
+    def test_many_parameters_use_one_dynamic_argument_read(self):
+        # Bound the work compiled under Callgrind without changing the arity or resolving the overload at parse time.
+        for nargs in MANY_LOCALS_NARGS + (RUNTIME_MATCHED_GROWING_NARGS,):
+            script = runtime_matched_script("object", nargs, 20, 120)
+            calls = re.findall(r"t \+= f\((.*)\);", script)
+            self.assertEqual(len(calls), 2)
+            for args in calls:
+                self.assertEqual(len(args.split(", ")), nargs)
+                self.assertEqual(args.count("l["), 1)
+                self.assertTrue(args.startswith("l[i % 4], "))
 
     def test_parse_alloc_calls(self):
         # the name compression of callgrind's output: a name is given once with its id, then by its id alone
