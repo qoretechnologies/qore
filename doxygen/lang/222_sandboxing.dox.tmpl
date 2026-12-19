@@ -2947,13 +2947,17 @@ authenticate();
       identity endpoint) are protected from sandboxed code only as far as the network policy of its sandbox blocks
       them, as such code can request them itself if it may connect to them
     - the process's default Kerberos credential, the default credential cache and keytab and their names, the listing
-      of the host's credential caches, the credential stores that are not files (KCM, KEYRING, API, MSLSA) and the
-      credentials and datasources that the host's SqlUtil credential resolver and deserializer give are refused
-      regardless: they are a boundary also for sandboxed code that is not restricted from external information, as
-      such code reaches them only through the library; a file-backed credential cache or keytab that the caller names
-      (\c FILE:, \c DIR:, for example \c FILE:/tmp/krb5cc_<uid> or \c /etc/krb5.keytab) is protected only as far as
-      the file system policy of its sandboxes (and a restriction from the file system) is, as such code could read the
-      file itself
+      of the host's credential caches and the credential stores that are not files (KCM, KEYRING, API, MSLSA) are
+      refused regardless, and the credentials and datasources that the host's SqlUtil credential resolver and
+      deserializer give are refused to restricted code, tenants and code that a sandbox at the enforcement level
+      @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs (SqlUtil gives them to trusted code that only
+      sandboxes that allow uncontrolled APIs govern at the enforcement level
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", as to code with no sandbox; see
+      @ref sqlutil_sandbox_connection_host_secrets): they are a boundary also for sandboxed code that is not restricted
+      from external information, as such code reaches them only through the library; a file-backed credential cache
+      or keytab that the caller names (\c FILE:, \c DIR:, for example \c FILE:/tmp/krb5cc_<uid> or
+      \c /etc/krb5.keytab) is protected only as far as the file system policy of its sandboxes (and a restriction from
+      the file system) is, as such code could read the file itself
 
     Each module has a function or method that answers for its credentials
     (@ref AwsRestClient::AwsRestClientBase::hostCredentialsAllowed() "AwsRestClientBase::hostCredentialsAllowed()",
@@ -2981,9 +2985,14 @@ authenticate();
     - \c SqlUtil restores no datasource with the credentials that the host's credential resolver
       (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()") gives,
       nor with the datasource that the host's deserializer
-      (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()") gives
-      (\c PERMISSION-DENIED), and @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()"
-      is @ref False, so data providers take no options (passwords and client secrets) from the environment
+      (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()") gives, for restricted
+      code, tenants and code that a sandbox at the enforcement level
+      @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs (\c PERMISSION-DENIED); it gives them to
+      trusted code that only sandboxes that allow uncontrolled APIs govern at the enforcement level
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", as to code with no sandbox (see
+      @ref sqlutil_sandbox_connection_host_secrets), and
+      @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()" is @ref False, so data providers
+      take no options (passwords and client secrets) from the environment
     - the proxy of the environment is given without its user name and password
       (@ref HttpClientIo::get_proxy_url_from_environment() "get_proxy_url_from_environment()", also for
       @ref UrlDownloader::UrlDownloader "UrlDownloader")
