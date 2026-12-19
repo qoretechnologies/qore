@@ -77,6 +77,7 @@ class QmodCompileEnvTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory(prefix="qore-qmod-compile-env-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
+        self._mtime_step = 1_000 if self.generator == "Ninja" else 1_000_000_000
         self.source, self.build = self.root / "source", self.root / "build"
         (self.source / "qlib").mkdir(parents=True)
         for name in ("Probe", "Other"):
@@ -126,15 +127,30 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
 
     def touch(self, *paths):
         """Makes @p paths strictly newer than every other file in the test tree so that coarse kernel timestamp ticks
-        cannot leave an edited input with the same mtime as Makefile, build.ninja or a prior output"""
+        or whole-second filesystems cannot leave an edited input with the same mtime as Makefile, build.ninja or a
+        prior output"""
+        if not paths:
+            return
         newest = max(p.lstat().st_mtime_ns for p in [self.root, *self.root.rglob("*")])
         # Makefiles may compare whole seconds (e.g. GNU Make 3.81) and settle() shifts them back by whole seconds;
-        # Ninja records output mtimes in .ninja_log at nanosecond precision, so keep its bump tiny (1 us) to stay
-        # ahead of .ninja_log without pushing inputs past the outputs written by the build.
-        step = 1_000 if self.generator == "Ninja" else 1_000_000_000
-        target = newest + step
-        for path in paths:
+        # Ninja records output mtimes in .ninja_log at nanosecond precision, so start with a small bump (1 us) and
+        # verify the filesystem actually stored a strictly newer mtime, stepping up to coarser representable
+        # resolutions (1 ms, 1 s, 2 s) when sub-second timestamps are truncated.
+        steps = (1_000, 1_000_000, 1_000_000_000, 2_000_000_000) if self.generator == "Ninja" else (
+            1_000_000_000, 2_000_000_000)
+        probe = paths[0]
+        target = None
+        for step in steps:
+            candidate = newest + step
+            os.utime(probe, ns=(candidate, candidate))
+            if probe.lstat().st_mtime_ns > newest:
+                target = candidate
+                self._mtime_step = max(self._mtime_step, step)
+                break
+        self.assertIsNotNone(target, f"could not advance mtime of {probe} past {newest}")
+        for path in paths[1:]:
             os.utime(path, ns=(target, target))
+            self.assertGreater(path.lstat().st_mtime_ns, newest)
 
     def settle(self):
         """Shifts the test tree back before a build so that no file is newer than a file written now, preventing
@@ -147,8 +163,12 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         finally:
             probe.unlink()
         if self.generator == "Ninja":
-            if newest > now:
-                self.shift(now - newest)
+            excess = newest - now
+            if excess > 0:
+                # Shift by a multiple of the filesystem's representable step so coarse timestamps never collapse
+                # two distinct steps into the same tick while keeping nanosecond filesystems within 1 us.
+                unit = self._mtime_step
+                self.shift(-(-(-excess // unit) * unit))
             return
         excess = newest - (now - 1_000_000_000)
         if excess > 0:
@@ -419,6 +439,33 @@ set(QORE_QMOD_COMPILE_DEPENDS_Probe provider-jar "{generated.as_posix()}")
             "Other.qmod": {"QORE_MODULE_DIR": "metadata-env"},
         }, self.build_all())
         self.assertEqual({}, self.build_all(), "nothing changed: nothing is compiled")
+
+    def test_coarse_mtime_filesystem_reconfigures_and_rebuilds(self):
+        """On a whole-second mtime filesystem (where a sub-second bump rounds back to the existing timestamp),
+        touch() falls back to a representable step so settings edits still trigger reconfiguration and builds"""
+        orig_utime = os.utime
+        tick = 1_000_000_000
+
+        def coarse_utime(path, *args, **kwargs):
+            if "ns" in kwargs:
+                kwargs["ns"] = tuple(t // tick * tick for t in kwargs["ns"])
+            return orig_utime(path, *args, **kwargs)
+
+        os.utime = coarse_utime
+        self.addCleanup(setattr, os, "utime", orig_utime)
+        self.shift(0)
+        self.shift(2_000_000_000)
+        build_file = self.build / ("build.ninja" if self.generator == "Ninja" else "Makefile")
+        self.settings('set(QORE_QMOD_COMPILE_ENV_Probe "QMOD_ENV_TEST_ONE=coarse")\n')
+        self.assertGreater((self.source / "settings.cmake").lstat().st_mtime_ns, build_file.lstat().st_mtime_ns)
+        self.assertEqual({
+            "Probe.qmod": {"QMOD_ENV_TEST_ONE": "coarse", "QORE_MODULE_DIR": "metadata-env"},
+            "Other.qmod": {"QORE_MODULE_DIR": "metadata-env"},
+        }, self.build_all())
+        self.assertEqual({}, self.build_all(), "nothing changed: nothing is compiled")
+        before = max(p.lstat().st_mtime_ns for p in [self.root, *self.root.rglob("*")])
+        self.touch(self.input)
+        self.assertGreater(self.input.lstat().st_mtime_ns, before)
 
 
 class QmodCompileEnvNinjaTest(QmodCompileEnvTest):
