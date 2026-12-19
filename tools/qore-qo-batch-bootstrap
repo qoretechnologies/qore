@@ -28,10 +28,10 @@ lock_path="${bootstrap_stamp}.lock"
 # this one rather than threaded through every caller's argument list.
 lock_tool=${QORE_QCC_LOCK_HELPER:-$(dirname "$0")/qore-qo-lock}
 outputs_file=
-# A copy of what the batch compile wrote to its standard error, and its exit
-# status; see run_batch_script().
+# A copy of what the batch compile wrote to its standard error, and the
+# directory of the FIFO that carries it to tee; see run_batch_script().
 batch_errors=
-batch_status=
+batch_fifo_dir=
 # The ordering token's state before this run advanced it, and whether the run
 # reached its publication.
 #
@@ -232,8 +232,8 @@ cleanup() {
     if [ -n "$batch_errors" ]; then
         rm -f "$batch_errors"
     fi
-    if [ -n "$batch_status" ]; then
-        rm -f "$batch_status"
+    if [ -n "$batch_fifo_dir" ]; then
+        rm -rf "$batch_fifo_dir"
     fi
     # The group lock is not removed here, or anywhere: it is an fcntl lock held by
     # the process that re-executed this script, and the kernel drops it when that
@@ -651,26 +651,30 @@ date_generation_change
 #  Its standard error still reaches this script's as it is written, and a copy of
 #  it is kept in batch_errors so that a failure can be explained where it is
 #  reported: a qcc error printed above several screens of other build output is
-#  easy to miss, and the build then fails somewhere else (qore#7723).  The status
-#  is passed through a file because the compile runs on the left of a pipeline,
-#  whose status is that of tee.
-#  `$?` after a NEGATED condition is the negation's status, not the command's, so
-#  the batch status has to be captured in the else branch.
+#  easy to miss, and the build then fails somewhere else (qore#7723).  The copy is
+#  made by a tee that reads the compile's standard error from a FIFO, so that the
+#  compile keeps its standard output and every other descriptor that it inherits:
+#  a spare descriptor number for swapping the two outputs can be one of the GNU
+#  make jobserver's descriptors, which make 4.3 leaves open in every recipe, and
+#  closing it for the compile gave qcc's next file that number, which qcc then
+#  took for the jobserver's read end (qore#9490).
 run_batch_script() {
     if [ -z "$batch_errors" ]; then
         batch_errors=$(mktemp "${TMPDIR:-/tmp}/qore-qo-batch-errors.XXXXXX")
-        batch_status=$(mktemp "${TMPDIR:-/tmp}/qore-qo-batch-status.XXXXXX")
+        batch_fifo_dir=$(mktemp -d "${TMPDIR:-/tmp}/qore-qo-batch-fifo.XXXXXX")
+        mkfifo "$batch_fifo_dir/stderr"
     fi
-    {
-        {
-            if sh "$batch_script" 2>&1 1>&3 3>&-; then
-                printf '0\n' > "$batch_status"
-            else
-                printf '%s\n' "$?" > "$batch_status"
-            fi
-        } | tee "$batch_errors" >&2
-    } 3>&1
-    batch_rc=$(cat "$batch_status")
+    tee "$batch_errors" < "$batch_fifo_dir/stderr" >&2 &
+    batch_tee_pid=$!
+    # `$?` after a NEGATED condition is the negation's status, not the command's,
+    # so the batch status has to be captured in the else branch.
+    if sh "$batch_script" 2> "$batch_fifo_dir/stderr"; then
+        batch_rc=0
+    else
+        batch_rc=$?
+    fi
+    # the copy is complete once tee has read the end of the FIFO
+    wait "$batch_tee_pid"
 }
 
 #! Prints why the batch compile failed: its first error, or else its last lines.

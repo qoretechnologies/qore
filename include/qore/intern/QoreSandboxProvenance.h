@@ -145,6 +145,11 @@ private:
     @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
     a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
     lends, so that it can hold what that code may use (see qore_object_private::lent_state)
+    @param unmanaged_sandboxed if not nullptr, set to true if nothing is recorded (nullptr is returned) while the code
+    of a sandboxed %Program (by its flag, see qore_program_is_sandboxed()) is on the thread's stack as the lookups of
+    its sandbox walk it, though no sandbox manager governs it (C++ code removed the %Program's manager with
+    QoreProgram::setSandboxManager(), for example), else left unchanged; looked up only once a sandbox was ever seen
+    in the process (qore#9328)
 
     In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
     the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code
@@ -152,7 +157,7 @@ private:
 */
 DLLLOCAL QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm = nullptr,
     bool spans = false, bool* capability = nullptr, QoreSandboxContext** undetached = nullptr,
-    bool builtin_class = false, bool* lent_state = nullptr);
+    bool builtin_class = false, bool* lent_state = nullptr, bool* unmanaged_sandboxed = nullptr);
 
 //! Returns true if an object of a module's class that the calling code creates now would record a provenance
 /** As qore_capture_sandbox_provenance() decides for module code: a governing sandbox (also a trusted one, unless a

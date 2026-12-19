@@ -46,6 +46,17 @@ def packages_of(installed_path, patterns):
     return sorted({package for pattern, package in patterns if fnmatch.fnmatchcase(installed_path, pattern)})
 
 
+def metadata_owners(patterns):
+    """returns packages whose debian/*.install pattern owns usr/share/qore/metadata or any path beneath it"""
+    return sorted({
+        package for pattern, package in patterns
+        if pattern.rstrip("/") == "usr/share/qore/metadata"
+        or pattern.startswith("usr/share/qore/metadata/")
+        or fnmatch.fnmatchcase("usr/share/qore/metadata/", pattern)
+        or fnmatch.fnmatchcase("usr/share/qore/metadata/core/x.meta.json", pattern)
+    })
+
+
 class DebianInstalledFilesTest(unittest.TestCase):
     def setUp(self):
         self.patterns = install_patterns()
@@ -74,6 +85,28 @@ class DebianInstalledFilesTest(unittest.TestCase):
     def test_qdbg_mcp_is_a_debug_tool(self):
         self.assertEqual(["qore-debug-tools"], packages_of("usr/bin/qdbg-mcp", self.patterns))
         self.assertEqual(["qore-debug-tools"], packages_of("usr/share/man/man1/qdbg-mcp.1", self.patterns))
+
+    def test_runtime_api_metadata_is_in_stdlib(self):
+        self.assertEqual(["qore-stdlib"], packages_of("usr/share/qore/metadata/", self.patterns))
+        self.assertEqual(["qore-stdlib"], metadata_owners(self.patterns))
+
+    def test_metadata_owners_boundary(self):
+        base = [("usr/share/qore/metadata/", "qore-stdlib")]
+        cases = [
+            ("sibling directory stays green", base + [("usr/share/qore/metadata-other/", "libqore-dev")],
+             ["qore-stdlib"]),
+            ("sibling glob stays green", base + [("usr/share/qore/metadata-other/*.json", "libqore-dev")],
+             ["qore-stdlib"]),
+            ("child glob duplicate fails", base + [("usr/share/qore/metadata/*.json", "libqore-dev")],
+             ["libqore-dev", "qore-stdlib"]),
+            ("child subdir duplicate fails", base + [("usr/share/qore/metadata/core/", "libqore-dev")],
+             ["libqore-dev", "qore-stdlib"]),
+            ("exact dir without slash duplicate fails", base + [("usr/share/qore/metadata", "libqore-dev")],
+             ["libqore-dev", "qore-stdlib"]),
+        ]
+        for label, patterns, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(expected, metadata_owners(patterns))
 
 
 if __name__ == "__main__":

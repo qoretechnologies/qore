@@ -47,11 +47,13 @@
 # enable all warnings
 
 module OracleSqlUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 /*  Version History: see docs below
@@ -207,6 +209,12 @@ UPDATE orders SET placed_at_plain = CAST((placed_at_z AT TIME ZONE 'America/New_
     verification is complete. Oracle DDL commits implicitly; record each completed step for recovery.
 
     @section oraclesqlutil_relnotes Release Notes
+
+    @subsection oraclesqlutil_v1_7 OracleSqlUtil v1.7
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @subsection oraclesqlutil_v1_6 OracleSqlUtil v1.6
     - updated to use the @ref oraclesqlutilbaseintro module for the base implementation

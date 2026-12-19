@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.22
+%requires(reexport) DataProvider >= 3.23
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
@@ -398,7 +398,7 @@ module CdsRestDataProvider {
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.22 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.23 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection cdsrestdataprovider_v2_2 CdsRestDataProvider v2.2
     - \c CdsRestDataProvider::registerChild() and \c BcRestDataProvider::registerChild() cannot be called by

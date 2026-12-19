@@ -138,7 +138,7 @@ public class PublishedSchemaObject inherits Qore::Serializable {
 
         @return the value that \a publish returns
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     auto runPublication(code publish) {
         return publish();
@@ -158,7 +158,7 @@ public class PublishedSchemaObject inherits Qore::Serializable {
 
         @return the value that \a code returns
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     private static auto runWithSchemaLock(code code) {
         _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
@@ -1248,7 +1248,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the publication walk
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     static freezePublishedObjects(auto value) {
         DataProvider::publishObjects(value, False);
@@ -1262,7 +1262,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @throw DATA-PROVIDER-REGISTRATION-DENIED the value cannot be published
         @throw SANDBOX-REGISTRATION-BUSY another thread holds a lock needed by the check
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     static checkPublication(auto value) {
         DataProvider::publishObjects(value, True);
@@ -1306,7 +1306,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         nested in it, the caller is sandboxed, or the batch holds a value of another owner): the caller publishes
         \a value itself
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     static bool deferPublishedObject(auto value, code commit, *PublishedSchemaObject owner) {
         if (exists _dp_pub_batch && !SandboxManager::isSandboxed()) {
@@ -1334,7 +1334,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         call; code that a sandbox governs cannot call it (a class that sandboxed code declares cannot use the private
         methods of a class that trusted code declared), so it can neither add nor end a record of a thread
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     static bool holdsSchemaLock() {
         return _dp_schema_locks > 0;
@@ -1359,7 +1359,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @return the value that \a code returns
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     static auto runRegistrationScope(code code) {
         *bool prev_scope = _dp_reg_scope;
@@ -1381,7 +1381,7 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @param action the name of the action
         @param owner the shared object that the definition reaches and whose writers its publication is to exclude
 
-        @since DataProvider 3.22
+        @since DataProvider 3.23
     */
     static noteRegistrationOwner(string app, string action, PublishedSchemaObject owner) {
         if (!_dp_reg_scope || SandboxManager::isSandboxed()) {
@@ -1423,6 +1423,126 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     */
     static bool mayRegisterShared() {
         return DataProviderSandboxState::mayRegisterShared();
+    }
+
+    #! Runs the build of a process-wide cache whose content depends only on library code, as library code for any caller
+    /** A module that keeps the data types that it builds for every caller in a process-wide (static) cache, and
+        freezes them (see AbstractDataProviderType::freeze()), builds them in a call that the first caller made: for a
+        caller that a sandbox governs, the types and fields built belong to that caller's tenant (qore#8966), which
+        @ref AbstractDataProviderType::freeze() "freeze()" refuses to share, so a domain tenant's call never fills the
+        cache, and the module cannot be used by domain tenants until code that no sandbox governs fills it first
+        (qore#8971).  This method runs the build as library code instead, so that the caller's sandbox neither owns
+        nor records itself in what the cache keeps, and every caller gets the same shared types, whichever caller
+        needed them first.
+
+        The rule (qore#8245): a cache whose content depends only on the code of the library, with no input from the
+        caller (constants, the module's own metadata, a document that trusted code published), is built here.  What the
+        caller supplies (a schema, a type, options, a connection or its data) never is: library code would act on the
+        caller's data with no sandbox, and the types are the caller's, not every caller's; they are built for the
+        caller (see AbstractDataProviderType::runTenantTypeBuild() for the schema modules).  The callback validates
+        its arguments against the module's own data, builds into local variables, and publishes the result in one
+        store under a lock that it takes, keeping the value that another thread stored first, so that a failed build
+        or a lost race leaves no partial cache.
+
+        For a caller that no sandbox governs and that is not restricted, \a build runs directly.  Otherwise the
+        build runs through \a capability, a capability that the module created when it was initialized with
+        @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()", the only way
+        for code that a sandbox with an isolation domain governs, or restricted code, to run a build as library code;
+        its callback is \a build.  Without a capability, a caller that a trusted sandbox without an isolation domain
+        governs runs \a build in @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()", which
+        refuses restricted code and code that a sandbox with an isolation domain governs.  For such a caller without
+        a capability the build fails with \c DATA-PROVIDER-LIBRARY-BUILD-ERROR, which names \a capability_error (the
+        reason that the module could not create the capability), if the module gives one; otherwise \a build runs as
+        the caller's code, and fails closed there (as before).  The module must therefore record why
+        its capability could not be created (it can fail if the code that loaded the module first cannot create
+        one), and not hide it.
+
+        A build that the caller can start for many keys (a module whose library-only key space is large, such as the
+        APIs of a catalog) keeps what it builds for the life of the process, and the memory is charged to no caller
+        (see @ref Qore::SandboxManager::createTrustedBuildCall() "createTrustedBuildCall()"): the module bounds the key
+        space by its own data (the callback accepts only keys of that data), so the total is bounded by it, not by
+        the callers.
+
+        @param capability the capability that the module created for \a build, or @ref nothing
+        @param build the build, a callback of the module's own code, which takes no code or object of the caller
+        @param args the arguments for \a build; library data only, looked up by \a build in the module's own data
+        @param capability_error why the module could not create \a capability, if it could not; @ref nothing if it
+        did or if the module does not record it
+
+        @return the value that \a build returns
+
+        @throw DATA-PROVIDER-LIBRARY-BUILD-ERROR the caller can run the build only through a capability, which the
+        module could not create (the message names \a capability_error)
+
+        @since DataProvider 3.22
+
+        @par Example:
+        @code{.py}
+class MyProvider {
+    private:internal {
+        # created when the module is initialized, before any caller's code runs; the reason is kept if it fails
+        static *string build_error;
+        static *code type_build = MyProvider::initBuild(\MyProvider::buildType());
+        static hash<string, AbstractDataProviderType> types;
+        static Mutex lck();
+        const Names = ("a", "b");
+    }
+
+    static AbstractDataProviderType getType(string name) {
+        return types{name} ?? cast<AbstractDataProviderType>(DataProvider::runLibraryBuild(type_build,
+            \MyProvider::buildType(), (name,), build_error));
+    }
+
+    private:internal static *code initBuild(code callback) {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", callback);
+        } catch (hash<ExceptionInfo> ex) {
+            build_error = sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    private:internal static AbstractDataProviderType buildType(string name) {
+        # the only input is the name, which is checked against the module's own data
+        if (!inlist(name, Names)) {
+            throw "MY-ERROR", sprintf("unknown type %y", name);
+        }
+        AutoLock al(lck);
+        # the first value stored is kept
+        return types{name} ?? (types{name} = MyProvider::makeFrozenType(name));
+    }
+}
+        @endcode
+    */
+    static auto runLibraryBuild(*code capability, code build, *softlist<auto> args, *string capability_error) {
+        bool governed = SandboxManager::isSandboxed();
+        bool restricted = SandboxManager::isRestricted();
+        if (!governed && !restricted) {
+            return call_function_args(build, args);
+        }
+        if (capability) {
+            return call_function_args(capability, args);
+        }
+        if (governed && !restricted) {
+            # SandboxManager::callDetached() refuses code that a sandbox with an isolation domain governs, and a
+            # sandbox that more than one domain governs: it fails closed
+            bool domain = True;
+            try {
+                domain = boolean(SandboxManager::getCallerIsolationDomain());
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
+                    rethrow;
+                }
+            }
+            if (!domain) {
+                return SandboxManager::callDetached(build, args);
+            }
+        }
+        if (capability_error) {
+            throw "DATA-PROVIDER-LIBRARY-BUILD-ERROR", sprintf("the build cannot run as library code for a caller that "
+                "a sandbox with an isolation domain governs, or for restricted code, as the module could not create "
+                "its build capability: %s", capability_error);
+        }
+        return call_function_args(build, args);
     }
 
     # process-wide registry getter (qore#8245)

@@ -53,8 +53,8 @@ module DataProvider {
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync());
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
-    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.22";
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
+    version = "3.23";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2004,7 +2004,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_22 DataProvider v3.22
+    @section dataprovider_v3_23 DataProvider v3.23
     - the data types, fields and schema objects that a process-wide catalog or registry stores are published:
       shared with every Program and immutable (see
       @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"); a value
@@ -2029,6 +2029,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       initialization of the application, either of which can need the lock of that schema, is refused with
       \c DATA-PROVIDER-LAZY-INIT-ERROR or \c SHARED-INIT-CYCLE instead of waiting for ever (see
       @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
+    @section dataprovider_v3_22 DataProvider v3.22
+    - added @ref DataProvider::DataProvider::runLibraryBuild() "DataProvider::runLibraryBuild()", which a module uses
+      to fill a process-wide cache of data types whose content depends only on library code as library code, so that
+      a first call by code that the sandbox of an isolation domain governs fills it with types that every caller
+      shares and that @ref DataProvider::AbstractDataProviderType::freeze() "freeze()" accepts, as a first call by
+      trusted code does (<a href="https://github.com/qoretechnologies/qore/issues/8971">issue 8971</a>)
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section dataprovider_v3_21 DataProvider v3.21
     - added @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" (inherited by

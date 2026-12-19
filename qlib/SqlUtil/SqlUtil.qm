@@ -45,13 +45,13 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.14.0";
+    version = "3.15.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
     # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
-    domains = "PROCESS_CONTROL";
+    domains = "DATABASE,PROCESS_CONTROL";
 }
 
 # version history is included below in the docs
@@ -826,6 +826,15 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_15_0 SqlUtil v3.15.0
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - an identity column whose \c identity_generation is not \c "by default", \c "always" or
+      \c "by default on null" raises \c COLUMN-ERROR when its SQL is generated
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section sqlutilv3_14_0 SqlUtil v3.14.0
     - code that may not take the connection of an object that it does not own (code restricted from external
@@ -12983,6 +12992,10 @@ column.setDdlName("order");
 
         #! SQL standard identity clause; drivers with a different syntax override this method
         private string getIdentitySql(AbstractTable t) {
+            if (!inlist(identity_generation, ("by default", "always", "by default on null"))) {
+                throw "COLUMN-ERROR", sprintf("column %y: invalid identity_generation %y; expecting \"by default\", "
+                    "\"always\", or \"by default on null\"", name, identity_generation);
+            }
             string clause = " generated " + identity_generation + " as identity";
             if (identity_start != 1 || identity_increment != 1) {
                 clause += sprintf(" (start with %d increment by %d)", identity_start, identity_increment);

@@ -358,9 +358,14 @@ AbstractAuthenticator sub recording_auth() {
     return new TenantRecordingAuth();
 }
 
-# the code of the tenant assigns the authenticator of a handler (the member is public)
-sub set_auth(AbstractHttpRequestHandler h, *AbstractAuthenticator auth) {
-    h.auth = auth;
+# the code of the tenant tries to set the authenticator of a handler: setAuthenticator() refuses restricted code;
+# returns the error code of the refusal
+*string sub set_auth(AbstractHttpRequestHandler h, *AbstractAuthenticator auth) {
+    try {
+        h.setAuthenticator(auth);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
 }
 
 # returns the paths of the values of the server in a request context, which restricted code never gets: the keys of
@@ -1348,10 +1353,11 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     recordedTest() {
         Program t = tenantProgram();
-        # the code of the tenant removes the authenticator of the handler: the declaration stays recorded
-        AbstractHttpRequestHandler h = t.callFunction("handler", platformAuth());
-        t.callFunction("set_auth", h, NOTHING);
-        assertFalse(exists h.auth, "the tenant removed the authenticator");
+        # the code of the tenant cannot remove the authenticator of the handler: the declaration stays in force
+        PlatformAuth held = platformAuth();
+        AbstractHttpRequestHandler h = t.callFunction("handler", held);
+        assertEq("REQUEST-ERROR", t.callFunction("set_auth", h, NOTHING), "the tenant's attempt is refused");
+        assertEq(held, h.getAuthenticator(), "the handler still holds the authenticator");
         foreach string proto in (Protocols) {
             *hash<auto> rv = call(h, proto);
             if (rv) {
@@ -1361,7 +1367,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         # a declaration that could not be read when the authenticator was given is owed: refused until it can be
         PlatformAuth failing = platformAuth(True);
         AbstractHttpRequestHandler f = t.callFunction("handler", failing);
-        t.callFunction("set_auth", f, NOTHING);
+        assertEq("REQUEST-ERROR", t.callFunction("set_auth", f, NOTHING));
         assertEq(501, call(f, "h1").code, "owed");
         failing.setRaise(False);
         assertEq(Withheld, call(f, "h1").body - "request-uri", "the owed declaration was read");
@@ -1370,7 +1376,8 @@ l50Xb2GWQesIt9k5jF5IOw==
     twoAuthenticatorsTest() {
         Program t = tenantProgram();
         # a second trusted authenticator declares another parameter: the names of both are withheld
-        AbstractHttpRequestHandler h = t.callFunction("handler", platformAuth());
+        # (of a handler of trusted code: trusted code cannot call setAuthenticator() on a handler of restricted code)
+        DispatchingHandler h(t, platformAuth());
         h.setAuthenticator(new PlatformAuth(NOTHING, ("KEEP",)));
         foreach string proto in (Protocols) {
             *hash<auto> rv = call(h, proto);
@@ -1557,11 +1564,11 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     restrictedAuthInTrustedTest() {
         Program t = tenantProgram();
-        # the code of the tenant replaces the trusted authenticator of a trusted handler with its own: its
+        # trusted code replaces the trusted authenticator of a trusted handler with one of the tenant: its
         # authenticator does not get the declared credentials, and neither does the code that the handler calls
         foreach string proto in (Protocols) {
             DispatchingHandler d(t, platformAuth());
-            t.callFunction("set_auth", d, t.callFunction("recording_auth"));
+            d.setAuthenticator(t.callFunction("recording_auth"));
             *hash<auto> rv = call(d, proto);
             if (!rv) {
                 continue;
@@ -1572,6 +1579,11 @@ l50Xb2GWQesIt9k5jF5IOw==
             assertEq(0, msg.find("auth "), proto);
             assertEq(Withheld, parse_json(msg.substr(5)), "the authenticator of the tenant: " + proto);
         }
+        # the code of the tenant cannot do it: its attempt is refused and the handler keeps its authenticator
+        DispatchingHandler k(t, platformAuth());
+        AbstractAuthenticator held = k.getAuthenticator();
+        assertEq("REQUEST-ERROR", t.callFunction("set_auth", k, t.callFunction("recording_auth")));
+        assertEq(held, k.getAuthenticator(), "the trusted authenticator is kept");
     }
 
     multiplexedWebSocketTest() {

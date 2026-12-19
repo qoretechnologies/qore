@@ -96,6 +96,12 @@
     @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" (see
     @ref connectionprovider_3_6 "ConnectionProvider 3.6"; <a href="https://github.com/qoretechnologies/qore/issues/9491">issue 9491</a>).
 
+    @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
+    The member \c AbstractHttpRequestHandler::auth is private: use the new final \c getAuthenticator() and
+    @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
+    call; a host gives a handler of restricted code its authenticator in the constructor and checks it before
+    registering (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
     @par DataFrame Matrices and Vectors Now Have Typed Elements
     @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
     and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",
@@ -112,6 +118,11 @@
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
     declarations (see @ref variable_implicit_construction;
     <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
+
+    @par set_return_value() Is Allowed in Sandboxes and Checked When It Runs
+    @ref Qore::set_return_value() "set_return_value()" left the process-control domain: restricted code may set the
+    value that @ref Qore::Program::run() "Program::run()" returns to its host, but not the exit status of the process
+    (an exception at run time; <a href="https://github.com/qoretechnologies/qore/issues/9503">issue 9503</a>).
 
     @par File Polling Globs Match Whole Filenames
     File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
@@ -1435,11 +1446,11 @@
     a header name that is empty, not an ASCII HTTP token or a pseudo-header field name (earlier versions wrote such a
     name as given), so an HttpServer handler response with such a header name is not sent; see @ref socket_http_fields.
 
-    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
+    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token or Is a Pseudo-Header Field
     A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
     space, a separator or a character that is not ASCII raises \c HTTP-CLIENT-HEADER-ERROR (\c HTTP-CLIENT-OPTION-ERROR
-    for a default header) instead of being sent; one that starts with \c ":" is not sent over HTTP/1.1 (earlier
-    versions sent it as given), and is not refused; see @ref httpclient_header_names.
+    for a default header) instead of being sent, and so does one that starts with \c ":" (a pseudo-header field, which
+    the client sets itself) on every protocol (earlier versions sent it as given); see @ref httpclient_header_names.
 
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
@@ -2188,6 +2199,12 @@
     names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
     every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials;
     <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par Whether an Object Was Created Under a Sandbox
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
+    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
+    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
 
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -3484,9 +3501,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_22, @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
-        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
-        @ref dataprovider_v3_12 for all changes
+      - see @ref dataprovider_v3_23, @ref dataprovider_v3_23, @ref dataprovider_v3_21, @ref dataprovider_v3_20,
+        @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
+        @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all
+        changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3665,14 +3683,14 @@
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message
-      - see @ref gmaildataprovider_v1_2 for all changes
+      - see @ref gmaildataprovider_v1_3 and @ref gmaildataprovider_v1_2 for all changes
 
     - @ref googlecalendardataproviderintro "GoogleCalendarDataProvider" module
       - see @ref googlecalendardataprovider_v2_1 for all changes
 
     - @ref googledataproviderintro "GoogleDataProvider" module
       - Discovery documents are fetched with the TLS peer verified
-      - see @ref googledataprovider_v2_2 for all changes
+      - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
       - the clients and connections verify TLS peers by default (see @ref googlerestclient_tls_verification)
@@ -3996,7 +4014,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - a schema object that restricted code or a tenant was only lent gives it no connection (see
         @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.10.0) for all changes
+      - see @ref schema_relnotes (versions 1.5.0 to 1.12.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files
@@ -4629,7 +4647,7 @@
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
     - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
-      DataProvider 3.22, RestSchemaValidator 2.7, OpenApi3 1.3, Swagger 2.8, AsyncApi 1.1, RestClient 2.11, RestClientIo
+      DataProvider 3.23, RestSchemaValidator 2.7, OpenApi3 1.3, Swagger 2.8, AsyncApi 1.1, RestClient 2.11, RestClientIo
       1.2, RestHandler 1.8, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - a registration of REST schema actions publishes them with the schema's type build lock held, and the provider
       modules with several API descriptions register one list per description, so that a first read no longer fails

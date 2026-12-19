@@ -42,8 +42,8 @@ module QoreModelRegistry {
     # startup system-policy capabilities via createSystemPolicyCall() (ModelRegistry::initScratchDir() /
     # initOnnxTool()), and binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed()
     # and isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
-    domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.0.0";
+    domains = "PROCESS_CONTROL,UNCONTROLLED_API,DATABASE";
+    version = "1.1.0";
     desc = "user module providing an ML model registry with pluggable storage backends for versioning, tagging, and deployment management";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -373,6 +373,12 @@ reg.loadExecutable("torch-source", vid);
     @endcode
 */
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
+
+    @section qoremodelregistry_1_1 QoreModelRegistry Module Version 1.1
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
+      access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
+      host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section qoremodelregistry_1_0 QoreModelRegistry Module Version 1.0
     - initial release

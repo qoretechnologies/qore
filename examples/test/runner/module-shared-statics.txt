@@ -159,7 +159,6 @@ class qlib/GitLabDataProvider/GitLabDataProviderFactory.qc GitLabDataProviderFac
 module-data qlib/GitLabDataProvider/GitLabSchema.qc GitLabSchema::action_set
 module-data qlib/GitLabDataProvider/GitLabSchema.qc GitLabSchema::schema
 class qlib/GmailDataProvider/GmailDataProviderFactory.qc GmailDataProviderFactory::cls
-module-data qlib/GmailDataProvider/GmailMessageWatchDataProvider.qc GmailMessageWatchDataProvider::gmailMessageEventDataType
 class qlib/GoHighLevelDataProvider/GoHighLevelDataProviderFactory.qc GoHighLevelDataProviderFactory::cls
 class qlib/GoogleCalendarDataProvider/GoogleCalendarDataProviderFactory.qc GoogleCalendarDataProviderFactory::cls
 class qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProviderFactory.qc GoogleCloudStorageDataProviderFactory::cls

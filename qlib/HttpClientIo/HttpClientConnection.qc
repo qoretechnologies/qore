@@ -420,7 +420,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
         check_http_request_headers(headers, getProtocol() == "h1", body, body_streaming);
         if (!allow_get_body) {
-            check_http_request_body(method, headers, body, body_streaming);
+            check_http_request_body(method, body, body_streaming);
         }
     }
 

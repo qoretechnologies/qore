@@ -30,12 +30,12 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.8
+%requires(reexport) DataProvider >= 3.22
 %requires(reexport) GoogleRestClient
 %requires json
 
 module GoogleDataProvider {
-    version = "2.2";
+    version = "2.3";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -80,6 +80,16 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     @endcode
 
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_3 GoogleDataProvider v2.3
+    - the schema and request type caches of \c GoogleDataProviderBase are filled as library code (see
+      @ref DataProvider::DataProvider::runLibraryBuild() "DataProvider::runLibraryBuild()"), so the first call of code
+      that the sandbox of an isolation domain governs fills them with the types that every caller shares, instead of
+      being refused by @ref DataProvider::AbstractDataProviderType::freeze() "freeze()"; if the capability that
+      builds them cannot be created, the first fill of such a caller fails with \c DATA-PROVIDER-LIBRARY-BUILD-ERROR
+      that names the reason.  The types that a caller's request builds for an API are kept for the life of the
+      process and charged to no caller; the total is bounded by Google's catalog of Discovery APIs
+      (<a href="https://github.com/qoretechnologies/qore/issues/8971">issue 8971</a>)
 
     @subsection googledataprovider_v2_2 GoogleDataProvider v2.2
     - Discovery documents are fetched with the TLS certificate and host name of the Discovery service verified with
