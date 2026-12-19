@@ -462,6 +462,10 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
             }
         }
 
+        foreach string api in (ApiRequest, ApiStreaming, ApiAsync, ApiPoll) {
+            addTestCase(api + ": a new connection that the server closes after the request uses up the retries",
+                \newConnectionClosed(), (api,));
+        }
         addTestCase("a connection wait that times out reports the time waited", \connectWaitTimeout());
         set_return_value(main());
     }
@@ -750,8 +754,8 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
 
     #! Every connection drains right before the submit: after the three pooled connections, the request makes a new
     #! connection, which counts, and its one retry, and then fails with the error of a request that was not sent;
-    #! requestAsync() waits until each new connection is ready before it takes it from the pool, so the end of each
-    #! counts as that of a ready pooled connection, until MaxRecycledResends such resends, and then its one retry
+    #! requestAsync() waits until each new connection is ready before it takes it from the pool, but such a connection
+    #! carried no request, so the server did not recycle it and its end counts as for the other APIs
     recycledBounded(string api) {
         checkHooks();
         checkTls();
@@ -778,8 +782,7 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
             assertEq("HTTPCLIENT-STATE-ERROR", ex.err, ex.desc);
             assertEq(False, ex.arg.request_sent, "the error says that the request was not sent: " + ex.desc);
         }
-        int attempts = api == ApiPoll ? 1 + MaxRecycledResends + 1 : 5;
-        assertEq(attempts, submitted.size(), sprintf("%d attempts: %y", attempts, submitted));
+        assertEq(5, submitted.size(), sprintf("five attempts: %y", submitted));
         assertEq(sort(warm), sort(submitted[0..2]), "the first three attempts took the pooled connections");
         foreach int id in (submitted[3..]) {
             assertFalse(inlist(id, warm), sprintf("attempt %d made a new connection", $# + 4));
@@ -1300,6 +1303,78 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
             assertTrue(inlist(id, warm), sprintf("attempt %d took a pooled connection", $#));
         }
         assertEq(0, handler.posts.getCount(), "nothing was posted");
+    }
+
+    #! A server that closes every connection after it reads the request, before a response: each attempt takes a
+    #! new connection that carried no request before, so the server did not recycle a pooled connection and every
+    #! attempt uses up the retries (qore#9143); requestAsync() connects the connection before it takes a stream from
+    #! the pool for it, which is not a pooled connection that served requests either
+    newConnectionClosed(string api) {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Mutex m();
+        int accepted = 0;
+        bool stop = False;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            while (True) {
+                m.lock();
+                bool stopped = stop;
+                m.unlock();
+                if (stopped) {
+                    break;
+                }
+                *Socket s;
+                try {
+                    s = listener.accept(100ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    break;
+                }
+                if (!s) {
+                    continue;
+                }
+                m.lock();
+                ++accepted;
+                m.unlock();
+                # the request is read, then the connection is closed without a response
+                try {
+                    s.recv(-1, 5s);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                s.close();
+            }
+        }();
+        on_exit {
+            m.lock();
+            stop = True;
+            m.unlock();
+            done.waitForZero();
+        }
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "max_request_retries": 1,
+            "request_timeout": 20000,
+        });
+        on_exit mgr.closeAll();
+        try {
+            sendWith(mgr, api, sprintf("http://127.0.0.1:%d", port), "GET");
+            fail(api + ": the request succeeded without a response");
+        } catch (hash<ExceptionInfo> ex) {
+            # submitRequestAsync() and acquireAndStartStreaming() give the response to the caller once the request
+            # is submitted, which then gets the end of the connection
+            if (api == ApiRequest || api == ApiPoll) {
+                assertEq("SOCKET-CLOSED", ex.err, sprintf("%s: %s: %s", api, ex.err, ex.desc));
+            }
+        }
+        m.lock();
+        on_exit m.unlock();
+        # request() and requestAsync() send the request again once, on a new connection; no uncounted resend; the
+        # other APIs do not send a request again after it was submitted
+        int sends = (api == ApiRequest || api == ApiPoll) ? 2 : 1;
+        assertEq(sends, accepted, sprintf("%s: the request was sent %d time(s)", api, sends));
     }
 
     #! The wait for a connection that does not become ready ends with the request's time; the error gives the time

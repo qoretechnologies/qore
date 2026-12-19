@@ -122,6 +122,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             (see @ref HttpClientConnectionManager::pinConnection()).  Used to keep a
             connection-scoped persistent transaction (HTTP/1.1) on exactly one socket. */
         bool leased = False;
+
+        #! True once a request was submitted on the connection (qore#9143)
+        /** See @ref markRequestCarried(); a single member, read and written without the connection's lock */
+        bool carried_request = False;
     }
 
     private:internal {
@@ -593,6 +597,29 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     #! Returns the connection ID
     int getConnectionId() {
         return connection_id;
+    }
+
+    #! Records that a request was submitted on the connection (qore#9143)
+    /** Called by @ref HttpClientStreamHandle when its request is submitted, outside of the locks of the stream and
+        of the connection
+
+        @note Internal API
+
+        @since HttpClientIo 1.3
+    */
+    markRequestCarried() {
+        carried_request = True;
+    }
+
+    #! Returns @ref True if a request was submitted on the connection
+    /** A connection that only connected (as the one that a @ref HttpClientRequestPollOperation connects before it
+        takes a stream for its request) carried none: the server cannot have ended it after it served requests, as
+        it recycles connections (see @ref HttpClientConnectionManager::isRecycledConnectionFailure())
+
+        @since HttpClientIo 1.3
+    */
+    bool hasCarriedRequest() {
+        return carried_request;
     }
 
     #! Returns the last activity timestamp

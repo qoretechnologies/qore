@@ -7583,10 +7583,11 @@ class RestClientIoAsyncConnector {
     /** Called for an \c HTTPCLIENT-NOT-READY error of the submission; the caller then acquires a connection again.
         A connection that is busy or still connecting (\c connection_ended is not set in the argument of the error;
         see @ref HttpClientIo::HttpClientStreamHandle) is acquired again without counting, as before (qore#8955).  A
-        connection that the request took from the pool (which is also the case for a connection that this connector
-        waited for until it was ready) and that the server ended (it is draining after a GOAWAY, or closed) is
-        acquired again without using up the \c max_request_retries option of the connection manager, up to
-        @ref HttpClientIo::MaxRecycledResends times, as the connection manager does for its requests
+        connection that the request took from the pool, that carried a request before (\c connection_served; not a
+        connection that this connector waited for until it was ready, which the server did not recycle) and that the
+        server ended (it is draining after a GOAWAY, or closed) is acquired again without using up the
+        \c max_request_retries option of the connection manager, up to @ref HttpClientIo::MaxRecycledResends times,
+        as the connection manager does for its requests
         (@ref HttpClientIo::HttpClientConnectionManager::resendRequest()); past that, the attempt counts as a retry,
         so that the attempts of a request are bounded whatever the server does (qore#9143).  When the request has no
         retries left, the error of the refusal is raised: the error that the connection raised, with
@@ -7602,7 +7603,7 @@ class RestClientIoAsyncConnector {
         # the connection had connected: its end is not a failed connection attempt, which acquire() would count
         remove tracked;
         int max_retries = mgr.getMaxRequestRetries();
-        if (ex.arg.connection_reused && max_retries > 0 && state.recycled < HttpClientIo::MaxRecycledResends) {
+        if (ex.arg.connection_served && max_retries > 0 && state.recycled < HttpClientIo::MaxRecycledResends) {
             ++state.recycled;
             return;
         }
@@ -9801,7 +9802,7 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         if (!ex.arg.connection_ended) {
             return;
         }
-        if (ex.arg.connection_reused && rcio.getConnectionManager().getMaxRequestRetries() > 0
+        if (ex.arg.connection_served && rcio.getConnectionManager().getMaxRequestRetries() > 0
                 && recycled_refusals < HttpClientIo::MaxRecycledResends) {
             ++recycled_refusals;
             return;

@@ -373,7 +373,9 @@ public namespace HttpClientIo {
     /** An attempt that failed only because the server ended the pooled connection that it took (a GOAWAY, a closed
         connection) does not use up the \c max_request_retries option of the connection manager; past this number of
         such resends of one request, they count as any other, so that the attempts of a request are bounded whatever
-        the server does (qore#9143)
+        the server does (qore#9143).  Only a connection that carried a request before the attempt took it can have
+        been recycled by the server: the end of a new connection counts, also when the request waited until it was
+        ready and then took it from the pool (as @ref HttpClientIo::HttpClientConnectionManager::requestAsync() does)
 
         @since HttpClientIo 1.3
     */

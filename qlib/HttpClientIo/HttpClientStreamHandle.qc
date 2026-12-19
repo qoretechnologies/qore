@@ -165,6 +165,8 @@ public class HttpClientStreamHandle {
         bool connection_reused = False;
         #! True if the connection was ready when the stream took it from the pool (qore#9143)
         bool connection_ready = False;
+        #! True if the connection carried a request before this stream took it from the pool (qore#9143)
+        bool connection_served = False;
 
         #! The maximum size of a response body that is returned whole, after decoding; <= 0 means no limit
         int max_response_body_size = 0;
@@ -687,6 +689,25 @@ public class HttpClientStreamHandle {
         return connection_reused;
     }
 
+    #! Marks that this stream's connection carried a request before the stream took it from the pool
+    /** Set by @ref HttpClientConnectionManager::acquireStream() (see @ref HttpClientConnection::hasCarriedRequest()):
+        only such a connection can have been recycled by the server (qore#9143)
+
+        @since HttpClientIo 1.3
+    */
+    markConnectionServed() {
+        connection_served = True;
+    }
+
+    #! Returns True if this stream's connection carried a request before the stream took it from the pool
+    /** @see @ref markConnectionServed()
+
+        @since HttpClientIo 1.3
+    */
+    bool wasConnectionServed() {
+        return connection_served;
+    }
+
     #! Marks that this stream's connection was ready when the stream took it from the pool
     /** Set by @ref HttpClientConnectionManager::acquireStream(): the connection has shown that its protocol works,
         and an error of the stream is not a failure of the protocol (qore#9143)
@@ -733,6 +754,8 @@ public class HttpClientStreamHandle {
                 conn.releaseStreamReservation();
             }
         }
+        # the connection carried a request, also one that was cancelled while it was submitted (qore#9143)
+        conn.markRequestCarried();
         # the request is on a connection that is established (qore#7274); the callback runs outside the lock
         if (cb && !cancelled) {
             try {
@@ -904,6 +927,8 @@ public class HttpClientStreamHandle {
           is busy or still connecting
         - \c connection_reused: @ref True if the connection had been used before this stream took it (see
           @ref wasConnectionReused())
+        - \c connection_served: @ref True if the connection carried a request before this stream took it (see
+          @ref wasConnectionServed()); only such a connection can have been recycled by the server
         - \c err and \c desc: the code and description of the exception that the submission raised, if any
 
         A caller that acquires a connection again for the request bounds these attempts when the connection ended
@@ -916,6 +941,7 @@ public class HttpClientStreamHandle {
         rv.connection_ended = connection_ready
             && (conn.getConnectionState() != HttpClientConnectionState::Ready || conn.getPollOperation().hasError());
         rv.connection_reused = wasConnectionReused();
+        rv.connection_served = connection_served;
         if (ex) {
             rv.err = ex.err;
             rv.desc = ex.desc;

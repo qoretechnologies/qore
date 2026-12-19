@@ -26,10 +26,11 @@
     connection again when the connection that they took refuses the request (HTTPCLIENT-NOT-READY).  When the
     connection refused it because it ended after the acquisition found it ready (the server sent GOAWAY or closed
     it), these attempts are bounded as the connection manager bounds its own: a connection taken from the pool that
-    ended does not use up the retries, up to HttpClientIo::MaxRecycledResends times, and past that each attempt
-    counts; a busy connection is acquired again as before (qore#8955, RestClientIoPingBusyH1.qtest).  The operations
-    wait until a connection is ready and then take it from the pool, so a connection that they connected anew is
-    bounded the same way.
+    carried a request before and ended does not use up the retries, up to HttpClientIo::MaxRecycledResends times,
+    and past that each attempt counts; a busy connection is acquired again as before (qore#8955,
+    RestClientIoPingBusyH1.qtest).  The operations wait until a connection is ready and then take it from the pool;
+    a connection that they connected anew carried no request, the server did not recycle it, and each of its
+    attempts counts.
 
     A debug-only hook of HttpClientStreamHandle makes each connection drain right before the request is submitted on
     it; after a number of attempts above the bound, it stops, so that a client that does not bound the attempts sends
@@ -193,7 +194,7 @@ class RestClientIoRecycledRefusalTest inherits QUnit::Test {
     constructor() : Test("RestClientIoRecycledRefusal", "1.0", \ARGV) {
         foreach string api in (ApiRequest, ApiSse, ApiPing) {
             addTestCase(api + ": pooled connections that ended are bounded", \pooledEnded(), (api,));
-            addTestCase(api + ": new connections that ended are bounded the same way", \newEnded(), (api,));
+            addTestCase(api + ": new connections that ended use up the retries", \newEnded(), (api,));
             addTestCase(api + ", no retries: one attempt on a pooled connection that ended", \pooledEnded(),
                 (api, 0));
         }
@@ -354,7 +355,8 @@ class RestClientIoRecycledRefusalTest inherits QUnit::Test {
     }
 
     #! Each connection that the request takes is a new connection that ends right before the submit: the operation
-    #! waited until it was ready and took it from the pool, so the attempts are bounded as for pooled connections
+    #! waited until it was ready and took it from the pool, but it carried no request, so the server did not recycle
+    #! it and each attempt counts: the retries (the ping: one failed connection attempt), and the request fails
     newEnded(string api) {
         checkHooks();
         CountingHandler handler();
@@ -374,7 +376,7 @@ class RestClientIoRecycledRefusalTest inherits QUnit::Test {
         assertTrue(exists err, "the request failed");
         # the error of the refusal: the submission on the draining connection
         assertEq(api == ApiSse ? "SSE-CLOSED" : "HTTPCLIENT-STATE-ERROR", err.err, sprintf("%y", err));
-        int expected = 1 + MaxRecycledResends + (api == ApiPing ? 0 : MaxRetries);
+        int expected = 1 + (api == ApiPing ? 0 : MaxRetries);
         assertEq(expected, attempts.size(), sprintf("the attempts: %y (%y)", attempts, err));
         assertEq(attempts.size(), (map {$1: True}, attempts).size(), "each attempt took a connection of its own");
         assertEq(0, handler.requests.getCount(), "nothing reached the server");

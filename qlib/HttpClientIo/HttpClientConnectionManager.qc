@@ -2251,6 +2251,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             if (conn.isReady()) {
                 stream.markConnectionReady();
             }
+            # a connection that served requests can be recycled by the server; one that only connected (the
+            # connection that a poll operation connects before it takes a stream from the pool) cannot (qore#9143)
+            if (conn.hasCarriedRequest()) {
+                stream.markConnectionServed();
+            }
         }
         # the first request submitted on a connection tells the code waiting for the first connection (qore#7274)
         if (first_connection_callback) {
@@ -9093,7 +9098,10 @@ printf("%d connection(s) migrated\n", migrated);
     }
 
     #! Returns @ref True if an attempt failed only because the server ended a pooled connection that was established
-    /** The attempt took a connection from the pool that was ready (it had connected and answered with its protocol),
+    /** The attempt took a connection from the pool that was ready (it had connected and answered with its protocol)
+        and that carried a request before (see @ref HttpClientStreamHandle::wasConnectionServed(); a connection that
+        only connected, as the one that @ref HttpClientRequestPollOperation connects before it takes a stream for its
+        request, was not recycled by the server),
         the connection no longer takes requests (it is draining after a GOAWAY, it is closed, or its I/O failed), and
         the attempt failed with an error that sends a request again (a connection error, a refused or unsent request,
         the end of an HTTP/3 connection), not with a timeout or a capacity limit.  A server ends such a connection at
@@ -9110,7 +9118,7 @@ printf("%d connection(s) migrated\n", migrated);
         @param ex the error of the attempt
     */
     private bool isRecycledConnectionFailure(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
-        return stream && stream.wasConnectionReused() && stream.wasConnectionReady()
+        return stream && stream.wasConnectionServed() && stream.wasConnectionReady()
             && ex.err != "HTTPCLIENT-TIMEOUT" && !isCapacityError(ex.err)
             && (isRefusedRequestErrorStatic(ex.err) || isConnectionError(ex.err)
                 || isHttp3ConnectionCloseError(ex.err) || isUnsentRequestErrorStatic(ex))
