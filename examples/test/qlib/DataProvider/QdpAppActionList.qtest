@@ -1,0 +1,215 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qdp in child processes of its own binary started without an execution mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+%requires ProviderIndex
+%requires json
+%requires yaml
+%requires ../../ProviderIndexTestHelper.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class QdpAppActionListTest
+
+#! "qdp @<app> list" lists the actions of an app sorted, with or without a provider index
+/** The names came from the index in index order, and from the app's registration in registration order without
+    an index, so the same command printed the Csv app's actions in two orders.
+*/
+public class QdpAppActionListTest inherits QUnit::Test {
+    private {
+        #! the actions of the Csv app, sorted
+        const CsvActions = ("profile", "read", "read-data", "write", "write-data");
+    }
+
+    private {
+        #! a module directory with only qdp's startup modules and CsvUtil from this tree
+        TmpDir module_dir("qdp-app-list-modules-");
+    }
+
+    constructor() : Test("QdpAppActionListTest", "1.0", \ARGV) {
+        # without an index, qdp loads every known data provider module it can find for some listings, which takes
+        # minutes and gigabytes with all modules installed: qdp runs with the modules of this directory only
+        buildModuleDir(module_dir.path);
+        # the index of the test has only the Csv app, whatever provider modules the caller's environment names
+        remove ENV.QORE_DATA_PROVIDERS;
+        addTestCase("without a provider index", \noIndexTest());
+        addTestCase("with an index that has the app", \indexTest());
+        addTestCase("with an index that does not have the app", \emptyIndexTest());
+        addTestCase("an unknown app", \unknownAppTest());
+        addTestCase("the known apps of an unknown app without an index", \unknownAppNoIndexTest());
+        addTestCase("qdp -a --json and --yaml with an index", \listAppsDataTest());
+        addTestCase("qdp -a -v without and with an index", \listAppsVerboseTest());
+        addTestCase("qdp -f --json without and with an index", \listFactoriesTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    #! Links qdp's startup modules, CsvUtil and their dependencies from this tree, and the binary modules loaded
+    /** As in QdpAppActionOptions.qtest; update the list if bin/qdp requires another module
+    */
+    private static buildModuleDir(string mod_dir) {
+        string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        foreach string entry in ((
+            "AsyncSocketIo", "BulkSqlUtil", "ConnectionProvider", "CsvUtil", "DataProvider",
+            "DatasourceProvider.qm", "DbDataProvider", "FileLocationHandler", "FtpClientIo",
+            "HttpClientIo", "HttpServer.qm", "HttpServerAsyncIo", "HttpServerUtil.qm",
+            "HttpUtil.qm", "Logger.qm", "Mapper.qm", "MapperUtil.qm", "Mime.qm",
+            "ProviderIndex", "ProviderIndexUtil", "QoreHistory", "RestHandler.qm",
+            "RestSchemaValidator.qm", "SqlUtil", "Util.qm", "ValueMask.qm", "WebSocketUtil.qm",
+        )) {
+            if (!is_file(qlib_dir + "/" + entry) && !is_dir(qlib_dir + "/" + entry)) {
+                throw "TEST-ERROR", sprintf("required qlib entry %y does not exist", entry);
+            }
+            symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
+        }
+        # the binary modules that qdp and its modules load, from where they are installed
+        map load_module($1), ("reflection", "yaml", "json", "linenoise");
+        foreach hash<auto> m in (get_module_hash().iterator()) {
+            if (m.filename.val() && m.filename =~ /\.qmod$/ && !m.filename.equalPartial(qlib_dir)
+                && (m.filename =~ /-api-\d+\.\d+\.qmod$/
+                    || inlist(m.name, ("reflection", "yaml", "json", "logger_bin", "i18n", "linenoise")))) {
+                string base = basename(m.filename);
+                if (!is_file(mod_dir + "/" + base)) {
+                    symlink(realpath(m.filename), mod_dir + "/" + base);
+                }
+            }
+        }
+    }
+
+    #! runs qdp with the CsvUtil module, which registers the Csv app; with an index directory if given
+    private hash<auto> runQdp(string args, *string index_dir) {
+        TmpDir dir("qdp-app-list-");
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        # qdp loads only the modules of the module directory, from this tree
+        string env = "env -u QORE_DATA_PROVIDERS -u JAVA_TOOL_OPTIONS "
+            + (index_dir ? "QORE_PROVIDER_INDEX_DIR=" + quote(index_dir) : "-u QORE_PROVIDER_INDEX_DIR")
+            + " QORE_MODULE_DIR_ONLY=1 QORE_MODULE_DIR=" + quote(module_dir.path);
+        string cmd = sprintf("%s %s --enable-debug %s -m CsvUtil %s > %s 2> %s < /dev/null", env,
+            quote(TestInterpreter::qore_interpreter()), quote(get_script_dir() + "/../../../../bin/qdp"), args,
+            quote(out_path), quote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": ReadOnlyFile::readTextFile(out_path),
+            "err": ReadOnlyFile::readTextFile(err_path),
+        };
+    }
+
+    private checkCsvList(hash<auto> r, string name) {
+        assertEq(0, r.rc, name + ": exit status: " + r.err);
+        assertEq(sprintf("Application \"Csv\":\n- actions: %y\n", CsvActions), r.out, name);
+    }
+
+    noIndexTest() {
+        checkCsvList(runQdp("@Csv list"), "no index");
+    }
+
+    #! creates a provider index of the Csv app in the given directory
+    private static createIndex(string path) {
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(path, True);
+        on_exit restore_index_dir();
+        ProviderIndex::createDataProviderIndex(NOTHING, path, <ProviderIndexCreateOptions>{
+            "load_known_factories": False,
+            "load_typescript_actions": False,
+            "workers": 0,
+            "apps": ("Csv",),
+        });
+    }
+
+    indexTest() {
+        TmpDir dir("qdp-app-list-index-");
+        createIndex(dir.path);
+        checkCsvList(runQdp("@Csv list", dir.path), "index");
+    }
+
+    emptyIndexTest() {
+        TmpDir dir("qdp-app-list-index-");
+        checkCsvList(runQdp("@Csv list", dir.path), "empty index");
+    }
+
+    unknownAppTest() {
+        TmpDir dir("qdp-app-list-index-");
+        hash<auto> r = runQdp("@NoSuchApp list", dir.path);
+        assertEq(1, r.rc, "exit status: " + r.err);
+        assertRegex("Application \"NoSuchApp\" is unknown", r.err);
+    }
+
+    unknownAppNoIndexTest() {
+        hash<auto> r = runQdp("@NoSuchApp list");
+        assertEq(1, r.rc, "exit status: " + r.err);
+        *string apps = (r.err =~ x/known applications: (\[.*\])/)[0];
+        assertTrue(exists apps, "the known apps are listed: " + r.err);
+        list<string> names = parse_yaml(apps ?? "[]");
+        assertGt(1, names.size(), "the apps of the registration are listed");
+        assertEq(sort(names), names, "the known apps are sorted");
+    }
+
+    #! checks that apps and the Csv app's actions are sorted in the output of "qdp -a --json" or "qdp -a --yaml"
+    private checkAppsData(hash<auto> r, string name, int min_apps, bool yaml = False) {
+        assertEq(0, r.rc, name + ": exit status: " + r.err);
+        list<hash<auto>> apps = yaml ? parse_yaml(r.out) : parse_json(r.out);
+        list<string> names = map $1.name, apps;
+        assertGe(min_apps, names.size(), name + ": apps listed");
+        assertEq(sort(names), names, name + ": the apps are sorted");
+        *hash<auto> csv = (select apps, $1.name == "Csv")[0];
+        assertEq(CsvActions, map $1.action, csv.actions, name + ": the Csv actions are sorted");
+    }
+
+    listAppsDataTest() {
+        TmpDir dir("qdp-app-list-index-");
+        createIndex(dir.path);
+        checkAppsData(runQdp("-a --json", dir.path), "index, JSON", 1);
+        checkAppsData(runQdp("-a --yaml", dir.path), "index, YAML", 1, True);
+    }
+
+    #! checks the order of the apps and of the Csv app's actions in the output of "qdp -a -v"
+    private checkAppsVerbose(hash<auto> r, string name, int min_apps) {
+        assertEq(0, r.rc, name + ": exit status: " + r.err);
+        list<string> names = ();
+        list<string> csv_actions = ();
+        *string app;
+        foreach string line in (r.out.split("\n")) {
+            if (*string a = (line =~ x/^([^ ]+): scheme /)[0]) {
+                app = a;
+                push names, a;
+            } else if (app == "Csv" && (*string action = (line =~ x/^ \+ ([^ ]+) /)[0])) {
+                push csv_actions, action;
+            }
+        }
+        assertGe(min_apps, names.size(), name + ": apps listed");
+        assertEq(sort(names), names, name + ": the apps are sorted");
+        assertEq(CsvActions, csv_actions, name + ": the Csv actions are sorted");
+    }
+
+    listAppsVerboseTest() {
+        checkAppsVerbose(runQdp("-a -v --no-color"), "no index", 2);
+        TmpDir dir("qdp-app-list-index-");
+        createIndex(dir.path);
+        checkAppsVerbose(runQdp("-a -v --no-color", dir.path), "index", 1);
+    }
+
+    #! checks that the factories are sorted in the output of "qdp -f --json"
+    private checkFactories(hash<auto> r, string name) {
+        assertEq(0, r.rc, name + ": exit status: " + r.err);
+        list<string> factories = parse_json(r.out);
+        assertGt(1, factories.size(), name + ": factories listed");
+        assertTrue(factories.contains("csvread"), name + ": the factory of the Csv module is listed");
+        assertEq(sort(factories), factories, name + ": the factories are sorted");
+    }
+
+    listFactoriesTest() {
+        checkFactories(runQdp("-f --json"), "no index");
+        TmpDir dir("qdp-app-list-index-");
+        createIndex(dir.path);
+        checkFactories(runQdp("-f --json", dir.path), "index");
+    }
+}

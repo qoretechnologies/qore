@@ -254,6 +254,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   processes of its own binary started without an execution mode
         # - TabularProfilerEncoding (#6663): each case runs in a child process with a default encoding of its own
         # - QdpNoTty (#7125): its checks run qdp in child processes in a new session, without a controlling terminal
+        # - QdpAppActionList: its checks run qdp in child processes of its own binary
         # - QdpAppActionOptions (#7126): its checks run qdp in child processes of its own binary
         # - QdpListenNoTty (#7130): its checks run qdp in child processes in a new session, with stdin not a terminal
         # - QdpInfo (#7386): its checks run qdp in child processes of its own binary
@@ -438,6 +439,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-2.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
+                                 "examples/test/qlib/DataProvider/QdpAppActionList.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionOptions.qtest",
                                  "examples/test/qlib/DataProvider/QdpListenNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpInfo.qtest",
