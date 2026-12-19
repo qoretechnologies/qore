@@ -55,7 +55,7 @@ SAFE_SITES = {
     ('qlib/HttpServer.qm',
      'log(LoggerLevel::DEBUG, " ", sock.uniqueHash(), code, reason);'): 1,
     ('qlib/HttpServer.qm',
-     'log(LoggerLevel::ERROR, " ", sock.uniqueHash(), ex.err, ex.desc);'): 1,
+     'log(LoggerLevel::ERROR, " ", sock.uniqueHash(), ex.err,'): 1,
     ('qlib/HttpServer.qm',
      'phi.attempt = asyncIo.reservePersistentSessionAttempt(s.uniqueHash(), handler);'): 1,
     ('qlib/HttpServer.qm',
