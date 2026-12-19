@@ -185,7 +185,9 @@ class RestClientQueryMaskingTest inherits QUnit::Test {
         # a location with an unsupported scheme: the request URL and the location are in the message
         hash<ExceptionInfo> ex = getException(sub () { rc.get("badloc?token=" + Token + "&page=2"); });
         assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err);
-        assertRegex("ftp://u:<masked>@127.0.0.1/x\\?sig=<masked>", ex.desc);
+        # RestDiagnostics::redact() masks the whole user information of a URL in a string, user name included
+        # (qore#9392)
+        assertRegex("ftp://<masked>@127.0.0.1/x\\?sig=<masked>", ex.desc);
         assertRegex("/badloc\\?token=<masked>&page=<masked>", ex.desc);
         list<string> texts = (ex.desc,);
 
