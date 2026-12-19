@@ -221,6 +221,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         const RestClientOptions = (
             "http_version", "max_redirects", "redirect_passthru", "proxy", "ssl_cert_path",
             "ssl_cert_data", "ssl_key_path", "ssl_key_data", "ssl_key_password", "max_response_body_size",
+            "sensitive_headers", "redacted_headers", "redacted_value_headers",
         );
     }
 
@@ -257,6 +258,16 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           validation of deserialized event data; this takes precedence over \c asyncapi
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
+        - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without
+          regard to case; passed through to the underlying @ref RestClientIo::RestClientIo "RestClientIo" so their
+          values are stripped on cross-origin redirects and redacted in diagnostics (since %ServerSentEventClient 1.3)
+        - \c redacted_headers: a list of names of further headers whose values are redacted in reported request
+          headers and error diagnostics, matched without regard to case, without changing which headers are sent on
+          the wire (since %ServerSentEventClient 1.3)
+        - \c redacted_value_headers: a list of names of further headers whose credential-derived request values are
+          scrubbed wherever echoed in exception messages, arguments, response headers, response bodies, and error
+          logs, without redacting response keys of the same name or changing which headers are sent on the wire
+          (since %ServerSentEventClient 1.3)
 
         @throw SSE-ERROR missing or invalid option
         @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority

@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.9
+%requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.12";
+    version = "2.13";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_13 RestClient v2.13
+    - added the \c redacted_value_headers option, @ref RestClient::RestClient::getRedactedValueHeaders()
+      "RestClient::getRedactedValueHeaders()", the \a value_headers parameter of
+      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()", and
+      @ref RestClient::RestRequestContext::signer_header "RestRequestContext::signer_header": echoed
+      credential-derived header values (including embedded, encoded, decoded, case-changed, JSON-escaped, and binary
+      UTF-8 forms) are scrubbed from failed-response exceptions, request information, and error/OAuth2 logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>); it requires ConnectionProvider
+      3.10
 
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
@@ -1001,32 +1011,236 @@ public class RestDiagnostics {
     /** @param value diagnostic value, such as an exception hash or request information
         @param request_headers headers actually sent, used only to identify secrets
         @param extra lower-case names of further sensitive headers declared by a client
+        @param value_headers lower-case names of further headers whose request values are credential-derived and
+        must be replaced wherever echoed in strings or binary data, without redacting response keys of the same name
+        (qore#9536)
 
         @return sanitized diagnostic value, retaining HTTP status and structured metadata: the values of keys that
         are sensitive header names are replaced (outside of message bodies, also those matching
-        @ref SensitiveHeaderPattern), and the values of sensitive request headers are replaced in every string
+        @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers are replaced
+        in every string
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
+        @since RestClient 2.13 the \a value_headers parameter
     */
-    static auto redact(auto value, *hash<auto> request_headers, *hash<string, bool> extra) {
-        list<string> secrets = ();
+    static auto redact(auto value, *hash<auto> request_headers, *hash<string, bool> extra,
+            *hash<string, bool> value_headers) {
+        hash<string, bool> seen = {};
+        hash<string, bool> hex_seen = {};
         foreach hash<auto> item in (request_headers.pairIterator()) {
-            if (!RestDiagnostics::isSensitiveHeader(item.key, extra)) { continue; }
+            if (!RestDiagnostics::isSensitiveHeader(item.key, extra)
+                    && !(value_headers && value_headers{item.key.lwr()})) {
+                continue;
+            }
             softlist<auto> parts = item.value;
             foreach auto part in (parts) {
                 if (part.typeCode() != NT_STRING || part.length() < MinimumEchoedSecretLength) { continue; }
-                push secrets, part;
-                if (part =~ /^\S+\s+\S+/) {
-                    # the credential of a header given with a scheme, such as "Bearer <token>"
-                    string credential = part;
-                    credential =~ s/^\S+\s+//;
-                    if (credential.length() >= MinimumEchoedSecretLength) {
-                        push secrets, credential;
+                RestDiagnostics::collectEchoSecrets(\seen, \hex_seen, part);
+            }
+        }
+        list<string> secrets = keys seen;
+        # longest first so compound forms (e.g. "Bearer <token>") are replaced before their substrings
+        if (secrets.size() > 1) {
+            secrets = sort(secrets, int sub (string a, string b) {
+                return b.length() <=> a.length();
+            });
+        }
+        list<string> hex_secrets = keys hex_seen;
+        if (hex_secrets.size() > 1) {
+            hex_secrets = sort(hex_secrets, int sub (string a, string b) {
+                return b.length() <=> a.length();
+            });
+        }
+        return redactIntern(value, secrets, hex_secrets, 0, extra, False);
+    }
+
+    #! Collects raw, sub-token, and decoded echo variants of a credential header value (qore#9536)
+    private static collectEchoSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string raw_value) {
+        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, raw_value);
+        if (raw_value =~ /^\S+\s+\S+/) {
+            # the credential of a header given with a scheme, such as "Bearer <token>"
+            string credential = raw_value;
+            credential =~ s/^\S+\s+//;
+            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, credential);
+        }
+        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, raw_value);
+    }
+
+    #! Extracts embedded credential sub-values (e.g. "pw=<secret>", "user:<pass>") from a header value
+    private static collectEmbeddedSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string val) {
+        # key=value segments separated by whitespace, ';', ',', or '&'
+        foreach string tok in (val.split(" ")) {
+            foreach string seg in (regex_extract(tok, "([^;,&]+)", RE_Global) ?? ()) {
+                int eq = seg.find("=");
+                if (eq > 0 && eq < seg.length() - 1) {
+                    string rhs = seg.substr(eq + 1);
+                    if (rhs.length() >= 2 && ((rhs[0] == "\"" && rhs[rhs.length() - 1] == "\"")
+                            || (rhs[0] == "'" && rhs[rhs.length() - 1] == "'"))) {
+                        rhs = rhs.substr(1, rhs.length() - 2);
                     }
+                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, rhs);
                 }
             }
         }
-        return redactIntern(value, secrets, 0, extra, False);
+        # user:pass pairs
+        int colon = val.find(":");
+        if (colon > 0 && colon < val.length() - 1) {
+            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, val.substr(colon + 1));
+        }
+    }
+
+    #! Adds encoded forms (percent, base64/base64url, hex) and safe case variants of a secret (qore#9536)
+    private static addEncodedSecretForms(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string secret) {
+        if (secret.length() < MinimumEchoedSecretLength) {
+            return;
+        }
+        # case-changed echoes (e.g. upper-cased token) for secrets long enough to avoid false positives
+        if (secret.length() >= 8) {
+            seen{secret.upr()} = True;
+            seen{secret.lwr()} = True;
+        }
+        # percent-encoded forms (both upper-case %XX and lower-case %xx hex digits)
+        foreach string enc in ((encode_url(secret, True), encode_url(secret))) {
+            if (enc != secret && enc.length() >= MinimumEchoedSecretLength) {
+                seen{enc} = True;
+                if (enc =~ /%[0-9A-F]{2}/) {
+                    string enc_lwr = enc;
+                    int pos = 0;
+                    while ((pos = enc_lwr.find("%", pos)) >= 0 && pos + 2 < enc_lwr.length()) {
+                        enc_lwr = enc_lwr.substr(0, pos + 1) + enc_lwr.substr(pos + 1, 2).lwr()
+                            + enc_lwr.substr(pos + 3);
+                        pos += 3;
+                    }
+                    seen{enc_lwr} = True;
+                }
+            }
+        }
+        # base64 and base64url forms (padded and unpadded)
+        string b64 = make_base64_string(secret);
+        if (b64.length() >= MinimumEchoedSecretLength) {
+            seen{b64} = True;
+            string b64_nopad = b64;
+            b64_nopad =~ s/=+$//;
+            if (b64_nopad.length() >= MinimumEchoedSecretLength) {
+                seen{b64_nopad} = True;
+            }
+            string b64url = b64;
+            b64url =~ s/\+/-/g;
+            b64url =~ s/\//_/g;
+            seen{b64url} = True;
+            string b64url_nopad = b64url;
+            b64url_nopad =~ s/=+$//;
+            if (b64url_nopad.length() >= MinimumEchoedSecretLength) {
+                seen{b64url_nopad} = True;
+            }
+        }
+        # hex-encoded form (matched case-insensitively via hex_seen)
+        string hx = make_hex_string(secret).lwr();
+        if (hx.length() >= 8) {
+            hex_seen{hx} = True;
+        }
+    }
+
+    #! Adds a secret, its encoded forms, and its percent-, base64-, and hex-decoded forms when printable
+    private static addSecretWithDecoded(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string secret) {
+        if (secret.length() < MinimumEchoedSecretLength) {
+            return;
+        }
+        if (seen{secret}) {
+            return;
+        }
+        seen{secret} = True;
+        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, secret);
+        # percent-decoded form
+        if (secret =~ /%[0-9a-fA-F]{2}/) {
+            try {
+                string dec = decode_url(secret);
+                if (dec != secret && dec.length() >= MinimumEchoedSecretLength
+                        && dec !~ /[\x00-\x08\x0b-\x1f\x7f]/) {
+                    if (!seen{dec}) {
+                        seen{dec} = True;
+                        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                    }
+                }
+            } catch () {
+            }
+        }
+        # hex-encoded form: case-insensitive match for hex itself, plus decoded UTF-8 text if printable
+        if (secret.length() >= 8 && (secret.length() % 2) == 0 && secret =~ /^[0-9a-fA-F]+$/) {
+            hex_seen{secret.lwr()} = True;
+            try {
+                binary b = parse_hex_string(secret);
+                string dec = b.toString("utf-8");
+                if (dec.length() >= MinimumEchoedSecretLength && dec !~ /[\x00-\x08\x0b-\x1f\x7f]/) {
+                    if (!seen{dec}) {
+                        seen{dec} = True;
+                        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                    }
+                }
+            } catch () {
+            }
+        }
+        # base64 / base64url decoded form
+        if (secret.length() >= 8 && secret =~ /^[A-Za-z0-9+\/_-]+={0,2}$/) {
+            try {
+                string b64 = secret;
+                b64 =~ s/-/+/g;
+                b64 =~ s/_/\//g;
+                int rem = b64.length() % 4;
+                if (rem == 2) {
+                    b64 += "==";
+                } else if (rem == 3) {
+                    b64 += "=";
+                } else if (rem == 1) {
+                    return;
+                }
+                string dec = parse_base64_string_to_string(b64, "utf-8");
+                if (dec != secret && dec.length() >= MinimumEchoedSecretLength
+                        && dec !~ /[\x00-\x08\x0b-\x1f\x7f]/) {
+                    if (!seen{dec}) {
+                        seen{dec} = True;
+                        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                    }
+                }
+            } catch () {
+            }
+        }
+    }
+
+    #! Builds a regex matching a secret when JSON-escaped (e.g. '\/' for '/', '\u002b' for '+')
+    private static *string buildJsonEscapedSecretRegex(string secret) {
+        if (secret !~ /[\/+=\\"<>\&]/) {
+            return NOTHING;
+        }
+        string pat = "";
+        int len = secret.length();
+        for (int i = 0; i < len; ++i) {
+            string ch = secret[i];
+            switch (ch) {
+                case "/": pat += "(?:/|\\\\/|\\\\u002[fF])"; break;
+                case "+": pat += "(?:\\+|\\\\u002[bB])"; break;
+                case "=": pat += "(?:=|\\\\u003[dD])"; break;
+                case "\\": pat += "(?:\\\\|\\\\\\\\|\\\\u005[cC])"; break;
+                case "\"": pat += "(?:\"|\\\\\"|\\\\u0022)"; break;
+                case "<": pat += "(?:<|\\\\u003[cC])"; break;
+                case ">": pat += "(?:>|\\\\u003[eE])"; break;
+                case "&": pat += "(?:&|\\\\u0026)"; break;
+                default: {
+                    string esc = ch;
+                    esc =~ s/([.^$*+?()[\]{}|\\])/\\$1/g;
+                    pat += esc;
+                    break;
+                }
+            }
+        }
+        return pat;
     }
 
     # masks the value of a header that carries a URL (qore#8885): the user information of its URLs whole, and the
@@ -1044,8 +1258,8 @@ public class RestDiagnostics {
         return value;
     }
 
-    private static auto redactIntern(auto value, list<string> secrets, int depth, *hash<string, bool> extra,
-            bool in_body, bool in_fields = False) {
+    private static auto redactIntern(auto value, list<string> secrets, list<string> hex_secrets, int depth,
+            *hash<string, bool> extra, bool in_body, bool in_fields = False) {
         if (depth > 32) { return "<diagnostic nesting omitted>"; }
         switch (value.typeCode()) {
             case NT_HASH: {
@@ -1060,7 +1274,7 @@ public class RestDiagnostics {
                         continue;
                     }
                     # a body key is a header in a hash of headers or trailers ("Body: ..."; qore#9392)
-                    auto v = redactIntern(item.value, secrets, depth + 1, extra,
+                    auto v = redactIntern(item.value, secrets, hex_secrets, depth + 1, extra,
                         in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
@@ -1073,11 +1287,28 @@ public class RestDiagnostics {
                 }
                 return result;
             }
-            case NT_LIST: return map redactIntern($1, secrets, depth + 1, extra, in_body, in_fields), value;
+            case NT_LIST: return map redactIntern($1, secrets, hex_secrets, depth + 1, extra, in_body, in_fields), value;
             case NT_STRING: case NT_BINARY: {
                 bool binary_value = value.typeCode() == NT_BINARY;
                 string result = binary_value ? binary_to_string(value, "ISO-8859-1") : value;
-                foreach string secret in (secrets) { result = replace(result, secret, "<redacted>"); }
+                foreach string secret in (secrets) {
+                    result = replace(result, secret, "<redacted>");
+                    # a non-ASCII UTF-8 secret in a binary body read as ISO-8859-1 has raw UTF-8 byte values (qore#9536)
+                    if (binary_value && secret.size() != secret.length()) {
+                        result = replace(result, binary_to_string(binary(secret), "ISO-8859-1"), "<redacted>");
+                    }
+                }
+                foreach string hsecret in (hex_secrets) {
+                    result = regex_subst(result, hsecret, "<redacted>", RE_Caseless | RE_Global);
+                }
+                if (result.find("\\") >= 0) {
+                    foreach string secret in (secrets) {
+                        *string pat = RestDiagnostics::buildJsonEscapedSecretRegex(secret);
+                        if (pat) {
+                            result = regex_subst(result, pat, "<redacted>", RE_Global);
+                        }
+                    }
+                }
                 # outside of message bodies, which are the caller's data, the user information of a URL anywhere in a
                 # value, as in a header that is not a URL header (qore#9392)
                 if (!in_body) {
@@ -1278,6 +1509,15 @@ public hashdecl RestRequestContext {
         @since RestClient 2.7
     */
     bool path_is_encoded = False;
+    #! The name of the header that carries the signature of a signed request, if any
+    /** Set by @ref RestClientIo::RestClientIo "RestClientIo" for signed requests so that
+        @ref RestClientIo::RestClientIo::buildResponse() "RestClientIo::buildResponse()" redacts the
+        signature header even when a subclass overrides \c buildResponse() with the 8-parameter signature
+        (qore#9536).
+
+        @since RestClient 2.12
+    */
+    *string signer_header;
 }
 
 #! Composes an API endpoint or accepts an explicit origin-absolute target
@@ -3091,6 +3331,12 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             @since %RestClient 2.12
         */
         hash<string, bool> redacted_headers = {};
+
+        #! Lower-case names of headers whose values are credential-derived and are scrubbed wherever echoed in
+        #! diagnostic strings, error messages, and logs (see the \c redacted_value_headers option; qore#9536)
+        /** @since %RestClient 2.12
+        */
+        hash<string, bool> redacted_value_headers = {};
     }
 
     private {
@@ -3327,6 +3573,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
           options whose values its information redacts (see @ref AbstractRestConnection::getConnectionOptions()); a
           name that is not a non-empty string or that contains a control character raises
           \c SENSITIVE-HEADER-ERROR, as for \c sensitive_headers (since %RestClient 2.12)
+        - \c redacted_value_headers: a list of names of further headers whose request values are credential-derived
+          and must be scrubbed wherever echoed in exception messages, arguments, response headers, response bodies,
+          and error logs, without redacting response keys of the same name or changing which headers are sent on the
+          wire; a REST connection supplies the subset of its redacted header options whose values are
+          credential-derived (see @ref ConnectionProvider::AbstractConnection::getCredentialHeaderNames()); a name
+          that is not a non-empty string or that contains a control character raises \c SENSITIVE-HEADER-ERROR
+          (since %RestClient 2.12)
         - \c rest_body_auth_error_check: A hash to check all deserialized bodies in 200 OK server responses for
           authentication errors
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without regard
@@ -3512,6 +3765,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         }
         if (exists opts.redacted_headers) {
             redacted_headers = RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
+        }
+        if (exists opts.redacted_value_headers) {
+            redacted_value_headers = RestDiagnostics::normalizeHeaderNames(opts.redacted_value_headers);
         }
         if (opts.token_api_key_header) {
             # the header that carries the token is a credential; its name is checked as every declared name is
@@ -3915,12 +4171,29 @@ rest.addSensitiveHeaders("Qorus-Token");
         return keys redacted_headers;
     }
 
+    #! Returns the names of the headers declared with the \c redacted_value_headers option
+    /** @return the lower-case names of the headers declared with the \c redacted_value_headers constructor option
+
+        @since %RestClient 2.12
+    */
+    list<string> getRedactedValueHeaders() {
+        return keys redacted_value_headers;
+    }
+
     #! Returns the lower-case names of the headers whose values the diagnostics of this client redact in the request
     #! headers that they show
-    /** @return the headers declared sensitive and those declared with the \c redacted_headers option
+    /** @return the headers declared sensitive and those declared with the \c redacted_headers and
+        \c redacted_value_headers options
     */
     private:internal hash<string, bool> getRequestDiagnosticHeaders() {
-        return redacted_headers ? sensitive_headers + redacted_headers : sensitive_headers;
+        hash<string, bool> rv = sensitive_headers;
+        if (redacted_headers) {
+            rv += redacted_headers;
+        }
+        if (redacted_value_headers) {
+            rv += redacted_value_headers;
+        }
+        return rv;
     }
 
     #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
@@ -4100,7 +4373,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.7
     */
     auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
-        return RestDiagnostics::redact(value, request_headers, sensitive_headers);
+        return RestDiagnostics::redact(value, request_headers, sensitive_headers, redacted_value_headers);
     }
 
     #! replaces default headers
@@ -6417,6 +6690,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (redacted_headers) {
             opts.redacted_headers = keys redacted_headers;
         }
+        if (redacted_value_headers) {
+            opts.redacted_value_headers = keys redacted_value_headers;
+        }
         # the credentials of the connection that are bound to the origin of the token endpoint, which govern that
         # origin
         RestClient rv;
@@ -7226,17 +7502,25 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private:internal hash<auto> doOAuth2LoginRequestIntern(string url, hash<auto> login,
             *reference<hash<auto>> info, *string real_url, *RestClient token_client) {
         on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
-        # the request body (client secret, refresh token, password or authorization code) is not logged, and the
-        # request headers are logged with their credentials redacted
-        on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            maskDiagnosticUrl(real_url ?? url), $1.err, log_get_masked_exception_desc($1),
-            info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-            RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders()), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw", sensitive_headers),
-            http_get_masked_excerpt(info."response-body"));
-
         # get auth headers
         *hash<auto> hdr = getOAuth2AuthHeaders();
+        # the request body (client secret, refresh token, password or authorization code) is not logged, and the
+        # request headers, response headers, error description and body excerpt have credentials and echoed
+        # credential-derived header values redacted (qore#9272, qore#9536)
+        on_error {
+            *hash<auto> req_hdrs = info.headers ?? (headers + hdr);
+            debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
+                maskDiagnosticUrl(real_url ?? url), $1.err,
+                RestDiagnostics::redact(log_get_masked_exception_desc($1), req_hdrs, sensitive_headers,
+                    redacted_value_headers),
+                info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+                RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders()),
+                RestDiagnostics::redact(info."response-uri", req_hdrs, sensitive_headers, redacted_value_headers),
+                RestDiagnostics::redact(info."response-headers-raw", req_hdrs, sensitive_headers,
+                    redacted_value_headers),
+                RestDiagnostics::redact(http_get_masked_excerpt(info."response-body"), req_hdrs, sensitive_headers,
+                    redacted_value_headers));
+        }
         # include signed request header if necessary
         *hash<auto> as;
         if (oauth2_alt_token_url) {
@@ -7508,11 +7792,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             diag{shdr.lwr()} = True;
         }
         on_error {
-            hash<auto> safe = RestDiagnostics::redact($1, hdr, sens);
-            info = RestDiagnostics::redact(info, hdr, sens);
+            hash<auto> safe = RestDiagnostics::redact($1, hdr, sens, redacted_value_headers);
+            info = RestDiagnostics::redact(info, hdr, sens, redacted_value_headers);
             # the request headers of the information also have the values of the headers declared with the
             # redacted_headers option redacted, which are redacted only there (qore#8748)
-            if (redacted_headers && info.headers) {
+            if ((redacted_headers || redacted_value_headers) && info.headers) {
                 info.headers = RestDiagnostics::headers(info.headers, diag);
             }
             # the shared send path of the request methods masks secret URL path segments (see setUrlPathMask())
@@ -7588,18 +7872,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the values of the sensitive request headers (including the redacted_headers of the connection) are
-                # removed, and the credentials of other shapes, such as tokens in a URL query or a response body, are
-                # masked (qore#9272)
+                # the values of the sensitive and credential-derived request headers are removed, and credentials
+                # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
                 string redacted_desc = log_get_masked_exception_desc({
-                    "desc": RestDiagnostics::redact(ex.desc, hdr, sens),
+                    "desc": RestDiagnostics::redact(ex.desc, hdr, sens, redacted_value_headers),
                 });
                 if (url_path_mask && redacted_desc.val()) {
                     redacted_desc = maskDiagnosticText(redacted_desc);
                 }
                 error("RestClient sent: %y received: %y err: %s: %s",
                     info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    info."response-uri", ex.err, redacted_desc);
+                    RestDiagnostics::redact(info."response-uri", hdr, sens, redacted_value_headers),
+                    ex.err, redacted_desc);
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
@@ -9248,10 +9532,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             rv -= (select keys rv, $1 =~ /^oauth2_/);
         }
         # the client's diagnostics redact the values of the headers of the header options that the information of
-        # the connection redacts (qore#8748)
+        # the connection redacts (qore#8748), and scrub echoed credential-derived header values (qore#9536)
         *list<string> redacted_hdrs = getRedactedHeaderNames();
         if (redacted_hdrs) {
             rv.redacted_headers = redacted_hdrs;
+        }
+        *list<string> cred_hdrs = getCredentialHeaderNames();
+        if (cred_hdrs) {
+            rv.redacted_value_headers = cred_hdrs;
         }
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
         rv = getCaTrustClientOptions(rv);

@@ -269,6 +269,16 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
         #! The options the object was created with
         hash<auto> saved_opts;
 
+        #! Lower-case names of headers declared sensitive for this client
+        hash<string, bool> sensitive_headers = {};
+
+        #! Lower-case names of headers redacted in logged request headers (qore#9536)
+        hash<string, bool> redacted_headers = {};
+
+        #! Lower-case names of headers whose credential-derived values are scrubbed from error logs and exceptions
+        #! (qore#9536)
+        hash<string, bool> redacted_value_headers = {};
+
         #! The producer close contract of the client (qore#8815)
         ProducerClose::ProducerCloseControl close_ctl;
 
@@ -313,6 +323,15 @@ ServerSentEventClient sse(\event(), {
           validation of deserialized event data; this takes precedence over \c asyncapi
         - \c asyncapi_channel: the AsyncAPI channel name to use with \c asyncapi or \c validator; required when
           either validation option is configured
+        - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without
+          regard to case; their values are stripped on cross-origin redirects and redacted in connection error logs
+          and exceptions (since %ServerSentEventClient 1.3)
+        - \c redacted_headers: a list of names of further headers whose values are redacted in logged request
+          headers, matched without regard to case, without changing which headers are sent on the wire
+          (since %ServerSentEventClient 1.3)
+        - \c redacted_value_headers: a list of names of further headers whose credential-derived request values are
+          scrubbed wherever echoed in connection error logs and exceptions, without redacting response keys of the
+          same name or changing which headers are sent on the wire (since %ServerSentEventClient 1.3)
 
         @throw SSE-ERROR unknown scheme, missing 'url' key in option hash; invalid option value
 
@@ -1039,6 +1058,23 @@ sse.setEventQueue();
         hc.setEventQueue();
     }
 
+    # module-local helper: set_exception_chain() must run in the Program whose on_error handles the exception
+    private static setMaskedChain(*hash<auto> next) {
+        bool chained;
+        try {
+            if (next) {
+                set_exception_chain(next);
+            } else {
+                set_exception_chain();
+            }
+            chained = True;
+        } catch () {
+        }
+        if (!chained) {
+            set_exception_chain();
+        }
+    }
+
     #! Common constructor code
     private constructorInit(hash<auto> opts) {
         thread_end = new SseClientThreadEnd(m, tid_cond);
@@ -1066,7 +1102,18 @@ sse.setEventQueue();
 
         # remove SSE-only options
         remove http_opts{"logger", "last_event_id", "data", "reconnect", "yield", "start_thread",
-            "method", "body", "asyncapi", "asyncapi_channel", "validator"};
+            "method", "body", "asyncapi", "asyncapi_channel", "validator",
+            "sensitive_headers", "redacted_headers", "redacted_value_headers"};
+
+        if (exists opts.sensitive_headers) {
+            sensitive_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.sensitive_headers);
+        }
+        if (exists opts.redacted_headers) {
+            redacted_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
+        }
+        if (exists opts.redacted_value_headers) {
+            redacted_value_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_value_headers);
+        }
 
         if (opts.hasKey("yield")) {
             if (!opts.yield.callp()) {
@@ -1143,6 +1190,35 @@ sse.setEventQueue();
         remove http_opts.token_type;
 
         hc = new HTTPClient(http_opts);
+        if (sensitive_headers) {
+            hc.addSensitiveHeaders(keys sensitive_headers);
+        }
+    }
+
+    #! Returns the lower-case names of the headers declared with the \c redacted_headers option
+    /** @since ServerSentEventClient 1.3
+    */
+    list<string> getRedactedHeaders() {
+        return keys redacted_headers;
+    }
+
+    #! Returns the lower-case names of the headers declared with the \c redacted_value_headers option
+    /** @since ServerSentEventClient 1.3
+    */
+    list<string> getRedactedValueHeaders() {
+        return keys redacted_value_headers;
+    }
+
+    #! Returns the lower-case names of all headers redacted in logged request headers
+    private hash<string, bool> getRequestHeaderSet() {
+        hash<string, bool> rv = sensitive_headers;
+        if (redacted_headers) {
+            rv += redacted_headers;
+        }
+        if (redacted_value_headers) {
+            rv += redacted_value_headers;
+        }
+        return rv;
     }
 
     private disconnectUnlocked() {
@@ -1836,13 +1912,24 @@ sse.setEventQueue();
         hash<auto> rh;
         {
             on_error {
+                *hash<auto> req_hdrs = info.headers ?? hdr;
+                hash<string, bool> req_set = getRequestHeaderSet();
                 # the request headers can hold credentials, such as an Authorization header made from the URL
+                # or credential-derived header options (qore#9536)
+                auto safe_info = RestClient::RestDiagnostics::redact(info, req_hdrs, sensitive_headers,
+                    redacted_value_headers);
+                if (safe_info.typeCode() == NT_HASH && safe_info.headers.typeCode() == NT_HASH && req_set) {
+                    safe_info.headers = RestClient::RestDiagnostics::headers(safe_info.headers, req_set);
+                }
                 logArgs(reconnect ? LoggerLevel::DEBUG : LoggerLevel::ERROR, "error connecting to %s: %Y",
-                    (http_mask_url(get_masked_url(url)),
-                        maskConnectInfo(RestClient::RestDiagnostics::redact(info, info.headers))));
+                    (http_mask_url(get_masked_url(url)), maskConnectInfo(safe_info)));
                 # the argument of the HTTP client's exception can hold the raw response headers and URLs (qore#8885)
-                rethrow $1.err, sprintf("%s: info: %y", http_mask_data($1.desc),
-                    maskConnectInfo(info{"request-uri", "response-uri"})), maskConnectInfo($1.arg);
+                # and echoed credential-derived header values (qore#9536)
+                hash<auto> safe_ex = RestClient::RestDiagnostics::redact($1, req_hdrs, sensitive_headers,
+                    redacted_value_headers);
+                ServerSentEventClient::setMaskedChain(safe_ex.next);
+                rethrow safe_ex.err, sprintf("%s: info: %y", http_mask_data(safe_ex.desc),
+                    maskConnectInfo(safe_info{"request-uri", "response-uri"})), maskConnectInfo(safe_ex.arg);
             }
             # Use sendAndStream so the response body stays on the connection
             # for incremental reads via readServerSentEvent / readHTTPChunk.
@@ -1852,13 +1939,23 @@ sse.setEventQueue();
         }
 
         if (rh.status_code != 200) {
+            *hash<auto> req_hdrs = info.headers ?? hdr;
+            *string safe_status_msg = exists rh.status_message
+                ? http_mask_data(RestClient::RestDiagnostics::redact(rh.status_message, req_hdrs,
+                    sensitive_headers, redacted_value_headers))
+                : NOTHING;
             raiseError("HTTP server at URL %y returned status code '%d %s' to our request; expecting '200 OK'",
-                hc.getSafeURL(), rh.status_code, rh.status_message);
+                hc.getSafeURL(), rh.status_code, safe_status_msg);
         }
 
         if (rh."content-type" != MimeTypeSse) {
+            *hash<auto> req_hdrs = info.headers ?? hdr;
+            auto safe_ct = exists rh."content-type"
+                ? RestClient::RestDiagnostics::redact(rh."content-type", req_hdrs, sensitive_headers,
+                    redacted_value_headers)
+                : NOTHING;
             raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", hc.getSafeURL(),
-                MimeTypeSse, rh."content-type");
+                MimeTypeSse, safe_ct);
         }
         if (rh.hasKey("content-length")) {
             raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", hc.getSafeURL(),

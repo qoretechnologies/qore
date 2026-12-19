@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.3
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.13
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.3";
+    version = "1.4";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -243,6 +243,13 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_4 Version 1.4
+    - added the \c redacted_value_headers option and @ref RestClientIo::RestClientIo::getRedactedValueHeaders()
+      "getRedactedValueHeaders()" to scrub echoed credential-derived header values from failed-response exceptions;
+      signed requests now carry the signature header via @ref RestClient::RestRequestContext::signer_header so
+      subclasses overriding \c buildResponse() with the 8-parameter signature are still dispatched
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
@@ -702,6 +709,11 @@ hash<RestResponseInfo> resp = f.get(30s);
           echoes them, nor change which headers are sent; a name that is not a non-empty string or that contains a
           control character raises \c SENSITIVE-HEADER-ERROR, as for \c sensitive_headers (since RestClientIo 1.3;
           qore#8748)
+        - \c redacted_value_headers: a list of names of further headers whose request values are credential-derived
+          and must be scrubbed wherever echoed in exception messages, arguments, response headers, response bodies,
+          and error logs, without redacting response keys of the same name or changing which headers are sent on the
+          wire; a name that is not a non-empty string or that contains a control character raises
+          \c SENSITIVE-HEADER-ERROR (since RestClientIo 1.4; qore#9536)
         - \c token: authentication token
         - \c token_type: authentication token type (default: \c "Bearer")
         - \c token_api_key_header: the name of a header to send the token in as an API key, without a type prefix,
@@ -1122,6 +1134,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             */
             hash<string, bool> redacted_headers = {};
 
+            #! Lower-case names of headers whose values are credential-derived and are scrubbed wherever echoed in
+            #! diagnostic strings, error messages, and logs (see the \c redacted_value_headers option; qore#9536)
+            /** @since RestClientIo 1.3
+            */
+            hash<string, bool> redacted_value_headers = {};
+
             #! Key/value pattern that marks a 200-OK body as an auth failure (triggers token refresh)
             *hash<auto> rest_body_auth_error_check;
 
@@ -1372,6 +1390,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "headers": True,
                 "sensitive_headers": True,
                 "redacted_headers": True,
+                "redacted_value_headers": True,
                 # REST schema validator
                 "validator": True,
                 "swagger": True,
@@ -1618,6 +1637,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             if (exists opts.redacted_headers) {
                 redacted_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
+            }
+            if (exists opts.redacted_value_headers) {
+                redacted_value_headers =
+                    RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_value_headers);
             }
 
             # Must be set before setToken() so it routes the initial token correctly
@@ -4117,9 +4140,34 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
+            *string shdr = op.getSignerHeader();
+            # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
+            # override throws directly without calling RestClientIo::buildResponse() (qore#9536)
+            on_error {
+                hash<string, bool> extra = getSensitiveHeaderSet();
+                if (shdr.val()) {
+                    extra{shdr.lwr()} = True;
+                }
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, op.getRequestHeaders(), extra,
+                    getRedactedValueHeaderSet());
+                set_masked_chain(safe.next);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
+            *hash<RestClient::RestRequestContext> request_context = op.getRequestContext();
+            if (shdr.val()) {
+                if (request_context) {
+                    request_context.signer_header = shdr;
+                } else {
+                    AutoReadLock al(config_lock);
+                    request_context = <RestClient::RestRequestContext>{
+                        "path": op.getPath(),
+                        "validator": validator,
+                        "signer_header": shdr,
+                    };
+                }
+            }
             return buildResponse(raw, op.getErrorPassthru(), op.getAllowAnyResponse(),
-                op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), op.getRequestContext(),
-                op.getSignerHeader());
+                op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), request_context);
         }
 
         #! Sends an async generic REST request and returns a RestFuture
@@ -4703,12 +4751,24 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
+            # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
+            # override throws directly without calling RestClientIo::buildResponse() (qore#9536)
+            on_error {
+                hash<string, bool> extra = getSensitiveHeaderSet();
+                if (shdr.val()) {
+                    extra{shdr.lwr()} = True;
+                }
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, hdr, extra, getRedactedValueHeaderSet());
+                set_masked_chain(safe.next);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
             *hash<RestClient::RestRequestContext> request_context;
             ensureToken();
 
             # 1. Snapshot config state and serialize body
             hash<auto> prepared = prepareRequest(method, \path, body, \hdr, request_context);
             request_context = prepared.request_context;
+            request_context.signer_header = shdr;
             *auto negotiate_context = prepared.negotiate_context;
             bool negotiate_retry = True;
 
@@ -4743,12 +4803,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 } catch () {
                     return buildResponse(raw, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
-                        prepared.serialized_body, prepared.request_context, shdr);
+                        prepared.serialized_body, request_context);
                 }
                 # Strip stale auth header from hdr (see restDoRequest comment)
                 hdr -= getAuthHeaderName();
                 # Re-snapshot headers with new token
                 prepared = prepareRequest(method, \path, body, \hdr, request_context);
+                request_context = prepared.request_context;
+                request_context.signer_header = shdr;
                 sig = signer({"path": path, "body": prepared.serialized_body,
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
@@ -4761,7 +4823,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 6. Deserialize
             hash<RestClient::RestResponseInfo> resp = buildResponse(raw, prepared.error_passthru,
                 prepared.allow_any_response, method, path, hdr,
-                prepared.serialized_body, prepared.request_context, shdr);
+                prepared.serialized_body, request_context);
 
             # 7. Body-level auth error retry (see restDoRequest)
             if (isBodyAuthError(resp) && canRetryAuth()) {
@@ -4772,6 +4834,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
                 hdr -= getAuthHeaderName();
                 prepared = prepareRequest(method, \path, body, \hdr, request_context);
+                request_context = prepared.request_context;
+                request_context.signer_header = shdr;
                 sig = signer({"path": path, "body": prepared.serialized_body,
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
@@ -4779,7 +4843,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     getCookieRequestOptions(shdr));
                 resp = buildResponse(raw, prepared.error_passthru,
                     prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, prepared.request_context, shdr);
+                    prepared.serialized_body, request_context);
             }
 
             return resp;
@@ -5110,6 +5174,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             return keys redacted_headers;
         }
 
+        #! Returns the names of the headers declared with the \c redacted_value_headers option
+        /** @return the lower-case names of the headers declared with the \c redacted_value_headers constructor option
+
+            @since RestClientIo 1.3
+        */
+        list<string> getRedactedValueHeaders() {
+            AutoReadLock al(config_lock);
+            return keys redacted_value_headers;
+        }
+
         #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
         /** With a callback:
             - everything that the client logs is masked by a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper"
@@ -5429,7 +5503,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
-            return RestClient::RestDiagnostics::redact(value, request_headers, getSensitiveHeaderSet());
+            return RestClient::RestDiagnostics::redact(value, request_headers, getSensitiveHeaderSet(),
+                getRedactedValueHeaderSet());
         }
 
         #! Returns the set of lower-case header names declared sensitive for this client
@@ -5438,16 +5513,31 @@ rest.addSensitiveHeaders("Qorus-Token");
             return sensitive_headers;
         }
 
+        #! Returns the set of lower-case header names declared with the \c redacted_value_headers option
+        /** @since RestClientIo 1.3
+        */
+        private hash<string, bool> getRedactedValueHeaderSet() {
+            AutoReadLock al(config_lock);
+            return redacted_value_headers;
+        }
+
         #! Returns the set of lower-case header names whose values the diagnostics of this client redact in the
         #! request headers that they show
-        /** @return the headers declared sensitive and those declared with the \c redacted_headers option
-            (qore#8748)
+        /** @return the headers declared sensitive and those declared with the \c redacted_headers and
+            \c redacted_value_headers options (qore#8748, qore#9536)
 
             @since RestClientIo 1.3
         */
         private hash<string, bool> getRequestHeaderSet() {
             AutoReadLock al(config_lock);
-            return redacted_headers ? sensitive_headers + redacted_headers : sensitive_headers;
+            hash<string, bool> rv = sensitive_headers;
+            if (redacted_headers) {
+                rv += redacted_headers;
+            }
+            if (redacted_value_headers) {
+                rv += redacted_value_headers;
+            }
+            return rv;
         }
 
         #! Internal: deserializes a raw HTTP response into a RestResponseInfo hash
@@ -5475,13 +5565,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             hash<string, bool> request_set = getRequestHeaderSet();
             # the header of a signature authenticates the request that it signs: its value is redacted in the
-            # diagnostics of that request (qore#8748)
-            if (shdr.val()) {
-                extra{shdr.lwr()} = True;
-                request_set{shdr.lwr()} = True;
+            # diagnostics of that request (qore#8748); also read from request_context.signer_header so 8-parameter
+            # subclass overrides are dispatched for signed requests (qore#9536)
+            *string sig_hdr = shdr.val() ? shdr : request_context.signer_header;
+            if (sig_hdr.val()) {
+                extra{sig_hdr.lwr()} = True;
+                request_set{sig_hdr.lwr()} = True;
             }
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -5639,7 +5732,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             # the response headers of an error, and any credential of the request echoed in it, are redacted
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -6782,7 +6876,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             # no OAuth2 auth injection, no REST schema validation
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -7317,13 +7412,20 @@ obs.observersReady();
                 }
             } else if (exists not_stream_type) {
                 hash<string, bool> extra = getSensitiveHeaderSet();
+                on_error {
+                    hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                        getRedactedValueHeaderSet());
+                    set_masked_chain(safe.next);
+                    rethrow safe.err, safe.desc, safe.arg;
+                }
                 throw "REST-RESPONSE-ERROR",
                     sprintf("HTTP %d response with Content-Type %y received; expected an AWS event stream "
                         "(Content-Type %y)", raw.status_code, not_stream_type, MimeTypeAwsEventStream),
                     <RestClient::RestResponseInfo>{
                         "status_code": raw.status_code,
                         # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
-                        "headers": RestClient::RestDiagnostics::redact(raw.headers ?? {}, NOTHING, extra),
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers ?? {}, request_headers, extra,
+                            getRedactedValueHeaderSet()),
                         "body": body,
                         "content_type": not_stream_type,
                         "response_body_raw": body,
@@ -7372,7 +7474,8 @@ obs.observersReady();
             # as for the response errors of restSseReader(), any credential of the request echoed in the error is
             # redacted
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;

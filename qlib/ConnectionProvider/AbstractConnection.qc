@@ -482,6 +482,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! from (see getHeaderRedactionContext())
         transient *hash<auto> redaction_cache;
 
+        #! The unrestricted forms of the sensitive values of the connection for identifying credential-derived header
+        #! values (see getCredentialValueContext())
+        transient *hash<auto> credential_redaction_cache;
+
 %ifdef QoreDebug
         #! The bytes of the forms built for header redaction (see dbgTakeHeaderRedactionBuildWork())
         static int dbg_redaction_build_work = 0;
@@ -2051,6 +2055,403 @@ class MyDataProvider inherits AbstractDataProvider {
                 if (whole || !shown.hasKey(i.key) || shown{i.key} !== i.value) {
                     rv{i.key.lwr()} = True;
                 }
+            }
+        }
+        return rv ? keys rv : NOTHING;
+    }
+
+    #! Builds all forms of the sensitive values of a connection for credential-derived header detection (qore#9536)
+    /** Unlike collectHeaderRedactionContext(), forms with characters outside the safe set (such as \c '+', \c '%',
+        \c '=', or non-ASCII bytes) are kept, and percent-encoded forms are included directly, so that a header value
+        carrying a credential in any of those encodings is distinguished from a non-credential header value that was
+        redacted only for a character outside the safe set (such as \c "application/vnd.test+json").
+
+        @param sources the sensitive values (see collectHeaderRedactionSources())
+
+        @return a hash with \c secrets, \c eq, \c re, \c long, and \c extra_headers
+    */
+    private:internal static hash<auto> collectCredentialValueContext(hash<auto> sources) {
+        hash<string, bool> eq = {};
+        hash<string, bool> found = {};
+        int form_bytes = 0;
+        code charge = sub (int n) {
+            form_bytes += n;
+            if (form_bytes > MaximumHeaderRedactionFormBytes) {
+                throw "HEADER-REDACTION-FORM-LIMIT", sprintf("the forms of the sensitive values take more than %d "
+                    "bytes", MaximumHeaderRedactionFormBytes);
+            }
+        };
+        code add_text = sub (string t, bool sub_ok) {
+            # Qore hash keys (and HTTP header values) cannot contain NUL bytes (e.g. raw UTF-16 bytes)
+            if (!t.size() || t.find("\0") >= 0) {
+                return;
+            }
+            string l = t.lwr();
+            if (!eq{l}) {
+                charge(l.size());
+                eq{l} = True;
+            }
+            if (sub_ok && t.size() >= MinimumRedactedSecretLength) {
+                found{l} = True;
+            }
+        };
+        code add_b64 = sub (binary b, bool sub_ok) {
+            string padded = make_base64_string(b);
+            string unpadded = regex_subst(padded, "=+$", "");
+            add_text(unpadded, sub_ok);
+            add_text(replace(replace(unpadded, "+", "-"), "/", "_"), sub_ok);
+            if (!sub_ok) {
+                if (padded != unpadded) {
+                    add_text(padded, False);
+                    add_text(replace(replace(padded, "+", "-"), "/", "_"), False);
+                }
+                return;
+            }
+            foreach int off in (xrange(3)) {
+                binary pb = off ? (off == 1 ? <00> : <0000>) + b : b;
+                string enc = regex_subst(make_base64_string(pb), "=+$", "");
+                int full = (8 * pb.size()) / 6;
+                int start = (0, 2, 3)[off];
+                if (full - start >= MinimumRedactedSecretLength) {
+                    string t = enc.substr(start, full - start);
+                    add_text(t, True);
+                    add_text(replace(replace(t, "+", "-"), "/", "_"), True);
+                }
+            }
+        };
+        code add_bytes = sub (binary b) {
+            if (!b.size()) {
+                return;
+            }
+            bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+            charge(b.size());
+            add_text(byteString(b), sub_ok);
+            add_b64(b, sub_ok);
+            add_text(make_hex_string(b), sub_ok);
+        };
+        code add_canonical = sub (hash<auto> cf) {
+            foreach binary b in (cf.eight) {
+                add_bytes(b);
+                bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+                string b64 = make_base64_string(b);
+                string unpadded = regex_subst(b64, "=+$", "");
+                foreach string t in ((percentForm(b), percentForm(b, True), percentForm(b, False, True))) {
+                    add_text(t, sub_ok);
+                    charge(t.size());
+                    add_b64(binary(t), sub_ok);
+                }
+                foreach string t in ((b64, unpadded, replace(replace(unpadded, "+", "-"), "/", "_"))) {
+                    charge(t.size());
+                    add_b64(binary(t), sub_ok);
+                }
+            }
+            foreach string k in (("le", "be", "bom_le", "bom_be")) {
+                if (exists cf{k}) {
+                    add_bytes(cf{k});
+                }
+            }
+        };
+        code distinct_forms = list<hash<auto>> sub (list<auto> values) {
+            list<hash<auto>> rv = ();
+            hash<string, bool> seen = {};
+            foreach auto v in (values) {
+                *hash<auto> cf = AbstractConnection::headerRedactionSecretForms(v);
+                if (!cf) {
+                    continue;
+                }
+                string k = make_base64_string(cf.eight[0]);
+                if (!seen{k}) {
+                    seen{k} = True;
+                    push rv, cf;
+                }
+            }
+            return rv;
+        };
+        code url_values = list<hash<auto>> sub (auto v) {
+            if (v.typeCode() != NT_STRING || !v.val()) {
+                return ();
+            }
+            list<hash<auto>> rv = (canonicalForms(v),);
+            try {
+                string d = decode_url(v);
+                if (d.val()) {
+                    push rv, canonicalForms(d);
+                }
+            } catch () {
+                push rv, canonicalBytesForms(percentDecodeOnce(v));
+            }
+            return rv;
+        };
+
+        foreach hash<auto> cf in (distinct_forms(sources.secrets)) {
+            add_canonical(cf);
+        }
+        list<hash<auto>> passwords = distinct_forms(sources.passwords) + url_values(sources.url_password);
+        foreach hash<auto> cf in (passwords) {
+            add_canonical(cf);
+        }
+
+        hash<string, bool> seen_pair = {};
+        code add_pair = sub (binary pair) {
+            string k = make_base64_string(pair);
+            if (!seen_pair{k}) {
+                seen_pair{k} = True;
+                add_bytes(pair);
+            }
+        };
+        code add_pairs = sub (list<hash<auto>> users, list<hash<auto>> pws, bool pct) {
+            foreach hash<auto> u in (users) {
+                foreach hash<auto> pw in (pws) {
+                    foreach binary ub in (u.eight) {
+                        foreach binary pb in (pw.eight) {
+                            add_pair(ub + <3a> + pb);
+                            if (pct) {
+                                add_pair(binary(percentForm(ub) + ":" + percentForm(pb)));
+                            }
+                        }
+                    }
+                    if (exists u.le && exists pw.le) {
+                        add_pair(u.le + <3a00> + pw.le);
+                    }
+                    if (exists u.be && exists pw.be) {
+                        add_pair(u.be + <003a> + pw.be);
+                    }
+                }
+            }
+        };
+        if (passwords) {
+            add_pairs(distinct_forms(sources.usernames) + url_values(sources.url_username), passwords, False);
+        }
+        if (sources.client_secrets) {
+            add_pairs(distinct_forms(sources.client_ids), distinct_forms(sources.client_secrets), True);
+        }
+
+        hash<string, bool> extra_headers = {};
+        foreach auto h in (sources.extra) {
+            if (h.typeCode() == NT_STRING && h.val()) {
+                extra_headers{h.lwr()} = True;
+            }
+        }
+
+        list<string> forms = sort(keys found, int sub (string a, string b) { return a.size() <=> b.size(); });
+        list<string> in_re = ();
+        int pattern_size = 0;
+        list<string> long = ();
+        foreach string f in (forms) {
+            # keep any form with a backslash or non-printable-ASCII byte in long so \Q...\E is safe
+            if (f =~ /^[\x20-\x5b\x5d-\x7e]+\z/ && f.size() <= MaximumRedactionRegexFormLength
+                    && pattern_size + f.size() + 5 <= MaximumRedactionRegexPatternSize) {
+                push in_re, "\\Q" + f + "\\E";
+                pattern_size += f.size() + 5;
+            } else {
+                push long, f;
+            }
+        }
+        return {
+            "secrets": eq.size() > 0,
+            "eq": eq,
+            "re": in_re ? new Regex(in_re.join("|"), RE_Caseless) : NOTHING,
+            "long": long,
+            "extra_headers": extra_headers,
+        };
+    }
+
+    #! Returns the cached unrestricted credential-matching context for this connection (see getCredentialHeaderNames())
+    private:internal hash<auto> getCredentialValueContext(list<string> sensitive, *hash<auto> opts) {
+        hash<auto> sources = AbstractConnection::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
+            urlh);
+        {
+            AutoLock al(redaction_cache_lock);
+            if (credential_redaction_cache && credential_redaction_cache.sources === sources) {
+                if (credential_redaction_cache.failed) {
+                    throw "HEADER-REDACTION-FORM-ERROR", "the forms of the sensitive values could not be built";
+                }
+                return credential_redaction_cache.ctx;
+            }
+        }
+        hash<auto> ctx;
+        try {
+            ctx = AbstractConnection::collectCredentialValueContext(sources);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HEADER-REDACTION-FORM-LIMIT" || ex.err == "HEADER-REDACTION-UNSUPPORTED-VALUE") {
+                AutoLock al(redaction_cache_lock);
+                credential_redaction_cache = {"sources": sources, "failed": True};
+            }
+            rethrow;
+        }
+        AutoLock al(redaction_cache_lock);
+        credential_redaction_cache = {"sources": sources, "ctx": ctx};
+        return ctx;
+    }
+
+    #! Returns @ref True if a header text holds a form of a sensitive value (fail-closed on budget or encoding errors)
+    private:internal static bool headerTextHoldsCredential(string s, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, s.size() + 1)) {
+            return True;
+        }
+        try {
+            string u = s.encoding() == "UTF-8" ? s : convert_encoding(s, "UTF-8");
+            if (AbstractConnection::textHoldsForm(u, ctx, \budget, \work)) {
+                return True;
+            }
+            # post-scheme credential (e.g. "Key <short-secret>") for secrets shorter than MinimumRedactedSecretLength
+            if (u =~ /^\S+\s+\S/) {
+                string cred = regex_subst(u, "^\\S+\\s+", "");
+                if (ctx.eq{cred.lwr()}) {
+                    return True;
+                }
+            }
+            *string joined = AbstractConnection::joinedHexText(u);
+            if (joined && (!AbstractConnection::chargeRedactionWork(\budget, \work, joined.size() + 1)
+                    || AbstractConnection::textHoldsForm(joined, ctx, \budget, \work))) {
+                return True;
+            }
+            # percent-decoded form catches any percent-encoding variant (e.g. encode_url(s, True) encoding '~')
+            if (u =~ /%[0-9a-fA-F]{2}/) {
+                string decoded = AbstractConnection::byteString(AbstractConnection::percentDecodeOnce(u));
+                if (decoded != u && (!AbstractConnection::chargeRedactionWork(\budget, \work, decoded.size() + 1)
+                        || AbstractConnection::textHoldsForm(decoded, ctx, \budget, \work))) {
+                    return True;
+                }
+            }
+            return False;
+        } catch () {
+            # fail closed
+        }
+        return True;
+    }
+
+    #! Returns @ref True if a scalar header value holds a credential form (fail-closed for unsupported types)
+    private:internal static bool headerScalarHoldsCredential(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        switch (v.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return !AbstractConnection::chargeRedactionWork(\budget, \work, 1);
+            case NT_STRING:
+                return AbstractConnection::headerTextHoldsCredential(v, ctx, \budget, \work);
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_DATE:
+                try {
+                    return AbstractConnection::headerTextHoldsCredential(string(v), ctx, \budget, \work);
+                } catch () {
+                    # fail closed
+                }
+                return True;
+        }
+        return True;
+    }
+
+    #! Returns @ref True if a header value (scalar or list) holds a credential form
+    private:internal static bool headerValueHoldsCredential(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (v.typeCode() != NT_LIST) {
+            return AbstractConnection::headerScalarHoldsCredential(v, ctx, \budget, \work);
+        }
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, v.size() + 1)) {
+            return True;
+        }
+        budget += v.size();
+        work -= v.size();
+        foreach auto elem in (v) {
+            if (AbstractConnection::headerScalarHoldsCredential(elem, ctx, \budget, \work)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the names of the headers of the header options whose values are credential-derived
+    /** A subset of @ref getRedactedHeaderNames(): includes every redacted header whose name is sensitive, whose
+        value carries a URL password, or whose value matches a form of a sensitive option of the connection (in raw,
+        base64, hex, percent-encoded, or user:password form), while excluding headers that were redacted only because
+        their value contains a character outside the safe set (such as \c "application/vnd.test+json").
+
+        Clients use this list to scrub echoed credential-derived header values from error messages, exception bodies,
+        and logs (qore#9536).
+
+        Fails closed: if @ref getSafeOptions() or form construction fails, or if the work budget is exhausted, the
+        affected headers are included.
+
+        @return the lower-case names of the headers whose values are credential-derived, or @ref nothing if there are
+        none
+
+        @since ConnectionProvider 3.8
+    */
+    private *list<string> getCredentialHeaderNames() {
+        bool present;
+        foreach string hdr_opt in (HeaderOptionNames) {
+            if (opts{hdr_opt}.typeCode() == NT_HASH && opts{hdr_opt}) {
+                present = True;
+                break;
+            }
+        }
+        if (!present) {
+            return;
+        }
+        *hash<auto> safe;
+        bool safe_failed = False;
+        try {
+            safe = getSafeOptions(opts);
+        } catch () {
+            # fail closed: every header of the header options is treated as credential-derived
+            safe_failed = True;
+        }
+        list<hash<auto>> candidates = ();
+        foreach string hdr_opt in (HeaderOptionNames) {
+            auto val = opts{hdr_opt};
+            if (val.typeCode() != NT_HASH) {
+                continue;
+            }
+            auto shown = safe{hdr_opt};
+            bool whole = safe_failed || shown.typeCode() != NT_HASH;
+            foreach hash<auto> i in (val.pairIterator()) {
+                if (!i.key.val() || i.key =~ /[[:cntrl:]]/) {
+                    continue;
+                }
+                if (whole || !shown.hasKey(i.key) || shown{i.key} !== i.value) {
+                    push candidates, {"key": i.key, "lkey": i.key.lwr(), "value": i.value};
+                }
+            }
+        }
+        if (!candidates) {
+            return;
+        }
+        if (safe_failed) {
+            hash<string, bool> rv = {};
+            foreach hash<auto> c in (candidates) {
+                rv{c.lkey} = True;
+            }
+            return keys rv;
+        }
+        hash<ConnectionSchemeInfo> scheme = getConnectionSchemeInfo();
+        list<string> sensitive = (select keys scheme.options, scheme.options{$1}.sensitive) ?? ();
+        *hash<auto> cred_ctx;
+        try {
+            cred_ctx = getCredentialValueContext(sensitive, opts);
+        } catch () {
+            # fail closed: cannot build forms, treat all redacted headers as credential-derived
+            hash<string, bool> rv = {};
+            foreach hash<auto> c in (candidates) {
+                rv{c.lkey} = True;
+            }
+            return keys rv;
+        }
+        int budget = MaximumHeaderRedactionWork;
+        int work = 0;
+        hash<string, bool> rv = {};
+        foreach hash<auto> c in (candidates) {
+            if (rv{c.lkey}) {
+                continue;
+            }
+            if (isSensitiveHeader(c.key, cred_ctx.extra_headers)
+                    || AbstractConnection::maskUrlUserInfo(c.value, 0) !== c.value
+                    || (cred_ctx.secrets
+                        && AbstractConnection::headerValueHoldsCredential(c.value, cred_ctx, \budget, \work))) {
+                rv{c.lkey} = True;
             }
         }
         return rv ? keys rv : NOTHING;
