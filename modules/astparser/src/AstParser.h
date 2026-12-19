@@ -153,7 +153,8 @@ private:
     //! Shared parser instance (reused across parses).
     TSParser* parser;
 
-    bool conditionalParsing = false;
+    //! True (the default) if conditional directives are evaluated and inactive branches are left out of the parse
+    bool conditionalParsing = true;
     std::vector<std::string> defines;
 
     //! Preprocesses and parses source code

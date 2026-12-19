@@ -588,6 +588,10 @@
             "named": true
           },
           {
+            "type": "hash_literal",
+            "named": true
+          },
+          {
             "type": "postfix_expression",
             "named": true
           },
@@ -6853,10 +6857,6 @@
             "named": false
           },
           {
-            "type": "not",
-            "named": false
-          },
-          {
             "type": "pop",
             "named": false
           },
@@ -8043,10 +8043,6 @@
     "named": false
   },
   {
-    "type": "and",
-    "named": false
-  },
-  {
     "type": "any",
     "named": false
   },
@@ -8346,10 +8342,6 @@
     "named": true
   },
   {
-    "type": "not",
-    "named": false
-  },
-  {
     "type": "nothing",
     "named": false
   },
@@ -8383,10 +8375,6 @@
   },
   {
     "type": "on_success",
-    "named": false
-  },
-  {
-    "type": "or",
     "named": false
   },
   {

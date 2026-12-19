@@ -80,14 +80,26 @@ module QoreCodeFormat {
     - No trailing whitespace on any line
 
     @subsection qorecodeformat_structure Structure
-    - Parse directives (@c %requires, @c %modern, etc.) at column 0
-    - One blank line between top-level declarations (classes, functions, namespaces)
+    - Parse directives (@c %requires, @c %modern, @c %ifdef, etc.) at column 0, also inside declarations, blocks and
+      expressions; between the declarations of a body, a blank line comes before an @c %ifdef or @c %ifndef and
+      after an @c %endif, and none after an @c %else
+    - One blank line between top-level declarations (classes, functions, namespaces), before the comments that lead
+      a declaration
+    - One blank line where the source has one or more blank lines between two statements, declarations or comments;
+      none after a line that opens a block or a literal
     - Single trailing newline at end of file
 
     @subsection qorecodeformat_preservation Preservation
-    - Comments are preserved in their original positions (line comments and block comments)
+    - Comments are preserved in their original positions (line comments and block comments), also between the
+      elements of hash and list literals
     - String literals, regex literals, and number literals are preserved verbatim
     - Parse directives are preserved in their original order
+    - The code of every branch of a conditional directive (@c %ifdef, @c %ifndef, @c %else) is formatted and kept,
+      whatever is defined when formatting; the formatter parses with conditional parsing disabled
+      (@ref astparser::AstParser::setConditionalParsing() "AstParser::setConditionalParsing()"), so the code of the
+      branches must parse together
+    - An expression with a parse directive in it, or one whose comments the formatter cannot place, is kept as
+      written, with its lines indented relative to its first line
 
     @subsection qorecodeformat_wrapping Line Wrapping
     - Maximum line length of 120 characters (@c MAX_LINE_LENGTH)
@@ -101,7 +113,26 @@ int result = very_long_variable_name + another_long_variable_name
         + yet_another_variable + final_variable;
       @endcode
     - Ternary expressions wrap <tt>?</tt> and <tt>:</tt> on continuation lines
-    - Hash and list literals wrap individual items when the collection exceeds the line limit
+    - A hash or list literal is laid out with one element per line, with its opening delimiter as the last character
+      of the line that it starts on, a comma after every element and its closing delimiter on a line of its own,
+      when it is too long for one line, when it has more than one element and one of them is a non-empty hash or
+      list literal, or when there are comments between its elements; other literals stay on one line:
+      @code{.py}
+# Before:
+GuardrailEngine guard((<GuardrailRuleConfig>{"type": "pii", "severity": GS_CRITICAL,
+    "params": {"action": "redact"}},));
+
+# After:
+GuardrailEngine guard((
+    <GuardrailRuleConfig>{
+        "type": "pii",
+        "severity": GS_CRITICAL,
+        "params": {"action": "redact"},
+    },
+));
+      @endcode
+    - The arguments of an object declared with constructor arguments (<tt>Type name(args)</tt>) are formatted as
+      those of a call
 
     @subsection qorecodeformat_idempotency Idempotency
     - Formatting already-formatted code produces identical output

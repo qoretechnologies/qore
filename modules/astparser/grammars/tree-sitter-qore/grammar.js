@@ -19,25 +19,32 @@ const TYPE_NAMES = [
 ];
 
 const PREC = {
-  // Operator precedence (based on Qore's parser)
+  // Operator precedence: the levels and associativity of the %left/%right/%nonassoc declarations of lib/parser.ypp,
+  // so that a tree groups the operands of an expression as Qore does: a..b - c is a..(b - c), a % b * c is
+  // a % (b * c), exists a + b is exists (a + b), and a == b < c is (a == b) < c
   COMMA: 1,
   ASSIGN: 2,
   TERNARY: 3,
-  NULL_COALESCE: 4,
-  LOGICAL_OR: 5,
-  LOGICAL_AND: 6,
-  BITWISE_OR: 7,
-  BITWISE_XOR: 8,
-  BITWISE_AND: 9,
-  EQUALITY: 10,
+  RANGE: 4,
+  NULL_COALESCE: 5,
+  LOGICAL_OR: 6,
+  LOGICAL_AND: 7,
+  BITWISE_OR: 8,
+  BITWISE_XOR: 9,
+  BITWISE_AND: 10,
+  // '<' '>' LOGICAL_EQ LOGICAL_NE LOGICAL_LE LOGICAL_GE LOGICAL_CMP ABSOLUTE_EQ ABSOLUTE_NE REGEX_MATCH REGEX_NMATCH
+  EQUALITY: 11,
   COMPARISON: 11,
-  SHIFT: 12,
-  ADD: 13,
-  MULTIPLY: 14,
-  UNARY: 15,
-  POSTFIX: 16,
-  CALL: 17,
-  MEMBER: 18,
+  // TOK_EXISTS TOK_INSTANCEOF
+  EXISTS: 12,
+  SHIFT: 13,
+  ADD: 14,
+  MODULO: 15,
+  MULTIPLY: 16,
+  UNARY: 17,
+  POSTFIX: 18,
+  CALL: 19,
+  MEMBER: 20,
 };
 
 module.exports = grammar({
@@ -79,6 +86,8 @@ module.exports = grammar({
   ],
 
   conflicts: $ => [
+    // hash<Name>{...} is a typed hash; hash<Name> before a name is a type
+    [$._type_keyword, $.cast_expression, $.complex_type],
     [$.hash_literal, $.block],
     [$.hash_literal, $._statement],
     [$.list_literal, $.paren_hash_literal],
@@ -803,6 +812,7 @@ module.exports = grammar({
       'in',
       '(',
       commaSep1($._expression),
+      optional(','),  // trailing comma allowed, as in a list literal
       ')',
       field('body', $._statement),
     ),
@@ -1007,10 +1017,11 @@ module.exports = grammar({
 
     binary_expression: $ => choice(
       // Null coalescing
-      prec.left(PREC.NULL_COALESCE, seq($._expression, choice('??', '?*', '?:'), $._expression)),
+      prec.right(PREC.NULL_COALESCE, seq($._expression, choice('??', '?*', '?:'), $._expression)),
       // Logical
-      prec.left(PREC.LOGICAL_OR, seq($._expression, choice('||', 'or'), $._expression)),
-      prec.left(PREC.LOGICAL_AND, seq($._expression, choice('&&', 'and'), $._expression)),
+      // lib/scanner.lpp has no and, or or not operators: they are names
+      prec.left(PREC.LOGICAL_OR, seq($._expression, '||', $._expression)),
+      prec.left(PREC.LOGICAL_AND, seq($._expression, '&&', $._expression)),
       // Bitwise
       prec.left(PREC.BITWISE_OR, seq($._expression, '|', $._expression)),
       prec.left(PREC.BITWISE_XOR, seq($._expression, '^', $._expression)),
@@ -1024,28 +1035,33 @@ module.exports = grammar({
       // Comparison
       prec.left(PREC.COMPARISON, seq($._expression, choice('<', '>', '<=', '>=', '<=>'), $._expression)),
       // lib/parser.ypp: exp TOK_INSTANCEOF uncqtypedef
-      prec.left(PREC.COMPARISON, seq($._expression, 'instanceof', $.type)),
+      prec.right(PREC.EXISTS, seq($._expression, 'instanceof', $.type)),
       // Shift
       prec.left(PREC.SHIFT, seq($._expression, choice('<<', '>>'), $._expression)),
       // Arithmetic
       prec.left(PREC.ADD, seq($._expression, choice('+', '-'), $._expression)),
-      prec.left(PREC.MULTIPLY, seq($._expression, choice('*', '/', '%'), $._expression)),
+      prec.left(PREC.MODULO, seq($._expression, '%', $._expression)),
+      prec.left(PREC.MULTIPLY, seq($._expression, choice('*', '/'), $._expression)),
       // Range
-      prec.left(PREC.ADD, seq($._expression, '..', $._expression)),
+      prec.left(PREC.RANGE, seq($._expression, '..', $._expression)),
     ),
 
-    unary_expression: $ => prec.right(PREC.UNARY, seq(
-      field('operator', choice(
-        '!', 'not', '~', '-', '+', '\\',
-        '++', '--',
-        'background',
-        'delete', 'remove',
-        'exists', 'elements', 'keys',
-        'shift', 'pop',
-        'chomp', 'trim',
+    unary_expression: $ => choice(
+      prec.right(PREC.UNARY, seq(
+        field('operator', choice(
+          '!', '~', '-', '+', '\\',
+          '++', '--',
+          'background',
+          'delete', 'remove',
+          'elements', 'keys',
+          'shift', 'pop',
+          'chomp', 'trim',
+        )),
+        field('operand', $._expression),
       )),
-      field('operand', $._expression),
-    )),
+      // lib/parser.ypp: TOK_EXISTS binds less than the arithmetic and shift operators
+      prec.right(PREC.EXISTS, seq(field('operator', 'exists'), field('operand', $._expression))),
+    ),
 
     postfix_expression: $ => prec.left(PREC.POSTFIX, seq(
       field('operand', $._expression),
@@ -1195,6 +1211,9 @@ module.exports = grammar({
     cast_expression: $ => choice(
       seq('cast', '<', field('type', $.type), '>', '(', field('value', $._expression), ')'),
       seq('<', field('type', $.type), '>', field('value', $._expression)),
+      // lib/scanner.lpp: hash<Name>{ starts a typed hash of hashdecl Name (HASHDECL_IDENTIFIER_OPENCURLY), not the
+      // comparison chain hash < Name > {...}; the '<' is the one of complex_type, which hash<Name> declarations use
+      prec.dynamic(1, seq('hash', '<', field('type', $.type), '>', field('value', $.hash_literal))),
     ),
 
     // Multi-argument operators: push list, value; unshift list, value; splice list, offset, ...
@@ -1590,7 +1609,7 @@ module.exports = grammar({
       '/',
       /([^\/\\]|\\.)*/,
       '/',
-      optional(/[gimxsun]+/),
+      optional(/[gimxsunU]+/),  // U: ungreedy, as in lib/scanner.lpp
     ))), seq('m{', $._brace_regex_match)),
 
     regex_subst: $ => choice(token(seq(
@@ -1599,7 +1618,7 @@ module.exports = grammar({
       '/',
       /([^\/\\]|\\.)*/,
       '/',
-      optional(/[gimxsun]+/),
+      optional(/[gimxsunU]+/),  // U: ungreedy, as in lib/scanner.lpp
     )), seq('s{', $._brace_regex_subst)),
 
     regex_trans: $ => choice(token(seq(
@@ -1614,7 +1633,7 @@ module.exports = grammar({
       'x/',
       /([^\/\\]|\\.)*/,
       '/',
-      optional(/[gimxsun]+/),
+      optional(/[gimxsunU]+/),  // U: ungreedy, as in lib/scanner.lpp
     )), seq('x{', $._brace_regex_extract)),
 
     // Each brace prefix is a reserved lexical token. The scanner consumes the
@@ -1855,7 +1874,13 @@ function variableDeclarator($, name) {
         // Hash member init via dot notation: hash sd.member = value
         // Also supports dynamic member: hash rv.(expr) = value
         // Also supports string keys: hash res."DAV:href" = value
-        seq(repeat1(seq('.', choice($.identifier, $.string, seq('(', $._expression, ')')))), '=',
+        // and the hash key and list element subscripts that lib/parser.ypp accepts after a declared name:
+        // hash<auto> cond{cname} = value, list<auto> l[1] = value, hash h{"a"}.b = value
+        seq(repeat1(choice(
+            seq('.', choice($.identifier, $.string, seq('(', $._expression, ')'))),
+            seq('{', $._expression, '}'),
+            seq('[', $._expression, ']'),
+          )), '=',
           field('value', $._expression)),
       )),
     ),
