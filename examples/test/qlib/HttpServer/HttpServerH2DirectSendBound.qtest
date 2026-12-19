@@ -17,6 +17,7 @@
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpServerAsyncIo
+%requires HttpClientIo
 %requires ../../TestCertificates.qm
 %requires ../../RawHttp2TestClient.qm
 
@@ -61,15 +62,46 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                 received.push(cx.raw_path);
                 return <HttpResponseInfo>{"code": 200, "reply_sent": True};
             }
+            case "/direct-sse": {
+                s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "text/event-stream"});
+                s.sendHttp2StreamData(sid, binary("data: " + strmul("e", ChunkSize) + "\n\n"), False);
+                received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
             case "/direct-stalled-writes": {
+                s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "application/octet-stream"});
+                received.push(cx.raw_path);
+                # wait until the client has received HEADERS so send_buffer is empty (retrying=false) before holding
+                chunk2_gate.waitForZero(ClientTimeout);
                 # debug-builtin-guard: only testStalledSocketWritesDropConnection() requests this path, which skips
                 # when Option::HAVE_LIBRARY_DEBUGGING is False
                 call_function("dbg_socket_hold_h2_writes", real_sock, True);
-                s.submitHttp2StreamingResponseHeaders(sid, 200, {"content-type": "application/octet-stream"});
-                # small chunk: nghttp2 drains pending_body_data completely into send_buffer, so only data_end_pos
-                # tracks the unwritten DATA frame while writes are held
+                # small chunk: serialize=True runs sendPendingData() once while writes stay held, draining
+                # pending_body_data completely into send_buffer so only data_end_pos tracks the unwritten DATA frame
                 s.sendHttp2StreamData(sid, binary("stalled-in-send-buffer-chunk"), False);
+                # debug-builtin-guard: only testStalledSocketWritesDropConnection() requests this path
+                call_function("dbg_socket_hold_h2_writes", real_sock, True, True);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/h3-direct-open": {
+                hash<auto> hi = cx."header-info";
+                # debug-builtin-guard: only testH3DirectSendBound() requests this path, which skips when
+                # Option::HAVE_LIBRARY_DEBUGGING is False
+                call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id, False, True);
+                s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
+                    {"content-type": "application/octet-stream"});
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, binary(strmul("q", 4096)), False);
                 received.push(cx.raw_path);
+                return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+            }
+            case "/h3-direct-idle-gap": {
+                hash<auto> hi = cx."header-info";
+                s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200,
+                    {"content-type": "application/octet-stream"});
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, chunk, False);
+                received.push(cx.raw_path);
+                chunk2_gate.waitForZero(ClientTimeout);
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, chunk, True);
                 return <HttpResponseInfo>{"code": 200, "reply_sent": True};
             }
             case "/direct-idle-gap": {
@@ -126,10 +158,16 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             \testNoWindowUpdate(), "/direct-open");
         addTestCase("HTTP/2 direct sendHttp2StreamData (end_stream=True) resets stream when client grants no window",
             \testNoWindowUpdate(), "/direct-end");
-        addTestCase("HTTP/2 direct sendHttp2StreamData drops connection when socket writes are stalled",
+        addTestCase("HTTP/2 SSE direct sendHttp2StreamData resets stream when client grants no window",
+            \testNoWindowUpdate(), "/direct-sse");
+        addTestCase("HTTP/2 direct sendHttp2StreamData drops connection when serialized DATA writes are stalled",
             \testStalledSocketWritesDropConnection());
         addTestCase("HTTP/2 direct sendHttp2StreamData does not charge idle time between drained chunks",
             \testIdleBetweenChunksNotCharged());
+        addTestCase("HTTP/3 direct submitQuicStreamData resets stream when client takes no data",
+            \testH3DirectSendBound());
+        addTestCase("HTTP/3 direct submitQuicStreamData does not charge idle time between drained chunks",
+            \testH3DirectIdleGap());
         set_return_value(main());
     }
 
@@ -168,7 +206,8 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         assertEq(H2Cancel, r.reset_code, sprintf("%s: stalled stream was reset with CANCEL (elapsed %d ms)",
             path, elapsed_ms));
         assertFalse(r.ended, sprintf("%s: stream did not finish with END_STREAM", path));
-        assertLt(10000, elapsed_ms, sprintf("%s: stream reset within rate window (elapsed %d ms)", path, elapsed_ms));
+        assertGe(900, elapsed_ms, sprintf("%s: reset occurred after rate window (elapsed %d ms)", path, elapsed_ms));
+        assertLt(6000, elapsed_ms, sprintf("%s: stream reset within rate window (elapsed %d ms)", path, elapsed_ms));
     }
 
     testStalledSocketWritesDropConnection() {
@@ -176,21 +215,29 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             testSkip("requires a debug build of libqore (dbg_socket_hold_h2_writes)");
         }
         DirectSendHandler h();
+        h.chunk2_gate.inc();
         hash<auto> srv = startServer(h);
         on_exit srv.server.stop();
 
         RawHttp2Client c(srv.port, True, MaxWindow);
         on_exit c.close();
 
-        int start_us = clock_get_monotonic_us();
         int sid = c.get("/direct-stalled-writes");
         assertEq("/direct-stalled-writes", h.received.get(ClientTimeout), "handler received request");
+        # read HEADERS first so the server's send_buffer is guaranteed empty before we hold writes and serialize DATA
+        *hash<auto> hf = c.readUntil(bool sub (hash<auto> f) {
+            return f.type == FrameHeaders && f.stream_id == sid;
+        }, ClientTimeout);
+        assertTrue(exists hf, "received HEADERS before holding writes");
+        int start_us = clock_get_monotonic_us();
+        h.chunk2_gate.dec();
         hash<RawHttp2StreamResult> r = c.readStream(sid, ClientTimeout);
         int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
 
         assertTrue(r.closed, sprintf("connection was dropped when socket writes stalled (elapsed %d ms)", elapsed_ms));
         assertFalse(r.ended, "stream did not complete with END_STREAM");
-        assertLt(10000, elapsed_ms, sprintf("connection dropped within rate window (elapsed %d ms)", elapsed_ms));
+        assertGe(900, elapsed_ms, sprintf("drop occurred after rate window (elapsed %d ms)", elapsed_ms));
+        assertLt(6000, elapsed_ms, sprintf("connection dropped within rate window (elapsed %d ms)", elapsed_ms));
     }
 
     testIdleBetweenChunksNotCharged() {
@@ -213,5 +260,72 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
         assertNothing(r.reset_code, "stream was not reset during idle gap");
         assertFalse(r.closed, "connection was not closed during idle gap");
         assertEq(2 * ChunkSize, r.data_bytes, "both chunks arrived intact");
+    }
+
+    testH3DirectSendBound() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_hold_stream_data)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        on_exit call_function("dbg_quic_release_stream_data");
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+
+        int start_us = clock_get_monotonic_us();
+        *string err;
+        try {
+            mgr.request("https://127.0.0.1:" + srv.port, "GET", "/h3-direct-open", NOTHING, NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq("/h3-direct-open", h.received.get(ClientTimeout), "H3 handler received request");
+        assertRegex("RESET|CANCEL", err ?? "no error",
+            sprintf("H3 direct stream was reset (elapsed %d ms)", elapsed_ms));
+        assertGe(900, elapsed_ms, sprintf("H3 reset occurred after rate window (elapsed %d ms)", elapsed_ms));
+        assertLt(ClientTimeout.durationMilliseconds(), elapsed_ms,
+            sprintf("H3 stream reset before client timeout (elapsed %d ms)", elapsed_ms));
+    }
+
+    testH3DirectIdleGap() {
+        DirectSendHandler h();
+        h.chunk2_gate.inc();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+
+        Queue done();
+        background sub () {
+            try {
+                hash<auto> r = mgr.request("https://127.0.0.1:" + srv.port, "GET", "/h3-direct-idle-gap", NOTHING,
+                    NOTHING);
+                done.push({"resp": r});
+            } catch (hash<ExceptionInfo> ex) {
+                done.push({"ex": ex});
+            }
+        }();
+        assertEq("/h3-direct-idle-gap", h.received.get(ClientTimeout), "H3 idle-gap handler received request");
+        # wait longer than MinRateWindow (1s) while the stream is open and idle after chunk 1 drained
+        usleep(1600000);
+        h.chunk2_gate.dec();
+        hash<auto> res = done.get(ClientTimeout);
+        assertNothing(res.ex, sprintf("H3 idle-gap request did not fail: %y", res.ex));
+        assertEq(200, res.resp.status_code, "H3 idle-gap status 200");
+        assertEq(2 * ChunkSize, res.resp.body.size(), "H3 idle-gap both chunks arrived intact");
     }
 }

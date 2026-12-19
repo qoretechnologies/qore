@@ -7008,13 +7008,16 @@ QoreHashNode* qore_socket_object_private::dbgQuicQueryAbortValues(ExceptionSink*
     return rv.release();
 }
 
-int qore_socket_object_private::dbgHoldH2Writes(bool hold, ExceptionSink* xsink) {
+int qore_socket_object_private::dbgHoldH2Writes(bool hold, ExceptionSink* xsink, bool serialize) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
     if (!h2) {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "the socket has no HTTP/2 session");
         return -1;
     }
     h2->dbgHoldWrites(hold);
+    if (hold && serialize) {
+        return h2->sendPendingData(0, xsink);
+    }
     return 0;
 }
 

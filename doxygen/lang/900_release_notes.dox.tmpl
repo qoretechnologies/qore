@@ -510,10 +510,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/7611">issue 7611</a>).
 
     @par HTTP/2 and HTTP/3 Responses End for a Client That Takes Too Little Data
-    An HTTP/2 or HTTP/3 response is ended for a client that takes less than 1 KiB/s while the server waits, streamed or
-    buffered, until the client has taken it, so that a very slow client cannot hold it; see
-    @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate", which \c 0 disables
-    (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
+    An HTTP/2 or HTTP/3 response (buffered, streamed, or pushed directly, including SSE, WebSocket, and Connect) ends
+    for a client taking less than 1 KiB/s while the server waits; see
+    @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate"
+    (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>, <a href="https://github.com/qoretechnologies/qore/issues/9520">issue 9520</a>).
 
     @par A Lent Connection Gives Restricted Code Only Clients Bound to the Host's Target
     Code restricted from the \c NETWORK domain gets no synchronous client from a lent REST, YAML-RPC or server-sent

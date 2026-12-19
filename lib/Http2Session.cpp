@@ -1724,6 +1724,8 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
 #endif
             printd(5, "sendPendingData() nghttp2_session_mem_send len=%zd\n", (ssize_t)len);
             if (len < 0) {
+                response_end_streams_serialized.clear();
+                bound_data_frames_serialized.clear();
 #ifdef QORE_USE_NGHTTP2_MEM_SEND2
                 xsink->raiseException("HTTP2-ERROR", "nghttp2_session_mem_send2 failed: %s",
 #else
@@ -1766,6 +1768,8 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
         response_end_streams_serialized.clear();
 
         if (!bound_data_frames_serialized.empty()) {
+            // conservatively mark the end of the whole collection pass; safe because the send rate is connection-wide
+            // (conn_client_taken), so it cannot cause a false disconnect while the connection is writing (qore#9520)
             uint64_t buf_end = send_buffer_base + send_buffer.size();
             for (int32_t stream_id : bound_data_frames_serialized) {
                 auto bi = bound_bodies.find(stream_id);
@@ -5284,25 +5288,22 @@ void Http2Session::updateBoundBodiesWritten() {
     }
     uint64_t written = send_buffer_base + send_offset;
     bool erased = false;
-    bool drained = false;
     for (auto i = bound_bodies.begin(); i != bound_bodies.end();) {
         if (i->second.end_pos_set && written >= i->second.end_pos) {
             i = bound_bodies.erase(i);
             erased = true;
         } else {
             if (i->second.handler_pushed && i->second.data_end_pos > 0 && written >= i->second.data_end_pos) {
+                // clear data_end_pos so ~ResponseSendWatchUpdater()'s endSendRateWaitIfIdleUnlocked() sees the
+                // stream as idle if nothing else waits (qore#9520)
                 i->second.data_end_pos = 0;
-                drained = true;
             }
             ++i;
         }
     }
     if (erased) {
         updateActiveInputStreams();
-    }
-    if (erased || drained) {
-        // the normal end of a body or of a handler-pushed chunk: its last frame has been written
-        // (qorus#1335, qore#9520)
+        // the normal end of a body: its last frame has been written (qorus#1335)
         endSendRateWaitIfIdleUnlocked();
     }
 }

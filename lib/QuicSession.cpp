@@ -4640,6 +4640,12 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
         sbd.data.size(), sbd.sent_bufs.size(), (sbd.deferred ? 0 : 1));
     printd(5, "QuicSession::sendStreamData() stream_id=" QLLD " len=%d eof=%d pending=%d deferred=%d\n",
         (int64)stream_id, (int)len, end_stream, (int)sbd.data.size(), sbd.deferred);
+    // Direct server-side HTTP/3 stream writes (submitQuicStreamData(), SSE, WebSocket, Connect) are charged against
+    // the connection's minimum send rate while their data waits in streaming_body_data_ (qore#9520)
+    if (is_server_ && pump_bound_set_ && (len > 0 || end_stream)
+            && bound_bodies_.find(stream_id) == bound_bodies_.end()) {
+        addBoundBody(stream_id, 0);
+    }
     pending_write_.store(true, std::memory_order_release);
 #ifdef DEBUG
     connect_response_hold_until_ = 0;
@@ -8790,9 +8796,12 @@ int QuicSession::h3AckedStreamDataCallback(nghttp3_conn* /* conn */, int64_t str
             (unsigned long long)datalen, sbd.sent_bufs.size(), sbd.data.size());
         printd(5, "h3AckedStreamDataCallback() stream_id=" QLLD " datalen=%d remaining_bufs=%d\n",
             (int64)stream_id, (int)datalen, (int)sbd.sent_bufs.size());
-        // a bounded body that has ended is done once its client has acknowledged all of it (qore#7653)
+        // a bounded body that has ended is done once its client has acknowledged all of it (qore#7653);
+        // a still-open handler-pushed stream that has drained closes out the connection's wait window (qore#9520)
         if (sbd.eof && sbd.data.empty() && sbd.sent_bufs.empty()) {
             session->eraseBoundBody(stream_id);
+        } else if (sbd.data.empty() && sbd.sent_bufs.empty()) {
+            session->endSendRateWaitIfIdleUnlocked();
         }
     } else if (!session->bound_bodies_.empty()) {
         // the data of a buffered body (qore#7653)
@@ -9112,18 +9121,23 @@ void QuicSession::checkInputStreamSendBound() {
     std::vector<int64_t> ended;
     // a pumped body whose client acknowledged all its data before its source ended gets no more acknowledgements:
     // it is done (qore#7653)
+    bool erased_done = false;
     for (auto i = bound_bodies_.begin(); i != bound_bodies_.end();) {
         if (!i->second.buffered_size) {
             auto sit = streaming_body_data_.find(i->first);
             if (sit != streaming_body_data_.end() && sit->second.eof && sit->second.data.empty()
                     && sit->second.sent_bufs.empty()) {
                 i = bound_bodies_.erase(i);
+                erased_done = true;
                 continue;
             }
         }
         ++i;
     }
     updateActiveInputStreams();
+    if (erased_done) {
+        endSendRateWaitIfIdleUnlocked();
+    }
     for (auto& [stream_id, b] : bound_bodies_) {
         if (!isBoundBodyWaiting(stream_id, b)) {
             b.bound_progress_ms = 0;
