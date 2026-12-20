@@ -35581,6 +35581,21 @@ static QoreValue f_dbg_async_io_sync_release_counts(const QoreListNode* params, 
     return h.release();
 }
 
+//! Debug-only: waits until the async I/O controller is done with the synchronous operations of the calling thread
+/** The references that the controller drops for a synchronous operation (a synchronous Socket call, for example)
+    after its caller's wait has ended, such as the result Queue's object after the push of the result, are released by
+    a callback worker after the call has returned (see AsyncIoSyncRelease), so the hashes and objects that they keep
+    can still exist then; this waits until the controller has dropped them and they have been released, so that a test
+    that counts the hashes of the process (dbg_live_hash_count()) counts none of them (qore#8772)
+
+    @return the number of operations of the calling thread that the controller was not done with when the call was
+    made
+*/
+static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_sync_releases();
+}
+
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
 //! getAndClearDataReadyStreams() after a step of a poll operation (qore#8132)
 static QoreValue f_dbg_async_io_data_ready_streams_dropped(const QoreListNode* params, RuntimeConfig& rc,
@@ -62778,6 +62793,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_sync_release_counts", f_dbg_async_io_sync_release_counts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,

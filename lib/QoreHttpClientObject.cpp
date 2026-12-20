@@ -10913,12 +10913,13 @@ public:
         }
         // The action retains the promise and the descriptor-owning notifier object
         // until completion, even if cancellation destroys this poll operation.
-        AbstractAsyncAction* action = pending_streaming_response
+        // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
+        ReferenceHolder<AbstractAsyncAction> action(pending_streaming_response
             ? static_cast<AbstractAsyncAction*>(
                 new StreamingHeadersPromiseNotifierAction(pending_promise, notifier, *notifier_obj))
             : static_cast<AbstractAsyncAction*>(
-                new PromiseNotifierAction(pending_promise, notifier, *notifier_obj));
-        attachEventSink(action);
+                new PromiseNotifierAction(pending_promise, notifier, *notifier_obj)), xsink);
+        attachEventSink(*action);
         reportSendEvent(pending_method.c_str(), pending_path.c_str(),
             priv_ref && !priv_ref->http11 ? "1.0" : "1.1", pending_headers);
         const void* body_ptr = nullptr;
@@ -10929,7 +10930,7 @@ public:
         }
         int64_t stream_id = pending_conn->submitRequestWithAction(
             pending_method.c_str(), pending_path.c_str(), pending_headers,
-            body_ptr, body_len, action, xsink);
+            body_ptr, body_len, action.release(), xsink);
         // the stream reservation of the request is released once, after the submit, whatever its result: the submit
         // releases none (qore#7309); clearPendingUnlocked() releases no reservation without pending_mgr
         pending_mgr->releaseConnection(pending_conn);
@@ -11346,17 +11347,19 @@ public:
                 if (!notifier_obj || *xsink) {
                     return -1;
                 }
-                AbstractAsyncAction* action = request->streaming_response
+                // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
+                ReferenceHolder<AbstractAsyncAction> action(request->streaming_response
                     ? static_cast<AbstractAsyncAction*>(
                         new StreamingHeadersPromiseNotifierAction(*promise, notifier, *notifier_obj))
-                    : static_cast<AbstractAsyncAction*>(new PromiseNotifierAction(*promise, notifier, *notifier_obj));
-                attachEventSink(action);
+                    : static_cast<AbstractAsyncAction*>(new PromiseNotifierAction(*promise, notifier, *notifier_obj)),
+                    xsink);
+                attachEventSink(*action);
                 reportSendEvent(request->method.c_str(), request->target.c_str(),
                     request->http_version.c_str(), request->headers);
                 int64_t stream_id = conn->submitRequestWithAction(request->method.c_str(),
                     request->target.c_str(), request->headers,
                     request->body ? request->body->getPtr() : nullptr,
-                    request->body ? request->body->size() : 0, action, xsink);
+                    request->body ? request->body->size() : 0, action.release(), xsink);
                 reservation.release();
                 if (*xsink || stream_id < 0) {
                     return -1;
@@ -11796,6 +11799,15 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             conn_local_ref_held = false;
         }
     };
+    // the reservation and the local reference are also released when the function is left with a C++ exception:
+    // std::bad_alloc raised by the submit of the request (qore#8772), or by any other step that allocates memory;
+    // destroyed before the reservation, after the objects declared below
+    struct LocalConnRefGuard {
+        decltype(release_local_conn_ref)& release;
+        ~LocalConnRefGuard() {
+            release();
+        }
+    } local_conn_ref_guard{release_local_conn_ref};
 
     // Create EventNotifier + Promise + Future.  The notifier is used for
     // BOTH connection-ready signaling (WAITING_CONNECT phase) and response
@@ -11982,11 +11994,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         // like the pre-async implementation.  Dispatches via the virtual
         // HttpClientConnectionBase::submitRequestWithAction, so H1 and H2
         // are both supported.
-        AbstractAsyncAction* action = streaming_response
+        // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
+        ReferenceHolder<AbstractAsyncAction> action(streaming_response
             ? static_cast<AbstractAsyncAction*>(
                 new StreamingHeadersPromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj))
             : static_cast<AbstractAsyncAction*>(
-                new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj));
+                new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj)), xsink);
         action->setEventSink(event_sink);
         reportPollSendEvent(method, msgpath, *nh);
 #ifdef DEBUG
@@ -11996,7 +12009,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         qore_dbg_http_hold(QoreDbgHttpHoldPoint::Submit);
 #endif
         int64_t stream_id = conn->submitRequestWithAction(method, msgpath,
-            *nh, data, size, action, xsink);
+            *nh, data, size, action.release(), xsink);
         // released after the submit, whatever its result
         reservation.release();
 #ifdef DEBUG
@@ -12046,11 +12059,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
                 return closed_conn_error();
             }
             // READY now — fall into the fast-path synchronous submit.
-            AbstractAsyncAction* action = streaming_response
+            // held until the submit takes it, as above
+            ReferenceHolder<AbstractAsyncAction> action(streaming_response
                 ? static_cast<AbstractAsyncAction*>(
                     new StreamingHeadersPromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj))
                 : static_cast<AbstractAsyncAction*>(
-                    new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj));
+                    new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj)), xsink);
             action->setEventSink(event_sink);
             reportPollSendEvent(method, msgpath, *nh);
 #ifdef DEBUG
@@ -12058,7 +12072,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             qore_dbg_http_hold(QoreDbgHttpHoldPoint::Submit);
 #endif
             int64_t stream_id = conn->submitRequestWithAction(method,
-                msgpath, *nh, data, size, action, xsink);
+                msgpath, *nh, data, size, action.release(), xsink);
             // released after the submit, whatever its result
             reservation.release();
             if (closed_submit_error()) {

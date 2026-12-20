@@ -149,7 +149,8 @@ public class DebugToolChild {
         gdb does when ptrace is denied, printed no frame line, did not finish, or the budget was used up), both
         empty strings if there is nothing to tell.  A failed capture is never taken for stacks.  A process that
         ended meanwhile is skipped; the stacks read are at most 64 KiB per process and the processes are at most
-        MaxNativeStackPids.
+        MaxNativeStackPids.  The watcher of the \c kill_on_parent_exit option of the tool on macOS is not one of its
+        descendants here (see withoutParentExitWatcher()).
 
         @param pid the PID of the tool
         @param command the debugger command, started as \c command -batch -nx -p \<pid> -ex "thread apply all bt 30"
@@ -168,7 +169,8 @@ public class DebugToolChild {
                 # the descendants, level by level; the list grows while it is walked
                 for (int i = 0; i < pids.size() && pids.size() < MaxNativeStackPids
                         && clock_get_monotonic_us() < deadline; ++i) {
-                    pids += Process::getChildPids(pids[i]);
+                    list<int> children = Process::getChildPids(pids[i]);
+                    pids += i ? children : DebugToolChild::withoutParentExitWatcher(children);
                 }
             } catch () {
                 # a process that ended meanwhile has no children to list
@@ -226,6 +228,46 @@ public class DebugToolChild {
             }
         } catch () {
             # the capture is optional: whatever happens to it, the timeout is reported
+        }
+        return rv;
+    }
+
+    #! Returns \a children, the children of a tool, without the watcher of its \c kill_on_parent_exit option
+    /** On macOS, which has no parent-death signal, the process module implements the \c kill_on_parent_exit option,
+        with which the constructor() starts the tool, with a watcher process: a fork of this process that never runs
+        a command, kept as a child of the tool for as long as the tool runs (see the option in the documentation of
+        the Process constructor).  It is no process of the tool: its stacks would show only its wait for the end of
+        this process, and it would take a run of the debugger, a part of the time budget and one of the
+        MaxNativeStackPids processes (qore#8752).  It is the child that has the executable and the command line of
+        this process; there is no such child on other platforms.  Never raises an error: a child that cannot be
+        identified, as one that ended meanwhile, is kept.
+
+        @param children the children of the tool, as Process::getChildPids() gives them
+    */
+    static private list<int> withoutParentExitWatcher(list<int> children) {
+        if (PlatformOS != "Darwin" || !children) {
+            return children;
+        }
+        string exe;
+        string cmd;
+        try {
+            exe = Process::getExecutablePath(getpid());
+            cmd = Process::getCommandLine(getpid());
+        } catch () {
+            # this process cannot be identified: no child is taken for its fork
+            return children;
+        }
+        list<int> rv = ();
+        foreach int child in (children) {
+            bool watcher = False;
+            try {
+                watcher = Process::getExecutablePath(child) == exe && Process::getCommandLine(child) == cmd;
+            } catch () {
+                # a child that ended meanwhile or cannot be read is kept; its capture reports what happened
+            }
+            if (!watcher) {
+                rv += child;
+            }
         }
         return rv;
     }
