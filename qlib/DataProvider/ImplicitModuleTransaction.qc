@@ -335,8 +335,10 @@ public class ImplicitModuleTransaction {
         its rollback closure would only run if the thread ended with an exception: the initialization of a pending
         connection scheme that runs then is run in a scope of keepRegistrations(), as for a restricted caller, so that
         the death of a thread that restricted code started, which made the lookup through a function of the host,
-        cannot remove the host's scheme (qore#9062).  A savepoint that its opener never ends stays open until the
-        thread ends.
+        cannot remove the host's scheme (qore#9062).  A registration that runs while a savepoint is open is recorded
+        in it, whoever opened the savepoint: if the savepoint is rolled back (a failed module load, for example), its
+        rollback removes the registration too, also a pending registration of the host that the load ran (qore#9062).
+        A savepoint that its opener never ends stays open until the thread ends.
 
         It reveals only the state of the current thread's own transaction, so it declares no functional domain.
 
@@ -427,6 +429,9 @@ public class ImplicitModuleTransaction {
         @return the token of the caller's %Program, or nothing if the caller is unknown or restricted, or if its
         %Program called it before (a copy of the module that restricted code loaded, for example, whose sandboxed and
         restricted callers then cannot run the host's pending initializations)
+
+        @note The answer is kept for each %Program for the life of the process, a refusal as well: a %Program whose
+        first call was refused is never given a token.  One small entry is kept for each %Program that calls it
 
         @since DataProvider 3.24
     */
