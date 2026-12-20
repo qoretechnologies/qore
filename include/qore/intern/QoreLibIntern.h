@@ -2277,8 +2277,9 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
 
-//! debug builds, tests: true to make the library create and accept sockets as on a system without \c SOCK_CLOEXEC
-//! and \c accept4() (macOS): with qore_socket_cloexec_fallback() and qore_accept_cloexec_fallback() (qore#8844)
+//! debug builds, tests: true to make the library create and accept sockets and duplicate descriptors as on a system
+//! without \c SOCK_CLOEXEC, \c accept4() and \c dup3() (macOS): with qore_socket_cloexec_fallback(),
+//! qore_accept_cloexec_fallback() and the fallback of qore_dup2_cloexec() (qore#8844)
 DLLLOCAL extern std::atomic<bool> qore_dbg_sock_cloexec_fallback;
 #endif
 
@@ -2292,17 +2293,22 @@ DLLLOCAL int qore_socket_cloexec_fallback(int family, int type, int protocol);
 //! Accepts a connection and makes its socket close-on-exec, for a system without \c accept4() (macOS); returns the
 //! socket, or -1 with errno set and nothing open (qore#8844)
 /** The flag is set right after \c accept(), within the close-on-exec window (see QoreCloexecWindowSpawnHelper), so
-    \a fd must be non-blocking: the window is never held while \c accept() waits.  The descriptor is not moved off the
-    standard descriptor numbers; the callers do that.
+    \a fd must be non-blocking: the window is never held while \c accept() waits.  A blocking \a fd is refused in every
+    build (-1, \c EINVAL), and nothing is accepted.  The descriptor is not moved off the standard descriptor numbers;
+    the callers do that.
 */
 DLLLOCAL int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size);
 
 //! Duplicates \a fd onto the number \a target, which is close-on-exec afterwards; returns \a target, or -1 with errno
-//! set and nothing changed (qore#8844)
-/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; elsewhere
-    (macOS) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
-    QoreCloexecWindowSpawnHelper).  Retried on \c EINTR.  A failure of the \c fcntl() call leaves \a target as
-    \c dup2() made it (the number is the caller's, so it is not closed).
+//! set (qore#8844)
+/** \c dup2() clears the close-on-exec flag of \a target: on Linux \c dup3() sets it in the same call; on other systems
+    (macOS, the BSDs) \c fcntl() sets it right after \c dup2(), within the close-on-exec window (see
+    QoreCloexecWindowSpawnHelper).  There, the open file description that \a target referred to keeps a reference
+    until the window is released, so that \c dup2() never makes its final close (which can wait) while fork() and the
+    library's program starts wait for the window; the reference is closed afterwards.  Retried on \c EINTR.
+
+    Errors: nothing is changed if the window or the reference cannot be taken or \c dup2() fails; if the \c fcntl()
+    call fails, -1 is returned with \a target as \c dup2() made it (the number is the caller's, so it is not closed).
 */
 DLLLOCAL int qore_dup2_cloexec(int fd, int target);
 #endif

@@ -23,6 +23,9 @@ class SocketCloexecTest inherits QUnit::Test {
     constructor() : QUnit::Test("SocketCloexecTest", "1.0") {
         addTestCase("sockets created and accepted without SOCK_CLOEXEC and accept4()", \fallbackTest());
         addTestCase("a program started while a socket is in its close-on-exec window", \windowTest());
+        addTestCase("a blocking listening socket is refused without accept4()", \blockingAcceptTest());
+        addTestCase("a listening socket made blocking outside of its object is refused with a clear error",
+            \blockingListenerMessageTest());
         addTestCase("dbg_cloexec_window_check() arguments", \argumentTest());
         set_return_value(main());
     }
@@ -69,6 +72,50 @@ class SocketCloexecTest inherits QUnit::Test {
                 assertTrue(h.waited, label + ": the program start waited for the window");
             }
         }
+    }
+
+    #! the fallback of a system without accept4() accepts only on a non-blocking socket, in every build: on a blocking
+    #! one, accept() could wait for a connection with the close-on-exec window held, and fork() and the library's
+    #! program starts with it; it is refused before the window is taken, and the connection stays waiting
+    blockingAcceptTest() {
+        checkDebug();
+        hash<auto> h = call_function("dbg_accept_cloexec_fallback", False);
+        assertTrue(h.accepted, "a non-blocking listening socket: the connection was accepted");
+        assertTrue(h.cloexec, "a non-blocking listening socket: the accepted socket is close-on-exec");
+        h = call_function("dbg_accept_cloexec_fallback", True);
+        assertFalse(h.accepted, "a blocking listening socket: nothing was accepted");
+        assertEq(EINVAL, h.errno, "a blocking listening socket: refused with EINVAL");
+        assertTrue(h.pending, "a blocking listening socket: the connection was still waiting");
+    }
+
+    #! a listening socket whose mode was made blocking outside of its object (by a process that shares its open file
+    #! description) is refused by the accept of a system without accept4() with an error that says so; the
+    #! connection is accepted once the socket is non-blocking again
+    blockingListenerMessageTest() {
+        checkDebug();
+        bool old = call_function("dbg_sock_cloexec_fallback", True);
+        on_exit call_function("dbg_sock_cloexec_fallback", old);
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), 30s);
+        assertTrue(call_function("dbg_socket_set_nonblocking", listener, False),
+            "the listening socket was non-blocking");
+        try {
+            listener.accept(30s);
+            assertTrue(False, "the accept on a blocking listening socket was refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-ACCEPT-ERROR", ex.err, "the accept error");
+            assertRegex("must be non-blocking", ex.desc, "the error says that the socket must be non-blocking");
+        }
+        call_function("dbg_socket_set_nonblocking", listener, True);
+        Socket conn = listener.accept(30s);
+        client.send("ping");
+        assertEq("ping", conn.recv(4, 30s), "the connection was accepted once the socket was non-blocking again");
+        conn.close();
+        client.close();
+        listener.close();
     }
 
     #! the check refuses an unknown kind, code with another kind and the code kind without code
