@@ -12,7 +12,8 @@
 #! Tests that the caller of a synchronous Socket call that waits releases the async I/O controller's references
 /** design/sync-socket-first-step.md, "As implemented (phase 3)": the references that the I/O thread drops for the
     operation of a synchronous call go to the waiting caller (AsyncIoSyncRelease) instead of to a callback worker.
-    The debug-only dbg_async_io_sync_release_counts() counts the sets of references that callers took and refused.
+    The debug-only dbg_async_io_sync_release_counts() counts the sets of references that callers took and refused,
+    and dbg_async_io_wait_sync_releases() waits until the references that a caller refused have been released.
 */
 class SocketSyncReleaseTest inherits QUnit::Test {
     constructor() : QUnit::Test("SocketSyncReleaseTest", "1.0", \ARGV) {
@@ -20,6 +21,8 @@ class SocketSyncReleaseTest inherits QUnit::Test {
         addTestCase("waiting receives in a loop", \testWaitingLoop());
         addTestCase("a waiting receive with a timeout", \testWaitingTimeout());
         addTestCase("a waiting receive ended by the cancellation of its thread", \testCancelledWait());
+        addTestCase("the references that the caller refused are released before a wait for them returns",
+            \testWaitSyncReleases());
         set_return_value(main());
     }
 
@@ -153,5 +156,43 @@ class SocketSyncReleaseTest inherits QUnit::Test {
         # the cancelled receive took no data, and its operation has left the socket
         server.send("data");
         assertEq("data", client.recv(4, 10s), "a receive after the cancelled one gets the data");
+    }
+
+    #! dbg_async_io_wait_sync_releases() returns once the controller is done with the calling thread's synchronous
+    #! operations (qore#8772)
+    /** The I/O thread is paused after it has pushed the result of a synchronous call, before it drops the result
+        Queue's object: the call returns while the controller holds the object, which the caller refuses when the
+        pause ends, as its wait has ended, and a callback worker releases it; the wait returns after that, so the
+        hashes of the call are gone (HashAllocFailureSweep.qm counts the hashes of the process after it)
+    */
+    testWaitSyncReleases() {
+        checkDebug();
+        list<Socket> pair = getPair();
+        Socket client = pair[0];
+        Socket server = pair[1];
+        on_exit {
+            client.close();
+            server.close();
+        }
+        # what the call creates the first time that it is made (a cache) is not counted
+        client.getSocketInfo();
+        call_function("dbg_async_io_wait_sync_releases");
+        assertEq(0, call_function("dbg_async_io_wait_sync_releases"), "no operation of the thread is pending");
+
+        hash<auto> start = counts();
+        int hashes = call_function("dbg_live_hash_count");
+        call_function("dbg_async_io_pause_after_delivery", True);
+        on_exit call_function("dbg_async_io_pause_after_delivery", False);
+        client.getSocketInfo();
+        # the I/O thread waits after the push of the result, holding the result Queue's object
+        int during = call_function("dbg_live_hash_count");
+        assertGt(hashes, during, "the controller holds the result Queue's object when the call returns");
+        assertTrue(call_function("dbg_async_io_pause_after_delivery", False), "the delivery of the result paused");
+        call_function("dbg_async_io_wait_sync_releases");
+        assertEq(hashes, call_function("dbg_live_hash_count"), "the hashes of the call are gone after the wait");
+        hash<auto> end = counts();
+        assertEq(1, end.refused - start.refused, "the caller refused the result Queue's object");
+        assertEq(0, call_function("dbg_async_io_wait_sync_releases"), "no operation of the thread is pending after "
+            "the wait");
     }
 }
