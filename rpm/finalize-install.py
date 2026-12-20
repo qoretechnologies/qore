@@ -6,8 +6,9 @@ from pathlib import Path
 import sys
 
 TOOLS = """qdiff qdp qfmt qget qklist qls qore-asyncapi-gen
-qore-data-provider-i18n qore-i18n qore-openapi3-gen qore-onnx qpatch
-qschema rest saprest schema-reverse sfrest sqlutil""".split()
+qore-data-provider-i18n qore-i18n qore-openapi3-gen qore-onnx
+qore-setup-editors qpatch qschema rest saprest schema-reverse sfrest
+sqlutil""".split()
 TEMPLATES = """Doxyfile.in qore-logo-55x200.png qore-logo-55x151-white.png
 dox_qore.css DataProvider-Full.svg elastic-logo.svg Haltian-EmpathicBuilding.svg
 SqlUtil-Full.svg Qore-Q.ico header_template.html footer_template.html""".split()

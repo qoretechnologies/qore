@@ -458,6 +458,7 @@ QORE_TEST_BUILD_DIR=$PWD/build \
 %{_rpmconfigdir}/qore/
 
 %files misc-tools -f rpm-tools.files
+%{_datadir}/qore/editors/
 
 %files debug-tools
 %{_bindir}/qdbg-server

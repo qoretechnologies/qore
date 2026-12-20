@@ -1,0 +1,15 @@
+id = "qore"
+name = "Qore"
+version = "0.1.0"
+schema_version = 1
+authors = ["Qore Technologies <info@qore.org>"]
+description = "Qore language support (tree-sitter-qore + QLS)"
+repository = "https://github.com/qoretechnologies/zed-qore"
+
+[grammars.qore]
+repository = "https://github.com/qoretechnologies/tree-sitter-qore"
+rev = "d54d6bb4ccb522406b0b89308a4a94deaea2829d"
+
+[language_servers.qls]
+name = "Qore Language Server"
+languages = ["Qore"]

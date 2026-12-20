@@ -1,0 +1,19 @@
+name = "Qore"
+grammar = "qore"
+path_suffixes = [
+  "q", "qm", "qr", "qtest", "qc", "ql",
+  "qsd", "qfd", "qwf", "qjob", "qclass", "qconst", "qconn", "qsm", "qstep", "qmc"
+]
+first_line_pattern = "^#!.*\\bqore\\b"
+line_comments = ["# "]
+block_comment = ["/* ", " */"]
+autoclose_before = ";:.,=}])>"
+brackets = [
+  { start = "{", end = "}", close = true, newline = true },
+  { start = "[", end = "]", close = true, newline = true },
+  { start = "(", end = ")", close = true, newline = true },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["string"] },
+  { start = "'", end = "'", close = true, newline = false, not_in = ["string"] },
+]
+tab_size = 4
+hard_tabs = false

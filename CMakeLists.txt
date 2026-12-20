@@ -507,6 +507,7 @@ set(QORE_BIN_FILES
     bin/qfmt
     bin/qpatch
     bin/qls
+    bin/qore-setup-editors
     bin/qore-extract-qm-metadata
 )
 
@@ -4156,6 +4157,10 @@ install(DIRECTORY include/qore
 install(FILES ${CMAKE_BINARY_DIR}/include/qore/qore-version.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/qore
         COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP})
+install(DIRECTORY contrib/editors
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/qore
+        COMPONENT ${QORE_INSTALL_COMPONENT_BOOTSTRAP}
+        USE_SOURCE_PERMISSIONS)
 file(GLOB QORE_MAN_PAGES man/*.1)
 install(FILES ${QORE_MAN_PAGES}
         DESTINATION ${CMAKE_INSTALL_MANDIR}/man1

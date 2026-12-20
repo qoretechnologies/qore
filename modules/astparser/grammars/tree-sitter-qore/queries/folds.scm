@@ -1,0 +1,38 @@
+; Code folding queries for Qore
+;
+; Copyright (C) 2026 Qore Technologies, s.r.o.
+
+[
+  (block)
+  (class_declaration)
+  (namespace_declaration)
+  (hashdecl_declaration)
+  (enum_declaration)
+  (module_declaration)
+  (member_group)
+  (function_declaration)
+  (method_declaration)
+  (constructor_declaration)
+  (destructor_declaration)
+  (copy_method)
+  (closure_expression)
+  (if_statement)
+  (while_statement)
+  (do_while_statement)
+  (for_statement)
+  (foreach_statement)
+  (switch_statement)
+  (switch_case)
+  (default_case)
+  (try_statement)
+  (catch_clause)
+  (on_exit_statement)
+  (context_statement)
+  (summarize_statement)
+  (hash_literal)
+  (paren_hash_literal)
+  (list_literal)
+  (argument_list)
+  (parameter_list)
+  (comment)
+] @fold
