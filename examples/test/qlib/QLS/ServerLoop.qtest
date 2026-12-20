@@ -56,6 +56,8 @@ class ServerLoopTest inherits QUnit::Test {
         addTestCase("exit before initialize through reader", \testEarlyExitThroughReader());
         addTestCase("main loop over streams", \testMainLoop());
         addTestCase("main loop ends at the end of the input", \testMainLoopEof());
+        addTestCase("main loop exits cleanly on broken output pipe", \testMainLoopBrokenPipe());
+        addTestCase("hover does not block on standard module indexing in background mode", \testNonBlockingStdModuleHover());
         addTestCase("logging from the server thread", \testLoggingThread());
 
         on_exit {
@@ -516,5 +518,57 @@ class ServerLoopTest inherits QUnit::Test {
         input.getOutputStream().close();
         done.waitForZero();
         assertEq(0, exitCode, "the server ends when the client closes the input");
+    }
+
+    testMainLoopBrokenPipe() {
+        StreamPipe input(False);
+        FailingWriteConnection conn(input.getInputStream());
+        QLS::QLSServer server();
+        Counter done(1);
+        int exitCode = -1;
+        background sub () {
+            on_exit {
+                done.dec();
+            }
+            exitCode = server.main(conn);
+        }();
+        QLS::LspConnection client(new StringInputStream(""), input.getOutputStream());
+        client.send(makeRequest("initialize", {"processId": getpid(), "capabilities": {}}, 1));
+        input.getOutputStream().close();
+        done.waitForZero();
+        assertEq(0, exitCode, "broken output pipe exits cleanly without uncaught exception");
+    }
+
+    testNonBlockingStdModuleHover() {
+        string dir = makeTmpDir();
+        string path = dir + "/sample.q";
+        string text = "%modern\nint x = UnknownNonExistentSymbol;\n";
+        ServerLoopTest::writeFile(path, text);
+        string uri = QLS::Document::getFileUri(path);
+
+        QLS::QLSServer server = startServer(dir, False);
+        notify(server, "initialized");
+        server.handleRequest(makeNotification("textDocument/didOpen", {"textDocument": {"uri": uri,
+            "languageId": "qore", "version": 1, "text": text}}));
+
+        # hover on an unknown symbol while background indexing is active must not block to index all stdlib files
+        date start = now_us();
+        hash<auto> response = request(server, "textDocument/hover", {
+            "textDocument": {"uri": uri},
+            "position": {"line": 1, "character": 12},
+        });
+        date elapsed = now_us() - start;
+        assertTrue(response.hasKey("result"), "hover returns a valid JSON-RPC response");
+        assertLt(5s, elapsed, "hover does not synchronously index all standard modules");
+    }
+}
+
+#! LspConnection whose send() simulates a broken client pipe (FILE-WRITE-ERROR)
+class FailingWriteConnection inherits QLS::LspConnection {
+    constructor(InputStream input) : QLS::LspConnection(input, new StringOutputStream()) {
+    }
+
+    send(string msg) {
+        throw "FILE-WRITE-ERROR", "Broken pipe";
     }
 }
