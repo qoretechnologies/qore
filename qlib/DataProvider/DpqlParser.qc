@@ -1434,7 +1434,8 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         string regex_pattern = substr(pattern, 1, last_slash - 1);
         string flags = substr(pattern, last_slash + 1);
 
-        list<auto> args = (left, regex_pattern);
+        # A text literal and the pattern would infer list<string>, excluding the list of options.
+        list<auto!> args = (left, regex_pattern);
 
         # Collect flags as a list of string flag names for args[2]
         if (flags) {
@@ -1455,7 +1456,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 }
             }
             if (flag_list) {
-                args += (flag_list,);
+                push args, flag_list;
             }
         }
 
