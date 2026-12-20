@@ -22922,16 +22922,24 @@ static int qore_rt_get_self_member_lvalue(const char* member_name,
     return lvh.doLValue(ref, false);
 }
 
-// Copy path steps and patch dynamic operands from NaN-boxed array.
-// Note: slice_values stores BORROWED QoreValues aliasing the dyn_vals array;
-// the caller must not use path_copy beyond the lifetime of dyn_vals.
+// Copy path steps and patch dynamic operands from NaN-boxed array, or read the path of the instruction in place.
+// Note: slice_values, and the value of the last index of a path read in place, are BORROWED QoreValues aliasing the
+// dyn_vals array, which holds no references of its own: the caller must not use \a path after the values of dyn_vals
+// are released or overwritten (the operands of the instruction that called it).
 // Returns 0 for OK, -1 if an exception was raised converting a dynamic hash key to the default encoding.
+// With last_index_in_place, a path whose only dynamic step is its last step, a list index, is read in place with the
+// value of the index kept in \a path, borrowed from dyn_vals; the caller navigates it only with IRLVPath::navigate().
 static int patchLVPath(IRLVPath& path,
         const QoreIRLValuePathInstruction* inst,
-        const uint64_t* dyn_vals, ExceptionSink* xsink) {
+        const uint64_t* dyn_vals, ExceptionSink* xsink, bool last_index_in_place = false) {
     // a path with no dynamic step is read in place (see IRLVPath)
     if (!qore_lv_path_has_dynamic_steps(inst->path)) {
         path.setShared(inst->path);
+        return 0;
+    }
+    // the only dynamic step is the last one, a list index, whose value is the only dynamic operand
+    if (last_index_in_place && qore_lv_path_dynamic_last_index_only(inst->path)) {
+        path.setSharedLastIndex(inst->path, fromBits(dyn_vals[0]));
         return 0;
     }
     std::vector<LVPathStep>& path_copy = path.makeCopy(inst->path);
@@ -22985,7 +22993,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_lv_path_assign_impl(
         return toBits(QoreValue());
     }
     IRLVPath path_copy;
-    if (patchLVPath(path_copy, inst, dyn_vals, xsink)) {
+    if (patchLVPath(path_copy, inst, dyn_vals, xsink, true)) {
         return toBits(QoreValue());
     }
 
@@ -23007,7 +23015,7 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_lv_path_assign_impl(
     uint64_t rv = toBits(QoreValue());
     qore_store_with_bind_retry_lazy(xsink, true, [&]() -> QoreValue { return assign_val.refSelf(); },
         [&path_copy](LValueHelper& lvh) -> int {
-            return lvh.navigatePath(path_copy.data(), path_copy.size(), false);
+            return path_copy.navigate(lvh, false);
         },
         [&](LValueHelper& lvh, QoreValue v) -> int {
             if (lvh.assign(v, "<lvalue>", true, inst->mode)) {
@@ -23096,14 +23104,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_assign_consume(QoreIRLValuePathIns
         return toBits(QoreValue());
     }
     IRLVPath path_copy;
-    if (patchLVPath(path_copy, inst, dyn_vals, xsink)) {
+    if (patchLVPath(path_copy, inst, dyn_vals, xsink, true)) {
         return toBits(QoreValue());
     }
 
     // the path is resolved again with the keys evaluated already if the store is made again (qore#7391)
     return qore_rt_assign_consumed(val_holder.release(), inst->mode, flags, "<lvalue>", xsink,
         [&path_copy](LValueHelper& lvh) -> int {
-            return lvh.navigatePath(path_copy.data(), path_copy.size(), false);
+            return path_copy.navigate(lvh, false);
         });
 } QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
@@ -23446,7 +23454,7 @@ QoreValue qore_add_assign_through_reference(const ReferenceNode& ref, const Qore
 static uint64_t qore_rt_lv_path_compound_impl(QoreIRLValuePathInstruction* inst, uint64_t* dyn_vals,
         ValueHolder& rhs_holder, ExceptionSink* xsink) {
     IRLVPath path_copy;
-    if (patchLVPath(path_copy, inst, dyn_vals, xsink)) {
+    if (patchLVPath(path_copy, inst, dyn_vals, xsink, true)) {
         return toBits(QoreValue());
     }
 
@@ -23454,8 +23462,7 @@ static uint64_t qore_rt_lv_path_compound_impl(QoreIRLValuePathInstruction* inst,
     bool resolve_failed;
     QoreValue res = qore_rt_lvalue_compound_with_bind_retry(inst->compound_op, rhs_holder, xsink,
         [](LValueHelper& lvh, void* arg) -> int {
-            IRLVPath& path = *static_cast<IRLVPath*>(arg);
-            return lvh.navigatePath(path.data(), path.size(), false);
+            return static_cast<IRLVPath*>(arg)->navigate(lvh, false);
         }, &path_copy, resolve_failed);
     if (*xsink) {
         res.discard(xsink);
