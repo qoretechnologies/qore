@@ -111,9 +111,9 @@ QORE_INTERN_ALWAYS_INLINE int QorePushOperatorNode::pushOn(LValueHelper& val, Qo
     val.changedScannedValue(*res);
 
     if constexpr (Lexical) {
-        qore_list_private::push(*l, res.getReferencedValue(), xsink, getSemanticPolicy());
+        qore_list_private::pushRaising(*l, res.getReferencedValue(), xsink, getSemanticPolicy());
     } else {
-        qore_list_private::pushCanonical(*l, res.getReferencedValue(), xsink);
+        qore_list_private::pushCanonicalRaising(*l, res.getReferencedValue(), xsink);
     }
     if (probe) [[unlikely]] {
         probe.reset();

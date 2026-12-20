@@ -874,34 +874,7 @@ int qore_list_private::insertCanonical(QoreListNode& list, QoreValue val, Except
     if (list.priv->checkValid(xsink) || list.priv->checkVal(holder, xsink)) {
         return -1;
     }
-    if (list.priv->length >= MaxListEntries) {
-        return raiseGrowFailure(xsink);
-    }
-    if (list.priv->reserve(list.priv->length + 1, xsink)) {
-        return -1;
-    }
-    // perform any weak-shared copy BEFORE mutating the list so allocation failure leaves the list unchanged (qore#9538)
-    QoreValue v = holder.release();
-    bool scan;
-    try {
-        scan = qore_store_needs_scan(v);
-    } catch (const std::bad_alloc&) {
-        if (!xsink) {
-            throw;
-        }
-        qore_raise_allocation_failure(xsink, "the growth of a list");
-        return -1;
-    }
-
-    list.priv->resize(list.priv->length + 1);
-    if (list.priv->length - 1) {
-        memmove(static_cast<void*>(list.priv->entry + 1), list.priv->entry, sizeof(QoreValue) * (list.priv->length - 1));
-    }
-    list.priv->entry[0] = v;
-    if (scan) {
-        list.priv->incScanCount(1);
-    }
-    return 0;
+    return list.priv->insertHeld(holder, xsink);
 }
 
 int qore_list_private::push(QoreListNode& list, QoreValue val, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
@@ -913,6 +886,16 @@ int qore_list_private::push(QoreListNode& list, QoreValue val, ExceptionSink* xs
     return list.priv->push(val, xsink, policy);
 }
 
+int qore_list_private::pushRaising(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
+        LexicalSemanticPolicy policy) {
+    if (list.priv->checkValid(xsink)) {
+        // the value is owned by the list whatever the outcome, so a rejected value is released here
+        val.discard(xsink);
+        return -1;
+    }
+    return list.priv->pushRaising(val, xsink, policy);
+}
+
 int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
     assert(list.reference_count() == 1 || list.priv->weakChangeAllowed());
@@ -921,34 +904,7 @@ int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* 
     if (list.priv->checkValid(xsink) || list.priv->checkVal(holder, nullptr, xsink, policy)) {
         return -1;
     }
-    if (list.priv->length >= MaxListEntries) {
-        return raiseGrowFailure(xsink);
-    }
-    if (list.priv->reserve(list.priv->length + 1, xsink)) {
-        return -1;
-    }
-    // perform any weak-shared copy BEFORE mutating the list so allocation failure leaves the list unchanged (qore#9538)
-    QoreValue v = holder.release();
-    bool scan;
-    try {
-        scan = qore_store_needs_scan(v);
-    } catch (const std::bad_alloc&) {
-        if (!xsink) {
-            throw;
-        }
-        qore_raise_allocation_failure(xsink, "the growth of a list");
-        return -1;
-    }
-
-    list.priv->resize(list.priv->length + 1);
-    if (list.priv->length - 1) {
-        memmove(static_cast<void*>(list.priv->entry + 1), list.priv->entry, sizeof(QoreValue) * (list.priv->length - 1));
-    }
-    list.priv->entry[0] = v;
-    if (scan) {
-        list.priv->incScanCount(1);
-    }
-    return 0;
+    return list.priv->insertHeld(holder, xsink);
 }
 
 QoreValue QoreListNode::shift() {
