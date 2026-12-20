@@ -16994,18 +16994,29 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // (they also decide whether the object's state is lent state, which code restricted from a lent domain does not
     // read as a whole: what the creating code may use, also in an object that is not a capability, such as one of
     // another module's class that a lent method creates, or one created under a host grant; qore#7983)
-    // an object of a module's class created while a module without PO_NO_DATABASE acts for a PO_NO_DATABASE caller
-    // (such as SqlUtil / a driver module creating a table or savepoint helper for a lent database/table object,
-    // qore#8774) keeps lent state; an object that PO_NO_DATABASE code itself directly instantiates does not
-    const QoreProgram* cur_pgm = (origin & QoreParseOptions(PO_NO_DATABASE)) ? getProgram() : nullptr;
-    const bool db_lent_creation = !cur_pgm
-        || (qore_program_is_module_inline(cur_pgm)
-            && !qore_program_private::getParseOptions(*cur_pgm).hasAny(QoreParseOptions(PO_NO_DATABASE)));
-    const bool lendable = code_pgm && (qore_program_is_module_inline(code_pgm) || spans)
-        && !(origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
+    // an object of a module's class (or a class spanning Programs) has lent state (qore#7983, qore#8774) when:
+    // - its creator has no lent-state private-access domain restriction (host / unrestricted creation, or creation
+    //   inside a capability method with no restricted private-access domains remaining); or
+    // - module code that is not restricted from the caller's lent-state private-access domains creates the object
+    //   while acting for a restricted caller (such as SqlUtil / a driver module / DbDataProvider creating a table,
+    //   savepoint helper, iterator, bulk helper, or child provider for a lent object — regardless of whether the
+    //   caller restricts PO_NO_DATABASE alone, a QORE_GRANT_LENT_DOMAINS domain alone, or any combination of them).
+    // An object directly instantiated by restricted code itself (cur_pgm is not a module Program) does not receive
+    // lent_state, so borrowers keep full access to objects they create directly.
+    const bool module_class = code_pgm && (qore_program_is_module_inline(code_pgm) || spans);
+    const QoreParseOptions restricted_lent = origin & QoreParseOptions(QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS);
     if (lent_state) {
-        *lent_state = lendable && db_lent_creation;
+        if (!module_class) {
+            *lent_state = false;
+        } else if (!restricted_lent) {
+            *lent_state = true;
+        } else {
+            const QoreProgram* cur_pgm = getProgram();
+            *lent_state = cur_pgm && qore_program_is_module_inline(cur_pgm)
+                && !(qore_program_private::getParseOptions(*cur_pgm) & restricted_lent);
+        }
     }
+    const bool lendable = module_class && !(origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
     if (capability && !lendable) {
         *capability = false;
     } else if (capability) {

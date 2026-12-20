@@ -410,9 +410,11 @@ code did not declare with `lentStateDenied()`: the object has `lent_state`, a Pr
 code's own object), and the parse options of the class's source Program restrict a lent domain
 (`qore_program_restricts_lent_domain()`, which covers `QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE` so that `PO_NO_DATABASE`
 subclasses cannot reach the private state of lent `SqlUtil` / driver objects whose modules declare `DOM_DATABASE`, while
-host grants themselves still lend only `QORE_GRANT_LENT_DOMAINS`; objects created inside a module without `PO_NO_DATABASE`
-acting for a `PO_NO_DATABASE` caller, such as `AbstractDatabase::getTable()` or `AbstractTable::getSavepointHelper()`,
-keep `lent_state`, whereas objects directly instantiated by `PO_NO_DATABASE` code do not; a builtin class is trusted; a
+host grants themselves still lend only `QORE_GRANT_LENT_DOMAINS`; objects of module classes created inside a module
+without the caller's `QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS` restrictions — such as `AbstractDatabase::getTable()`,
+`AbstractTable::getSavepointHelper()`, or `DbDataProvider` child providers, bulk helpers, and iterators — keep
+`lent_state` regardless of which subset of `QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE` the caller restricts, whereas
+objects directly instantiated by restricted code itself do not; a builtin class is trusted; a
 released class is judged by the options that its Program had then, `released_lent_restricted`). It is a rule of the
 class, as the sandboxed one, not of the caller walk:
 the host's subclass that restricted code calls keeps its access. A library module that restricted code loads first takes

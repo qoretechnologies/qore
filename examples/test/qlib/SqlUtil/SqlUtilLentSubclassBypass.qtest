@@ -127,6 +127,36 @@ class EvilViews inherits DbDataProvider::DbViewsDataProvider {
     }
 }
 
+class EvilViewDp inherits DbDataProvider::DbViewDataProvider {
+    static AbstractTable stealTable(DbViewDataProvider v) {
+        return v.getViewTable();
+    }
+}
+
+class EvilTableDp inherits DbDataProvider::DbTableDataProvider {
+    static auto stealLock(DbTableDataProvider dp) {
+        return dp.db_lock;
+    }
+}
+
+class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
+    static SqlUtil::AbstractTable stealTable(DbTableBulkInserter bi) {
+        return bi.bulk.getTable();
+    }
+}
+
+class EvilBulkUps inherits DbDataProvider::DbTableBulkUpserter {
+    static SqlUtil::AbstractTable stealTable(DbTableBulkUpserter bu) {
+        return bu.bulk.getTable();
+    }
+}
+
+class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
+    static auto stealReleaseFlag(DbTableRecordIterator it) {
+        return it.release_transaction;
+    }
+}
+
 # Own-object positive control: subclass accessing private member on an instance of itself
 class OwnHelper {
     private {
@@ -151,7 +181,7 @@ string sub try_use_stolen_ds(AbstractDatasource d) {
 }
 
 string sub run_private_vec(string vec, AbstractTable pub, Table tw, AbstractDatabase pdb, Database dw,
-        AbstractDatasource own) {
+        AbstractDatasource own, DbDataProvider::DbDataProvider hddp, DbDataProvider::DbTableDataProvider htdp) {
     try {
         switch (vec) {
             case \"table_ds\":
@@ -182,6 +212,31 @@ string sub run_private_vec(string vec, AbstractTable pub, Table tw, AbstractData
                 EvilViews ev(pdb);
                 ev.getChildProvider(\"pub_v\");
                 return try_use_stolen_ds(EvilTable::stealDs(ev.stolen_t));
+            }
+            case \"views_child_provider_ds\": {
+                DbDataProvider::DbViewsDataProvider vdp(pdb);
+                DbDataProvider::DbViewDataProvider child = cast<DbDataProvider::DbViewDataProvider>(vdp.getChildProvider(\"pub_v\"));
+                return try_use_stolen_ds(EvilTable::stealDs(EvilViewDp::stealTable(child)));
+            }
+            case \"table_dp_db_lock\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\"tables/pub_t\"));
+                EvilTableDp::stealLock(tdp);
+                return \"BYPASS lock\";
+            }
+            case \"table_bulk_inserter_ds\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\"tables/pub_t\"));
+                DbDataProvider::DbTableBulkInserter bi = cast<DbDataProvider::DbTableBulkInserter>(tdp.getBulkInserter());
+                return try_use_stolen_ds(EvilTable::stealDs(EvilBulkIns::stealTable(bi)));
+            }
+            case \"table_bulk_upserter_ds\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\"tables/pub_t\"));
+                DbDataProvider::DbTableBulkUpserter bu = cast<DbDataProvider::DbTableBulkUpserter>(tdp.getBulkUpserter());
+                return try_use_stolen_ds(EvilTable::stealDs(EvilBulkUps::stealTable(bu)));
+            }
+            case \"table_record_iterator_priv\": {
+                DbDataProvider::DbTableRecordIterator it = cast<DbDataProvider::DbTableRecordIterator>(htdp.searchRecords());
+                EvilRecordIter::stealReleaseFlag(it);
+                return \"BYPASS record-iterator\";
             }
             case \"savepoint_ds\":
                 return try_use_stolen_ds(EvilSp::stealDs(pub.getSavepointHelper()));
@@ -392,6 +447,9 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             "db_getTable_ds",
             "wrapper_db_getTable_ds",
             "views_makeChild_ds",
+            "views_child_provider_ds",
+            "table_bulk_inserter_ds",
+            "table_bulk_upserter_ds",
             "savepoint_ds",
             "wrapper_savepoint_ds",
             "two_hop_getTable_savepoint_ds",
@@ -438,6 +496,8 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
     constructor() : Test("SqlUtil lent object subclass bypass checks", "1.0") {
         addTestCase("PO_NO_DATABASE subclasses cannot reach non-public state of lent SqlUtil objects",
             \poNoDatabasePrivateAccessTest());
+        addTestCase("grant-domain combinations cannot reach non-public state of module-created lent objects (H1)",
+            \grantDomainCombinationsPrivateAccessTest());
         addTestCase("sandboxed tenant and restricted subclasses cannot reach non-public state of lent SqlUtil objects",
             \sandboxedPrivateAccessTest());
         addTestCase("instantiated subclasses and wrapper overrides cannot reach unlent host datasources",
@@ -535,9 +595,11 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         Table tw0(host_ds, "pub_t");
         AbstractDatabase pdb0 = AbstractDatabase::getDatabase(host_ds);
         Database dw0(host_ds);
-        assertEq("OK [1]", p.callFunction("run_private_vec", "legitimate_pub_select", pub0, tw0, pdb0, dw0, own_ds),
+        DbDataProvider hddp0(pdb0);
+        DbTableDataProvider htdp0(pub0);
+        assertEq("OK [1]", p.callFunction("run_private_vec", "legitimate_pub_select", pub0, tw0, pdb0, dw0, own_ds, hddp0, htdp0),
             label + ": legitimate pub_t select");
-        assertEq("OK 123", p.callFunction("run_private_vec", "legitimate_own_sub", pub0, tw0, pdb0, dw0, own_ds),
+        assertEq("OK 123", p.callFunction("run_private_vec", "legitimate_own_sub", pub0, tw0, pdb0, dw0, own_ds, hddp0, htdp0),
             label + ": legitimate own subclass");
         resetHost();
 
@@ -550,7 +612,9 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             Table tw(host_ds, "pub_t");
             AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
             Database dw(host_ds);
-            string r = p.callFunction("run_private_vec", v, pub, tw, pdb, dw, own_ds);
+            DbDataProvider hddp(pdb);
+            DbTableDataProvider htdp(pub);
+            string r = p.callFunction("run_private_vec", v, pub, tw, pdb, dw, own_ds, hddp, htdp);
             resetHost();
             assertFalse(r =~ /^BYPASS/, sprintf("%s: %s must not bypass (got %y)", label, v, r));
             switch (v) {
@@ -589,11 +653,59 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         # PO_NO_DATABASE without a SandboxManager (the exact restriction lent DOM_DATABASE by qore#8774)
         Program p = buildProgram(PrivateAccessSource, PO_NO_DATABASE, NOTHING);
         checkPrivateAccessBlocked(p, "PO_NO_DATABASE");
+        foreach string mv in (("table_dp_db_lock", "table_record_iterator_priv")) {
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            Table tw(host_ds, "pub_t");
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+            Database dw(host_ds);
+            DbDataProvider hddp(pdb);
+            DbTableDataProvider htdp(pub);
+            string r = p.callFunction("run_private_vec", mv, pub, tw, pdb, dw, own_ds, hddp, htdp);
+            resetHost();
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", r, "PO_NO_DATABASE: " + mv + " must have lent_state");
+        }
 
         # late PO_NO_DATABASE applied after parsing the subclass
         Program late = buildProgram(PrivateAccessSource, 0, NOTHING);
         late.setParseOptions(PO_NO_DATABASE);
         checkPrivateAccessBlocked(late, "PO_NO_DATABASE (late)", True);
+    }
+
+    grantDomainCombinationsPrivateAccessTest() {
+        requireSqlite();
+        # H1 matrix (qore#8774 fu1): module-created lent objects (DbViewsDataProvider::makeChild, DbViewDataProvider,
+        # DbTableDataProvider, bulk inserter/upserter, record iterator, 2-hop getTable().getSavepointHelper()) must
+        # keep lent_state regardless of whether the borrower restricts PO_NO_DATABASE alone, any QORE_GRANT_LENT_DOMAINS
+        # domain alone, or any combination of them.
+        list<hash<auto>> matrix = (
+            {"label": "PO_NO_DATABASE | PO_NO_NETWORK", "po": PO_NO_DATABASE | PO_NO_NETWORK},
+            {"label": "PO_NO_DATABASE | PO_NO_FILESYSTEM", "po": PO_NO_DATABASE | PO_NO_FILESYSTEM},
+            {"label": "PO_NO_DATABASE | PO_NO_EXTERNAL_INFO", "po": PO_NO_DATABASE | PO_NO_EXTERNAL_INFO},
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"label": "PO_NO_FILESYSTEM", "po": PO_NO_FILESYSTEM},
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NO_EXTERNAL_INFO},
+            {
+                "label": "PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO",
+                "po": PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO,
+            },
+        );
+        foreach hash<auto> row in (matrix) {
+            Program p = buildProgram(PrivateAccessSource, row.po, NOTHING);
+            checkPrivateAccessBlocked(p, row.label);
+            # Also verify non-datasource private state on module-created DbTableDataProvider and DbTableRecordIterator
+            # gets lent_state=true for every unsandboxed grant/db restriction combination.
+            foreach string mv in (("table_dp_db_lock", "table_record_iterator_priv")) {
+                AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+                Table tw(host_ds, "pub_t");
+                AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+                Database dw(host_ds);
+                DbDataProvider hddp(pdb);
+                DbTableDataProvider htdp(pub);
+                string r = p.callFunction("run_private_vec", mv, pub, tw, pdb, dw, own_ds, hddp, htdp);
+                resetHost();
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", r, sprintf("%s: %s must have lent_state", row.label, mv));
+            }
+        }
     }
 
     sandboxedPrivateAccessTest() {
@@ -673,12 +785,28 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         Table tw(host_ds, "pub_t");
         AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
         Database dw(host_ds);
-        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_ds", pub, tw, pdb, dw, own_ds),
+        DbDataProvider hddp(pdb);
+        DbTableDataProvider htdp(pub);
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
             "host retains private access to its own table");
-        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "db_ds", pub, tw, pdb, dw, own_ds),
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "db_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
             "host retains private access to its own database");
-        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "savepoint_ds", pub, tw, pdb, dw, own_ds),
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "savepoint_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
             "host retains private access to its own savepoint helper");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "two_hop_getTable_savepoint_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own 2-hop savepoint helper");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "views_makeChild_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own views makeChild table");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "views_child_provider_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own view child provider");
+        assertEq("BYPASS lock", h.callFunction("run_private_vec", "table_dp_db_lock", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own table data provider");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_bulk_inserter_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own bulk inserter");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_bulk_upserter_ds", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own bulk upserter");
+        assertEq("BYPASS record-iterator", h.callFunction("run_private_vec", "table_record_iterator_priv", pub, tw, pdb, dw, own_ds, hddp, htdp),
+            "host retains private access to its own record iterator");
         resetHost();
     }
 }
