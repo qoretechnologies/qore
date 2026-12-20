@@ -6083,7 +6083,7 @@ private:
         // governed code attached code to the object by name when it was not registered: no registration accepts it,
         // also one that did not mark it yet, and also as an opaque handle of a sandboxed Program, which a governed
         // parse into it can have made it after the attach (qore#9569)
-        if (!pdl.data.empty() && qore_object_private::get(*obj)->hasGovernedAttach()) {
+        if (!pdl.data.empty() && qore_object_private::get(*obj)->hasGovernedAttachByName()) {
             return failGovernedAttach(obj);
         }
         for (const auto& i : pdl.data) {
@@ -6140,6 +6140,12 @@ private:
             // the list is held with the other copies until the check is destroyed (see held); the entry first, so that
             // a failed allocation leaves no reference behind
             held.values.push_back(QoreValue());
+            // governed code attached code to the object (also by a parse or a commit that did not make it a sandboxed
+            // Program, which the handle rule above takes): no registration accepts it, also one that did not mark it
+            // yet (qore#9569)
+            if (qore_object_private::get(*obj)->hasGovernedAttach()) {
+                return failGovernedAttach(obj);
+            }
             qore_private_data_visit_busy = false;
             qore_private_data_visit_decl_values = false;
             QoreListNode* values;
@@ -7175,7 +7181,7 @@ private:
         if (!checked) {
             // not one that code that a sandbox governs attached code to by name when it was not registered: a governed
             // parse into it after the attach can have made it a handle (qore#9569)
-            if (opriv->hasGovernedAttach()) [[unlikely]] {
+            if (opriv->hasGovernedAttachByName()) [[unlikely]] {
                 setGovernedAttachFailure(obj);
                 return -1;
             }

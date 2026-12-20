@@ -61,6 +61,9 @@ string sub import_hashdecl() {
 }
 string sub import_missing() { return run(sub () { host_program().importFunction('no_such_fn'); return 'done'; }); }
 string sub load_mod() { return run(sub () { host_program().loadModule('Util'); return 'done'; }); }
+string sub load_apply_private() {
+    return run(sub () { host_program().loadApplyToPrivateUserModule('Util'); return 'done'; });
+}
 string sub expr_eval() {
     return run(sub () { return host_program().getExpression('1 + 1', 'tenant-expr').eval(); });
 }
@@ -411,12 +414,13 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         assertGovernedAttach(registerEx("two-changes", hp), "import a class into", t1);
     }
 
-    #! the tenant cannot hand the Program to a module that it loads into it (which deletes the Program object): the
-    #! methods are in the functional domain of injection, which the parse of a sandboxed tenant refuses, so the
-    #! Program's mark, which they set on their object before they empty it, is never reached by governed code
-    #! (qore#9569 fu1, S4 of the review)
+    #! the tenant cannot hand the Program to a module that it loads into it (which deletes the Program object):
+    #! Program::loadApplyToUserModule() is in the functional domain of injection, which the parse of a sandboxed
+    #! tenant refuses, and Program::loadApplyToPrivateUserModule() refuses code that may not delete the object, so the
+    #! Program stays the host's; the refused attach marks it, as any attach of governed code that failed does
+    #! (failedAttachTest()), so no registration accepts it (qore#9569 fu1, S4 of the review)
     loadApplyTest() {
-        foreach string m in ("loadApplyToUserModule", "loadApplyToPrivateUserModule") {
+        {
             Program p(PO_NEW_STYLE);
             p.importFunction("host_program");
             SandboxManager sm();
@@ -426,13 +430,20 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
             p.setSandboxManager(sm);
             *hash<ExceptionInfo> ex;
             try {
-                p.parse(sprintf("sub f() { host_program().%s('Util'); }", m), "tenant-load-apply");
+                p.parse("sub f() { host_program().loadApplyToUserModule('Util'); }", "tenant-load-apply");
             } catch (hash<ExceptionInfo> e) {
                 ex = e;
             }
-            assertEq("PARSE-EXCEPTION", ex.err, m + " refused");
-            assertRegex("INJECTION", ex.desc ?? "", m + ": the domain");
+            assertEq("PARSE-EXCEPTION", ex.err, "loadApplyToUserModule() refused");
+            assertRegex("INJECTION", ex.desc ?? "", "loadApplyToUserModule(): the domain");
         }
+        Program t = tenant();
+        Program hp = hostProgram();
+        assertRegex("^error: SANDBOX-OBJECT-ACCESS-ERROR", t.callFunction("load_apply_private"),
+            "loadApplyToPrivateUserModule() refused");
+        hp.setGlobalVarValue("g", 42);
+        assertEq(42, hp.getGlobalVariable("g"), "the Program is still the host's");
+        assertGovernedAttach(registerEx("load-apply-private", hp), "load a module in", t);
     }
 
     #! stores \a v in the member of \a h and returns the exception of the store, if any
