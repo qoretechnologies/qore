@@ -40182,6 +40182,37 @@ static QoreValue f_dbg_get_flag_violations(const QoreListNode* params, RuntimeCo
     return qore_get_flag_violations();
 }
 
+//! Debug-only: returns the number of the calls of builtin pseudo-methods without arguments made without
+//! CodeEvaluationHelper (qore#7936)
+static QoreValue f_dbg_pseudo_no_args_calls(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_pseudo_no_args_calls();
+}
+
+//! Debug-only: returns whether the calls without arguments of the methods of builtin classes made for the check would
+//! be made without CodeEvaluationHelper, by method name (qore#7936)
+static QoreValue f_dbg_pseudo_no_args_eligibility(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_pseudo_no_args_eligibility();
+}
+
+//! Debug-only: calls a pseudo-method without arguments with the one-shot handoffs of the thread pending, and the
+//! stack closed, an exception or a Program entry pending if requested; returns which handoffs the call took
+//! (qore#7936)
+static QoreValue f_dbg_pseudo_no_args_handoffs(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    // the names can be inline short strings
+    QoreStringDataHelper method(get_param_value(params, 1));
+    QoreStringDataHelper state(get_param_value(params, 3));
+    const QoreObject* obj = get_param_value(params, 4).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> caller(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM,
+        xsink)), xsink);
+    if (!caller) {
+        return QoreValue();
+    }
+    return qore_dbg_pseudo_no_args_handoffs(get_param_value(params, 0), method.c_str(),
+        get_param_value(params, 2).getAsBool(), state.c_str(), *caller, xsink);
+}
+
 //! Debug-only: adds a namespace with a builtin class with static variables that have values to the current Program
 //! at run time, as a binary module can (qore#7541)
 /** The namespace \a name has the class \c DbgSvClass, whose static variables are \c sv (\c int, with the value
@@ -63719,6 +63750,14 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "mode");
     qns.addBuiltinVariant("dbg_get_flag_violations", f_dbg_get_flag_violations,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_pseudo_no_args_calls", f_dbg_pseudo_no_args_calls, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_pseudo_no_args_eligibility", f_dbg_pseudo_no_args_eligibility, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_pseudo_no_args_handoffs", f_dbg_pseudo_no_args_handoffs, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 5, anyTypeInfo, QORE_PARAM_NO_ARG, "v", stringTypeInfo, QORE_PARAM_NO_ARG,
+        "method", boolTypeInfo, QORE_PARAM_NO_ARG, "ordinary", stringTypeInfo, QORE_PARAM_NO_ARG, "state",
+        QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "caller");
     qns.addBuiltinVariant("dbg_add_runtime_static_var_class", f_dbg_add_runtime_static_var_class, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "value");

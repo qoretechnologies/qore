@@ -1817,11 +1817,11 @@ static bool qore_exception_is_exempt_from_flags(ExceptionSink* xsink) {
 }
 
 //! reports a variant that raised an exception after declaring QCF_NO_DOMAIN_THROW
-/** Called from ~CodeEvaluationHelper() while an exception is propagating, so nothing here may
-    throw: getExceptionErr() only reads the head exception, and printd()/assert() do not allocate
-    through the Qore allocator.
+/** Called from ~CodeEvaluationHelper() and ~QoreBuiltinCallFrame() while an exception is propagating, so nothing
+    here may throw: getExceptionErr() only reads the head exception, and printd()/assert() do not allocate through
+    the Qore allocator.
  */
-static void qore_report_flag_violation(const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink,
+void qore_report_flag_violation(const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink,
         const char* name) {
     if (qore_exception_is_exempt_from_flags(xsink)) {
         return;

@@ -5203,6 +5203,23 @@ int check_stack(void* thread_data_ptr, ExceptionSink* xsink) {
     return check_stack_intern(xsink, td);
 }
 
+#if defined(DEBUG) && defined(QORE_MANAGE_STACK)
+size_t qore_dbg_close_stack() {
+    ThreadData* td = thread_data.get();
+    size_t rv = td->stack_limit;
+#ifdef STACK_DIRECTION_DOWN
+    td->setStackLimit(SIZE_MAX);
+#else
+    td->setStackLimit(0);
+#endif
+    return rv;
+}
+
+void qore_dbg_restore_stack(size_t limit) {
+    thread_data.get()->setStackLimit(limit);
+}
+#endif
+
 // the stack check of check_stack_intern() for a frame that is not allocated yet (qore#6414); a function of its own, so
 // that the check of every call is not changed
 int check_stack_reserve(ExceptionSink* xsink, size_t reserve) {
@@ -13642,9 +13659,26 @@ bool qore_program_is_library_module(const QoreProgram* pgm) {
     return pgm && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
 }
 
+#ifdef DEBUG
+//! the number of foreign call reference frames entered on the thread, for qore_dbg_foreign_call_reference_frames()
+static thread_local int64 qore_dbg_foreign_call_ref_frame_count = 0;
+
+int64 qore_dbg_foreign_call_reference_frames() {
+    return qore_dbg_foreign_call_ref_frame_count;
+}
+
+const QoreStackLocation* qore_dbg_foreign_call_reference_frame() {
+    ThreadData* td = thread_data.get();
+    return td ? td->foreign_call_ref_frame : nullptr;
+}
+#endif
+
 const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame) {
     ThreadData* td = thread_data.get();
     assert(td);
+#ifdef DEBUG
+    ++qore_dbg_foreign_call_ref_frame_count;
+#endif
     const QoreStackLocation* prev = td->foreign_call_ref_frame;
     td->foreign_call_ref_frame = frame;
     return prev;
