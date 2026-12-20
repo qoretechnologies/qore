@@ -19301,9 +19301,8 @@ private:
 }
 
 #ifdef DEBUG
-//! the number of calls of user constructors made on the direct path (UserConstructorVariant::evalDirectConstructor()),
-//! which a test reads with dbg_direct_user_constructor_calls() (qore#8601)
-std::atomic<int64_t> qore_dbg_direct_user_constructor_calls{0};
+// declared DLLLOCAL in QoreClassIntern.h (qore#8601)
+DLLLOCAL std::atomic<int64_t> qore_dbg_direct_user_constructor_calls{0};
 #endif
 
 bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, QoreListNode* args,

@@ -4912,6 +4912,12 @@ protected:
         return "QoreValue";
     }
 
+    //! Returns true when the Qore return type is nothing (empty or explicit "nothing"), so a missing
+    //! trailing return statement in the C++ body may fall through to return QoreValue() (qore#9319)
+    bool returnsNothing() const {
+        return return_type.empty() || return_type == "nothing";
+    }
+
     std::string getJavaReturnType() const {
         return getJavaType(return_type);
     }
@@ -5112,7 +5118,7 @@ public:
         fprintf(fp, "# %d \"%s\"\n", line, fileName.c_str());
         output_file(fp, code);
 
-        if (!has_return)
+        if (!has_return && returnsNothing())
             fprintf(fp, "\n    return QoreValue();");
 
         fputs("\n}\n\n", fp);
@@ -7714,7 +7720,7 @@ public:
         fprintf(fp, "# %d \"%s\"\n    ", line, fileName.c_str());
         output_file(fp, code);
 
-        if (!has_return)
+        if (!has_return && returnsNothing())
             fprintf(fp, "\n    return QoreValue();");
 
         fputs("\n}\n\n", fp);
@@ -7800,7 +7806,7 @@ public:
         fprintf(fp, "# %d \"%s\"\n", line, fileName.c_str());
         output_file(fp, code);
 
-        if (!has_return)
+        if (!has_return && returnsNothing())
             fprintf(fp, "\n    return QoreValue();");
 
         fputs("\n}\n\n", fp);

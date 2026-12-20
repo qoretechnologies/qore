@@ -2153,6 +2153,7 @@ while (wh) {
     }
 
     p->parse(code, label, xsink, 0, 0, source, offset);
+    return QoreValue();
 }
 
 //! Parses the text passed to pending lists in the Program object; does not resolve all references or commit the code to the Program object
@@ -2234,6 +2235,7 @@ pgm.parseCommit();
     }
 
     p->parsePending(code, label, xsink, 0, 0, source, offset);
+    return QoreValue();
 }
 
 //! Commits and pending code processed with Program::parsePending() to the Program object after resolving all outstanding references in the pending code

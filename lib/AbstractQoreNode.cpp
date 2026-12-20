@@ -54,6 +54,7 @@
 #include <cstring>
 #include <type_traits>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 #include <memory>
 
@@ -1240,12 +1241,22 @@ bool needs_scan(const AbstractQoreNode* n) {
     return false;
 }
 
+std::atomic<bool> qore_weak_ever_pinned{false};
+
 void qore_weak_target_pin(const QoreValue& v) {
     switch (v.getType()) {
         case NT_LIST:
+            // set before the container is pinned, so that a thread that sees a pinned container sees the flag; set
+            // once, tested first so that a pin does not write the cache line of a flag that is set already (qore#8936)
+            if (!qore_weak_ever_pinned.load(std::memory_order_relaxed)) {
+                qore_weak_ever_pinned.store(true, std::memory_order_release);
+            }
             qore_list_private::pin(*v.get<const QoreListNode>());
             break;
         case NT_HASH:
+            if (!qore_weak_ever_pinned.load(std::memory_order_relaxed)) {
+                qore_weak_ever_pinned.store(true, std::memory_order_release);
+            }
             qore_hash_private::pin(*v.get<const QoreHashNode>());
             break;
         default:
@@ -1338,15 +1349,20 @@ QoreValue qore_weak_source_container(const QoreValue& v) {
     return rv;
 }
 
-void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy) {
+void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy, bool registered_path) {
     switch (get_node_type(orig)) {
         case NT_LIST:
             if (qore_list_private::isPinned(*static_cast<const QoreListNode*>(orig))
                     && get_node_type(copy) == NT_LIST) {
                 qore_list_private::pin(*static_cast<const QoreListNode*>(copy));
+                // the copy stays in the registered graph only if the path that made it is one of the graph's
+                if (registered_path
+                        && qore_list_private::isWeakRegistered(*static_cast<const QoreListNode*>(orig))) [[unlikely]] {
+                    qore_list_private::markWeakRegistered(*static_cast<const QoreListNode*>(copy));
+                }
                 // the copy takes the place of the original in its holder (qore#6948)
-                if (qore_list_private::isRegistered(*static_cast<const QoreListNode*>(orig))) {
-                    qore_list_private::markRegistered(*static_cast<const QoreListNode*>(copy));
+                if (qore_list_private::isRegistryReached(*static_cast<const QoreListNode*>(orig))) {
+                    qore_list_private::markRegistryReached(*static_cast<const QoreListNode*>(copy));
                 }
             }
             break;
@@ -1354,10 +1370,287 @@ void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreN
             if (qore_hash_private::isPinned(*static_cast<const QoreHashNode*>(orig))
                     && get_node_type(copy) == NT_HASH) {
                 qore_hash_private::pin(*static_cast<const QoreHashNode*>(copy));
-                if (qore_hash_private::isRegistered(*static_cast<const QoreHashNode*>(orig))) {
-                    qore_hash_private::markRegistered(*static_cast<const QoreHashNode*>(copy));
+                // as for a list
+                if (registered_path
+                        && qore_hash_private::isWeakRegistered(*static_cast<const QoreHashNode*>(orig))) [[unlikely]] {
+                    qore_hash_private::markWeakRegistered(*static_cast<const QoreHashNode*>(copy));
+                }
+                if (qore_hash_private::isRegistryReached(*static_cast<const QoreHashNode*>(orig))) {
+                    qore_hash_private::markRegistryReached(*static_cast<const QoreHashNode*>(copy));
                 }
             }
+            break;
+        default:
+            break;
+    }
+}
+
+bool qore_weak_target_is_pinned(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            return qore_list_private::isPinned(*static_cast<const QoreListNode*>(n));
+        case NT_HASH:
+            return qore_hash_private::isPinned(*static_cast<const QoreHashNode*>(n));
+        default:
+            return false;
+    }
+}
+
+void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    // no list or hash was ever pinned in the process: there is nothing to mark, and a store into a registered member
+    // or variable does not walk the value that it stores (a pin is permanent, so the flag is exact, qore#8936)
+    if ((t != NT_LIST && t != NT_HASH) || !qore_weak_ever_pinned.load(std::memory_order_acquire)) {
+        return;
+    }
+    // the lists and hashes of the value, without its objects (each one has the rule of its own registration) and
+    // without the targets of weak references (another graph's); a container held more than once is visited once.
+    // Every list and hash is visited: a container's scan count does not cover a pinned container that it holds through
+    // an opaque reference, which the collector does not follow; this runs only for values stored in a registered
+    // graph, so plain writes do not reach it
+    std::vector<const AbstractQoreNode*> work;
+    std::unordered_set<const AbstractQoreNode*> seen;
+    work.push_back(v.getInternalNode());
+    while (!work.empty()) {
+        const AbstractQoreNode* n = work.back();
+        work.pop_back();
+        if (n->reference_count() > 1 && !seen.insert(n).second) {
+            continue;
+        }
+        QoreValue nv(const_cast<AbstractQoreNode*>(n));
+        qore_weak_target_mark_registered_if_pinned(nv);
+        auto add = [&work] (const QoreValue& e) {
+            qore_type_t et = e.getType();
+            if (et == NT_LIST || et == NT_HASH) {
+                work.push_back(e.getInternalNode());
+            }
+        };
+        if (n->getType() == NT_LIST) {
+            ConstListIterator i(static_cast<const QoreListNode*>(n));
+            while (i.next()) {
+                add(i.getValue());
+            }
+        } else {
+            ConstHashIterator i(static_cast<const QoreHashNode*>(n));
+            while (i.next()) {
+                add(i.get());
+            }
+        }
+    }
+}
+
+// the depth of containers that qore_weak_target_detach() copies recursively; a value nested deeper is refused
+#define QORE_WEAK_DETACH_MAX_DEPTH 256
+
+// true if a list or a hash of \a v (without the targets of weak references and the contents of objects) is designated
+// by a weak reference
+static bool qore_weak_graph_designated(const QoreValue& v) {
+    qore_type_t t = v.getType();
+    if (t != NT_LIST && t != NT_HASH) {
+        return false;
+    }
+    std::vector<const AbstractQoreNode*> work;
+    std::unordered_set<const AbstractQoreNode*> seen;
+    work.push_back(v.getInternalNode());
+    while (!work.empty()) {
+        const AbstractQoreNode* n = work.back();
+        work.pop_back();
+        if (n->reference_count() > 1 && !seen.insert(n).second) {
+            continue;
+        }
+        if (qore_weak_designated_container(n)) {
+            return true;
+        }
+        auto add = [&work] (const QoreValue& e) {
+            qore_type_t et = e.getType();
+            if (et == NT_LIST || et == NT_HASH) {
+                work.push_back(e.getInternalNode());
+            }
+        };
+        if (n->getType() == NT_LIST) {
+            ConstListIterator i(static_cast<const QoreListNode*>(n));
+            while (i.next()) {
+                add(i.getValue());
+            }
+        } else {
+            ConstHashIterator i(static_cast<const QoreHashNode*>(n));
+            while (i.next()) {
+                add(i.get());
+            }
+        }
+    }
+    return false;
+}
+
+//! the state of one qore_weak_detach_value() walk
+/** A container that the value holds more than once (a directed acyclic graph of N containers can have 2^N paths to a
+    leaf) is detached once: the result for it is kept here and returned, with a reference, for each further path, so
+    that the work is linear in the number of distinct containers and the sharing of the value is kept (qore#8936).
+    The keys are containers of the value being detached, which the caller holds for the whole walk, with the kind of
+    reference that holds it (ordinary or opaque: a result keeps the kind of the reference that it replaces, as the
+    other changes of a registered graph do).
+*/
+struct QoreWeakDetachState {
+    ExceptionSink* xsink;
+    std::unordered_map<uintptr_t, QoreValue> memo;
+    // the containers visited, for the cancellation check
+    size_t visited = 0;
+
+    DLLLOCAL QoreWeakDetachState(ExceptionSink* xs) : xsink(xs) {
+    }
+
+    //! the key of the container \a n held through \a v (nodes are aligned: the low bit is free)
+    DLLLOCAL static uintptr_t key(const AbstractQoreNode* n, const QoreValue& v) {
+        assert(!(reinterpret_cast<uintptr_t>(n) & 1));
+        return reinterpret_cast<uintptr_t>(n) | (v.isOpaque() ? 1 : 0);
+    }
+
+    // the results share the containers of the value being detached (a copy holds the elements of its original), and
+    // the caller holds the value until the walk ends, so that releasing the results does not free an element
+    // here, with the lock of the registered graph held, whatever the outcome of the walk
+    DLLLOCAL ~QoreWeakDetachState() {
+        for (auto& i : memo) {
+            i.second.discard(xsink);
+        }
+    }
+};
+
+// returns a value that holds no container that a weak reference designates: such a container is copied, and so is
+// each container on the path to it, which another holder may share; the value is returned with a reference of its own,
+// and unchanged if nothing is designated below it
+static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, QoreWeakDetachState& st) {
+    qore_type_t t = v.getType();
+    if (t != NT_LIST && t != NT_HASH) {
+        return v.refSelf();
+    }
+    ExceptionSink* xsink = st.xsink;
+    if (depth > QORE_WEAK_DETACH_MAX_DEPTH) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "a value nested more than %d levels deep cannot be "
+            "stored in a registered graph while a weak reference designates a container that it holds",
+            QORE_WEAK_DETACH_MAX_DEPTH);
+        return QoreValue();
+    }
+    const AbstractQoreNode* n = v.getInternalNode();
+    // the walk runs with the write lock of the registered graph held: it stops when the thread is cancelled, a
+    // sandbox limit passes or the program is interrupted; every container reached counts, the ones already detached too
+    if (!(++st.visited % 100) && qore_check_cancel(xsink, "weak reference detach")) {
+        return QoreValue();
+    }
+    // a container that another holder shares is detached once, whatever the number of paths to it
+    const bool shared = n->reference_count() > 1;
+    const uintptr_t memo_key = QoreWeakDetachState::key(n, v);
+    if (shared) {
+        auto i = st.memo.find(memo_key);
+        if (i != st.memo.end()) {
+            return i->second.refSelf();
+        }
+    }
+    bool designated = qore_weak_designated_container(n);
+    // the contents first: the copy is made only if the container itself is designated or something below it changed
+    ValueHolder copy(xsink);
+    if (t == NT_LIST) {
+        const QoreListNode* l = static_cast<const QoreListNode*>(n);
+        for (size_t i = 0; i < l->size(); ++i) {
+            ValueHolder e(qore_weak_detach_value(l->retrieveEntry(i), depth + 1, st), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (e->getInternalNode() == l->retrieveEntry(i).getInternalNode()) {
+                continue;
+            }
+            if (!copy) {
+                copy = l->copy();
+            }
+            if (copy->get<QoreListNode>()->setEntry(i, e.release(), xsink)) {
+                return QoreValue();
+            }
+        }
+    } else {
+        const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
+        ConstHashIterator hi(h);
+        while (hi.next()) {
+            ValueHolder e(qore_weak_detach_value(hi.get(), depth + 1, st), xsink);
+            if (*xsink) {
+                return QoreValue();
+            }
+            if (e->getInternalNode() == hi.get().getInternalNode()) {
+                continue;
+            }
+            if (!copy) {
+                copy = h->copy();
+            }
+            if (copy->get<QoreHashNode>()->setKeyValue(hi.getKey(), e.release(), xsink)) {
+                return QoreValue();
+            }
+        }
+    }
+    if (!copy && designated) {
+        copy = t == NT_LIST ? QoreValue(static_cast<const QoreListNode*>(n)->copy())
+            : QoreValue(static_cast<const QoreHashNode*>(n)->copy());
+    }
+    QoreValue rv = copy ? copy.release() : v.refSelf();
+    if (shared) {
+        try {
+            st.memo.emplace(memo_key, rv.refSelf());
+        } catch (...) {
+            rv.discard(xsink);
+            throw;
+        }
+    }
+    return rv;
+}
+
+int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink) {
+    // no weak reference designates a container in the process: nothing to detach
+    if (!qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
+        return 0;
+    }
+    try {
+        if (!qore_weak_graph_designated(v)) {
+            return 0;
+        }
+        QoreWeakDetachState st(xsink);
+        ValueHolder nv(qore_weak_detach_value(v, 0, st), xsink);
+        if (*xsink) {
+            return -1;
+        }
+        ValueHolder old(v, xsink);
+        v = nv.release();
+        return 0;
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+}
+
+void qore_weak_target_mark_registered_if_pinned(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_LIST: {
+            const QoreListNode* l = v.get<const QoreListNode>();
+            if (qore_list_private::isPinned(*l) && !qore_list_private::isWeakRegistered(*l)) [[unlikely]] {
+                qore_list_private::markWeakRegistered(*l);
+            }
+            break;
+        }
+        case NT_HASH: {
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            if (qore_hash_private::isPinned(*h) && !qore_hash_private::isWeakRegistered(*h)) [[unlikely]] {
+                qore_hash_private::markWeakRegistered(*h);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void qore_weak_target_mark_registered(const QoreValue& v) {
+    switch (v.getType()) {
+        case NT_LIST:
+            qore_list_private::markWeakRegistered(*v.get<const QoreListNode>());
+            break;
+        case NT_HASH:
+            qore_hash_private::markWeakRegistered(*v.get<const QoreHashNode>());
             break;
         default:
             break;
@@ -1367,10 +1660,10 @@ void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreN
 void qore_container_mark_registered(const AbstractQoreNode* n) {
     switch (get_node_type(n)) {
         case NT_LIST:
-            qore_list_private::markRegistered(*static_cast<const QoreListNode*>(n));
+            qore_list_private::markRegistryReached(*static_cast<const QoreListNode*>(n));
             break;
         case NT_HASH:
-            qore_hash_private::markRegistered(*static_cast<const QoreHashNode*>(n));
+            qore_hash_private::markRegistryReached(*static_cast<const QoreHashNode*>(n));
             break;
         default:
             break;
@@ -1380,9 +1673,9 @@ void qore_container_mark_registered(const AbstractQoreNode* n) {
 bool qore_container_is_registered(const AbstractQoreNode* n) {
     switch (get_node_type(n)) {
         case NT_LIST:
-            return qore_list_private::isRegistered(*static_cast<const QoreListNode*>(n));
+            return qore_list_private::isRegistryReached(*static_cast<const QoreListNode*>(n));
         case NT_HASH:
-            return qore_hash_private::isRegistered(*static_cast<const QoreHashNode*>(n));
+            return qore_hash_private::isRegistryReached(*static_cast<const QoreHashNode*>(n));
         default:
             return false;
     }

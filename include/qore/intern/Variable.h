@@ -1563,8 +1563,8 @@ private:
     //! the scan count of a list or hash in \a removal_container when the removal started; next to rdt
     unsigned removal_scan_count = 0;
     //! the bits above; 0 on the normal path, where the destructor tests the bits of its work with one instruction, as
-    //! it tests the flag of develop's weak locks
-    uint8_t cold_flags = 0;
+    //! it tests the flag of develop's weak locks; two bytes since qore#8936 (the bits of the first byte are all in use)
+    uint16_t cold_flags = 0;
     //! the number of the entries at the start of tvec that hold the helper's own locks of the lists and hashes of
     //! weak references (holdWeakLock()), which scanWeakContainerRemovals() does not walk; saturates (qore#7373)
     uint8_t weak_lock_count = 0;
@@ -1615,6 +1615,13 @@ private:
     bool track_write_protection : 1 = false;
     //! set with read_access when the variable read could not have been written; see isWriteProtected()
     bool write_protected : 1 = false;
+    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
+    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
+        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
+        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
+        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
+    */
+    bool assignment_only : 1 = false;
 #ifdef DEBUG
     //! true if the path is resolved for delete or remove (startRemovalPath())
     bool removal_path : 1 = false;
@@ -1622,13 +1629,6 @@ private:
     // these two are set by every assignment and are bytes of their own: a bit is a read, a change and a write
     // flag if the changed value was a container before the assignment
     bool before = false;
-    //! true for the helper of an assignment (the for_assignment argument), whose store site has a retry (qore#7391)
-    /** Every store site that makes a helper for an assignment tests isBindPending() after a failed store and makes the
-        store again (see deferBinds()): the AST assignments (QoreAssignmentOperatorNode, QoreListAssignmentOperatorNode)
-        and the IR, JIT and AOT stores, which also enable their retry with enableBindRetry().  The retry of an AST
-        assignment thus costs its helper nothing.  Next to the flags above, in their padding (see rdt).
-    */
-    bool assignment_only = false;
     //! The kind of container whose value type produced the current lvalue's type, if any
     /** Assigning through a complex hash or list gives the target the container's value type, so
         a rejected assignment there can be explained by that value type.  Assigning to a plain
@@ -1647,8 +1647,11 @@ private:
         (see the static_assert after the class)
     */
     RegisteredCellWrite* registered_cell;
+public:
+    struct WeakRegisteredWrite;
+private:
     //! the bits of cold_flags (qore#7391)
-    enum : uint8_t {
+    enum : uint16_t {
         //! the helper locked a list or a hash at a weak step of its path (see releaseOwnWeakLocks(), qore#7352)
         ColdHoldsWeakLocks = 1,
         //! bind_retry was allocated by this helper for a store site that has a retry, when its store recorded
@@ -1663,11 +1666,19 @@ private:
         ColdPendingRelease = 64,
         //! registered_cell is set: the write of a variable that a registered closure captured (qore#7937)
         ColdRegisteredCell = 128,
+        //! weak_registered is set: code that no sandbox governs changes a copy of a list or a hash of a registered
+        //! graph that it reached through a weak reference, which is committed in the destructor (qore#8936)
+        ColdWeakRegistered = 256,
+        //! the path reached a member of a registered object or a variable that a registered closure captured, whatever
+        //! the rule of its write (noteRegisteredPath()): the pinned lists and hashes of the value that the write leaves
+        //! there, and the container that the source of a weak assignment designates, are marked as part of a registered
+        //! graph (qore#8936); a flag of its own bit: the helper is limited in size, and a bit of its flags is free
+        ColdRegisteredPath = 512,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
         ColdDestructorWork = ColdHoldsWeakLocks | ColdBindRetryAllocated | ColdRegisteredWrite | ColdPendingRelease
-            | ColdRegisteredCell,
+            | ColdRegisteredCell | ColdWeakRegistered,
         //! the store site has a retry (enableBindRetry()); no work of the destructor (qore#7391)
         BindRetryEnabled = 4,
         //! bind_retry was given by the store site (setBindRetry()); no work of the destructor (qore#7391)
@@ -1882,6 +1893,84 @@ public:
     //! of its value; its lock is held; see RegisteredCellWrite.  Raises an exception and returns -1 if the write is
     //! refused.  \a val is the variable's value and \a ti its type.
     DLLLOCAL int setRegisteredCellWrite(ClosureVarValue* cell, QoreLValueGeneric& val, const QoreTypeInfo* ti);
+
+    //! The change of code that no sandbox governs of lists and hashes of a registered graph that the path reached
+    //! through weak references (qore#8936)
+    /** A list or a hash that a registered object or a registered captured variable holds and that a weak reference
+        designates (qore_weak_target_mark_registered()) is changed through a copy, as the value of a member is (see
+        RegisteredMemberWrite): the copy holds a reference to each container of the original, so that every
+        container that the change reaches is copied before it is changed; a pinned container that only the original
+        and the copy hold is recorded when it is copied (noteWeakRegisteredCopy()), as a weak reference to it must see
+        the change.  In the destructor, with the lvalue's locks held, the graph of each copy is marked first; only when
+        all of them are marked (waiting, with the lvalue's lock released, for a lock that another thread holds; see
+        markWeakRegisteredCopies()) are the changes applied to the originals, key by key or element by element, in
+        place: each original keeps its identity, the entries of its hash and its pinned containers (a recorded copy that
+        the copy of its parent holds where the original of the parent holds its original is applied to that original,
+        which stays in place), so that every reference and iterator that designates them stays valid.  If a graph
+        cannot be marked, nothing is applied, with an exception, and the originals are unchanged (fails closed); lack
+        of memory ends the process (ExceptionSink::outOfMemory()), so no partial change can be observed.
+    */
+    struct WeakRegisteredWrite {
+        struct Entry {
+            //! the original container, with a reference of the entry
+            AbstractQoreNode* orig;
+            //! the copy that the path changes: a copy made by weakRegisteredTarget() is held by the helper's weak
+            //! locks, a copy recorded by noteWeakRegisteredCopy() by the copy of its parent container (and, if the path
+            //! replaces it there, by the helper's temporaries); no reference of the entry, so that the path can change
+            //! it in place
+            AbstractQoreNode* copy;
+            //! true for a copy made by weakRegisteredTarget(), which is always applied; a recorded copy is applied only
+            //! if the copy of its parent still holds it when the parent is applied (reached)
+            bool root;
+            //! set when the copy of the parent of a recorded copy is applied and holds it
+            bool reached = false;
+        };
+        std::vector<Entry> entries;
+        //! the values that the originals held and that the changes replaced or removed, released after the locks
+        std::vector<QoreValue> released;
+        //! the walk that marked the graphs of the copies (markWeakRegisteredCopies()), which holds the values that it
+        //! read until it is released after the locks, as their release can run a destructor; owned, deleted by
+        //! releaseWeakRegistered()
+        QoreRegisteredMarkWalk* walk = nullptr;
+    };
+
+    //! Returns the container that the path changes for the list or hash \a n of a registered graph that the lvalue's
+    //! weak reference designates: nullptr with SANDBOX-REGISTRATION-ERROR raised for code that a sandbox governs,
+    //! otherwise a copy (see WeakRegisteredWrite); takes the reference \a n, which the helper holds until it is
+    //! destroyed; may throw std::bad_alloc
+    //! the state of the copies that the lvalue changes (valid with ColdWeakRegistered), kept in a table of the thread
+    DLLLOCAL __attribute__((cold)) WeakRegisteredWrite* weakRegistered() const noexcept;
+
+    DLLLOCAL __attribute__((cold)) AbstractQoreNode* weakRegisteredTarget(AbstractQoreNode* n);
+
+    //! Commits the copies of weak_registered, with the lvalue's locks held: marks the graph of each copy, and applies
+    //! the changes to the originals only if all of them are marked (qore#8936); raises no C++ exception
+    DLLLOCAL __attribute__((cold)) void commitWeakRegistered() noexcept;
+
+    //! Marks the graphs of the root copies of weak_registered for commitWeakRegistered(); returns -1 with the exception
+    //! raised if one cannot be marked in full
+    /** With the lvalue's lock held, the walk takes no lock that another thread holds; when it would, the lvalue's lock
+        is released while the thread waits for that lock and taken again (as for a write of a registered member), and
+        the change is refused if another change of one of the originals was committed meanwhile
+    */
+    DLLLOCAL __attribute__((cold)) int markWeakRegisteredCopies() noexcept;
+
+    //! Releases weak_registered, the references that it holds and the values that the commit replaced, with no lock of
+    //! the lvalue held
+    DLLLOCAL __attribute__((cold)) void releaseWeakRegistered();
+
+    //! Records the copy-on-write copy of the pinned container \a orig that the copy of a container of a registered
+    //! graph changed through a weak reference held with \a orig (see WeakRegisteredWrite): the change is applied to
+    //! \a orig; called with room for the entry reserved; takes a reference to \a orig
+    DLLLOCAL __attribute__((cold)) void noteWeakRegisteredCopy(AbstractQoreNode* orig, AbstractQoreNode* copy) noexcept;
+
+    //! Returns true if the copy-on-write copy of \a n is recorded (see noteWeakRegisteredCopy()), with room for the
+    //! entry reserved; may throw std::bad_alloc
+    DLLLOCAL __attribute__((cold)) bool reserveWeakRegisteredCopy(const AbstractQoreNode* n);
+
+    //! Marks the pinned lists and hashes of the value that a write of a registered path leaves (see registered_path),
+    //! with the lvalue's locks held; raises an exception if it cannot mark them for lack of memory
+    DLLLOCAL __attribute__((cold)) void markRegisteredPathValue() noexcept;
 
     //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
     //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
@@ -2215,14 +2304,45 @@ public:
     */
     DLLLOCAL LValueHelper(const ReferenceNode& ref, ExceptionSink* xsink, WeakSourceAccess);
 
-    //! Resolves the path that navigatePath() is given as the source of a weak assignment (see WeakSourceAccess)
     //! Pins the list or the hash that the lvalue holds as the target of a weak reference that is taken of it, and marks
-    //! it if the path to it passes a value that a process-wide registration or a publication reaches (qore#6948)
+    //! it if the path to it passes a value that a process-wide registration or a publication reaches (qore#6948); the
+    //! last step of pinWeakSource()
     DLLLOCAL void pinWeakTarget();
 
+    //! Resolves the path that navigatePath() is given as the source of a weak assignment (see WeakSourceAccess)
     DLLLOCAL void setWeakSourceResolution() {
         weak_source_resolution = true;
     }
+
+    //! Notes that the path reached a member of a registered object or a variable that a registered closure captured
+    //! (see registered_path, qore#8936)
+    DLLLOCAL void noteRegisteredPath() {
+        cold_flags |= ColdRegisteredPath;
+    }
+
+    //! Returns true if a value that is added to the lvalue must first be detached from the containers that a weak
+    //! reference designates (see detachRegisteredStore(), qore#8936)
+    /** True when the lvalue is on the path of a registered graph (a member of a registered object, a variable that a
+        registered closure captured, or a container of one): a store made there is a store into the graph, whatever
+        the operation (assignment, push, unshift, splice, extract, +=). The flags are a cheap test of the helper, so
+        that a store outside a registered graph pays nothing more.
+    */
+    DLLLOCAL bool needsRegisteredDetach() const {
+        return (cold_flags & (ColdRegisteredPath | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered));
+    }
+
+    //! Replaces the value \a v that an operation adds to the registered graph that the lvalue is part of with one that
+    //! holds no container that a live weak reference designates (qore#8936)
+    /** A container that a weak reference designates is copied, with the containers on the path to it, so that a write
+        through the reference, made outside the graph, cannot reach what the graph holds. Does the work of the test
+        needsRegisteredDetach() only if a weak reference designates a container in the process at all. The container
+        that the lvalue changes is not touched: only the value added to it is.
+
+        @param v the value to add, which the caller owns; replaced by the value to add instead (the reference it held
+        is released), or left as it is if the call fails
+        @return 0 if \a v can be added, -1 if an exception was raised (nothing was changed)
+    */
+    DLLLOCAL int detachRegisteredStore(QoreValue& v);
 
     //! Records that the value that the helper is set to is the value of a local variable (see local_var_lvalue)
     DLLLOCAL void setLocalVariableLValue() {
@@ -2251,7 +2371,12 @@ public:
 
     //! adds the step of a path that navigatePath() is given to the read of the source of a weak assignment, which
     //! stops at the current value if it did not before (see weakSourceReadStep(), qore#7351)
-    DLLLOCAL __attribute__((cold)) void weakSourceReadPathStep(const LVPathStep& step);
+    /** @param step the step
+        @param index_value if not null, the value of the step, a dynamic list index, given in place of the step's
+        own (see the \a last_index argument of navigatePath())
+    */
+    DLLLOCAL __attribute__((cold)) void weakSourceReadPathStep(const LVPathStep& step,
+            const QoreValue* index_value = nullptr);
 
     //! returns true if the step with the evaluated \a index from the current value is read as the operator reads it:
     //! a slice (a list of indexes), or an index of a value that is not a list or a hash (qore#7351)
@@ -2676,6 +2801,14 @@ public:
     //! keeps the reference \a n that lockWeakList() or lockWeakHash() took until the helper releases its temporaries
     DLLLOCAL void holdWeakLock(AbstractQoreNode* n);
 
+    //! Makes the list or hash that the lvalue holds unique and pins it as the target of a weak reference (qore#7318); if
+    //! the path reached it through a registered member or captured variable, or through a list or hash of a registered
+    //! graph, it is marked as part of a registered graph, so that a write through the weak reference applies the rule
+    //! of its owner (qore#8936)
+    /** The caller makes sure that the lvalue holds a list or a hash
+    */
+    DLLLOCAL void pinWeakSource();
+
     //! Returns the hash of the weak reference that the lvalue holds, as lockWeakList() returns a list (nullptr if the
     //! write is refused)
     DLLLOCAL __attribute__((cold)) QoreHashNode* lockWeakHash();
@@ -2776,9 +2909,11 @@ public:
     //! @param remove_root true for the remove or delete of the root variable itself (a path of one step): a global,
     //! thread_local or static class variable holding a reference then gives its own value, as Var::remove() and
     //! StaticClassVarRefNode::remove() do in the AST interpreter, instead of the referenced lvalue
+    //! @param last_index if not null, the value of the last step, a dynamic list index, read in place of the
+    //! step's own index and value: the shared path of an instruction is read in place (IRLVPath::navigate())
     //! @return 0 on success, -1 on error (exception raised in vl.xsink)
     DLLLOCAL int navigatePath(const struct LVPathStep* steps, uint32_t num_steps, bool for_remove,
-            bool remove_root = false);
+            bool remove_root = false, const QoreValue* last_index = nullptr);
 
     //! Resolves the lvalue of a reference held by a variable, and keeps its Program entered until the lvalue has been
     //! used (see keepReferenceProgram())

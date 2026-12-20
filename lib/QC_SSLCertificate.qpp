@@ -32,6 +32,41 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_SSLCertificate.h"
 #include "qore/intern/QC_Serializable.h"
+#include "qore/intern/QC_SSLPrivateKey.h"
+
+//! Options for SSLCertificate::createSelfSigned()
+/** @since %Qore 3.0
+*/
+hashdecl Qore::SSLCertificateOptions {
+    //! Nonempty distinguished name, for example {"CN": "localhost", "O": "Example"}
+    hash<string, string> subject;
+
+    //! DNS subject alternative names
+    *list<string> dns;
+
+    //! IPv4 or IPv6 subject alternative names
+    *list<string> ip;
+
+    //! Lifetime from now in days (1 through 3650, default 30)
+    *int validity_days;
+
+    //! Set to True for a self-signed certificate authority
+    *bool ca;
+
+    //! Key usage names: digitalSignature, keyEncipherment (RSA), keyCertSign and cRLSign (CA)
+    /** Defaults to keyCertSign and cRLSign for a CA, digitalSignature for a leaf.
+    */
+    *list<string> key_usage;
+
+    //! Extended key usage names: serverAuth and clientAuth. Omit for unrestricted purpose.
+    *list<string> extended_key_usage;
+
+    //! Issuing CA key, required with issuer_cert
+    *SSLPrivateKey issuer_key;
+
+    //! Issuing CA certificate, required with issuer_key
+    *SSLCertificate issuer_cert;
+}
 
 static QoreHashNode* SSLCertificate_serializer(const QoreObject& self, const QoreSSLCertificate& cert,
         QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -360,4 +395,27 @@ date SSLCertificate::getNotAfterDate() [flags=RET_VALUE_ONLY] {
         xsink->raiseException("SSLCERTIFICATE-DATE-ERROR", "invalid certificate end date");
     }
     return date;
+}
+
+//! Creates an X.509 v3 certificate in memory
+/** @param key subject private key
+    @param opts @ref SSLCertificateOptions including the subject and optional issuer pair
+    @return a self-signed certificate or a leaf signed by the specified CA
+    @throw SSLCERTIFICATE-CREATE-ERROR invalid options or certificate generation failure
+    @par Example:
+    @code{.py}
+SSLPrivateKey key = SSLPrivateKey::generate();
+SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+    "subject": {"CN": "localhost"}, "dns": ("localhost",), "ip": ("127.0.0.1",),
+});
+    @endcode
+    @since %Qore 3.0
+*/
+static SSLCertificate SSLCertificate::createSelfSigned(SSLPrivateKey[QoreSSLPrivateKey] key,
+        hash<SSLCertificateOptions> opts) [dom=EXTERNAL_INFO;flags=NAMED_ARGS] {
+    X509* cert = qore_create_certificate(key->getData(), opts, xsink);
+    if (!cert) {
+        return QoreValue();
+    }
+    return new QoreObject(QC_SSLCERTIFICATE, getProgram(), new QoreSSLCertificate(cert));
 }

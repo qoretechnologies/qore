@@ -456,6 +456,7 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
     if (alpn) {
         qore_socket_object_private(client_sock).setAlpnProtocolsForAsyncPoll(*alpn, xsink);
         if (*xsink) {
+            closeFailedClientSocket();
             accept_state = AcceptState::COMPLETE;
             return -1;
         }
@@ -479,6 +480,7 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
     sock_ref.release();
     if (*xsink) {
         ssl_op->deref(xsink);
+        closeFailedClientSocket();
         accept_state = AcceptState::COMPLETE;
         return -1;
     }
@@ -494,6 +496,7 @@ int HttpAcceptPollOperationPriv::startSslHandshake(ExceptionSink* xsink) {
     }
     if (*xsink) {
         ssl_op_obj->deref(xsink);
+        closeFailedClientSocket();
         accept_state = AcceptState::COMPLETE;
         return -1;
     }

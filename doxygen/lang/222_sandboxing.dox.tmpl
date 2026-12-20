@@ -2011,9 +2011,37 @@ authenticate();
     reference: storing or handing one out is the host's responsibility (qore#8185).  Code that a
     sandbox governs is refused a write whose path goes from a member of a registered object through a weak list or hash
     reference, also into an object that the target holds, which the strong path to that object leaves to the object's
-    own rule.  The lists and hashes that a registration or a publication reaches are marked too, and code that a
-    sandbox governs cannot change one through a weak reference, also one that it took before the registration or that
-    designates a copy that it holds of such a container (qore#6948).  The mark is never cleared
+    own rule.  A list or a hash that a member of a registered object, or a variable that a closure of a registered
+    value captured, holds can itself be the target of a weak reference (\c :=) that code made elsewhere; such a
+    container carries the mark of the registered graph (set when a weak reference is made to it through its owner,
+    when a walk of the graph visits it, when a write or a merge through its owner leaves it in the graph, also through
+    an opaque reference, or when code that a sandbox governs (trusted or restricted) stores it in a member or in the
+    private data of a registered object, such as the event argument of
+    @ref Qore::ReadOnlyFile::setEventQueue() "File::setEventQueue()"), and a write through a weak
+    reference to it follows the rule of its owner: code that a sandbox governs (under an isolation domain, trusted or
+    restricted) is refused it with \c SANDBOX-REGISTRATION-ERROR, also with plain data, as is a weak reference that it
+    makes to a list or a hash that the container holds through such a weak reference, and changes the container
+    only through the member or the variable that holds it; the change of code that no sandbox governs
+    is made on a copy, whose graph is marked as registered first, and is then applied to the container in place, so
+    that every weak reference and iterator that designates it, or a list or a hash that it holds where the change
+    leaves it (through the same kind of reference, ordinary or opaque), keeps designating it; a change whose graph
+    cannot be marked is not made (fails closed); lack of memory ends the process, as anywhere in the library.  When
+    the marking must wait for
+    the lock of an object that another
+    thread holds, the lock of the variable or object that holds the weak reference is released while it waits, as for
+    a member write of a registered object, and the change is refused (\c SANDBOX-REGISTRATION-ERROR, changed
+    meanwhile) if another change of the container made through a weak reference was committed in the meantime, as it
+    was computed from its contents before; writers of the same container must be serialized.  A write through the
+    owner itself (the member or the variable) stores a copy of the container in the owner, so that the container that
+    earlier weak references designate is no longer the owner's value; likewise a value that a member write, a merge
+    or a variable assignment of a registered graph stores, and that holds a list or a hash that a weak reference
+    designates (at any depth), is stored as a copy of it (with a copy of each container on the path to it), so that no
+    weak reference made outside the graph reaches what the graph holds.  Code that stores a value in a registered
+    object with the C++ API (qore_registered_object_mark_store()) must copy such a container itself.  This mark also
+    stays when the container leaves the graph.  The lists and hashes that a registration or a publication reaches
+    carry a mark of their own, and code that a sandbox governs cannot change one through a weak reference, also one
+    that it took before the registration or that designates a copy that it holds of such a container (qore#6948).  The
+    marks are never cleared
     (@ref Qore::SandboxManager::isRegisteredObject() "SandboxManager::isRegisteredObject()"); it is not the mark of a
     @ref sandbox_shared_objects "shared object", which trusted code sets for an object of its own.  The values in a
     registered queue are its data, not part of the registered value: they are not marked.

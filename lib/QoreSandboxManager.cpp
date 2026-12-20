@@ -7392,6 +7392,9 @@ private:
                     if (seen(v)) {
                         break;
                     }
+                    // a list of the graph that a weak reference designates: a write through the weak reference
+                    // applies the rule of its owner (qore#8936)
+                    qore_weak_target_mark_registered_if_pinned(v);
                     // marked as the objects are: code that a sandbox governs cannot change it through a weak reference
                     // (qore#6948)
                     qore_container_mark_registered(v.getInternalNode());
@@ -7409,6 +7412,8 @@ private:
                     if (seen(v)) {
                         break;
                     }
+                    // as for a list
+                    qore_weak_target_mark_registered_if_pinned(v);
                     qore_container_mark_registered(v.getInternalNode());
                     ConstHashIterator i(v.get<const QoreHashNode>());
                     while (i.next()) {

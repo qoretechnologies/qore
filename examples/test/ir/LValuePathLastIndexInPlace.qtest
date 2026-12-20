@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - stores into lvalue paths in JIT code and in AOT executables built and linked by qcc
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class LValuePathLastIndexInPlaceTest
+
+#! assignments and compound assignments to an lvalue path whose only dynamic step is its last list index
+/** The IR interpreter and native code read such a path (<tt>l[i] = v</tt>, <tt>l[i] += v</tt>,
+    <tt>h.a[i] *= v</tt>) in place, with the value of the index given to the lvalue helper separately, instead of
+    copying the path in every execution (qore#9521).  The scenario covers untyped, \c auto and \c float lists and the
+    lists of hash values, negative indexes, lists vivified past their end, a list as an index (a slice, which an
+    assignment does not take), indexes of other types, a hash as the target of the index, copy on write, a reference,
+    a global, a thread-local, a closure-captured local, an object member and a cast as the root, typed lists, other
+    targets, weak assignments, a store made again after the references of its value have been bound, number, enum
+    and large int indexes and threads that run the same stores at once with indexes of their own; every tier and
+    every compiled executable must print what the AST interpreter prints, which is the expected output in
+    LValuePathLastIndexInPlaceScenario.expected.
+*/
+class LValuePathLastIndexInPlaceTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string qcc_bin;
+        string libqore_dir;
+        string fixture;
+        #! the output that the AST interpreter prints
+        string expected;
+    }
+
+    constructor() : QUnit::Test("LValuePathLastIndexInPlaceTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler() ?? "";
+        fixture = get_script_dir() + "/LValuePathLastIndexInPlaceScenario.qr";
+        expected = ReadOnlyFile::readTextFile(get_script_dir() + "/LValuePathLastIndexInPlaceScenario.expected");
+
+        foreach string tier in (ExecModeHarness::ExecModes) {
+            # a local of the loop body, so that each closure binds its own
+            string mode = tier;
+            addTestCase(mode, sub () {
+                assertEq(expected, run(mode), sprintf("exec-mode=%s output", mode));
+            });
+        }
+        addTestCase("ir tier", \testIrTier());
+        addTestCase("aot", \testAot());
+        addTestCase("no negative offsets", \testNoNegativeOffsets());
+
+        set_return_value(main());
+    }
+
+    #! every function of the scenario runs on the IR tier in every call
+    testIrTier() {
+        assertEq(expected, ExecModeHarness::run_ir_tier_stdout(sprintf("%s %s -b --enable-debug --exec-mode=tiered %s",
+            libEnv(), shellQuote(qore_bin), shellQuote(fixture))), "IR tier output");
+    }
+
+    #! the scenario compiled to an executable
+    testAot() {
+        if (!qcc_bin) {
+            testSkip("qcc not available");
+        }
+        TmpDir tmp("qore-lvalue-path-last-index-");
+        foreach int level in ((0, 3)) {
+            string exe = sprintf("%s/scenario-O%d", tmp.path, level);
+            string out = ExecModeHarness::run_any(sprintf("%s %s -O%d --strip-source -o %s %s", libEnv(),
+                shellQuote(qcc_bin), level, shellQuote(exe), shellQuote(fixture)));
+            string label = sprintf("AOT -O%d", level);
+            assertTrue(is_file(exe), sprintf("%s compile produced an executable: %s", label, out.substr(-2000)));
+            # stdout and stderr are checked apart from the warnings of the module loader
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --enable-debug",
+                libEnv(), shellQuote(exe)));
+            assertEq(0, r.rc, label + " exit status");
+            assertEq(expected, r.stdout, label + " output");
+            assertEq("", r.stderr, label + " stderr");
+        }
+    }
+
+    #! without %negative-offsets, which only the AST interpreter runs, a negative index raises an exception
+    /** This only documents the behaviour of the language: the IR interpreter and native code, which read the path in
+        place, cannot run such code (they need %modern, which enables %negative-offsets), so the fast path is never
+        taken here
+    */
+    testNoNegativeOffsets() {
+        TmpFile script("qore-lvalue-path-last-index-", ".q");
+        script.file.write("%new-style\n%require-types\n%strict-args\n%no-negative-offsets\n"
+            "sub t() {\n"
+            "    list l = (1, 2, 3);\n"
+            "    int i = -1;\n"
+            "    try { l[i] = 9; } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }\n"
+            "    try { l[i] += 9; } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }\n"
+            "    hash h = {\"a\": (1, 2)};\n"
+            "    try { h.a[i] *= 2; } catch (hash<ExceptionInfo> ex) { printf(\"%s\\n\", ex.err); }\n"
+            "    printf(\"%y %y\\n\", l, h);\n"
+            "}\n"
+            "t();\n");
+        script.file.close();
+        assertEq("NEGATIVE-LIST-INDEX\nNEGATIVE-LIST-INDEX\nNEGATIVE-LIST-INDEX\n[1, 2, 3] {a: [1, 2]}\n",
+            ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug --exec-mode=ast %s", libEnv(),
+                shellQuote(qore_bin), shellQuote(script.path))), "no negative offsets");
+        # the other execution modes need %modern, which enables %negative-offsets (see ListIndexStoreNegative.qtest)
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b --exec-mode=ir %s",
+            libEnv(), shellQuote(qore_bin), shellQuote(script.path)));
+        assertNeq(0, r.rc, "IR execution refused");
+        assertRegex("EXEC-MODE-ERROR", r.out, "IR execution refused");
+    }
+
+    private string run(string mode) {
+        # ExecModeHarness compiles synchronously, so tiered execution reaches native code deterministically
+        return ExecModeHarness::run_stdout(sprintf("%s %s -b --enable-debug --exec-mode=%s %s", libEnv(),
+            shellQuote(qore_bin), mode, shellQuote(fixture)));
+    }
+
+    private string libEnv() {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", shellQuote(libqore_dir), shellQuote(libqore_dir));
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}

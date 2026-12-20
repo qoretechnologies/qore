@@ -1154,10 +1154,9 @@ static QoreValue qore_weak_source_value(const QoreValue& src, QoreProgram* pgm, 
             // a weak reference to a list or a hash held by the source and a value of another type are left as they
             // are, and a weak reference to an object reads as its target (qore_weak_assignment_source())
             if (source.getType() == NT_HASH || source.getType() == NT_LIST) {
-                source.ensureUnique();
                 // the weak reference designates it: it is pinned, and the helper writes the change of its state up
-                // the path (qore#7318)
-                source.pinWeakTarget();
+                // the path (qore#7318); marked if it is part of a registered graph (qore#8936)
+                source.pinWeakSource();
             }
             // a list or a hash is held weakly while the target is resolved: a strong reference of the assignment would
             // make it shared, so that a copy-on-write step of the target's path, which can pass through it, copied it

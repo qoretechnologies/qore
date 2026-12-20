@@ -71,6 +71,13 @@ class NativePdfDiscoveryTest inherits QUnit::Test {
         assertTrue(inlist("PDF", map $1.app, report.unavailable));
 %else
         if (!factory) {
+            # Fail if the harness supplied the provider source but the factory failed to load.
+            foreach string module_dir in ((ENV.QORE_MODULE_DIR ?? "").split(PathSep)) {
+                if (module_dir && (is_file(module_dir + "/PdfDataProvider/PdfDataProvider.qm")
+                        || is_file(module_dir + "/PdfDataProvider.qm"))) {
+                    fail("installed PdfDataProvider did not register the pdf factory");
+                }
+            }
             testSkip("native pdf has no installed PdfDataProvider module");
         }
         assertTrue(report.complete);

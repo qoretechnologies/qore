@@ -2474,8 +2474,6 @@ table.addColumn("name", ("qore_type": Type::String, "size": 50), False);
 list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), False);
         @endcode
 
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
-
         @param cname the name of the column
         @param copt a hash<auto> describing the column; the following keys are permitted (other column options may be supported depending on the underlying AbstractTable implementation):
         - \c qore_type: a qore type string that will be converted to a native DB type with some default conversion;
@@ -2953,8 +2951,6 @@ printf("%s;\n", sql);
 string sql = table.getAddPrimaryKeySql("pk_mytable", "id", ("index_tablespace": "index1"), opt);
 printf("%s;\n", sql);
         @endcode
-
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
 
         @param pkname the name of the new primary key constraint
         @param cols a single column name or a list of columns that make up the primary key
@@ -4271,8 +4267,6 @@ string sql = table.getAddCheckConstraintSql("check_mytable_id", "id > 10");
 printf("%s;\n", sql);
         @endcode
 
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
-
         @param cname the name of the new constraint
         @param src the source of the constraint clause
         @param copt a hash of options for the new constraint; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ConstraintOptions
@@ -4315,7 +4309,8 @@ printf("%s;\n", sql);
         on_exit l.unlock();
 
         string sql;
-        AbstractCheckConstraint cc = addCheckConstraintUnlocked(cname, src, copt, \sql);
+        # only the SQL: the constraint is not created in the database; the object gets it below with the option
+        AbstractCheckConstraint cc = addCheckConstraintUnlockedIntern(cname, src, copt, \sql);
         on_success if (opt.sql_callback_executed) {
             # set as constraint for the table
             if (!constraints)
@@ -4679,8 +4674,6 @@ printf("%s;\n", sql);
 string sql = table.getAddTriggerSql("trig_mytable", trigger_src);
 printf("%s;\n", sql);
         @endcode
-
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
 
         @param tname the name of the new trigger
         @param src the source of the trigger

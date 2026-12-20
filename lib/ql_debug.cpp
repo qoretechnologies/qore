@@ -77,6 +77,7 @@
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include <qore/QoreSSLPrivateKey.h>
+#include "qore/intern/QC_SSLCertificate.h"
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -30374,30 +30375,7 @@ static EVP_PKEY* ut_tls_make_key() {
 
 //! Returns a new self-signed certificate for the key, or nullptr
 static X509* ut_tls_make_cert(EVP_PKEY* key) {
-    X509* x = X509_new();
-    if (!x) {
-        return nullptr;
-    }
-    ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
-    X509_gmtime_adj(X509_getm_notBefore(x), 0);
-    X509_gmtime_adj(X509_getm_notAfter(x), 3600);
-    X509_set_pubkey(x, key);
-    // OpenSSL 4 returns the subject name as const, so the name is made here and set as both subject and issuer
-    X509_NAME* name = X509_NAME_new();
-    if (!name) {
-        X509_free(x);
-        return nullptr;
-    }
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("localhost"), -1, -1,
-        0);
-    X509_set_subject_name(x, name);
-    X509_set_issuer_name(x, name);
-    X509_NAME_free(name);
-    if (!X509_sign(x, key, EVP_sha256())) {
-        X509_free(x);
-        return nullptr;
-    }
-    return x;
+    return qore_create_certificate(key, nullptr, nullptr);
 }
 
 //! A TLS server peer, made with OpenSSL directly, that records whether the client's close_notify alert arrived
@@ -35579,6 +35557,21 @@ static QoreValue f_dbg_async_io_sync_release_counts(const QoreListNode* params, 
     h->setKeyValue("refused", static_cast<int64>(qore_dbg_sync_release_refused.load(std::memory_order_relaxed)),
         xsink);
     return h.release();
+}
+
+//! Debug-only: waits until the async I/O controller is done with the synchronous operations of the calling thread
+/** The references that the controller drops for a synchronous operation (a synchronous Socket call, for example)
+    after its caller's wait has ended, such as the result Queue's object after the push of the result, are released by
+    a callback worker after the call has returned (see AsyncIoSyncRelease), so the hashes and objects that they keep
+    can still exist then; this waits until the controller has dropped them and they have been released, so that a test
+    that counts the hashes of the process (dbg_live_hash_count()) counts none of them (qore#8772)
+
+    @return the number of operations of the calling thread that the controller was not done with when the call was
+    made
+*/
+static QoreValue f_dbg_async_io_wait_sync_releases(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_sync_releases();
 }
 
 //! Debug-only: returns the number of exceptions that callback workers raised and dropped when they called
@@ -49993,9 +49986,6 @@ static QoreValue f_dbg_ir_generic_arith_node_evals(const QoreListNode* params, R
     return qore_dbg_ir_generic_arith_node_evals.load(std::memory_order_relaxed);
 }
 
-// defined in QoreClass.cpp
-DLLLOCAL extern std::atomic<int64_t> qore_dbg_direct_user_constructor_calls;
-
 //! returns the number of calls of user constructors made on the direct path (qore#8601; see
 //! UserConstructorVariant::evalDirectConstructor())
 static QoreValue f_dbg_direct_user_constructor_calls(const QoreListNode* params, RuntimeConfig& rc,
@@ -62815,6 +62805,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_sync_release_counts", f_dbg_async_io_sync_release_counts,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_async_io_wait_sync_releases", f_dbg_async_io_wait_sync_releases, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_async_io_data_ready_streams_dropped", f_dbg_async_io_data_ready_streams_dropped,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_socket_wait_controller_op", f_dbg_socket_wait_controller_op,

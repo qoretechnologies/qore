@@ -3195,6 +3195,11 @@ if (QORE_UNUSED_WARNING_FLAGS AND (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang"))
     set(QORE_UNUSED_WARNINGS_ENABLED TRUE)
 endif()
 
+# Fail the build on missing returns in non-void C++ functions (including typed/auto qpp bodies; qore#9319)
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(libqore PRIVATE -Werror=return-type)
+endif()
+
 # What decides the frame sizes of libqore besides its code (issue #5852), as get_qore_library_info() reports it and
 # tools/check-stack-usage.py checks it: the build type and its flags (a multi-config generator chooses the
 # configuration at build time, so it has none here), the target triple, which names the C library

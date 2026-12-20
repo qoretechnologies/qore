@@ -91,10 +91,19 @@ struct qore_list_private {
     //! whatever it holds (needsScan()), so that the counts of its holders do not change with the values stored in it
     //! through a weak reference, as the holders off the path of such a write are not known (qore#7318); never cleared
     std::atomic<bool> weak_pinned{false};
+    //! set on a pinned list that a registered object or a variable that a closure of a registered graph captured holds
+    //! (or held): a write through a weak reference to it applies the rule of its owner, which the write does not
+    //! resolve (see LValueHelper::lockWeakList(), qore#8936); never cleared
+    std::atomic<bool> weak_registered{false};
     //! set when a process-wide registration or a publication reaches the list, or a weak reference to it is taken
     //! through one (see qore_container_mark_registered()): code that a sandbox governs cannot change it through a weak
-    //! reference, which no check of the registered values sees (qore#6948); never cleared
-    std::atomic<bool> weak_registered{false};
+    //! reference, which no check of the registered values sees (qore#6948); never cleared; unlike weak_registered,
+    //! also set on a list that no weak reference pinned; in the padding before weak_commits
+    std::atomic<bool> registry_reached{false};
+    //! the number of the commits of changes made to the list through weak references while it is part of a registered
+    //! graph (LValueHelper::commitWeakRegistered(), qore#8936), modulo 2^16: a commit that waited with the lvalue's lock
+    //! released tells by it that another one was made meanwhile; in the padding before weak_holders
+    std::atomic<uint16_t> weak_commits{0};
     //! the number of weak references (:=) that designate the list: raised and released by the weak reference nodes
     //! only (not by the weak references of the collector and of serialization, see weakRefs); a share of a list that
     //! has them gives the new holder a copy (qore#7342); a container that only holds such a list is shared (David)
@@ -1832,13 +1841,92 @@ public:
         return l.priv->weak_pinned.load(std::memory_order_relaxed);
     }
 
-    //! marks the list as reached by a process-wide registration or a publication (see weak_registered)
-    DLLLOCAL static void markRegistered(const QoreListNode& l) {
+    //! marks the pinned list as part of a registered graph (see weak_registered); release: a thread that sees the mark
+    //! sees the registration that made it
+    DLLLOCAL static void markWeakRegistered(const QoreListNode& l) {
+        assert(l.priv->weak_pinned.load(std::memory_order_relaxed));
         l.priv->weak_registered.store(true, std::memory_order_release);
     }
 
-    //! returns true if the list is reached by a process-wide registration or a publication (see weak_registered)
-    DLLLOCAL static bool isRegistered(const QoreListNode& l) {
+    //! returns true if the list is part of a registered graph (see weak_registered)
+    DLLLOCAL static bool isWeakRegistered(const QoreListNode& l) {
+        return l.priv->weak_registered.load(std::memory_order_acquire);
+    }
+
+    //! returns the count of the commits of changes made to the list through weak references (see weak_commits)
+    DLLLOCAL static uint16_t weakCommits(const QoreListNode& l) {
+        return l.priv->weak_commits.load(std::memory_order_acquire);
+    }
+
+    //! counts a commit of a change made to the list through weak references (see weak_commits)
+    DLLLOCAL static void noteWeakCommit(const QoreListNode& l) {
+        l.priv->weak_commits.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    //! makes room in \a l for the elements of \a c (see applyContents()); may throw std::bad_alloc, with \a l
+    //! unchanged
+    DLLLOCAL static void reserveContents(QoreListNode& l, const QoreListNode& c) {
+        qore_list_private* a = l.priv;
+        if (c.priv->length > a->allocated) {
+            a->grow(c.priv->length);
+        }
+    }
+
+    //! gives \a l the elements of \a c, a copy of \a l that a change made through a weak reference changed (the commit
+    //! of LValueHelper::WeakRegisteredWrite, qore#8936), in place, as the change would have made them in \a l
+    /** An element takes the value of the element of \a c at its index, the elements beyond the length of \a c are
+        removed, and those that only \a c has are added.  An element for which \a keep(<element of \a c>, <element
+        of \a l>) returns true is left as it is: a list or hash that the change copied from the one that \a l holds
+        at the same index, which the caller changes in place in turn, so \a l keeps holding it.  \a l takes
+        references of its own to the other values of \a c, which keeps them (the value of the operation).  The values that \a l no longer holds are appended to \a released, which the caller releases with
+        no lock held; \a released has room for every value of \a l, and \a l room for the elements of \a c
+        (reserveContents()): nothing fails
+    */
+    template <typename K>
+    DLLLOCAL static void applyContents(QoreListNode& l, const QoreListNode& c, K&& keep,
+            std::vector<QoreValue>& released) noexcept {
+        qore_list_private* a = l.priv;
+        const qore_list_private* b = c.priv;
+        assert(a->allocated >= b->length);
+        assert(released.capacity() - released.size() >= a->length);
+        size_t common = a->length < b->length ? a->length : b->length;
+        int dt = 0;
+        for (size_t i = 0; i < common; ++i) {
+            const QoreValue nv = b->entry[i];
+            if (nv.rawBits() != a->entry[i].rawBits() && !keep(nv, a->entry[i])) {
+                QoreValue old = a->entry[i];
+                a->entry[i] = nv.needsRef() ? nv.refSelf() : nv;
+                dt += (needs_scan(a->entry[i]) ? 1 : 0) - (needs_scan(old) ? 1 : 0);
+                released.push_back(old);
+            }
+        }
+        for (size_t i = common; i < a->length; ++i) {
+            if (needs_scan(a->entry[i])) {
+                --dt;
+            }
+            released.push_back(a->entry[i]);
+            a->entry[i] = QoreValue();
+        }
+        for (size_t i = common; i < b->length; ++i) {
+            const QoreValue nv = b->entry[i];
+            a->entry[i] = nv.needsRef() ? nv.refSelf() : nv;
+            if (needs_scan(a->entry[i])) {
+                ++dt;
+            }
+        }
+        a->length = b->length;
+        if (dt) {
+            a->incScanCount(dt);
+        }
+    }
+
+    //! marks the list as reached by a process-wide registration or a publication (see registry_reached)
+    DLLLOCAL static void markRegistryReached(const QoreListNode& l) {
+        l.priv->weak_registered.store(true, std::memory_order_release);
+    }
+
+    //! returns true if the list is reached by a process-wide registration or a publication (see registry_reached)
+    DLLLOCAL static bool isRegistryReached(const QoreListNode& l) {
         return l.priv->weak_registered.load(std::memory_order_acquire);
     }
 
