@@ -370,6 +370,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       strings outside of message bodies, such as the values of custom headers
       (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
     - added @ref RestClient::RestConnection::endpointLabel() to check a host label before use in a URL (issue 9264)
+    - an OAuth2 token whose expiry is known is renewed before a request from
+      @ref RestClient::RestClient::Oauth2TokenRefreshWindow "10 minutes" before it expires, or halfway through its
+      remaining lifetime if that is shorter (see @ref RestClient::RestClient::getTokenRefreshTime()
+      "RestClient::getTokenRefreshTime()"), where it was renewed only after it expired
+    - an \c oauth2_token_expiry or \c oauth2_token_expiry_hint given to
+      @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" is applied, where it was
+      ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
 
     @section restclientv2_11 RestClient v2.11
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
@@ -3245,7 +3252,8 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Minimum time between OAuth2 token requests
         const MinimumTokenRefresh = 1m;
 
-        #! Refresh a new token 10 minutes before it expires
+        #! A token is renewed 10 minutes before it expires, or halfway through its lifetime if that is shorter
+        /** see @ref getTokenRefreshTime() */
         const Oauth2TokenRefreshWindow = 10m;
 
         #! Custom token options; if at least one is set, they all must be set
@@ -3265,6 +3273,14 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
     }
 
     private:internal {
+        #! The time from which the token is renewed before a request; see @ref getTokenRefreshTime()
+        /** set with the token's expiry; with no value, a token is renewed in the
+            @ref Oauth2TokenRefreshWindow before it expires
+
+            @since %RestClient 2.13
+        */
+        date oauth2_token_refresh_time;
+
         #! TLS objects for same-origin siblings. Serializable omits transient members.
         transient *hash<RestConnectionTlsCredentials> connection_tls_credentials;
         #! The original native target of the connection-owned credentials
@@ -3552,7 +3568,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c oauth2_token_args: Extra arguments for OAuth2 token requests to \c oauth2_token_url; if this option is
           set as well as \c oauth2_alt_token_url, then the \c oauth2_token_url value will be added to this as well
           when the request is made to the \c oauth2_alt_token_url
-        - \c oauth2_token_expiry: The expiry date of the token, if known
+        - \c oauth2_token_expiry: The expiry date of the token, if known; the token is renewed before a request from
+          the time that @ref getTokenRefreshTime() gives: @ref Oauth2TokenRefreshWindow before it expires, or halfway
+          through its remaining lifetime if that is shorter
         - \c oauth2_token_expiry_hint: A token expiry hint as a value in minutes
         - \c oauth2_token_url: The token URL OAuth2 flows; ignored if the \c token option is set
         - \c oauth2_token_auth_secret_only: Use HTTP basic authentication with the client_secret only when making
@@ -3746,7 +3764,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             oauth2_token_auth_secret_only = parse_boolean(opts.oauth2_token_auth_secret_only);
         }
         if (opts.oauth2_token_expiry) {
-            oauth2_token_expiry = opts.oauth2_token_expiry;
+            setTokenExpiry(opts.oauth2_token_expiry);
         }
         if (opts.oauth2_token_expiry_hint) {
             oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint;
@@ -3868,6 +3886,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             setUserPassword(new_opts.username, new_opts.password ?? "");
         }
         checkOAuth2Options(new_opts);
+        # an expiry given here sets the time from which the token is renewed, as when the client is created
+        if (exists new_opts.oauth2_token_expiry_hint) {
+            oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
+        }
+        if (new_opts.oauth2_token_expiry) {
+            setTokenExpiry(new_opts.oauth2_token_expiry);
+        }
     }
 
     #! Return OAuth2 options
@@ -5363,13 +5388,57 @@ hash<auto> ans = rest.del("/orders/1");
         return oauth2_grant_type && oauth2_grant_type != "none" && !exists token;
     }
 
-    #! Returns True if the client requires a tokenm refresh
-    /** @since %RestClient 2.2
+    #! Returns True if the client requires a token refresh
+    /** A token is renewed before a request from the time that @ref getTokenRefreshTime() gives for its expiry
+
+        @since %RestClient 2.2
     */
     bool requiresRefresh() {
-        return token.val() && (refresh_token.val() || custom_token_auth
-            || oauth2_grant_type == "client_credentials") && oauth2_token_expiry
-            && ((now_us() + Oauth2TokenRefreshWindow) > oauth2_token_expiry);
+        if (!token.val() || !(refresh_token.val() || custom_token_auth || oauth2_grant_type == "client_credentials")
+            || !oauth2_token_expiry) {
+            return False;
+        }
+        date now = now_us();
+        if (oauth2_token_refresh_time) {
+            return now >= oauth2_token_refresh_time;
+        }
+        return (now + Oauth2TokenRefreshWindow) > oauth2_token_expiry;
+    }
+
+    #! Returns the time from which a token that expires at the given time is renewed before a request
+    /** @param now the time at which the expiry of the token is known, normally when the token is received
+        @param expiry the time at which the token expires
+
+        @return the time from which the token is renewed: @ref Oauth2TokenRefreshWindow before it expires, or, for
+        a token that has less than twice that time left at \a now, halfway between \a now and its expiry, so that a
+        token that lives for a short time is not renewed before every request; \a now for a token that has already
+        expired
+
+        @par Example:
+        @code{.py}
+# a token that expires in 5 minutes is renewed after 2.5 minutes
+date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 5m);
+        @endcode
+
+        @since %RestClient 2.13
+    */
+    static date getTokenRefreshTime(date now, date expiry) {
+        int remaining_us = get_duration_microseconds(expiry - now);
+        if (remaining_us <= 0) {
+            return now;
+        }
+        int window_us = min(get_duration_microseconds(Oauth2TokenRefreshWindow), remaining_us / 2);
+        return expiry - microseconds(window_us);
+    }
+
+    #! Sets the expiry of the token, and the time from which it is renewed before a request
+    /** @param expiry the time at which the token expires
+
+        @since %RestClient 2.13
+    */
+    private:internal setTokenExpiry(date expiry) {
+        oauth2_token_expiry = expiry;
+        oauth2_token_refresh_time = getTokenRefreshTime(now_us(), expiry);
     }
 
     #! Sets a token for authentication
@@ -5386,9 +5455,9 @@ hash<auto> ans = rest.del("/orders/1");
             self.refresh_token = refresh_token;
         }
         if (token_expiry) {
-            oauth2_token_expiry = token_expiry;
+            setTokenExpiry(token_expiry);
         } else if (oauth2_token_expiry_hint) {
-            oauth2_token_expiry = now_us() + minutes(oauth2_token_expiry_hint);
+            setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
         }
     }
 
