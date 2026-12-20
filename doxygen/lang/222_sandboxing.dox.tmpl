@@ -3075,6 +3075,18 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       code and code restricted from external information do not get them, and code restricted from terminal I/O does
       not get the ProviderIndexUtil logger; no restricted code gets them in a wrapper, as such code cannot change them
       (the host configures them, and code that a sandbox governs gets no logger)
+    - the objects to which a connection, client, data provider or handler gives its logger on (the REST schema
+      validator of a REST client, connection or \c RestHandler, the REST client of a data provider, also of
+      \c SwaggerDataProvider::setRestClient(), the transport of an \c AsyncApiDataProvider, the clients of the
+      WebSocket, server-sent event, Redis, POP3 and IMAP data providers, and the child providers of a data provider):
+      an object of a class of a sandboxed %Program or one that a sandbox governed the creation of, such as an object
+      that sandboxed code or a tenant planted in an object of the host, gets the logger of the host only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger", whatever code sets the logger; the objects of the host get
+      the logger itself, except the REST schema validator of a REST connection, which only logs and gets it in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" whatever its class (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()" and
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()", which evaluates the object once, so
+      that code that replaces the object in the holder at the same time cannot have another object get the logger)
 
     Sandboxed code that gave such an object a logger that it created itself gets that
     logger in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" from the object as well: it keeps its own reference to

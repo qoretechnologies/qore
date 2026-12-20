@@ -258,6 +258,10 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" still raises
       \c PERMISSION-DENIED for code that is not the code that the client's options are of and that is sandboxed,
       restricted from external information or restricted from the \c NETWORK functional domain
+    - a connection manager that sandboxed code or a tenant created or declared gets the logger of the client only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection restclientio_v1_5 Version 1.5
     - the \c OAUTH2-ERROR exception of a failed token request has the echoed client credentials and secrets of the
@@ -2624,7 +2628,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # as it was
             if (SandboxManager::isObjectOwnedByCaller(mgr)) {
                 # the manager masks what it logs with the URL path masks of its clients (see setUrlPathMask())
-                mgr.setLogger(logger);
+                Logger::LoggerWrapper::setLoggerOf(mgr, logger);
             }
             AutoWriteLock al(config_lock);
             # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that

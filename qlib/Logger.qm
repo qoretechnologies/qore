@@ -324,6 +324,11 @@ if (laq.isFull()) {
     - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
       \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
+    - added @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()" and
+      @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()", with which an object gives its
+      logger to an object that sandboxed code or a tenant may have created or declared, such as a REST schema validator
+      or a REST client that was planted in it, only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @section logger_v1_4 v1.4
     - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
@@ -3202,6 +3207,77 @@ public class LoggerWrapper inherits LoggerInterface {
             return logger;
         }
         return new RestrictedLogger(logger);
+    }
+
+    #! Returns the logger to give an object that sandboxed code may have created or declared
+    /** An object that holds a logger and gives it on to another object (such as a REST client that gives its logger to
+        its REST schema validator, or a data provider that gives its logger to its REST client) gives it with this
+        method, as the other object can be one that sandboxed code or a tenant gave the holder: the object then gets
+        the logger only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", which logs with it but cannot
+        change it or give it out (see @ref sandbox_host_wide_objects)
+
+        The answer depends only on where the objects come from, not on the code that is running: an object of a class
+        of a sandboxed %Program
+        (@ref Qore::SandboxManager::isFromSandboxedProgram() "SandboxManager::isFromSandboxedProgram()"), or one whose
+        creation a sandbox governed, also an object of a class of a module that a tenant created
+        (@ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()"), gets the logger only in a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger", also a logger that such code created itself and gave
+        the holder (that code keeps its own reference to it); an object that host code created of a class of the host
+        or of a module gets the logger itself
+
+        @param logger the logger, if any
+        @param obj the object that the logger is given to
+
+        @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING"; \a logger if it is a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger", or if \a obj is neither an object of a class of a
+        sandboxed %Program nor one whose creation a sandbox governed; otherwise a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for \a logger
+
+        To set the logger of another object, use setLoggerOf(), which calls this method; code that gives the
+        logger to the object in another way evaluates the object once, as in the example, so that the object that gets
+        the logger is the one that this method decided for
+
+        @par Example:
+        @code{.py}
+# the client is read once
+RestClient rc = getClient();
+rc.postponeUpdateOptions(LoggerWrapper::getLoggerForObject(logger, rc));
+        @endcode
+
+        @since Logger 1.5
+    */
+    static *LoggerInterface getLoggerForObject(*LoggerInterface logger, object obj) {
+        if (!logger || logger instanceof RestrictedLogger
+            || (!SandboxManager::isFromSandboxedProgram(obj) && !SandboxManager::isGovernedObject(obj))) {
+            return logger;
+        }
+        return new RestrictedLogger(logger);
+    }
+
+    #! Sets the logger of another object with the logger that getLoggerForObject() gives it
+    /** An object that holds a logger and gives it on to another object that it holds (such as a REST client that
+        gives its logger to its REST schema validator, or a data provider that gives its logger to its REST client)
+        sets the logger of that object with this method instead of calling its \c setLogger() method itself: the
+        object is evaluated once, when this method is called, so that the object whose \c setLogger() method is called
+        is the one that getLoggerForObject() decided for, also when other code replaces the object in the member that
+        holds it at the same time; if the object is @ref nothing "NOTHING" (also when other code cleared the member
+        that holds it after the holder checked it), nothing is done
+
+        @param obj the object whose \c setLogger() method is called with the logger that getLoggerForObject() gives it,
+        if any
+        @param logger the logger, if any
+
+        @par Example:
+        @code{.py}
+LoggerWrapper::setLoggerOf(validator, logger);
+        @endcode
+
+        @since Logger 1.5
+    */
+    static setLoggerOf(*object obj, *LoggerInterface logger) {
+        if (obj) {
+            obj.setLogger(LoggerWrapper::getLoggerForObject(logger, obj));
+        }
     }
 
     #! Returns the given options with their \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if the calling code may not receive that logger itself

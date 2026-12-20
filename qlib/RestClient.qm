@@ -364,6 +364,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       \c Logger::RestrictedLogger to code that may not receive it (see @ref sandbox_lending_policy); a validator that
       code restricted from external information supplies is given the logger only in a \c Logger::RestrictedLogger;
       requires ConnectionProvider 3.12
+    - a REST schema validator or a REST client of the ping of a connection that sandboxed code or a tenant created or
+      declared gets the logger of the client or connection only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()"), also after a token
+      request (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @section restclientv2_14 RestClient v2.14
     - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" does not throw: it finds the secrets in
@@ -5431,7 +5436,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (log_masker) {
             log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
         }
-        validator.setLogger(validatorLogger());
+        Logger::LoggerWrapper::setLoggerOf(validator, validatorLogger());
     }
 
     #! Returns True if the object needs to have deserialized bodies check for authentication errors
@@ -5835,7 +5840,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         # a validator logs into the client's logger only if the client has one (a validator of the options keeps its
         # own logger otherwise)
         if (validator && logger) {
-            validator.setLogger(validatorLogger());
+            Logger::LoggerWrapper::setLoggerOf(validator, validatorLogger());
         }
     }
 
@@ -9092,7 +9097,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             if (self.validator === placeholder) {
                 # a URL path mask set meanwhile applies to the restored validator too
                 if (logger) {
-                    v.setLogger(validatorLogger());
+                    Logger::LoggerWrapper::setLoggerOf(v, validatorLogger());
                 }
                 self.validator = v;
             }
@@ -10634,7 +10639,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (real_opts.validator instanceof AbstractRestSchemaValidator) {
             # the validator gets the logger itself from code that may receive it and a RestrictedLogger from code
             # that may not (sandboxed code, or code restricted from external information)
-            real_opts.validator.setLogger(logger && !(logger instanceof RestrictedLogger)
+            # (with setLoggerOf(), which also gives a validator that sandboxed code or a tenant created or declared
+            # only a RestrictedLogger)
+            Logger::LoggerWrapper::setLoggerOf(real_opts.validator, logger && !(logger instanceof RestrictedLogger)
                 && !LoggerWrapper::callerMayReceiveHostLoggers()
                 ? new RestrictedLogger(logger) : logger);
         }
@@ -11016,7 +11023,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         # URL is a placeholder (e.g. "https://x") overridden by the module's getImpl()
         real_url = client.getURL();
         if (logger) {
-            client.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(client, logger);
         }
         return new RestPingPollOperation(self, client, ping_opts, logger);
     }
@@ -12549,7 +12556,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         # the connection's logger itself, which RestClient::getLogger() gives restricted code only in a
         # RestrictedLogger
         ping_logger = logger ?? rc.getLogger();
-        rc.postponeUpdateOptions(ping_logger);
+        # the client can be of a class of a sandboxed Program (a connection class of its own whose getPollImpl() or
+        # getImpl() returns it) and is given the logger like the other objects to which the ping gives it (qore#9606)
+        rc.postponeUpdateOptions(Logger::LoggerWrapper::getLoggerForObject(ping_logger, rc));
 
         if (path =~ /^https?:\/\//i) {
             ping_target = <RestRequestTarget>{"mode": RestPathMode::OriginAbsolute,
@@ -12844,7 +12853,7 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             setClientUrl(conn.real_url);
             prc = other_origin_rc = cast<RestClient>(rc.copyForOtherOrigin(other_ping_origin));
             if (ping_logger) {
-                prc.setLogger(ping_logger);
+                Logger::LoggerWrapper::setLoggerOf(prc, ping_logger);
             }
         } else {
             checkUrl();
