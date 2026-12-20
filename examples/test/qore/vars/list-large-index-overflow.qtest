@@ -37,6 +37,8 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
         addTestCase("list growth with weak copies allocation failure (qore#9557)", \weakGrowthAllocFailureTest());
         addTestCase("alloc-failure rollback matrix for plain/typed lists and weak/typed elements (qore#9557)",
             \weakTypedConversionAllocMatrixTest());
+        addTestCase("list merge rollback during pending exception unwind (qore#9567)",
+            \mergeDuringPendingExceptionTest());
         set_return_value(main());
     }
 
@@ -795,6 +797,52 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
             }
             assertEq("RUNTIME-TYPE-ERROR", err, "ordinary conversion rejection raises RUNTIME-TYPE-ERROR");
             assertEq((3, 17), dst, "ordinary conversion rejection keeps converted prefix");
+        }
+    }
+
+    #! Verifies list merge rollback/prefix classification when an earlier exception is already pending (qore#9567)
+    mergeDuringPendingExceptionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_fail_allocation");
+        }
+
+        # 1. Prior OTHER-ERROR + allocation failure during stripping in unwind keeps rollback to size 1
+        {
+            list<*int> big;
+            big[10000] = 5;
+            list<auto!> src = (17, remove big);
+            list dst = (3,);
+            *hash<ExceptionInfo> caught;
+            try {
+                on_exit {
+                    call_function("dbg_fail_allocation", 1, 65536);
+                    on_exit call_function("dbg_fail_allocation", 0);
+                    dst += src;
+                }
+                throw "OTHER-ERROR", "previous";
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq("OTHER-ERROR", caught.err, "prior OTHER-ERROR preserved at head of chain");
+            assertEq("MEMORY-ALLOCATION-ERROR", caught.next.err, "alloc failure chained as next");
+            assertEq((3,), dst, "prior OTHER-ERROR + alloc failure rolls back dst to size 1");
+        }
+
+        # 2. Prior MEMORY-ALLOCATION-ERROR + ordinary type rejection in unwind keeps #6009 converted prefix
+        {
+            list<int> dst = (3,);
+            *hash<ExceptionInfo> caught;
+            try {
+                on_exit {
+                    dst += (17, "not-an-int", 19);
+                }
+                throw "MEMORY-ALLOCATION-ERROR", "previous";
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", caught.err, "prior MEMORY-ALLOCATION-ERROR preserved at head");
+            assertEq("RUNTIME-TYPE-ERROR", caught.next.err, "type rejection chained as next");
+            assertEq((3, 17), dst, "prior MEMORY-ALLOCATION-ERROR + type rejection keeps #6009 prefix");
         }
     }
 }

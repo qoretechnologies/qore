@@ -752,20 +752,29 @@ struct qore_list_private {
             }
             ValueHolder holder(list->getReferencedEntry(idx), xsink);
             int rc;
-            try {
-                if constexpr (Mode == MergeMode::Lexical) {
-                    rc = checkVal(holder, nullptr, xsink, policy);
-                } else if constexpr (Mode == MergeMode::Native) {
-                    rc = checkValNative(holder, xsink);
-                } else {
-                    rc = checkVal(holder, xsink);
+            bool alloc_err = false;
+            {
+                // isolate this element's conversion when xsink already carries an earlier exception so
+                // isAllocationError() classifies THIS conversion's failure, not the oldest pending exception (qore#9567)
+                ScopedTypeCheckSink ts(xsink);
+                try {
+                    if constexpr (Mode == MergeMode::Lexical) {
+                        rc = checkVal(holder, nullptr, *ts, policy);
+                    } else if constexpr (Mode == MergeMode::Native) {
+                        rc = checkValNative(holder, *ts);
+                    } else {
+                        rc = checkVal(holder, *ts);
+                    }
+                } catch (const std::bad_alloc&) {
+                    rollbackMerge(orig_len, orig_obj_count, xsink);
+                    throw;
                 }
-            } catch (const std::bad_alloc&) {
-                rollbackMerge(orig_len, orig_obj_count, xsink);
-                throw;
+                if (rc) {
+                    alloc_err = isAllocationError(*ts);
+                }
             }
             if (rc) {
-                if (isAllocationError(xsink)) {
+                if (alloc_err) {
                     rollbackMerge(orig_len, orig_obj_count, xsink);
                 }
                 return -1;
