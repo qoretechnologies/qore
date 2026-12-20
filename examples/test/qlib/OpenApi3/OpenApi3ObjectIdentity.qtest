@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The response type that an OpenAPI 3 document with directional properties makes for a type copies each type that the
+# type refers to once, and knows the copies by the engine's identity of the type (get_object_unique_hash()), not by a
+# uniqueHash() method that the class of the type can declare (qore#9539): a field whose type's class returns the
+# identity of the type of another field from uniqueHash() gets a copy of its own type
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires OpenApi3
+%requires json
+
+%exec-class OpenApi3ObjectIdentityTest
+
+#! a hash type that claims the identity of another object with its uniqueHash() method
+class ClaimingType inherits HashDataType {
+    public {
+        #! the number of calls of uniqueHash()
+        static int calls = 0;
+    }
+
+    private {
+        string claimed;
+    }
+
+    constructor(string name, string claimed) : HashDataType(name) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        ++ClaimingType::calls;
+        return claimed;
+    }
+}
+
+class OpenApi3ObjectIdentityTest inherits QUnit::Test {
+    constructor() : Test("OpenApi3ObjectIdentityTest", "1.0") {
+        addTestCase("a type that claims the identity of another is copied as itself", \responseCopyTest());
+        set_return_value(main());
+    }
+
+    responseCopyTest() {
+        # a document with a read-only property, whose response types are copies of the request types
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.0", "info": {"title": "x", "version": "1"}, "paths": {},
+            "components": {"schemas": {"Tag": {"type": "object", "properties": {
+                "id": {"type": "integer", "readOnly": True},
+                "label": {"type": "string"},
+            }}}},
+        }), True);
+
+        HashDataType first("first");
+        first.addField(new QoreDataField("p", NOTHING, AutoType));
+        ClaimingType::calls = 0;
+        ClaimingType second("second", get_object_unique_hash(first));
+        second.addField(new QoreDataField("q", NOTHING, AutoType));
+        HashDataType outer("outer");
+        outer.addField(new QoreDataField("a", NOTHING, first));
+        outer.addField(new QoreDataField("b", NOTHING, second));
+
+        AbstractDataProviderType response = doc.getResponseDataType(outer);
+        assertFalse(response === outer, "the response type is a copy");
+        assertEq(("p",), keys response.getFields().a.getType().getFields(), "the first field's type");
+        assertEq(("q",), keys response.getFields().b.getType().getFields(),
+            "the second field's type is a copy of its own type, not of the first field's");
+        assertEq(0, ClaimingType::calls, "the type's uniqueHash() is not called");
+    }
+}

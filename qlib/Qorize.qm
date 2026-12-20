@@ -37,6 +37,11 @@ module Qorize {
 }
 
 /*  Version History
+    * 2026-12-19 v 0.1.3
+      + the table of the objects already written is keyed by the engine's identity of an object
+        (get_object_unique_hash()), so that an object whose class declares uniqueHash() is not written as a reference
+        to another (issue #9539)
+
     * 2016-28-11 v 0.1.2 Tomas Mandys
       + open parenthesis at the same line
       + more compact output

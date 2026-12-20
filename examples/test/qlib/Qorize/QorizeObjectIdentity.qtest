@@ -1,0 +1,52 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# qorize_named() writes an object that it wrote already as a reference to the first place where it wrote it; it knows
+# the objects by the engine's identity of an object (get_object_unique_hash()), not by a uniqueHash() method that the
+# class of the object can declare (qore#9539): two objects whose class returns the same uniqueHash() are both written
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Qorize
+
+%exec-class QorizeObjectIdentityTest
+
+#! a class whose objects all return the same uniqueHash()
+class SameHash {
+    public {
+        int v;
+
+        #! the number of calls of uniqueHash()
+        static int calls = 0;
+    }
+
+    constructor(int v) {
+        self.v = v;
+    }
+
+    string uniqueHash() {
+        ++SameHash::calls;
+        return "same";
+    }
+}
+
+class QorizeObjectIdentityTest inherits QUnit::Test {
+    constructor() : Test("QorizeObjectIdentityTest", "1.0") {
+        addTestCase("objects with the same uniqueHash() are written apart", \sameHashTest());
+        set_return_value(main());
+    }
+
+    sameHashTest() {
+        SameHash::calls = 0;
+        SameHash a(1);
+        string code = qorize_named({"a": a, "b": new SameHash(2), "c": a});
+        # the second object is written with its own value, not as a reference to the first one
+        assertRegex("var\\.\"b\" = new SameHash\\(\\);", code, "the second object is written");
+        assertRegex("var\\.\"b\"\\.\"v\" = 2;", code, "the second object's member is written");
+        assertNRegex("var\\.\"b\" = var\\.\"a\";", code, "the second object is no reference to the first");
+        # the same object written again is a reference to the first place
+        assertRegex("var\\.\"c\" = var\\.\"a\";", code, "the same object is written as a reference");
+        assertEq(0, SameHash::calls, "the object's uniqueHash() is not called");
+    }
+}

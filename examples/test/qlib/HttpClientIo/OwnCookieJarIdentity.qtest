@@ -1,0 +1,78 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A connection manager tells its own cookie jar, whose cookies restricted code that does not own the manager is refused
+# (qore#7837), from another jar by the engine's identity of the object (get_object_unique_hash()), not by a uniqueHash()
+# method that the class of a jar can declare (qore#9539): a jar of the borrower's own whose class returns the identity
+# of the manager's jar from uniqueHash() is used as the borrower's jar, and the manager's own jar is still refused to
+# the borrower
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class OwnCookieJarIdentityTest
+
+#! the code of the borrower
+const BorrowerCode = "%modern
+%requires HttpClientIo
+#! a cookie jar that claims the identity of another object with its uniqueHash() method
+class ClaimingJar inherits HttpClientIo::CookieJar {
+    private {
+        string claimed;
+    }
+
+    constructor(string claimed) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        return claimed;
+    }
+}
+
+#! adds the cookies of the borrower's own jar, which claims the given identity, or of the manager's jar
+string sub addCookies(HttpClientConnectionManager mgr, *string claimed) {
+    try {
+        CookieJar jar;
+        if (claimed) {
+            jar = new ClaimingJar(claimed);
+            jar.processResponseHeaders(\"127.0.0.1\", \"/\", False, {\"set-cookie\": \"own=1; Path=/\"});
+        }
+        return mgr.addCookieHeaders(\"http://127.0.0.1:1\", \"/\", {}, jar).Cookie ?? \"\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+class OwnCookieJarIdentityTest inherits QUnit::Test {
+    constructor() : Test("OwnCookieJarIdentityTest", "1.0") {
+        addTestCase("a jar that claims the identity of the manager's jar is no manager's jar", \claimTest());
+        set_return_value(main());
+    }
+
+    claimTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        CookieJar own = mgr.getCookieJar();
+        own.processResponseHeaders("127.0.0.1", "/", False, {"set-cookie": "sid=SECRET; Path=/"});
+
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+
+        # the manager's own jar is refused to the restricted borrower
+        assertEq("PERMISSION-DENIED", p.callFunction("addCookies", mgr), "the manager's jar is refused");
+        # the borrower's own jar, whose class claims the identity of the manager's jar, is the borrower's
+        assertEq("own=1", p.callFunction("addCookies", mgr, get_object_unique_hash(own)),
+            "a jar that claims the identity of the manager's jar is the borrower's own");
+        # the host's cookies are unchanged
+        assertEq("sid=SECRET", mgr.addCookieHeaders("http://127.0.0.1:1", "/", {}).Cookie, "the host's cookies");
+    }
+}

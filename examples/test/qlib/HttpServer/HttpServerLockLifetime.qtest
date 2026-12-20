@@ -140,10 +140,18 @@ class LockHoldingHttpServer inherits AfterDestructor, HttpServer {
     }
 
     #! Waits until AfterDestructor::destructor() opens the window, then calls listenerStopped() (takes Gate lm)
+    /** The thread pauses before the call until the test releases it, after the server was deleted: the call raises
+        OBJECT-ALREADY-DELETED.  It pauses here, as the server calls no method of a listener that it did not create
+        (qore#9539); the listener's getID() that it paused in before ran before listenerStopped() took the gate too
+    */
     *string callListenerStoppedAfterDestructor(HttpListener l) {
         Counter g = go;
+        Counter locked_pin = locked;
+        Counter release_pin = release;
         entered.dec();
         g.waitForZero(HangTimeout);
+        locked_pin.dec();
+        release_pin.waitForZero(HangTimeout);
         try {
             listenerStopped(l);
         } catch (hash<ExceptionInfo> ex) {
@@ -308,11 +316,12 @@ class HttpServerLockLifetimeTest inherits QUnit::Test {
                 release.dec();
             }
         }
-        GetIdHoldingListener l(owner, 1, <HttpListenerOptionInfo>{
-            "name": "gate-holding-listener",
-            "node": "127.0.0.1",
-            "service": 0,
-        }, locked, release);
+        # a listener that the server did not create: listenerStopped() changes nothing for it (qore#9539), but takes
+        # the server's members as it did
+        HttpListener l(owner, sub () {}, 1, new Sequence(), <HttpListenerOptionInfo>{
+            "name": "gate-listener",
+            "no_bind": True,
+        });
         on_exit delete l;
 
         Queue result();
@@ -331,7 +340,7 @@ class HttpServerLockLifetimeTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        assertEq(0, locked.getCount(), "worker thread held HttpServer::lm when HttpServer was deleted");
+        assertEq(0, locked.getCount(), "worker thread was in HttpServer when HttpServer was deleted");
         assertEq(NOTHING, err ? sprintf("%s: %s", err.err, err.desc) : NOTHING,
             "deleting HttpServer while Gate lm is held raises no LOCK-ERROR");
 

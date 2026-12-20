@@ -1,0 +1,125 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The asynchronous request and SSE start operations of RestClientIo submit their operations to the async I/O
+# controller with an owner made from the engine's identity of the operation (get_object_unique_hash()), not from a
+# uniqueHash() method that a subclass can declare (qore#9539): an operation of a subclass that returns the identity of
+# another operation from uniqueHash() has an owner of its own, so cancelling one operation by its owner does not cancel
+# the other
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClientIo
+%requires HttpClientStreamingIo
+
+%exec-class OperationOwnerIdentityTest
+
+#! an asynchronous request that claims the identity of another with its uniqueHash() method
+class ClaimingRequest inherits RestClientIoAsyncRequestOperation {
+    private {
+        string claimed;
+    }
+
+    constructor(RestClientIo rcio, string claimed)
+            : RestClientIoAsyncRequestOperation(rcio, new Promise(), "GET", "/", NOTHING, NOTHING, False) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        return claimed;
+    }
+}
+
+#! an SSE start operation that claims the identity of another with its uniqueHash() method
+class ClaimingSseStart inherits RestClientIoSseObservableStartOperation {
+    private {
+        string claimed;
+    }
+
+    constructor(RestClientIo rcio, SseObservable obs, string claimed)
+            : RestClientIoSseObservableStartOperation(rcio, obs, "GET", "/", NOTHING, NOTHING, NOTHING) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        return claimed;
+    }
+}
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+class OperationOwnerIdentityTest inherits QUnit::Test {
+    private {
+        #! a server that reads the requests and never answers: the operations stay in progress
+        Socket ls();
+        string url;
+    }
+
+    constructor() : Test("OperationOwnerIdentityTest", "1.0") {
+        addTestCase("an async request that claims the identity of another has an owner of its own", \requestTest());
+        addTestCase("an SSE start operation that claims the identity of another has an owner of its own",
+            \sseStartTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        url = sprintf("http://127.0.0.1:%d", ls.getSocketInfo().port);
+    }
+
+    globalTearDown() {
+        ls.close();
+    }
+
+    #! accepts a connection and reads the header of its request
+    private Socket readRequest() {
+        Socket c = ls.accept(HangGuard);
+        c.readHTTPHeader(HangGuard);
+        return c;
+    }
+
+    requestTest() {
+        RestClientIo rc({"url": url, "data": "json"});
+        on_exit rc.getConnectionManager().closeAll();
+        RestClientIoAsyncRequestOperation victim(rc, new Promise(), "GET", "/", NOTHING, NOTHING, False);
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        victim.start();
+        # the request was sent: the operation waits for the response
+        push conns, readRequest();
+        ClaimingRequest claiming(rc, get_object_unique_hash(victim));
+        assertEq(get_object_unique_hash(victim), claiming.uniqueHash(), "the subclass claims the other's identity");
+        claiming.start();
+        push conns, readRequest();
+
+        assertEq(1, AsyncIoController::cancelByOwner("restclientio-async:" + get_object_unique_hash(victim)),
+            "cancelling by the owner of the request cancels only that request");
+        assertEq(1, AsyncIoController::cancelByOwner("restclientio-async:" + get_object_unique_hash(claiming)),
+            "the claiming request has an owner of its own");
+    }
+
+    sseStartTest() {
+        RestClientIo rc({"url": url, "data": "json"});
+        on_exit rc.getConnectionManager().closeAll();
+        RestClientIoSseObservableStartOperation victim(rc, new SseObservable(rc.getConnectionManager(), url, "GET",
+            "/"), "GET", "/", NOTHING, NOTHING, NOTHING);
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        victim.start();
+        # the request was sent: the operation waits for the response
+        push conns, readRequest();
+        ClaimingSseStart claiming(rc, new SseObservable(rc.getConnectionManager(), url, "GET", "/"),
+            get_object_unique_hash(victim));
+        assertEq(get_object_unique_hash(victim), claiming.uniqueHash(), "the subclass claims the other's identity");
+        claiming.start();
+        push conns, readRequest();
+
+        assertEq(1, AsyncIoController::cancelByOwner("restclientio-sse-observable:" + get_object_unique_hash(victim)),
+            "cancelling by the owner of the operation cancels only that operation");
+        assertEq(1, AsyncIoController::cancelByOwner("restclientio-sse-observable:"
+            + get_object_unique_hash(claiming)), "the claiming operation has an owner of its own");
+    }
+}
