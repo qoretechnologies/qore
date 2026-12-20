@@ -630,6 +630,12 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         peer_a.setRedirect("/badhost-space", 302, "http://a b/x");
         peer_a.setRedirect("/badhost-pct", 302, "http://a%zzb/x");
         peer_a.setRedirect("/badhost-char", 302, "http://a<b>/x");
+        # invalid characters in authority userinfo (qore#9082)
+        peer_a.setRedirect("/badauth-bs", 302, sprintf("http://127.0.0.1:%d\\@127.0.0.1:%d/x", port_a, port_b));
+        peer_a.setRedirect("/badauth-netpath-bs", 302, sprintf("//127.0.0.1:%d\\@127.0.0.1:%d/x", port_a, port_b));
+        peer_a.setRedirect("/badauth-secret-bs", 302, sprintf("http://user:s3cr3t\\@127.0.0.1:%d/x", port_b));
+        peer_a.setRedirect("/badauth-bs-mid", 302, sprintf("http://127.0.0.1:%d\\x:y@127.0.0.1:%d/x", port_a, port_b));
+        peer_a.setRedirect("/badauth-tab", 302, sprintf("http://user\t@127.0.0.1:%d/x", port_b));
 
         list<list<string>> cases = (
             ("/noloc", "HTTP-CLIENT-REDIRECT-ERROR", "no redirect location given for status code 302"),
@@ -647,6 +653,12 @@ public class HttpClientRedirectTest inherits QUnit::Test {
             ("/badhost-space", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
             ("/badhost-pct", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
             ("/badhost-char", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
+            # invalid characters in authority userinfo (qore#9082)
+            ("/badauth-bs", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("/badauth-netpath-bs", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("/badauth-secret-bs", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("/badauth-bs-mid", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("/badauth-tab", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
         );
         HTTPClient hc({"url": url_a});
         foreach list<string> c in (cases) {
