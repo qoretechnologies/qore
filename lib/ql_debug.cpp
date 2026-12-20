@@ -49943,9 +49943,6 @@ static QoreValue f_dbg_ir_generic_arith_node_evals(const QoreListNode* params, R
     return qore_dbg_ir_generic_arith_node_evals.load(std::memory_order_relaxed);
 }
 
-// defined in QoreClass.cpp
-DLLLOCAL extern std::atomic<int64_t> qore_dbg_direct_user_constructor_calls;
-
 //! returns the number of calls of user constructors made on the direct path (qore#8601; see
 //! UserConstructorVariant::evalDirectConstructor())
 static QoreValue f_dbg_direct_user_constructor_calls(const QoreListNode* params, RuntimeConfig& rc,
