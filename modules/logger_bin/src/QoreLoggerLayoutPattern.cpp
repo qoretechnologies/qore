@@ -137,7 +137,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
         case 'F': {
             ValueHolder v(xsink);
             if (ev) {
-                v = ev->getLocationInfo();
+                v = ev->getLocationInfo(xsink);
             } else {
                 v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
             }
@@ -156,7 +156,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
         case 'l': {
             ValueHolder v(xsink);
             if (ev) {
-                v = ev->getLocationInfo();
+                v = ev->getLocationInfo(xsink);
             } else {
                 v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
             }
@@ -178,7 +178,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
         case 'L': {
             ValueHolder v(xsink);
             if (ev) {
-                v = ev->getLocationInfo();
+                v = ev->getLocationInfo(xsink);
             } else {
                 v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
             }
@@ -197,7 +197,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
         case 'M': {
             ValueHolder v(xsink);
             if (ev) {
-                v = ev->getLocationInfo();
+                v = ev->getLocationInfo(xsink);
             } else {
                 v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
             }

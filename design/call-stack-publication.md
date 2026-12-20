@@ -189,6 +189,21 @@ debugger (`makeExceptionObjectFor()`) sees everything.
 `get_caller_program_id()` is not changed: it gives the Program IDs that its callers check for ownership, and no
 location.
 
+A module that keeps a location and gives it to Qore code later uses the public pair
+`qore_get_parent_caller_location_pids()` / `qore_get_location_for_caller()` (`include/qore/qore_thread.h`, with the
+public `QoreCallStackFramePids`): the first records the frame's Programs with its location, the second applies the
+view of the code that reads it.  The `Logger` module (`modules/logger_bin`) does so for the location of a logging
+event: `LoggerEvent::getLocationInfo()` and the `%F`, `%L` and `%M` fields of `LoggerLayoutPattern` give it as the
+reading code (an appender, a layout) would get it from the call stack, so a restricted appender on a host's logger
+does not get the host's locations; a location that Qore code gives to the `LoggerEvent` constructor is its own
+choice and given as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
+uses that give Qore code no location (ex: `QC_AsyncIoController.qpp`'s cleanup-hold description).
+
+A debug build of the library records where Qore code took a smart lock (`Mutex`, `RWLock`; `lib/AbstractSmartLock.cpp`)
+with the Programs of that frame, and the `LOCK-ERROR` raised when another thread deletes the lock while it is held
+names that location (`taken at <file>:<line>`) only to a deleting thread whose view sees it, as it would see that
+frame in a call stack; restricted code that deletes a lock that host code holds gets the error without it.
+
 ## Regression coverage
 
 - `examples/test/qore/stack/concurrent-call-stacks.qtest` - a parked thread's stack read from another thread, all
@@ -199,6 +214,10 @@ location.
   `PO_NO_EXTERNAL_INFO` code sees of its own stack and of the exceptions that it catches, in every execution mode.
 - `examples/test/qore/security/get-all-thread-call-stacks-sandbox.qtest` - `get_all_thread_call_stacks()` for
   restricted callers.
+- `modules/logger_bin/test/logger-location-redaction.qtest` - the locations of logging events that restricted
+  appenders get, and the host's appenders.
+- `examples/test/qore/threads/lock-deleted-while-held.qtest` - the lock site that a `LOCK-ERROR` names to the host and
+  to restricted code that deletes the lock.
 
 The protocol was validated with ThreadSanitizer (a `-fsanitize=thread` build of the `libqore` and `qore` targets,
 run on a module-free script doing the same as `concurrent-call-stacks.qtest`) in both barrier modes. The fallback

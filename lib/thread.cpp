@@ -24907,6 +24907,46 @@ QoreHashNode* qore_get_parent_caller_location_for_caller(size_t offset, Exceptio
     }
 }
 
+QoreHashNode* qore_get_parent_caller_location_pids(size_t offset, QoreCallStackFramePids& pids) {
+    pids = QoreCallStackFramePids();
+    ThreadData* td = thread_data.get();
+    // a thread that is not registered with Qore (module code in a thread of its own) has no call stack (qore#7594)
+    if (!td) {
+        return nullptr;
+    }
+    // the frame at the offset from the innermost one, as get_thread_call_stack() lists them (qore#7564)
+    const QoreStackLocation* w = td->current_stack_location.load(std::memory_order_relaxed);
+    for (; w && offset; w = w->getNext()) {
+        --offset;
+    }
+    if (!w) {
+        return nullptr;
+    }
+    QoreHashNode* rv = QoreThreadList::getCallStackHash(*w);
+    if (rv) {
+        pids = qore_get_call_stack_frame_pids(w);
+    }
+    return rv;
+}
+
+QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
+        ExceptionSink* xsink) {
+    if (!loc) {
+        return nullptr;
+    }
+    try {
+        // the view of the code that receives the location, as for the exceptions that it catches (qore#9255)
+        QoreCallStackLocationView view;
+        if (!view.isRestricted() || view.keepLocation(pids)) {
+            return loc->hashRefSelf();
+        }
+        return QoreCallStackLocationView::getRedactedHash(*loc, view.redactedProgramId(pids));
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "qore_get_location_for_caller()");
+        return nullptr;
+    }
+}
+
 QoreCallStackFramePids qore_get_runtime_location_pids() {
     QoreCallStackFramePids rv;
     ThreadData* td = thread_data.get();

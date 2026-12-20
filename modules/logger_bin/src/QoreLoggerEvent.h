@@ -49,7 +49,7 @@ public:
     DLLLOCAL QoreLoggerEvent(QoreObject* logger, const QoreStringNode* categoryName, const QoreObject* level,
             const QoreLoggerLevel* l,
             const QoreStringNode* message, const QoreListNode* msg_args, size_t offset,
-            const QoreHashNode* location_info, int tid,
+            const QoreHashNode* location_info, const QoreCallStackFramePids* location_pids, int tid,
             const DateTimeNode* now, const QoreHashNode* throwable)
             : fqcn(new QoreStringNode(logger->getClassName())), logger(logger),
             categoryName(categoryName ? categoryName->stringRefSelf() : nullptr),
@@ -59,6 +59,8 @@ public:
             offset(offset),
             threadId(tid), timeStamp(now->refSelf()),
             locationInfo(location_info ? location_info->hashRefSelf() : nullptr),
+            locationPids(location_pids ? *location_pids : QoreCallStackFramePids()),
+            hasLocationPids(location_pids != nullptr),
             throwableInfo(throwable ? throwable->hashRefSelf() : nullptr) {
         assert(timeStamp);
         assert(logger);
@@ -67,7 +69,7 @@ public:
     DLLLOCAL QoreLoggerEvent(QoreStringNode* fqcn, const QoreStringNode* categoryName, const QoreObject* level,
             const QoreLoggerLevel* l,
             const QoreStringNode* message, const QoreListNode* msg_args, size_t offset,
-            const QoreHashNode* location_info, int tid,
+            const QoreHashNode* location_info, const QoreCallStackFramePids* location_pids, int tid,
             const DateTimeNode* now, const QoreHashNode* throwable)
             : fqcn(fqcn), categoryName(categoryName ? categoryName->stringRefSelf() : nullptr),
             level(level ? level->objectRefSelf() : nullptr),
@@ -76,6 +78,8 @@ public:
             offset(offset),
             threadId(tid), timeStamp(now->refSelf()),
             locationInfo(location_info ? location_info->hashRefSelf() : nullptr),
+            locationPids(location_pids ? *location_pids : QoreCallStackFramePids()),
+            hasLocationPids(location_pids != nullptr),
             throwableInfo(throwable ? throwable->hashRefSelf() : nullptr) {
         assert(timeStamp);
     }
@@ -83,8 +87,14 @@ public:
     //! Returns the full qualified classname
     DLLLOCAL QoreStringNode* getFullQualifiedClassname() const;
 
-    //! Returns the location information for this logging event
-    DLLLOCAL QoreHashNode* getLocationInfo() const;
+    //! Returns the location information for this logging event, as the code running on the current thread sees it
+    /** A location that the logger took from the call stack is given as get_thread_call_stack() would give it to the
+        calling code: an appender or layout in restricted code does not get the location of the host's code that
+        logged the event (qore#9255); a location that Qore code gave to the event's constructor is given as it is
+
+        @return a new reference to the location, or nullptr if there is none or an exception was raised in \a xsink
+    */
+    DLLLOCAL QoreHashNode* getLocationInfo(ExceptionSink* xsink) const;
 
     //! Returns the level of this event
     DLLLOCAL QoreObject* getLevel(ExceptionSink* xsink);
@@ -209,6 +219,12 @@ protected:
 
     //! location information where the logging was performed.
     QoreHashNode* const locationInfo = nullptr;
+
+    //! the Programs of the call site of locationInfo, which decide which code sees it (qore#9255)
+    const QoreCallStackFramePids locationPids;
+
+    //! true if locationPids is set: the logger took the location from the call stack; false: Qore code gave it
+    const bool hasLocationPids = false;
 
     //! internal representation of throwable
     QoreHashNode* const throwableInfo = nullptr;

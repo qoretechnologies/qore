@@ -206,7 +206,8 @@ public:
 
     DLLLOCAL bool isEnabledFor(ExceptionSink* xsink, const QoreLoggerLevel* level);
 
-    DLLLOCAL static QoreHashNode* getLocation();
+    //! Returns the location of the call of the calling builtin, as the calling code sees it (qore#9255)
+    DLLLOCAL static QoreHashNode* getLocation(ExceptionSink* xsink);
 
     //! Returns a new LoggerEvent object for the given event created by this logger
     DLLLOCAL QoreObject* newEventObject(QoreLoggerEvent* ev, ExceptionSink* xsink);
@@ -285,15 +286,16 @@ protected:
     DLLLOCAL QoreLoggerLevel* getLoggerLevel(ExceptionSink* xsink, bool effective = true);
 
     DLLLOCAL void logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
-            const QoreListNode* args, size_t offset, const QoreHashNode* location, bool check_throwable);
+            const QoreListNode* args, size_t offset, const QoreHashNode* location,
+            const QoreCallStackFramePids* location_pids, bool check_throwable);
 
     DLLLOCAL void logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
-            const QoreListNode* args, size_t offset, const QoreHashNode* location, bool check_throwable,
-            const DateTimeNode* timestamp);
+            const QoreListNode* args, size_t offset, const QoreHashNode* location,
+            const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp);
 
     DLLLOCAL void logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
-            const QoreListNode* args, size_t offset, const QoreHashNode* location, const QoreHashNode* throwable,
-            const DateTimeNode* timestamp);
+            const QoreListNode* args, size_t offset, const QoreHashNode* location,
+            const QoreCallStackFramePids* location_pids, const QoreHashNode* throwable, const DateTimeNode* timestamp);
 
     DLLLOCAL void setParentIntern(ExceptionSink* xsink, ReferenceHolder<QoreObject>& parent,
             ReferenceHolder<QoreLogger>& p, ValueHolder& displaced);

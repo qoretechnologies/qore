@@ -38,22 +38,8 @@
 #include <string>
 #include <vector>
 
-//! The IDs of the Programs that decide whether restricted code sees the call-site location of a call stack frame
-/** The rule of get_all_thread_call_stacks() for the caller's own thread (qore#9219), also used by
-    get_thread_call_stack(), get_parent_caller_location() and the call stacks of the exceptions that code catches
-    (qore#9255): the location is kept only if both \a loc_caller_pid and \a loc_next_pid are visible to the code
-    (see QoreCallStackLocationView); a frame whose location is redacted reports \a callee_pid as its \c programid
-    only if that Program is visible.  0 is an unknown Program, which no code sees (fails closed)
-*/
-struct QoreCallStackFramePids {
-    //! the Program that compiled the code of the frame (QoreInternalStackLocation::getCodeProgram())
-    qore_program_id_t callee_pid = 0;
-    //! the recorded Program of the call site (QoreStackLocation::getProgram())
-    qore_program_id_t loc_caller_pid = 0;
-    //! the Program that compiled the code of the next outer frame, in which the call site is (or \a callee_pid for
-    //! the outermost frame)
-    qore_program_id_t loc_next_pid = 0;
-};
+// QoreCallStackFramePids (the Programs that decide whether restricted code sees the call-site location of a call
+// stack frame; qore#9219, qore#9255) is public: include/qore/qore_thread.h
 
 class QoreCallStackLocationView;
 

@@ -33,6 +33,7 @@
 #include <qore/AbstractSmartLock.h>
 #ifdef DEBUG
 #include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/ql_debug.h"
 
@@ -54,6 +55,8 @@ namespace {
 struct qore_smart_lock_site {
     std::string file;
     int line = 0;
+    //! the Programs of the frame that took the lock, which decide which code the error names the site to (qore#9255)
+    QoreCallStackFramePids pids;
 };
 
 //! debug builds only: the site of each smart lock that is held exclusively, which the error of a lock deleted while
@@ -126,7 +129,8 @@ public:
 QoreNeverDestroyed<QoreSmartLockSitesForkHandler> qore_smart_lock_sites_fork_handler;
 
 //! records the site of a lock taken exclusively; no site is recorded if memory cannot be allocated
-void qore_smart_lock_site_set(const AbstractSmartLock* l, const QoreProgramLocation* loc) {
+void qore_smart_lock_site_set(const AbstractSmartLock* l, const QoreStackLocation* w) {
+    const QoreProgramLocation* loc = w ? &w->getLocation() : nullptr;
     std::lock_guard<std::mutex> guard(qore_smart_lock_sites_lock.m);
     if (!qore_smart_lock_sites) {
         qore_smart_lock_sites = new (std::nothrow) qore_smart_lock_site_table;
@@ -139,6 +143,7 @@ void qore_smart_lock_site_set(const AbstractSmartLock* l, const QoreProgramLocat
         const char* file = loc ? loc->getFile() : nullptr;
         site.file = file ? file : "<unknown>";
         site.line = loc ? loc->start_line : 0;
+        site.pids = w ? qore_get_call_stack_frame_pids(w) : QoreCallStackFramePids();
     } catch (std::bad_alloc&) {
         qore_smart_lock_sites->sites.erase(l);
     }
@@ -175,6 +180,16 @@ void qore_smart_lock_site_raise(const AbstractSmartLock* l, ExceptionSink* xsink
                 } catch (std::bad_alloc&) {
                 }
             }
+        }
+    }
+    // the site is in the code that took the lock: it is named only to code that sees that location, as in its call
+    // stack (qore#9255); an unknown site (no frame) is named to code that sees every location only
+    if (found) {
+        try {
+            QoreCallStackLocationView view;
+            found = !view.isRestricted() || view.keepLocation(site.pids);
+        } catch (std::bad_alloc&) {
+            found = false;
         }
     }
     if (!found) {
@@ -301,7 +316,7 @@ void AbstractSmartLock::mark_and_push(int mtid, VLock *nvl) {
     // the lock, in the Program of the code that makes it; the runtime statement and location do not give it in every
     // execution mode
     const QoreStackLocation* stack_loc = get_runtime_stack_location();
-    qore_smart_lock_site_set(this, stack_loc ? &stack_loc->getLocation() : nullptr);
+    qore_smart_lock_site_set(this, stack_loc);
 #endif
 }
 

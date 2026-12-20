@@ -26,6 +26,10 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
         addTestCase("a lock taken again names its latest site", \retakenTest());
         addTestCase("a lock taken in a Program deleted before the lock", \subProgramTest());
         addTestCase("an RWLock released when the thread holding it ends", \rwlockThreadEndTest());
+        addTestCase("restricted code that deletes a lock that host code holds is not told the site",
+            \restrictedDeleterTest());
+        addTestCase("restricted code that deletes a lock that its own code holds is told the site",
+            \restrictedOwnSiteTest());
         set_return_value(main());
     }
 
@@ -103,6 +107,69 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
         });
     }
 
+    #! restricted code (sandboxed, tenant and PO_NO_EXTERNAL_INFO code) that deletes a lock that host code took gets
+    #! the error without the location of the host's code, as it gets no location of the host's code in its call
+    #! stack (qore#9255); the host that deletes such a lock gets it (mutexTest())
+    restrictedDeleterTest() {
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newProgram(cfg);
+            # the Program creates the lock: a sandbox may not delete an object of the host
+            Mutex l = p.callFunction("new_mutex");
+            check(l, "Mutex", hash<LockSite> sub () {
+                l.lock(); return here();
+            }, sub () {
+                l.unlock();
+            }, NOTHING, sub (object lock) {
+                p.callFunction("del", lock);
+            }, False, cfg.label);
+        }
+    }
+
+    #! restricted code that deletes a lock that its own code took gets the location of its own code
+    restrictedOwnSiteTest() {
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newProgram(cfg);
+            # the Program creates the lock: a sandbox may not delete an object of the host
+            Mutex l = p.callFunction("new_mutex");
+            check(l, "Mutex", hash<LockSite> sub () {
+                p.callFunction("take", l);
+                # the lock is taken on the second line of the Program's code
+                return <LockSite>{"file": cfg.label, "line": 2};
+            }, sub () {
+                l.unlock();
+            }, NOTHING, sub (object lock) {
+                p.callFunction("del", lock);
+            }, True, cfg.label);
+        }
+    }
+
+    #! the restricted configurations: the label is also the parse label of the Program
+    private list<hash<auto>> getRestrictedConfigs() {
+        return (
+            {"label": "lock-sandboxed", "po": PO_NEW_STYLE, "sm": SandboxManager sub () {
+                return new SandboxManager();
+            }},
+            {"label": "lock-tenant", "po": PO_NEW_STYLE, "sm": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("tenant-9255-lock");
+                return sm;
+            }},
+            {"label": "lock-no-external-info", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO},
+        );
+    }
+
+    #! a restricted Program that takes a lock (on its second line), deletes one and creates one
+    private Program newProgram(hash<auto> cfg) {
+        Program p(cfg.po);
+        if (cfg.sm) {
+            p.setSandboxManager(call_function(cfg.sm));
+        }
+        p.parse("sub take(Mutex m) {\n    m.lock();\n}\nsub del(Mutex m) {\n    delete m;\n}\n"
+            "Mutex sub new_mutex() {\n    return new Mutex();\n}\n", cfg.label);
+        return p;
+    }
+
     #! returns the location of the caller's statement
     static hash<LockSite> here() {
         hash<auto> frame = get_thread_call_stack()[1];
@@ -110,8 +177,12 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
     }
 
     #! a thread takes the lock with \a take (which returns its site), and this thread deletes the lock while it holds
-    #! it, after calling \a before_delete if given
-    private check(object l, string name, code take, code release, *code before_delete) {
+    #! it, after calling \a before_delete if given, with \a deleter if given; \a named: the error names the site in a
+    #! debug build
+    private check(object l, string name, code take, code release, *code before_delete, *code deleter,
+            bool named = True, *string label) {
+        # the label of the assertions: the lock name unless given
+        label = label ?? name;
         Counter held(1);
         Counter go(1);
         Counter done(1);
@@ -154,21 +225,26 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
         }
         *hash<ExceptionInfo> err;
         try {
-            delete l;
+            if (deleter) {
+                deleter(l);
+            } else {
+                delete l;
+            }
         } catch (hash<ExceptionInfo> ex) {
             err = ex;
         }
-        assertEq("LOCK-ERROR", err.err, "the deletion raises LOCK-ERROR");
+        assertEq("LOCK-ERROR", err.err, label + ": the deletion raises LOCK-ERROR");
         string msg = sprintf("^TID [0-9]+ deleted %s object while TID [0-9]+ was holding the lock", name);
-        if (Option::HAVE_LIBRARY_DEBUGGING) {
+        if (Option::HAVE_LIBRARY_DEBUGGING && named) {
             # the location of the code that took the lock
-            assertRegex(msg + " \\(taken at (.*):([0-9]+)\\)$", err.desc, "the error names where the lock was taken");
+            assertRegex(msg + " \\(taken at (.*):([0-9]+)\\)$", err.desc,
+                label + ": the error names where the lock was taken");
             *list<*string> loc = (err.desc =~ x/\(taken at (.*):([0-9]+)\)$/);
-            assertEq(site.file, loc[0], "the file of the location");
-            assertEq(site.line, loc[1].toInt(), "the line of the location");
+            assertEq(site.file, loc[0], label + ": the file of the location");
+            assertEq(site.line, loc[1].toInt(), label + ": the line of the location");
         } else {
-            # a release build records no location
-            assertRegex(msg + "$", err.desc, "the error has no location");
+            # a release build records no location, and code that does not see the site is not told it
+            assertRegex(msg + "$", err.desc, label + ": the error has no location");
         }
     }
 }
