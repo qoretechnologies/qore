@@ -908,7 +908,7 @@ ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NA
     }
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
     QoreRegisteredStore rs(self);
-    if (rs.check(args, "submit a task to", xsink)) {
+    if (rs.check(args, "submit a task to", xsink, true)) {
         return QoreValue();
     }
     // the tasks run on the pool's threads: code that may not control threads cannot have its code run there, also

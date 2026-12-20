@@ -6029,17 +6029,27 @@ private:
         // code that no sandbox governs, an object of a class of the host that tenant code created runs no code that a
         // sandbox governs: only what it holds is judged, below (qore#6948)
         const QoreSandboxContext* prov = qore_object_private::get(*obj)->sandbox_provenance;
-        if (strict_governed
-                ? (qore_object_program_is_sandboxed(obj)
-                    || (hasDisallowedProvenance(prov) && !qore_provenance_records_restrictions_only(*prov)))
-                : qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)) {
+        // a publication of code that no sandbox governs judges an object that trusted sandboxed code created (code
+        // that is not restricted, under no isolation domain) of a class of the host or a module by what it holds, as
+        // a registration of that code does (ruling (b) of qore#6948: the host registers the types that a trusted
+        // sandbox built); an object that restricted code created, or that records only the restrictions of the code
+        // that created it, is refused as for every publication (qore#8245)
+        bool host_trusted_made = publication && pub_host && prov && !prov->restricted && !prov->policy_restricted
+            && !prov->isolation && !qore_provenance_records_restrictions_only(*prov);
+        if (host_trusted_made
+                ? qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)
+                : (strict_governed
+                    ? (qore_object_program_is_sandboxed(obj)
+                        || (hasDisallowedProvenance(prov) && !qore_provenance_records_restrictions_only(*prov)))
+                    : qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr))) {
             return failObject(obj);
         }
         // a provenance that records only the restrictions of the code that created it (restricting parse options, no
         // sandbox), which it applies to its code for every later caller, and those restrictions alone, are reported as
         // such to code that a sandbox governs (qore#8245)
         if (strict_governed
-                && (prov || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
+                && ((prov && !host_trusted_made)
+                    || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty())) {
             failObject(obj);
             origin_restricted = true;
             return false;

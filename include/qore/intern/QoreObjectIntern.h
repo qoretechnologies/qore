@@ -113,11 +113,13 @@ struct QoreRegisteredObjectList;
     @param count the number of values
     @param what what the caller tried to do, phrased for an object (ex: \c "set the event queue of")
     @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the change is refused
+    @param submit true for a submission of work to \a self (a task of a thread pool): the change is checked as
+    qore_check_registered_object_submit() checks it (qore#8245)
 
     @return 0 if the method may store the values, -1 if an exception was raised
 */
 DLLLOCAL int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKind kind,
-        const QoreValue* values, size_t count, const char* what, ExceptionSink* xsink);
+        const QoreValue* values, size_t count, const char* what, ExceptionSink* xsink, bool submit = false);
 
 //! Checks and marks the arguments of a builtin method that stores them in the private data of \a self (qore#6948)
 /** As qore_registered_object_store(), with each argument checked as what it is: an object, a call reference or a
@@ -126,7 +128,7 @@ DLLLOCAL int qore_registered_object_store(const QoreObject* self, QoreRegistered
     what the object uses (\c QRCK_ATTACH with no values), which code that a sandbox governs cannot do
 */
 DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const QoreListNode* args, const char* what,
-        ExceptionSink* xsink);
+        ExceptionSink* xsink, bool submit = false);
 
 //! The rule of every builtin method that stores values in the private data of an object that a process-wide
 //! registration can accept (qore#6948)
@@ -179,9 +181,10 @@ public:
         return qore_registered_object_store(self, kind, values, count, what, xsink) ? -1 : checked(xsink);
     }
 
-    //! Checks and marks the arguments before they are stored; returns -1 if an exception was raised
-    DLLLOCAL int check(const QoreListNode* args, const char* what, ExceptionSink* xsink) {
-        return qore_registered_object_store_args(self, args, what, xsink) ? -1 : checked(xsink);
+    //! Checks and marks the arguments before they are stored; returns -1 if an exception was raised; \a submit: a
+    //! submission of work (see qore_registered_object_store())
+    DLLLOCAL int check(const QoreListNode* args, const char* what, ExceptionSink* xsink, bool submit = false) {
+        return qore_registered_object_store_args(self, args, what, xsink, submit) ? -1 : checked(xsink);
     }
 
     //! Ends the store: releases the pin, and marks the values again if the object was registered meanwhile (the

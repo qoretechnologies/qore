@@ -233,6 +233,17 @@ class DataProviderSandboxState {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
     */
     static checkPublicationOf(string what, string name, auto value) {
+        # code that is not restricted: the value-aware check of checkRegistrationOf(), which accepts an object that
+        # trusted sandboxed code created in Qore::SandboxManager::callDetached() and marks it; the decision that marks
+        # nothing refuses such an object (qore#6948).  For code that a sandbox governs it checks and marks the value
+        # here; the value of code that no sandbox governs is judged by the publication (see publish()), as a type by
+        # the type cache when it freezes it
+        if (exists value && !SandboxManager::isRestricted()) {
+            if (SandboxManager::isSandboxed()) {
+                DataProviderSandboxState::markRegistration(what, name, value);
+            }
+            return;
+        }
         if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)
                 && !DataProviderSandboxState::inCheckedRegistration()) {
             throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted code "

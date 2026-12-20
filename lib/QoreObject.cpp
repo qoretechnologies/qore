@@ -2597,12 +2597,30 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
 }
 
 int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKind kind, const QoreValue* values,
-        size_t count, const char* what, ExceptionSink* xsink) {
+        size_t count, const char* what, ExceptionSink* xsink, bool submit) {
     assert(xsink);
     if (!self || !qore_object_private::get(*self)->isRegistered()) [[likely]] {
         return 0;
     }
-    if (qore_check_registered_object_change(self, kind, values, count, what, xsink)) {
+    if (submit) {
+        // a submission of work: the exemption of the shared-object rule for an update scope of the object's own
+        // Program applies, as in qore_check_registered_object_submit() (qore#8245)
+        int rc;
+        try {
+            rc = qore_object_private::get(*self)->checkRegisteredChange(kind, values, count, what, xsink, true);
+        } catch (const std::bad_alloc&) {
+            qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a "
+                "registered object");
+            rc = -1;
+        } catch (...) {
+            qore_shared_object_api_raise(xsink, "SANDBOX-REGISTRATION-ERROR", "the change of a registered object "
+                "could not be checked");
+            rc = -1;
+        }
+        if (rc) {
+            return -1;
+        }
+    } else if (qore_check_registered_object_change(self, kind, values, count, what, xsink)) {
         return -1;
     }
     for (size_t i = 0; i < count; ++i) {
@@ -2614,13 +2632,13 @@ int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKin
 }
 
 int qore_registered_object_store_args(const QoreObject* self, const QoreListNode* args, const char* what,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, bool submit) {
     assert(xsink);
     if (!self || !qore_object_private::get(*self)->isRegistered()) [[likely]] {
         return 0;
     }
     if (!args || args->empty()) {
-        return qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, what, xsink);
+        return qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, what, xsink, submit);
     }
     std::vector<QoreValue> attach, data;
     ConstListIterator i(args);
@@ -2642,13 +2660,13 @@ int qore_registered_object_store_args(const QoreObject* self, const QoreListNode
     }
     // a call with no value removes what the object uses (ex: an event queue): a removal
     if (attach.empty() && data.empty()) {
-        return qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, what, xsink);
+        return qore_registered_object_store(self, QRCK_ATTACH, nullptr, 0, what, xsink, submit);
     }
     if (!attach.empty()
-            && qore_registered_object_store(self, QRCK_ATTACH, attach.data(), attach.size(), what, xsink)) {
+            && qore_registered_object_store(self, QRCK_ATTACH, attach.data(), attach.size(), what, xsink, submit)) {
         return -1;
     }
-    if (!data.empty() && qore_registered_object_store(self, QRCK_DATA, data.data(), data.size(), what, xsink)) {
+    if (!data.empty() && qore_registered_object_store(self, QRCK_DATA, data.data(), data.size(), what, xsink, submit)) {
         return -1;
     }
     return 0;
