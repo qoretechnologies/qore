@@ -1,0 +1,830 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+
+%exec-class MutationObserverOwnerTest
+
+#! the mutation observer of a datasource or pool is the owner's (qore#9040); its other settings are not restricted:
+#! code that is given a datasource or pool may change them (David, 2026-12-14)
+/** Code that is sandboxed or acts for sandboxed code under tenant isolation sets or removes the mutation observer
+    of a Datasource or DatasourcePool only if its sandbox created the object; the warning callback and the error
+    timeout of a pool, and the autocommit mode, the transaction lock timeout and the connection name of a datasource
+    or pool, are not restricted.  A copy() keeps the owner of the original, as every object copy does, and shares its mutation observer, which the same code controls on both, also if it is
+    registered after the copy is made; newDatasource() and newPool() give an object that the calling code owns, whose
+    operations the observer of the original observes as well, and which its owner cannot clear or replace.  Mutation
+    declarations are not restricted: they describe the operations that the calling thread issues.
+
+    The "dbitest" mock driver needs no server.
+*/
+class MutationObserverOwnerTest inherits QUnit::Test {
+    public {
+        const DsConnStr = "dbitest:u/p@db";
+        const PoolConnStr = "dbitest:u/p@db{min=1,max=1}";
+        #! the length of the chain of new datasources in testDeepChain()
+        const ChainDepth = 1000000;
+        #! the exception of a refused change
+        const Err = "SANDBOX-OBJECT-ACCESS-ERROR";
+        #! the exception of a call of a builtin method through the reflection API by sandboxed code
+        const ReflErr = "REFLECTION-ACCESS-ERROR";
+        #! the sandbox presets at the enforcement level of tenant isolation
+        const Modes = ("tenant-isolation", "lockdown");
+
+        const TenantSource = "%modern
+%requires reflection
+string sub run(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+code sub observer() {
+    return *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {};
+}
+
+#! the routes on a lent datasource or pool
+#! datasources of the tenant's own, made from a lent datasource and a lent pool, with its observer (a sandbox that
+#! restricts network access does not let it make a pool for the dbitest driver)
+list<AbstractDatasource> sub own_with_observer(Datasource d, DatasourcePool p) {
+    list<AbstractDatasource> rv = (d.newDatasource(), p.newDatasource());
+    map $1.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, \"owner tenant\"), rv;
+    return rv;
+}
+
+#! removes the observer of a datasource or pool of the tenant's own
+string sub clear_own(AbstractDatasource d) {
+    return run(sub () { d.clearMutationObserver(); });
+}
+
+hash<auto> sub lent(AbstractDatasource d) {
+    hash<auto> rv;
+    rv.has = d.hasMutationObserver();
+    rv.set = run(sub () { d.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, \"tenant\"); });
+    rv.clear = run(sub () { d.clearMutationObserver(); });
+    # the same through a dynamic call, and through the reflection API, which refuses a call of a method of a builtin
+    # class to sandboxed code before the method runs
+    rv.set_dyn = run(sub () {
+        call_object_method(d, \"setMutationObserver\", observer(), SQL_MUTATION_MASK_DEFAULT, \"tenant\");
+    });
+    rv.clear_dyn = run(sub () { call_object_method(d, \"clearMutationObserver\"); });
+    rv.set_reflect = run(sub () {
+        (Class::getClass(d)).getMethod(\"setMutationObserver\").call(d, observer(), SQL_MUTATION_MASK_DEFAULT,
+            \"tenant\");
+    });
+    rv.clear_reflect = run(sub () { (Class::getClass(d)).getMethod(\"clearMutationObserver\").call(d); });
+    # a declaration only describes the tenant's own operations
+    rv.declare = run(sub () {
+        d.pushMutationDeclaration(<SqlMutationInfo>{
+            \"op_id\": \"tenant-op\",
+            \"path_id\": \"tenant.insert\",
+            \"op_code\": 1,
+            \"effect\": SQL_MUTATION_EFFECT_MAY_GROW,
+            \"max_growth_bytes\": 1024,
+        });
+        d.popMutationDeclaration();
+    });
+    return rv;
+}
+
+#! the routes on the tenant's own copy of a lent datasource
+hash<auto> sub copy_ds(Datasource d) {
+    hash<auto> rv;
+    Datasource c = d.copy();
+    # a copy keeps the owner of the original, and shares its observer
+    rv.has = c.hasMutationObserver();
+    rv.set = run(sub () { c.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, \"tenant\"); });
+    rv.clear = run(sub () { c.clearMutationObserver(); });
+    # a new datasource is the tenant's own, which registers and removes its own observer; the observer of the
+    # original observes it as well, and the tenant does not remove it
+    AbstractDatasource n = d.newDatasource();
+    rv.new_has = n.hasMutationObserver();
+    rv.new_set = run(sub () { n.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, \"tenant\"); });
+    rv.new_has_own = n.hasMutationObserver();
+    rv.new_clear = run(sub () { n.clearMutationObserver(); });
+    rv.new_has_after = n.hasMutationObserver();
+    return rv;
+}
+
+#! the routes on the tenant's own datasource that it makes from a lent pool (a copy of a pool opens connections)
+hash<auto> sub copy_pool(DatasourcePool p) {
+    hash<auto> rv;
+    AbstractDatasource n = p.newDatasource();
+    rv.new_has = n.hasMutationObserver();
+    rv.new_set = run(sub () { n.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, \"tenant\"); });
+    rv.new_clear = run(sub () { n.clearMutationObserver(); });
+    rv.new_has_after = n.hasMutationObserver();
+    return rv;
+}
+
+#! the settings of a lent datasource, which code that is given it may change
+hash<auto> sub lent_ds_settings(Datasource d) {
+    hash<auto> rv;
+    rv.autocommit = run(sub () { d.setAutoCommit(!d.getAutoCommit()); });
+    rv.tl_timeout = run(sub () { d.setTransactionLockTimeout(1ms); });
+    rv.name = run(sub () { d.setConnectionName(\"tenant-name\"); });
+    # on a datasource of the tenant's own
+    Datasource n = cast<Datasource>(d.newDatasource());
+    rv.own_autocommit = run(sub () { n.setAutoCommit(False); });
+    rv.own_tl_timeout = run(sub () { n.setTransactionLockTimeout(1ms); });
+    rv.own_name = run(sub () { n.setConnectionName(\"tenant-name\"); });
+    rv.own_values = (n.getAutoCommit(), n.getTransactionLockTimeout(), n.getConnectionName());
+    return rv;
+}
+
+#! the connection name of a lent pool, which code that is given it may change
+string sub lent_pool_name(DatasourcePool p) {
+    return run(sub () { p.setConnectionName(\"tenant-name\"); });
+}
+
+#! calls a factory of the host, which creates and configures a datasource and a pool on this thread, and tries to
+#! change what it gets (qore#9040)
+hash<auto> sub use_factory(code factory) {
+    hash<auto> h = factory();
+    hash<auto> rv = {
+        \"objects\": h,
+        \"error_timeout\": h.pool.getErrorTimeout(),
+        \"pool_name\": h.pool.getConnectionName(),
+        \"pool_observed\": h.pool.hasMutationObserver(),
+        \"autocommit\": h.ds.getAutoCommit(),
+        \"tl_timeout\": h.ds.getTransactionLockTimeout(),
+        \"ds_name\": h.ds.getConnectionName(),
+        \"ds_observed\": h.ds.hasMutationObserver(),
+    };
+    # the objects are the host's: their settings are not restricted, their observer is the owner's
+    rv.set_error_timeout = run(sub () { h.pool.setErrorTimeout(1ms); });
+    rv.set_autocommit = run(sub () { h.ds.setAutoCommit(True); });
+    rv.clear_observer = run(sub () { h.ds.clearMutationObserver(); });
+    return rv;
+}
+
+#! calls a function of the host that creates and configures a datasource while it acts for the tenant (qore#9040)
+hash<auto> sub use_plain_factory(code factory) {
+    return factory();
+}
+
+#! changes the settings of the objects that the host's function creates for the tenant
+hash<auto> sub tenant_configures(code factory) {
+    hash<auto> h = factory();
+    return {
+        \"autocommit\": run(sub () { h.ds.setAutoCommit(False); }),
+        \"name\": run(sub () { h.ds.setConnectionName(\"tenant\"); }),
+    };
+}
+
+#! gives an object to a function of the host
+auto sub give_to_host(code f, object o) {
+    return f(o);
+}
+
+#! the warning callback routes on a lent pool
+hash<auto> sub lent_pool_callback(DatasourcePool p) {
+    hash<auto> rv;
+    hash<auto> info = p.getUsageInfo();
+    rv.callback = exists info.callback;
+    rv.arg = exists info.arg;
+    rv.timeout = info.timeout;
+    rv.set = run(sub () { p.setWarningCallback(5000, sub () {}, \"tenant\"); });
+    rv.clear = run(sub () { p.clearWarningCallback(); });
+    # the error timeout is not restricted
+    rv.timeout_set = run(sub () { p.setErrorTimeout(1ms); });
+    rv.error_timeout = p.getErrorTimeout();
+    return rv;
+}
+";
+    }
+
+    constructor() : QUnit::Test("MutationObserverOwnerTest", "1.0", \ARGV) {
+        addTestCase("the mutation observer of a lent datasource or pool", \testLent());
+        addTestCase("the mutation observer of another tenant's datasource", \testOtherTenant());
+        addTestCase("a tenant's copy of a lent datasource is the host's; its new datasource inherits the observer",
+            \testTenantDsCopy());
+        addTestCase("a tenant's datasource made from a lent pool inherits the observer", \testTenantPoolCopy());
+        addTestCase("a new pool is the caller's own", \testNewPool());
+        addTestCase("the warning callback of a lent pool is not restricted", \testLentPoolCallback());
+        addTestCase("the settings of a lent datasource or pool", \testLentSettings());
+        addTestCase("a host factory that runs for a tenant", \testHostFactory());
+        addTestCase("a copy made before the observer is registered", \testCopyBeforeObserver());
+        addTestCase("the inherited observer of a new datasource or pool", \testInheritedObserver());
+        addTestCase("the copies that trusted code makes", \testTrustedCopies());
+        addTestCase("the order of the inherited observers of a chain of new datasources", \testChainOrder());
+        addTestCase("a deep chain of new datasources", \testDeepChain());
+        addTestCase("code safety", \testCodeSafety());
+        set_return_value(main());
+    }
+
+    testLent() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            Datasource ds(DsConnStr);
+            ds.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "host");
+            DatasourcePool pool(PoolConnStr);
+            pool.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "host");
+            hash<auto> refused = {"has": True, "set": Err, "clear": Err, "set_dyn": Err, "clear_dyn": Err,
+                "set_reflect": ReflErr, "clear_reflect": ReflErr, "declare": "ok"};
+            assertEq(refused, t.callFunction("lent", ds), mode + ": datasource");
+            assertEq(refused, t.callFunction("lent", pool), mode + ": pool");
+            assertTrue(ds.hasMutationObserver(), mode + ": the host datasource keeps its observer");
+            assertTrue(pool.hasMutationObserver(), mode + ": the host pool keeps its observer");
+            # the owner removes its observer
+            ds.clearMutationObserver();
+            pool.clearMutationObserver();
+            assertFalse(ds.hasMutationObserver(), mode + ": the owner clears the datasource's observer");
+            assertFalse(pool.hasMutationObserver(), mode + ": the owner clears the pool's observer");
+        }
+    }
+
+    testOtherTenant() {
+        foreach string mode in (Modes) {
+            Program owner = tenant(mksm(mode));
+            Program other = tenant(mksm(mode));
+            list<AbstractDatasource> objs = owner.callFunction("own_with_observer", new Datasource(DsConnStr),
+                new DatasourcePool(PoolConnStr));
+            hash<auto> refused = {"has": True, "set": Err, "clear": Err, "set_dyn": Err, "clear_dyn": Err,
+                "set_reflect": ReflErr, "clear_reflect": ReflErr, "declare": "ok"};
+            assertEq(refused, other.callFunction("lent", objs[0]), mode + ": another tenant's datasource");
+            assertEq(refused, other.callFunction("lent", objs[1]),
+                mode + ": another tenant's datasource made from a pool");
+            # the tenant that created them still removes its observers
+            assertEq("ok", owner.callFunction("clear_own", objs[0]), mode + ": the owner clears the datasource's");
+            assertEq("ok", owner.callFunction("clear_own", objs[1]), mode + ": the owner clears the other's");
+            assertFalse(objs[0].hasMutationObserver(), mode + ": the datasource has no observer");
+            assertFalse(objs[1].hasMutationObserver(), mode + ": the other datasource has no observer");
+        }
+    }
+
+    testTenantDsCopy() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            Datasource ds(DsConnStr);
+            ds.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "host");
+            assertEq({
+                # the copy shares the observer of the original, and it is the host's
+                "has": True,
+                "set": Err,
+                "clear": Err,
+                # the new datasource inherits the observer of the original, and the tenant registers and removes its
+                # own on it, which leaves the inherited one
+                "new_has": True,
+                "new_set": "ok",
+                "new_has_own": True,
+                "new_clear": "ok",
+                "new_has_after": True,
+            }, t.callFunction("copy_ds", ds), mode);
+            assertTrue(ds.hasMutationObserver(), mode + ": the host datasource keeps its observer");
+        }
+    }
+
+    testTenantPoolCopy() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            DatasourcePool pool(PoolConnStr);
+            pool.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "host");
+            assertEq({
+                "new_has": True,
+                "new_set": "ok",
+                "new_clear": "ok",
+                "new_has_after": True,
+            }, t.callFunction("copy_pool", pool), mode);
+            assertTrue(pool.hasMutationObserver(), mode + ": the host pool keeps its observer");
+        }
+    }
+
+    #! a new pool keeps no warning callback and inherits the observer of the original; its error timeout is its own
+    /** (a sandboxed caller cannot open the connections of a new pool of the mock driver, which cannot report the
+        destinations of its connections, so the pool is made by trusted code here)
+    */
+    testNewPool() {
+        DatasourcePool pool(PoolConnStr);
+        pool.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "host");
+        pool.setWarningCallback(5000, sub () {}, "host-arg");
+        on_exit pool.clearWarningCallback();
+        pool.setErrorTimeout(4321ms);
+        DatasourcePool n = cast<DatasourcePool>(pool.newPool(1, 1));
+        assertFalse(exists n.getUsageInfo().callback, "no warning callback on the new pool");
+        assertTrue(n.hasMutationObserver(), "the new pool inherits the observer");
+        assertEq(4321, n.getErrorTimeout(), "the new pool starts with the error timeout of the original");
+        n.setErrorTimeout(1234ms);
+        assertEq(1234, n.getErrorTimeout(), "the new pool's own error timeout");
+        assertEq(4321, pool.getErrorTimeout(), "the original keeps its error timeout");
+        n.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "own");
+        n.clearMutationObserver();
+        assertTrue(pool.hasMutationObserver(), "the original keeps its observer");
+        assertTrue(n.hasMutationObserver(), "the new pool keeps the inherited observer");
+        # the owner of the original removes it for both
+        pool.clearMutationObserver();
+        assertFalse(n.hasMutationObserver(), "the observer of the original is removed for the new pool as well");
+    }
+
+    testLentPoolCallback() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            list<auto> calls = ();
+            code cb = sub (string desc, int time, int thresh, auto arg) {
+                calls += arg;
+            };
+            DatasourcePool pool(PoolConnStr);
+            pool.setWarningCallback(5000, cb, "host-arg");
+            pool.setErrorTimeout(4321ms);
+            assertEq({
+                # the tenant gets the callback and its argument, and replaces and removes the callback
+                "callback": True,
+                "arg": True,
+                "timeout": 5000,
+                "set": "ok",
+                "clear": "ok",
+                "timeout_set": "ok",
+                "error_timeout": 1,
+            }, t.callFunction("lent_pool_callback", pool), mode);
+            assertEq(1, pool.getErrorTimeout(), mode + ": the tenant set the error timeout of the host's pool");
+            assertFalse(exists pool.getUsageInfo().callback, mode + ": the tenant removed the host's callback");
+            assertEq((), calls, mode + ": the host's callback was not called");
+            # the owner sets them again
+            pool.setErrorTimeout(2s);
+            pool.setWarningCallback(5000, cb, "host-arg");
+            hash<auto> info = pool.getUsageInfo();
+            assertEq((2000, "host-arg", True), (pool.getErrorTimeout(), info.arg, info.callback == cb),
+                mode + ": the owner's settings");
+            pool.clearWarningCallback();
+        }
+    }
+
+    testTrustedCopies() {
+        list<string> args = ();
+        code obs = *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                args += ev.arg;
+            }
+        };
+        Datasource ds(DsConnStr);
+        ds.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "host");
+        Datasource c = ds.copy();
+        assertTrue(c.hasMutationObserver(), "Datasource::copy() shares the observer");
+        # the operations of the copy are observed by the observer of the original
+        c.exec("insert into t values (1)");
+        c.rollback();
+        assertEq(("host",), args, "the observer of the original observes the copy");
+        AbstractDatasource nds = ds.newDatasource();
+        assertTrue(nds.hasMutationObserver(), "Datasource::newDatasource() inherits the observer");
+        nds.exec("insert into t values (1)");
+        nds.rollback();
+        assertEq(("host", "host"), args, "the observer of the original observes a new datasource");
+        AbstractDatasource ndp = ds.newPool(1, 1);
+        assertTrue(ndp.hasMutationObserver(), "Datasource::newPool() inherits the observer");
+        ndp.exec("insert into t values (1)");
+        ndp.rollback();
+        assertEq(("host", "host", "host"), args, "the observer of the original observes a new pool");
+        # the observer is shared: the code that owns both controls it on both
+        c.clearMutationObserver();
+        assertFalse(ds.hasMutationObserver(), "clearing the copy's observer clears the shared observer");
+        assertFalse(nds.hasMutationObserver(), "and the inherited observer of the new datasource");
+        ds.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "host-2");
+        assertTrue(c.hasMutationObserver(), "setting the original's observer sets the shared observer");
+        # a new datasource's own observer is not the original's
+        nds.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "own");
+        nds.clearMutationObserver();
+        assertTrue(ds.hasMutationObserver(), "clearing a new datasource's observer leaves the original's");
+        assertTrue(nds.hasMutationObserver(), "and the new datasource's inherited observer");
+
+        args = ();
+        DatasourcePool pool(PoolConnStr);
+        pool.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "pool");
+        DatasourcePool pc = pool.copy();
+        assertTrue(pc.hasMutationObserver(), "DatasourcePool::copy() shares the observer");
+        pc.exec("insert into t values (1)");
+        pc.rollback();
+        assertEq(("pool",), args, "the observer of the original observes the pool copy");
+        AbstractDatasource np = pool.newPool(1, 1);
+        assertTrue(np.hasMutationObserver(), "DatasourcePool::newPool() inherits the observer");
+        np.exec("insert into t values (1)");
+        np.rollback();
+        AbstractDatasource npd = pool.newDatasource();
+        assertTrue(npd.hasMutationObserver(), "DatasourcePool::newDatasource() inherits the observer");
+        npd.exec("insert into t values (1)");
+        npd.rollback();
+        assertEq(("pool", "pool", "pool"), args, "the observer of the original observes newPool() and "
+            "newDatasource()");
+        np.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "own");
+        np.clearMutationObserver();
+        assertTrue(pool.hasMutationObserver(), "clearing a new pool's observer leaves the original's");
+        assertTrue(np.hasMutationObserver(), "and the new pool's inherited observer");
+        pc.clearMutationObserver();
+        assertFalse(pool.hasMutationObserver(), "clearing the pool copy's observer clears the shared observer");
+    }
+
+    #! code that is given a datasource or pool may change its autocommit mode, transaction lock timeout and connection
+    #! name (David, 2026-12-14)
+    testLentSettings() {
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            Datasource ds(DsConnStr);
+            ds.setAutoCommit(False);
+            ds.setTransactionLockTimeout(120s);
+            assertEq({
+                "autocommit": "ok",
+                "tl_timeout": "ok",
+                "name": "ok",
+                # the tenant's own datasource
+                "own_autocommit": "ok",
+                "own_tl_timeout": "ok",
+                "own_name": "ok",
+                "own_values": (False, 1, "tenant-name"),
+            }, t.callFunction("lent_ds_settings", ds), mode);
+            assertEq((True, 1, "tenant-name"), (ds.getAutoCommit(), ds.getTransactionLockTimeout(),
+                ds.getConnectionName()), mode + ": the tenant's settings of the host's datasource");
+            DatasourcePool pool(PoolConnStr);
+            assertEq("ok", t.callFunction("lent_pool_name", pool), mode + ": pool connection name");
+            assertEq("tenant-name", pool.getConnectionName(), mode + ": the tenant named the host's pool");
+            # the owner sets them as well
+            ds.setAutoCommit(False);
+            ds.setTransactionLockTimeout(2s);
+            assertEq((False, 2000), (ds.getAutoCommit(), ds.getTransactionLockTimeout()),
+                mode + ": the owner's settings");
+        }
+        # code safety: code that only code safety governs owns every object
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program t = tenant(sm);
+        Datasource ds(DsConnStr);
+        hash<auto> h = t.callFunction("lent_ds_settings", ds);
+        assertEq(("ok", "ok", "ok"), (h.autocommit, h.tl_timeout, h.name), "code safety");
+        assertEq("tenant-name", ds.getConnectionName(), "code safety: the name is set");
+    }
+
+    #! a factory of the host that creates a pool on its first use, which a tenant's operation can trigger on the
+    #! tenant's thread, configures what it creates in a trusted build call: the owner rules follow the object, which
+    #! the host owns (qore#9040)
+    testHostFactory() {
+        # created during trusted startup, as SandboxManager::createTrustedBuildCall() requires of its use
+        code build = SandboxManager::createTrustedBuildCall(hash<auto> sub () {
+            DatasourcePool p(PoolConnStr);
+            p.setErrorTimeout(1234ms);
+            p.setConnectionName("factory-pool");
+            p.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "factory");
+            Datasource d(DsConnStr);
+            d.setAutoCommit(False);
+            d.setTransactionLockTimeout(4321ms);
+            d.setConnectionName("factory-ds");
+            d.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "factory");
+            return {"pool": p, "ds": d};
+        });
+        # the host's callback, which the tenant calls on its thread
+        code factory = hash<auto> sub () {
+            return build();
+        };
+        # a function of the host that acts for the tenant: it sets the settings of what it creates, which hand nothing
+        # to the code that sets them, but not the observer, which no sandbox owns (qore#6842, qore#9059, qore#9040); it
+        # cannot create a pool of the mock driver, which cannot report the destinations of its connections, while it
+        # acts for the tenant, so the pools are made in the trusted build
+        code plain = hash<auto> sub () {
+            Datasource d(DsConnStr);
+            hash<auto> rv;
+            foreach hash<auto> op in ((
+                {"name": "autocommit", "code": sub () { d.setAutoCommit(False); }},
+                {"name": "tl_timeout", "code": sub () { d.setTransactionLockTimeout(1s); }},
+                {"name": "name", "code": sub () { d.setConnectionName("plain"); }},
+                {"name": "observer", "code": sub () { d.setMutationObserver(observer()); }},
+            )) {
+                try {
+                    op.code();
+                    rv{op.name} = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    rv{op.name} = ex.err;
+                }
+            }
+            if (rv.autocommit == "ok") {
+                rv.values = (d.getAutoCommit(), d.getTransactionLockTimeout(), d.getConnectionName());
+            }
+            return rv;
+        };
+        # a factory that configures the objects that the trusted build returned after the build: the settings that the
+        # host's code sets for its caller, but not the observer
+        code configure_after = hash<auto> sub () {
+            hash<auto> h = build();
+            hash<auto> rv;
+            foreach hash<auto> op in ((
+                {"name": "autocommit", "code": sub () { h.ds.setAutoCommit(True); }},
+                {"name": "error_timeout", "code": sub () { h.pool.setErrorTimeout(2s); }},
+                {"name": "clear_observer", "code": sub () { h.pool.clearMutationObserver(); }},
+                {"name": "clear_ds_observer", "code": sub () { h.ds.clearMutationObserver(); }},
+            )) {
+                try {
+                    op.code();
+                    rv{op.name} = "ok";
+                } catch (hash<ExceptionInfo> ex) {
+                    rv{op.name} = ex.err;
+                }
+            }
+            rv.values = (h.ds.getAutoCommit(), h.pool.getErrorTimeout(), h.pool.getConnectionName(),
+                h.pool.hasMutationObserver(), h.ds.hasMutationObserver());
+            return rv;
+        };
+        # creates objects for the tenant, which it uses itself
+        code plain_objects = hash<auto> sub () {
+            return {"ds": new Datasource(DsConnStr)};
+        };
+        foreach string mode in (Modes) {
+            Program t = tenant(mksm(mode));
+            hash<auto> rv = t.callFunction("use_factory", factory);
+            hash<auto> objs = remove rv.objects;
+            assertEq({
+                # the factory configured them
+                "error_timeout": 1234,
+                "pool_name": "factory-pool",
+                "pool_observed": True,
+                "autocommit": False,
+                "tl_timeout": 4321,
+                "ds_name": "factory-ds",
+                "ds_observed": True,
+                # they are the host's: the tenant changes their settings, but not their observer
+                "set_error_timeout": "ok",
+                "set_autocommit": "ok",
+                "clear_observer": Err,
+            }, rv, mode);
+            # the host changes them later
+            objs.pool.setErrorTimeout(2s);
+            objs.ds.setAutoCommit(True);
+            assertEq((2000, True), (objs.pool.getErrorTimeout(), objs.ds.getAutoCommit()), mode + ": the host");
+            assertEq({
+                "autocommit": "ok",
+                "tl_timeout": "ok",
+                "name": "ok",
+                "observer": Err,
+                "values": (False, 1000, "plain"),
+            }, t.callFunction("use_plain_factory", plain), mode + ": a host function that acts for the tenant");
+            # after the trusted build has returned, the factory acts for the tenant again
+            assertEq({
+                "autocommit": "ok",
+                "error_timeout": "ok",
+                "clear_observer": Err,
+                "clear_ds_observer": Err,
+                "values": (True, 2000, "factory-pool", True, True),
+            }, t.callFunction("use_plain_factory", configure_after), mode + ": configured after the trusted build");
+            # the tenant changes the settings of the objects that the host created for it
+            assertEq({"autocommit": "ok", "name": "ok"}, t.callFunction("tenant_configures", plain_objects),
+                mode + ": the tenant");
+            # a function of the host that sets them on a datasource that the tenant gives it is responsible for them
+            assertEq(("ok", False), t.callFunction("give_to_host", \MutationObserverOwnerTest::hostSetsAutoCommit(),
+                objs.ds), mode + ": a host function that sets them on a datasource of the host that the tenant gives it");
+            objs.ds.setAutoCommit(True);
+        }
+    }
+
+    #! the inherited observers of a chain of new datasources are called in the order of the chain, the original's
+    #! first; one that refuses an admission ends the delivery (qore#9040)
+    testChainOrder() {
+        list<string> calls = ();
+        code obs = *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                calls += ev.arg;
+                if (ev.arg == "mid" && ev.info.op_id == "refused") {
+                    return <SqlMutationDecisionInfo>{"admit": False, "err": "MID-REFUSED", "desc": "refused"};
+                }
+            }
+        };
+        Datasource root(DsConnStr);
+        # a level without an observer between the observed ones
+        AbstractDatasource plain = root.newDatasource();
+        AbstractDatasource mid = plain.newDatasource();
+        AbstractDatasource leaf = mid.newDatasource();
+        # registered after the chain was made
+        root.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "root");
+        mid.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "mid");
+        leaf.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "leaf");
+        leaf.exec("insert into t values (1)");
+        leaf.rollback();
+        assertEq(("root", "mid", "leaf"), calls, "the original's observer first");
+        calls = ();
+        {
+            SqlMutationDeclaration decl(leaf, <SqlMutationInfo>{
+                "op_id": "refused",
+                "path_id": "leaf.insert",
+                "op_code": 1,
+                "effect": SQL_MUTATION_EFFECT_NONE,
+            });
+            assertThrows("MID-REFUSED", \leaf.exec(), "insert into t values (2)");
+            leaf.rollback();
+        }
+        assertEq(("root", "mid"), calls, "the leaf's observer is not called after a refusal");
+        calls = ();
+        plain.exec("insert into t values (3)");
+        plain.rollback();
+        assertEq(("root",), calls, "a level between observes only through the original");
+    }
+
+    #! a chain of new datasources of any length is checked, used and released (qore#9040)
+    /** Each new datasource of a new datasource inherits its context, so a loop makes a chain as long as it wants; every
+        walk of the chain is a loop, also in a thread with a small stack
+    */
+    testDeepChain() {
+        Datasource root(DsConnStr);
+        int events = 0;
+        Queue q();
+        code build = sub () {
+            try {
+                *AbstractDatasource n = root;
+                for (int i = 0; i < ChainDepth; ++i) {
+                    n = n.newDatasource();
+                }
+                hash<auto> rv;
+                rv.has_before = n.hasMutationObserver();
+                n.exec("insert into t values (1)");
+                n.rollback();
+                # an observer that the original registers later observes the end of the chain
+                root.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                    if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                        ++events;
+                    }
+                }, SQL_MUTATION_MASK_DEFAULT);
+                rv.has_after = n.hasMutationObserver();
+                n.exec("insert into t values (2)");
+                n.rollback();
+                rv.events = events;
+                # releases the chain
+                remove n;
+                rv.released = True;
+                q.push(rv);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        };
+        background build();
+        assertEq({"has_before": False, "has_after": True, "events": 1, "released": True}, q.get());
+        root.clearMutationObserver();
+    }
+
+    #! the host's function that sets the autocommit mode of a datasource that the tenant gives it
+    static list<auto> hostSetsAutoCommit(Datasource d) {
+        try {
+            d.setAutoCommit(False);
+            return ("ok", d.getAutoCommit());
+        } catch (hash<ExceptionInfo> ex) {
+            return (ex.err, d.getAutoCommit());
+        }
+    }
+
+    #! a copy shares, and a new datasource or pool inherits, an observer that is registered after it is made
+    #! (qore#9040)
+    testCopyBeforeObserver() {
+        list<string> args = ();
+        code obs = *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                args += ev.arg;
+            }
+        };
+        Datasource ds(DsConnStr);
+        Datasource c = ds.copy();
+        AbstractDatasource nds = ds.newDatasource();
+        AbstractDatasource ndp = ds.newPool(1, 1);
+        ds.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "late");
+        assertTrue(c.hasMutationObserver(), "Datasource::copy() made before the registration shares the observer");
+        assertTrue(nds.hasMutationObserver(), "Datasource::newDatasource() made before inherits it");
+        assertTrue(ndp.hasMutationObserver(), "Datasource::newPool() made before inherits it");
+        foreach AbstractDatasource d in ((c, nds, ndp)) {
+            d.exec("insert into t values (1)");
+            d.rollback();
+        }
+        assertEq(("late", "late", "late"), args, "the observer registered later observes the copies");
+        # setting it on the copy changes it for the original
+        c.clearMutationObserver();
+        assertFalse(ds.hasMutationObserver(), "clearing the copy's observer clears the original's");
+        c.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "late-2");
+        assertTrue(ds.hasMutationObserver(), "setting the copy's observer sets the original's");
+        assertTrue(nds.hasMutationObserver(), "and the new datasource's inherited one");
+        ds.clearMutationObserver();
+
+        args = ();
+        DatasourcePool pool(PoolConnStr);
+        DatasourcePool pc = pool.copy();
+        AbstractDatasource np = pool.newPool(1, 1);
+        AbstractDatasource npd = pool.newDatasource();
+        pool.setMutationObserver(obs, SQL_MUTATION_MASK_DEFAULT, "late-pool");
+        assertTrue(pc.hasMutationObserver(), "DatasourcePool::copy() made before the registration shares it");
+        assertTrue(np.hasMutationObserver(), "DatasourcePool::newPool() made before inherits it");
+        assertTrue(npd.hasMutationObserver(), "DatasourcePool::newDatasource() made before inherits it");
+        foreach AbstractDatasource d in ((pc, np, npd)) {
+            d.exec("insert into t values (1)");
+            d.rollback();
+        }
+        assertEq(("late-pool", "late-pool", "late-pool"), args, "the observer registered later observes them");
+        pc.clearMutationObserver();
+        assertFalse(pool.hasMutationObserver(), "clearing the pool copy's observer clears the original's");
+    }
+
+    #! the observer of the original observes a new datasource or pool first, and its owner cannot change it through
+    #! the new object (qore#9040)
+    testInheritedObserver() {
+        list<auto> calls = ();
+        Datasource ds(DsConnStr);
+        Datasource wds := ds;
+        # the original's observer refuses the operations whose declaration says so, and queries its own datasource
+        # in its callback, which is not observed again
+        ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            calls += sprintf("orig:%d:%d:%s", ev.event, ev.stmt_class, ev.info.op_id ?? "-");
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                wds.selectRow("select 1 as x");
+                if (ev.info.op_id == "refused") {
+                    return <SqlMutationDecisionInfo>{"admit": False, "err": "ORIG-REFUSED", "desc": "refused"};
+                }
+            }
+        }, SQL_MUTATION_MASK_ALL, "orig");
+        AbstractDatasource n = ds.newDatasource();
+        n.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                calls += sprintf("own:%d:%d:%s", ev.event, ev.stmt_class, ev.info.op_id ?? "-");
+            }
+        }, SQL_MUTATION_MASK_EXEC, "own");
+        on_exit {
+            ds.clearMutationObserver();
+        }
+
+        # the declaration pushed on the new datasource describes its operation to both observers
+        {
+            SqlMutationDeclaration decl(n, <SqlMutationInfo>{
+                "op_id": "admitted",
+                "path_id": "n.insert",
+                "op_code": 1,
+                "effect": SQL_MUTATION_EFFECT_NONE,
+            });
+            n.exec("insert into t values (1)");
+            n.rollback();
+        }
+        list<auto> pre = (select calls, $1 =~ /:2:2:/);
+        assertEq(("orig:2:2:admitted", "own:2:2:admitted"), pre, "the inherited observer first, then the own one");
+        # the query of the original's observer on its own datasource was not observed
+        assertEq((), (select calls, $1 =~ /:2:1:/), "the observer's own query is not observed");
+
+        # an admission that the inherited observer refuses is not offered to the own observer
+        calls = ();
+        {
+            SqlMutationDeclaration decl(n, <SqlMutationInfo>{
+                "op_id": "refused",
+                "path_id": "n.insert",
+                "op_code": 1,
+                "effect": SQL_MUTATION_EFFECT_NONE,
+            });
+            assertThrows("ORIG-REFUSED", \n.exec(), "insert into t values (2)");
+            n.rollback();
+        }
+        assertEq(("orig:2:2:refused",), (select calls, $1 =~ /:2:2:/), "the own observer was not called");
+
+        # clearing the new datasource's observer leaves the inherited one
+        n.clearMutationObserver();
+        calls = ();
+        n.exec("insert into t values (3)");
+        n.rollback();
+        assertEq(("orig:2:2:-",), (select calls, $1 =~ /:2:2:/), "the inherited observer still observes it");
+        # a new datasource of the new datasource inherits both
+        AbstractDatasource nn = n.newDatasource();
+        calls = ();
+        nn.exec("insert into t values (4)");
+        nn.rollback();
+        assertEq(("orig:2:2:-",), (select calls, $1 =~ /:2:2:/), "a new datasource of a new datasource");
+    }
+
+    testCodeSafety() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program t = tenant(sm);
+        Datasource ds(DsConnStr);
+        ds.setMutationObserver(observer(), SQL_MUTATION_MASK_DEFAULT, "host");
+        # code that only code safety governs owns every object, as trusted code does
+        assertEq({"has": True, "set": "ok", "clear": "ok", "set_dyn": "ok", "clear_dyn": "ok",
+            "set_reflect": ReflErr, "clear_reflect": ReflErr, "declare": "ok"}, t.callFunction("lent", ds));
+        DatasourcePool pool(PoolConnStr);
+        pool.setWarningCallback(5000, sub () {}, "host-arg");
+        assertEq({"callback": True, "arg": True, "timeout": 5000, "set": "ok", "clear": "ok", "timeout_set": "ok",
+            "error_timeout": 1}, t.callFunction("lent_pool_callback", pool));
+    }
+
+    #! returns an observer that admits every operation
+    private static code observer() {
+        return *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {};
+    }
+
+    #! returns a sandbox manager at the enforcement level of tenant isolation for the given preset
+    private static SandboxManager mksm(string mode) {
+        SandboxManager sm = mode == "lockdown" ? SandboxManager::createLockdown() : new SandboxManager();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        return sm;
+    }
+
+    #! creates a tenant Program with the given sandbox manager
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        p.run();
+        return p;
+    }
+}

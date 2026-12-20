@@ -284,6 +284,49 @@ DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values,
     code is sandboxed.
 */
 DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
+//! Returns the sandbox of the code that calls a method of \a receiver, as an object that it created now would record it
+//! (qore#9040)
+/** As qore_capture_sandbox_provenance() captures the context of the current code, but without the provenance frames
+    that the calls of \a receiver applied for it and the innermost frames of the calls of builtin methods: the
+    receiver's provenance names the code that created it, never the code that calls it.  If the frames of the receiver
+    cannot be told from the others, the context has no manager, so that it matches no sandboxed code (fails closed).
+    Never nullptr.
+
+    @throw std::bad_alloc
+*/
+DLLLOCAL QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver);
+//! While it exists, the objects that the current thread creates are created for the code that calls a method of
+//! \a receiver (qore#9040)
+/** For a builtin method that creates an object for its caller from its receiver (Datasource::newDatasource(), for
+    example): the provenance of the new object is captured as qore_capture_receiver_caller_sandbox() captures it, and
+    its owner is decided for the calling code and its object (not the receiver, whose creator did not create the new
+    object), so that the creator of the receiver gains no right over what other code creates from it.  Only around the
+    creation of the object that the method returns.
+*/
+class QoreReceiverCallerCreationScope {
+public:
+    DLLLOCAL explicit QoreReceiverCallerCreationScope(const QoreObject* receiver);
+    DLLLOCAL ~QoreReceiverCallerCreationScope();
+    QoreReceiverCallerCreationScope(const QoreReceiverCallerCreationScope&) = delete;
+    QoreReceiverCallerCreationScope& operator=(const QoreReceiverCallerCreationScope&) = delete;
+
+private:
+    //! the receiver of the enclosing scope, or nullptr
+    const QoreObject* old;
+};
+//! Returns the receiver of the current QoreReceiverCallerCreationScope, or nullptr (qore#9040)
+DLLLOCAL const QoreObject* qore_creation_receiver();
+//! Returns true in a QoreReceiverCallerCreationScope whose receiver's frames cannot be told from the others, as a
+//! record of an elided frame is missing: the object that is created there records the provenance of every frame and
+//! takes qore_sandbox_unrecorded_owner() as its owner, which matches no sandboxed caller (qore#9040)
+DLLLOCAL bool qore_creation_receiver_lost();
+//! qore_sandbox_current_code_created() for an object that is owned (\a owned true), for the code that calls a method
+//! of \a receiver (qore#9040)
+/** The managers of the current code are looked up as qore_capture_receiver_caller_sandbox() does: without the frames
+    of \a receiver (with no \a receiver, without the innermost frames of the calls of builtin methods only), and with
+    every frame if they cannot be told apart (fails closed)
+*/
+DLLLOCAL bool qore_receiver_caller_created(const QoreSandboxContext* creation, const QoreObject* receiver);
 //! How the creation of an object relates to the sandboxes of a publisher (qore#8574; see
 //! QoreSandboxCreatorMatcher::match())
 enum class QoreSandboxCreatorRelation : unsigned char {
