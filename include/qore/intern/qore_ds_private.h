@@ -1455,14 +1455,26 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL int commitIntern(ExceptionSink* xsink) {
         //printd(5, "qore_ds_private::commitIntern() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
         assert(isopen);
-        setInTransaction(false);
-        active_transaction = false;
-        if (!getMutationCtx()) {
-            return qore_dbi_private::get(*dsl)->commit(ds, xsink);
-        }
+        // keep in_transaction / active_transaction visible to the driver until commit() returns so drivers that check
+        // ds->activeTransaction() / ds->isInTransaction() on a lost connection never mistake a commit for an
+        // outside-transaction statement and retry it on a new session (qore#9575)
+        ON_BLOCK_EXIT([this]() {
+            setInTransaction(false);
+            active_transaction = false;
+            commit_in_progress = false;
+        });
         // the flag is what makes commit ambiguity structural: any failure or connection loss while
         // it is set means the core cannot know whether the server applied the commit
         commit_in_progress = true;
+        if (!getMutationCtx()) {
+            int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
+            if ((rc || connection_aborted) && !*xsink) {
+                xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
+                    "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
+                rc = -1;
+            }
+            return rc;
+        }
 #ifdef DEBUG
         // an abort armed for the commit boundary is triggered with the flag set, so that it is
         // classified as ambiguous exactly as a real connection loss during a commit would be
@@ -1481,6 +1493,11 @@ struct qore_ds_private : public QoreDbiForkObject {
         int rc = qore_dbi_private::get(*dsl)->commit(ds, xsink);
 #endif
         commit_in_progress = false;
+        if ((rc || connection_aborted) && !*xsink) {
+            xsink->raiseException("DATASOURCE-COMMIT-OUTCOME-UNKNOWN",
+                "commit failed or the connection was aborted during commit; the transaction outcome is unknown");
+            rc = -1;
+        }
         // a commit that did not demonstrably succeed is always ambiguous and is never reported as a
         // rollback: the server may have applied it
         const bool known = !rc && !*xsink && !connection_aborted;
@@ -1492,8 +1509,11 @@ struct qore_ds_private : public QoreDbiForkObject {
     DLLLOCAL int rollbackIntern(ExceptionSink* xsink) {
         //printd(5, "qore_ds_private::rollbackIntern() this: %p in_transaction: %d active_transaction: %d\n", this, in_transaction, active_transaction);
         assert(isopen);
-        setInTransaction(false);
-        active_transaction = false;
+        // keep in_transaction / active_transaction visible to the driver until rollback() returns (qore#9575)
+        ON_BLOCK_EXIT([this]() {
+            setInTransaction(false);
+            active_transaction = false;
+        });
         if (!getMutationCtx()) {
             return qore_dbi_private::get(*dsl)->rollback(ds, xsink);
         }
