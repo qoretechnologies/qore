@@ -408,6 +408,12 @@ public:
         Failures are ignored on purpose: PCRE2 falls back to the interpreter when a pattern has no
         JIT code attached, so an unsupported platform or pattern construct only costs performance.
 
+        For explicitly anchored patterns (@ref PCRE2_ANCHORED), PCRE2 JIT can retry past the required
+        start offset after \c (*SKIP) or \c (*SKIP:NAME) (qore#9259, qore#9534).  When @a pattern is
+        unavailable (\c nullptr) or contains the literal prefix \c (*SKIP within its @a len compiled
+        bytes (length-aware to cover embedded NULs), JIT compilation is skipped so the interpreter runs
+        the pattern; ordinary anchored patterns keep using PCRE2 JIT.
+
         PCRE2's interpreter switches off its required-code-unit start-of-match optimization once the
         remaining subject reaches REQ_CU_MAX * 1000 (5,000,000) code units for unanchored patterns
         (see the "HOWEVER" comment in pcre2_match.c); qore_pcre2_match() does that search itself for
@@ -415,8 +421,11 @@ public:
         while the JIT is enabled does not take @ref PCRE2_USE_OFFSET_LIMIT, so when the interpreter
         runs it (the JIT could not compile it, or the retry after the JIT stack limit), the search
         only fails at once a match on a subject without the required code unit after the start offset.
+
+        @param pattern the compiled UTF-8 pattern bytes, or \c nullptr if unavailable
+        @param len the length of @a pattern in bytes
      */
-    DLLLOCAL void jitCompile();
+    DLLLOCAL void jitCompile(const char* pattern = nullptr, size_t len = 0);
 
 protected:
     pcre2_code* p = nullptr;

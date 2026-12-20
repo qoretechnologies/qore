@@ -37,6 +37,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 
 // read once, at the first call; set QORE_PCRE2_NO_JIT before starting Qore, including embedded runtimes
 bool qore_pcre2_jit_enabled() {
@@ -135,11 +136,25 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
 }
 }
 
-void QoreRegexBase::jitCompile() {
+static bool anchored_pattern_needs_interpreter(const char* pattern, size_t len) {
+    // Fall back conservatively to the interpreter when the compiled source is unavailable.
+    if (!pattern) {
+        return true;
+    }
+    // PCRE2 JIT can retry past the required start offset after (*SKIP) or (*SKIP:NAME) even with
+    // PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab" (qore#9259, qore#9534).  Other backtracking
+    // verbs ((*PRUNE), (*COMMIT), (*THEN), (*ACCEPT), (*FAIL), (*MARK)) do not share this bug.
+    // Use a length-aware search so patterns with embedded NULs (QoreRegexSubst::parseRT) are
+    // scanned whole; quoted or commented occurrences safely fall back to the interpreter.
+    return std::string_view(pattern, len).find("(*SKIP") != std::string_view::npos;
+}
+
+void QoreRegexBase::jitCompile(const char* pattern, size_t len) {
     assert(p);
-    // PCRE2 JIT can retry after (*SKIP) even with PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab".
-    // Use the interpreter for explicitly anchored patterns so every attempt respects the start offset (#9259).
-    if ((options & PCRE2_ANCHORED) || !qore_pcre2_jit_enabled()) {
+    if (!qore_pcre2_jit_enabled()) {
+        return;
+    }
+    if ((options & PCRE2_ANCHORED) && anchored_pattern_needs_interpreter(pattern, len)) {
         return;
     }
     // ignore errors; PCRE2 uses the interpreter when no JIT code is attached

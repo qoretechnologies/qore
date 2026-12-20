@@ -31,6 +31,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 
+#include <cstring>
 #include <memory>
 
 QoreStringNode* qore_regex_subject_result(QoreStringNode* utf8, const QoreEncoding* encoding, ExceptionSink* xsink) {
@@ -114,7 +115,7 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink) {
             eo, pattern, buffer);
         return;
     }
-    jitCompile();
+    jitCompile(pattern, pattern ? std::strlen(pattern) : 0);
 }
 
 void QoreRegex::parse(q_get_loc_t get_loc) {

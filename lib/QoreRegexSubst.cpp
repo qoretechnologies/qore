@@ -115,7 +115,7 @@ int QoreRegexSubst::parseRT(const char* pstr, size_t len, ExceptionSink* xsink) 
             eo, pstr, buffer);
         return -1;
     }
-    jitCompile();
+    jitCompile(pstr, len);
     return 0;
 }
 

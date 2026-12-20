@@ -12,6 +12,8 @@ class RegexSplitParityTest inherits QUnit::Test {
     constructor() : QUnit::Test("RegexSplitParityTest", "1.0") {
         addTestCase("empty input and terminal separators", \boundaries());
         addTestCase("anchored SKIP cannot retry at a later offset", \anchored());
+        addTestCase("anchored JIT fallback decisions", \anchoredJitDecisions());
+        addTestCase("anchored verbs, captures, substitutions, and embedded NUL", \anchoredVerbsAndSemantics());
         addTestCase("lazy and eager split agree across patterns and options", \corpus());
         set_return_value(main());
     }
@@ -43,6 +45,161 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertEq(("ab",), collect("ab".splitLinesRegex(pat, RE_Anchored)));
         assertEq("ab", regex_subst("ab", pat, "-", RE_Anchored | RE_Global));
         assertTrue(regex("ab", pat));
+    }
+
+    #! PCRE2's interpreter enforces (*LIMIT_DEPTH=1) with REGEX-ERROR (PCRE2_ERROR_DEPTHLIMIT), while JIT ignores it.
+    private string regexEngine(string pat, int opts, string subj = "a") {
+        Regex re("(*LIMIT_DEPTH=1)" + pat, opts);
+        try {
+            re.match(subj);
+            return "jit";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REGEX-ERROR", ex.err);
+            return "interpreter";
+        }
+    }
+
+    private string substEngine(string pat, int opts, string subj = "a") {
+        RegexSubst rs("(*LIMIT_DEPTH=1)" + pat, "X", opts);
+        try {
+            rs.subst(subj);
+            return "jit";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REGEX-ERROR", ex.err);
+            return "interpreter";
+        }
+    }
+
+    private string extractEngine(string pat, int opts, string subj = "a") {
+        RegexExtract rx("(*LIMIT_DEPTH=1)" + pat, opts);
+        try {
+            rx.extractGroups(subj);
+            return "jit";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REGEX-ERROR", ex.err);
+            return "interpreter";
+        }
+    }
+
+    anchoredJitDecisions() {
+        # Probe whether PCRE2 JIT is active in this process (disabled under QORE_PCRE2_NO_JIT=1 or Valgrind).
+        string baseline = regexEngine("a", 0);
+        string want_jit = baseline;
+
+        # Ordinary anchored patterns keep using PCRE2 JIT across match, subst, extract, and split paths.
+        assertEq(want_jit, regexEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345"), "ordinary anchored Regex");
+        assertEq(want_jit, substEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345"), "ordinary anchored RegexSubst");
+        assertEq(want_jit, extractEngine("([a-z]+)([0-9]+)", RE_Anchored, "abc12345"), "ordinary anchored RegexExtract");
+
+        # splitRegex and StringRegexSplitIterator share QoreRegex::parseRT.
+        {
+            string split_engine = "jit";
+            try {
+                assertEq(("",), "a".splitRegex("(*LIMIT_DEPTH=1)a", RE_Anchored, False));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REGEX-ERROR", ex.err);
+                split_engine = "interpreter";
+            }
+            assertEq(want_jit, split_engine, "ordinary anchored splitRegex");
+
+            string iter_engine = "jit";
+            try {
+                assertEq(("",), collect("a".splitLinesRegex("(*LIMIT_DEPTH=1)a", RE_Anchored)));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REGEX-ERROR", ex.err);
+                iter_engine = "interpreter";
+            }
+            assertEq(want_jit, iter_engine, "ordinary anchored StringRegexSplitIterator");
+        }
+
+        # Other backtracking verbs without (*SKIP keep JIT under RE_Anchored.
+        foreach hash<auto> row in ((
+            {"name": "PRUNE", "pat": "(?:a(*PRUNE)(*FAIL)|a)"},
+            {"name": "PRUNE:A", "pat": "(?:a(*PRUNE:A)(*FAIL)|a)"},
+            {"name": "COMMIT", "pat": "(?:a(*COMMIT)(*FAIL)|a)"},
+            {"name": "THEN", "pat": "(?:a(*THEN)(*FAIL)|a)"},
+            {"name": "ACCEPT", "pat": "(?:a(*ACCEPT)x|a)"},
+            {"name": "MARK", "pat": "(?:(*MARK:M)a)"},
+            {"name": "F", "pat": "(?:a(*F)|a)"},
+        )) {
+            assertEq(want_jit, regexEngine(row.pat, RE_Anchored), "anchored Regex " + row.name);
+            assertEq(want_jit, substEngine(row.pat, RE_Anchored), "anchored RegexSubst " + row.name);
+        }
+
+        # Unanchored (*SKIP patterns keep JIT.
+        assertEq(want_jit, regexEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP Regex");
+        assertEq(want_jit, substEngine("(?:a(*SKIP)(*FAIL)|a)", 0), "unanchored SKIP RegexSubst");
+
+        # Anchored patterns containing (*SKIP (unnamed, named, empty-name, conservative literal/comment/class)
+        # always fall back to the PCRE2 interpreter.
+        foreach hash<auto> row in ((
+            {"name": "SKIP", "pat": "(?:a(*SKIP)(*FAIL)|a)", "subj": "a"},
+            {"name": "SKIP:M with MARK", "pat": "(?:a(*MARK:M)b(*SKIP:M)(*FAIL)|a)", "subj": "a"},
+            {"name": "SKIP:foo unmatched", "pat": "(?:a(*SKIP:foo)(*FAIL)|a)", "subj": "a"},
+            {"name": "SKIP: empty name", "pat": "(?:a(*SKIP:)(*FAIL)|a)", "subj": "a"},
+            {"name": "quoted SKIP", "pat": "\\Q(*SKIP)\\Ea", "subj": "(*SKIP)a"},
+            {"name": "commented SKIP", "pat": "(?x)a # (*SKIP)\n", "subj": "a"},
+            {"name": "charclass SKIP", "pat": "[(*SKIP)]a", "subj": "(a"},
+        )) {
+            assertEq("interpreter", regexEngine(row.pat, RE_Anchored, row.subj), "anchored Regex " + row.name);
+            assertEq("interpreter", substEngine(row.pat, RE_Anchored, row.subj), "anchored RegexSubst " + row.name);
+            assertEq("interpreter", extractEngine(row.pat, RE_Anchored, row.subj), "anchored RegexExtract " + row.name);
+        }
+
+        # Length-aware scan in QoreRegexSubst::parseRT detects (*SKIP after an embedded NUL byte.
+        assertEq("interpreter", substEngine("(?:x\0|a(*SKIP)(*FAIL)|a)", RE_Anchored, "a"),
+            "anchored RegexSubst embedded NUL before SKIP");
+    }
+
+    anchoredVerbsAndSemantics() {
+        # All anchored (*SKIP forms must fail at offset 0 instead of retrying at a later offset.
+        foreach hash<auto> row in ((
+            {"pat": "a(*SKIP)(*FAIL)|b", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*SKIP)x|b", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*SKIP)x|", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "(a(*SKIP)x|b)", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*MARK:M)b(*SKIP:M)(*FAIL)|", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*MARK:M)b(*SKIP:M)x|b", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "(*:M)a(*SKIP:M)(*FAIL)|b", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*SKIP:foo)(*FAIL)|", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*SKIP:)(*FAIL)|", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "(?=(a(*SKIP)(*FAIL)))|b", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "(?>a(*SKIP)(*FAIL))|", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "(?|a(*SKIP)(*FAIL)|b)", "subj": "ab", "opts": RE_Anchored},
+            {"pat": "a(*SKIP)(*FAIL)|", "subj": "AB", "opts": RE_Anchored | RE_Caseless},
+            {"pat": "a(*SKIP)(*FAIL)|", "subj": "a\nb", "opts": RE_Anchored | RE_MultiLine},
+        )) {
+            string msg = sprintf("%y on %y opts %d", row.pat, row.subj, row.opts);
+            assertFalse(regex(row.subj, row.pat, row.opts), "match " + msg);
+            assertEq(row.subj, regex_subst(row.subj, row.pat, "-", row.opts | RE_Global), "subst " + msg);
+            assertEq((row.subj,), row.subj.splitRegex(row.pat, row.opts, False), "split " + msg);
+            assertEq((row.subj,), collect(row.subj.splitLinesRegex(row.pat, row.opts)), "iter " + msg);
+        }
+
+        # Embedded NUL before (*SKIP in RegexSubst must still use the interpreter and honor RE_Anchored.
+        {
+            RegexSubst rs("x\0|a(*SKIP)(*FAIL)|b", "-", RE_Anchored);
+            assertEq("ab", rs.subst("ab"), "embedded-NUL anchored SKIP does not retry at b");
+            assertEq("-z", rs.subst("x\0z"), "embedded-NUL first branch still matches at offset 0");
+        }
+
+        # Non-SKIP backtracking verbs, captures, alternation, nonzero global offsets, empty matches, and UTF-8
+        # under RE_Anchored (running on JIT when JIT is enabled).
+        assertFalse(regex("ab", "a(*PRUNE)(*FAIL)|b", RE_Anchored));
+        assertTrue(regex("b", "a(*PRUNE)(*FAIL)|b", RE_Anchored));
+        assertFalse(regex("ab", "a(*COMMIT)(*FAIL)|b", RE_Anchored));
+        assertTrue(regex("b", "a(*COMMIT)(*FAIL)|b", RE_Anchored));
+        assertFalse(regex("ab", "(a(*THEN)x|b)|c", RE_Anchored));
+        assertTrue(regex("c", "(a(*THEN)x|b)|c", RE_Anchored));
+        assertEq(("a",), regex_extract("ax", "(a(*ACCEPT)x|b)", RE_Anchored));
+        assertEq(("a", "a", ""), "aab".regexExtract("(a?)", RE_Global | RE_Anchored));
+        assertEq("XXb", regex_subst("aab", "a", "X", RE_Global | RE_Anchored));
+        assertEq("Xabc12345", (new RegexSubst("[a-z]+[0-9]+", "X", RE_Anchored)).subst("abc12345abc12345"));
+        assertEq(("", ""), "abc12345abc12345".splitRegex("[a-z]+[0-9]+", RE_Anchored, False));
+        assertEq(("", ""), collect("abc12345abc12345".splitLinesRegex("[a-z]+[0-9]+", RE_Anchored)));
+        assertEq(("ä",), regex_extract("äaβ", "(ä(*ACCEPT)x|a)", RE_Anchored));
+        assertTrue((new Regex("", RE_Anchored)).match("abc"));
+        assertTrue((new Regex("", RE_Anchored)).match(""));
     }
 
     corpus() {
