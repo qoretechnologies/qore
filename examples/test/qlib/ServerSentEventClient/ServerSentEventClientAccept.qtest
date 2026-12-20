@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - event streams over loopback HTTP connections to the handler of a sandboxed Program
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# ServerSentEventClient sends "Accept: text/event-stream" unless its headers option gives an Accept header
+# (qore#9583): a server that requires it, such as an HttpServer whose handler is of restricted code, refused the
+# request with 406
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientAcceptTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! the handler: sends one event with the Accept field of the request
+const HandlerSource = "%requires ServerSentEventHandler
+
+class EchoSseConnection inherits ServerSentEventHandler::ServerSentEventConnection {
+    private {
+        *string accept;
+    }
+
+    constructor(ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
+            : ServerSentEventHandler::ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+        accept = hdr.accept;
+    }
+
+    registered() {
+        send(<SseMessageInfo>{\"event\": \"accept\", \"data\": {\"accept\": accept}});
+    }
+}
+
+class EchoSseHandler inherits ServerSentEventHandler {
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        return new EchoSseConnection(self, sock, cx, hdr, cid);
+    }
+}
+
+ServerSentEventHandler sub get_handler() {
+    return new EchoSseHandler();
+}
+";
+
+#! gets the events of the stream
+class QueueObserver inherits Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> event) {
+        events.push(event);
+    }
+}
+
+class ServerSentEventClientAcceptTest inherits QUnit::Test {
+    private {
+        #! the Programs of the handlers, which must exist while their handlers serve
+        list<Program> programs();
+    }
+
+    constructor() : QUnit::Test("ServerSentEventClientAccept", "1.0") {
+        addTestCase("default Accept header", \defaultTest());
+        addTestCase("Accept header of the headers option", \optionTest());
+        addTestCase("handler of restricted code", \restrictedTest());
+        set_return_value(main());
+    }
+
+    #! returns the handler of a Program, restricted by a sandbox or not
+    private ServerSentEventHandler getHandler(bool restricted) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        if (restricted) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(HandlerSource, "handler");
+        push programs, p;
+        return p.callFunction("get_handler");
+    }
+
+    #! returns the Accept field of the request that the handler got
+    private *string getAccept(ServerSentEventHandler handler, *hash<auto> headers) {
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 2});
+        on_exit server.stop();
+        server.setDefaultHandler("events", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        ServerSentEventClient client({"url": "sse://127.0.0.1:" + port} + (headers ? {"headers": headers} : {}));
+        QueueObserver observer();
+        client.registerObserver(observer, EVENT_SSE_DATA);
+        client.connect();
+        on_exit client.disconnect();
+        return observer.events.get(HangGuard).data.accept;
+    }
+
+    defaultTest() {
+        assertEq(MimeTypeSse, getAccept(getHandler(False)));
+        # with other headers; a narrowed hash type of the option is no problem
+        assertEq(MimeTypeSse, getAccept(getHandler(False), {"X-Count": 1}));
+    }
+
+    #! the caller's field, in any case, replaces the default and is sent once
+    optionTest() {
+        assertEq("text/event-stream;q=0.9", getAccept(getHandler(False), {"accept": "text/event-stream;q=0.9"}));
+        assertEq("text/event-stream, */*", getAccept(getHandler(False), {"Accept": "text/event-stream, */*"}));
+    }
+
+    #! the server refuses a request that does not accept an event stream to a handler of restricted code (qore#7305)
+    restrictedTest() {
+        assertEq(MimeTypeSse, getAccept(getHandler(True)));
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "406", \getAccept(), (getHandler(True), {"Accept": "text/html"}));
+    }
+}

@@ -4692,6 +4692,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
+      <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)
