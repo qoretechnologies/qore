@@ -3770,7 +3770,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3792,8 +3792,10 @@
       - an authenticator can tell whether the server's own dispatch is authenticating the request with
         @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
-      - see @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
-        httputil1_6 for all changes
+      - added @ref HttpServer::isServerAuthentication() "isServerAuthentication()" so an authenticator can verify that
+        the server's own dispatch is authenticating a request with its original credentials
+      - see @ref httputil1_13, @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref
+        httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
