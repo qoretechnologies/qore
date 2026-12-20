@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+
+%exec-class QdpInputHighlightTest
+
+#! qdp's interactive mode colors the value literals of the input line (qore#9586)
+/** The line editor's syntax callback of qdp (InputHelper::highlightInput()) wraps each value literal of the input
+    line in an ANSI color code.  It used the replacement \c $& for the matched text, which Qore does not have (the
+    whole match is \c $0), so the editor showed the literal text \c $& in place of every string, number and special
+    value.  The visible text of the highlighted line must equal the input, and each token is colored once: a number
+    or keyword in a string is part of the string, and a JSON key is not colored again as a string.
+
+    The real bin/qdp script is parsed (without its %exec-class) and its highlighter called directly.
+*/
+public class QdpInputHighlightTest inherits QUnit::Test {
+    public {
+        const Yellow = "\x1b[33m";
+        const Cyan = "\x1b[36m";
+        const Magenta = "\x1b[35m";
+        const Blue = "\x1b[94m";
+        const Reset = "\x1b[0m";
+    }
+
+    private {
+        *Program qdp;
+    }
+
+    constructor() : Test("QdpInputHighlightTest", "1.0") {
+        addTestCase("qore mode", \qoreModeTest());
+        addTestCase("json mode", \jsonModeTest());
+        addTestCase("other input", \otherInputTest());
+        set_return_value(main());
+    }
+
+    #! returns @p text wrapped in @p color
+    private static string c(string color, string text) {
+        return color + text + Reset;
+    }
+
+    #! returns @p str without its ANSI SGR sequences
+    private static string visible(string str) {
+        return regex_subst(str, "\x1b\\[[0-9;]*m", "", RE_Global);
+    }
+
+    #! returns the highlighted input line; the visible text must equal the input
+    private string hl(string input, string format) {
+        if (!qdp) {
+            string qdp_src = ReadOnlyFile::readTextFile(normalize_dir(get_script_dir()) + "/../../../../bin/qdp");
+            qdp_src = regex_subst(qdp_src, '(?m)^%exec-class\s+QdpCmd\s*$', "", 0);
+            Program p(PO_NEW_STYLE);
+            p.parse(qdp_src, "qdp");
+            qdp = p;
+        }
+        string rv = qdp.callStaticMethod("InputHelper", "highlightInput", input, format);
+        assertEq(input, visible(rv), sprintf("%s: the visible text of %y is the input", format, input));
+        assertEq(-1, rv.find("$&"), sprintf("%s: %y has no literal $&", format, input));
+        return rv;
+    }
+
+    qoreModeTest() {
+        assertEq("{text: " + c(Yellow, "\"hello\"") + "}", hl("{text: \"hello\"}", "qore"));
+        assertEq("{text: " + c(Yellow, "'hello'") + "}", hl("{text: 'hello'}", "qore"));
+        assertEq("(" + c(Blue, "1") + ", " + c(Blue, "25") + ", " + c(Blue, "2.5") + ", " + c(Blue, "10.125") + ")",
+            hl("(1, 25, 2.5, 10.125)", "qore"));
+        assertEq("{a: " + c(Magenta, "True") + ", b: " + c(Magenta, "False") + ", c: " + c(Magenta, "NOTHING") + "}",
+            hl("{a: True, b: False, c: NOTHING}", "qore"));
+        assertEq("{s: " + c(Yellow, "\"x\"") + ", q: " + c(Yellow, "'y'") + ", n: " + c(Blue, "7") + ", t: "
+            + c(Magenta, "True") + "}", hl("{s: \"x\", q: 'y', n: 7, t: True}", "qore"));
+        # a number or a keyword in a string is part of the string
+        assertEq(c(Yellow, "\"a 12 True 3.5\""), hl("\"a 12 True 3.5\"", "qore"));
+        assertEq(c(Yellow, "'NOTHING 4'"), hl("'NOTHING 4'", "qore"));
+        # a quote of the other kind in a string
+        assertEq(c(Yellow, "\"it's\"") + " " + c(Yellow, "'say \"hi\"'"), hl("\"it's\" 'say \"hi\"'", "qore"));
+        # an escaped double quote does not end the string
+        assertEq(c(Yellow, "\"say \\\"hi\\\" 5\""), hl("\"say \\\"hi\\\" 5\"", "qore"));
+        # an unterminated string, identifiers with digits or keywords and JSON keywords are not colored
+        assertEq("{a: \"abc", hl("{a: \"abc", "qore"));
+        assertEq("'abc", hl("'abc", "qore"));
+        assertEq("x1 Truely NOTHINGs true false null", hl("x1 Truely NOTHINGs true false null", "qore"));
+        assertEq("", hl("", "qore"));
+    }
+
+    jsonModeTest() {
+        assertEq("{" + c(Cyan, "\"text\"") + ": " + c(Yellow, "\"hello\"") + "}", hl("{\"text\": \"hello\"}", "json"));
+        assertEq("{" + c(Cyan, "\"n\"") + ": " + c(Blue, "12") + ", " + c(Cyan, "\"f\"") + ": " + c(Blue, "1.5")
+            + ", " + c(Cyan, "\"t\"") + ": " + c(Magenta, "true") + ", " + c(Cyan, "\"u\"") + ": "
+            + c(Magenta, "false") + ", " + c(Cyan, "\"z\"") + ": " + c(Magenta, "null") + "}",
+            hl("{\"n\": 12, \"f\": 1.5, \"t\": true, \"u\": false, \"z\": null}", "json"));
+        # white space between a key and its colon is kept
+        assertEq("{" + c(Cyan, "\"a\"") + " \t: " + c(Blue, "1") + "}", hl("{\"a\" \t: 1}", "json"));
+        # a key, a number or a keyword in a value string is part of the string
+        assertEq("{" + c(Cyan, "\"a\"") + ": " + c(Yellow, "\"true 12 \\\"k\\\": null\"") + "}",
+            hl("{\"a\": \"true 12 \\\"k\\\": null\"}", "json"));
+        # an escaped quote in a key
+        assertEq("{" + c(Cyan, "\"a\\\"b\"") + ":" + c(Yellow, "\"c\"") + "}", hl("{\"a\\\"b\":\"c\"}", "json"));
+        assertEq("[" + c(Blue, "1") + ", " + c(Yellow, "\"x\"") + ", " + c(Magenta, "null") + ", [" + c(Blue, "2.25")
+            + "]]", hl("[1, \"x\", null, [2.25]]", "json"));
+        # Qore keywords and single-quoted strings are not JSON
+        assertEq("True False NOTHING 'x'", hl("True False NOTHING 'x'", "json"));
+        assertEq("{" + c(Cyan, "\"a\"") + ": \"b", hl("{\"a\": \"b", "json"));
+        assertEq("", hl("", "json"));
+    }
+
+    otherInputTest() {
+        # slash commands: the command name in cyan
+        assertEq(c(Cyan, "/use") + " \"msg\" 1", hl("/use \"msg\" 1", "qore"));
+        assertEq(c(Cyan, "/help"), hl("/help", "json"));
+        # YAML input is not highlighted
+        assertEq("a: \"b\"\nc: 1", hl("a: \"b\"\nc: 1", "yaml"));
+    }
+}
