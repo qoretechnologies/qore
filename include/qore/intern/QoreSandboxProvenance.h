@@ -233,10 +233,16 @@ private:
 
     @param v the value
     @param desc if not nullptr and the value does not pass, set to a description of the value that does not
+    @param deep true for the deep check
+    @param governed true if code that a sandbox governs makes the value process-wide (a lazy shared value that it
+    created, qore#8245): a callback is then also refused if it is bound to an object or of a kind that the check does
+    not know (the rule of a registration of such code)
+    @param bound_callback if not nullptr, set to true if the value was refused for such a callback
 
     @return true if the value passes
 */
-DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true);
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true,
+        bool governed = false, bool* bound_callback = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),

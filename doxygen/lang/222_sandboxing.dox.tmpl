@@ -1288,8 +1288,19 @@ authenticate();
     to a function or a static method) or is a closure built by code that no sandbox governs; a call reference to a
     method bound to an object, or to a pseudo-method of an object, is refused whoever created it (also in
     \c callDetached() or by the host), as every later caller of the registry would reach the object, and so is a
-    callback of @ref Qore::SandboxManager::bindCall() "SandboxManager::bindCall()" whose own callback is one; the
-    objects that an accepted closure captured or is bound to are not frozen by the registration.  The no-value form
+    callback of @ref Qore::SandboxManager::bindCall() "SandboxManager::bindCall()", a capability (of
+    \c SandboxManager::createSystemPolicyCall(), \c createTrustedBuildCall() or \c createSystemThreadCall(), or the
+    guard of a thread capability that \c get_thread_capability() returns) whose own callback is one, and a call
+    reference of a kind that the check does not know (such as a call reference class of a binary module), as the
+    check cannot see what it calls.  As the check walks everything that the value holds, an object of the host whose
+    member holds such a call reference, a closure built in \c callDetached() that captured one, a detached-created
+    bound method reference planted inside a host closure's object, and an unknown call-reference kind anywhere (even
+    captured by a host closure) are refused as well; inside a closure built by trusted code outside \c callDetached(),
+    a bound method reference that trusted code also created outside \c callDetached() is admitted as trusted code's
+    choice.  The value
+    that the builder of a process-shared lazy value that such code created returns follows the same rule when it is
+    built, as every caller of \c get() reaches it.  The objects that an accepted closure captured or is bound to are
+    not frozen by the registration.  The no-value form
     @ref Qore::SandboxManager::checkProcessWideRegistration() "SandboxManager::checkProcessWideRegistration()"
     (\c qore_check_process_wide_registration(), \c QORE_HAVE_CHECK_PROCESS_WIDE_REGISTRATION) refuses code that any
     sandbox governs, for a registry that cannot name the values that it stores.  Where the registration is only a

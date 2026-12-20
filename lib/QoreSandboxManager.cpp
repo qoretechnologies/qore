@@ -5610,15 +5610,19 @@ public:
     }
 
     //! Makes the check the check of a registration or publication of code that a sandbox governs (qore#8245)
-    /** A callback is then accepted only if it is bound to no object (a function or a static method) or is a closure
-        built by code that no sandbox governs: a method reference bound to an object (also to a pseudo-method of an
-        object) is refused (see boundCallback()), also as the callback of a bound callback or capability
+    /** A callback is then accepted only if it is of a kind that the check knows to be bound to no object (a function
+        or a static method), a closure built by code that no sandbox governs, a pseudo-method reference whose value
+        passes, or a bound callback or capability whose callback passes (qore_call_reference_registration_kind()): a
+        method reference bound to an object (also to a pseudo-method of an object) and a call reference of a class
+        that the check does not know are refused (see boundCallback()), also as the callback of a bound callback or
+        capability; fails closed
     */
     void setGovernedRegistration() {
         governed_registration = true;
     }
 
-    //! true if the check failed for a callback bound to an object (see setGovernedRegistration())
+    //! true if the check failed for a callback bound to an object, or of a kind that it does not know (see
+    //! setGovernedRegistration())
     bool boundCallback() const {
         return bound_callback_found;
     }
@@ -6246,23 +6250,34 @@ private:
         }
         // code that a sandbox governs registers no callback bound to an object, whoever created it: the
         // callback would let every later caller reach the object that governed code chose; only a function, a static
-        // method or a closure built by code that no sandbox governs (checked below) is registered (qore#8245).  What
+        // method or a closure built by code that no sandbox governs (checked below) is registered, and a pseudo-method
+        // reference, a bound callback or a capability whose value or callback passes (checked below); the check
+        // fails closed: a class that it does not know is refused, as it cannot see what it calls (qore#8245).  What
         // such a closure captured (the object of the method that created it, for example, with the method references
         // that its members hold) was chosen by that code, not by the governed code: a call reference bound to an
         // object there is not refused for that if such code created it too, outside a detached call; one created in a
-        // detached call is governed code's choice (it may have stored it in an object of the host), and is refused
-        if (governed_registration && (!trusted_capture_depth || qore_call_reference_created_detached(ref))) {
-            if (dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)
-                    || dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(ref)
-                    || dynamic_cast<const MethodCallReferenceNode*>(ref)
-                    || dynamic_cast<const RunTimePinnedMemberReferenceNode*>(ref)
-                    || dynamic_cast<const QorePinnedDirectMemberNode*>(ref)) {
-                return failBoundCallback("a call reference to a method bound to an object");
+        // detached call is governed code's choice (it may have stored it in an object of the host), and is refused;
+        // an unknown call-reference class is always refused
+        if (governed_registration) {
+            switch (qore_call_reference_registration_kind(ref)) {
+                case QCRK_BOUND_METHOD:
+                    if (!trusted_capture_depth || qore_call_reference_created_detached(ref)) {
+                        return failBoundCallback("a call reference to a method bound to an object");
+                    }
+                    break;
+                case QCRK_UNKNOWN:
+                    return failBoundCallback("a call reference of a kind that the check does not know");
+                case QCRK_PSEUDO_METHOD:
+                    // a reference to a pseudo-method of an object (\o.className()) is made as a method reference,
+                    // refused above; a pseudo-method reference holds plain data, whose value is checked below
+                    assert(static_cast<const RunTimePseudoMethodReferenceNode*>(ref)->getValue().getType()
+                        != NT_OBJECT);
+                    break;
+                case QCRK_UNBOUND:
+                case QCRK_CLOSURE:
+                case QCRK_HOLDER:
+                    break;
             }
-            // a reference to a pseudo-method of an object (\o.className()) is made as a method reference, refused
-            // above; a pseudo-method reference holds plain data, whose value is checked below
-            assert(!dynamic_cast<const RunTimePseudoMethodReferenceNode*>(ref)
-                || static_cast<const RunTimePseudoMethodReferenceNode*>(ref)->getValue().getType() != NT_OBJECT);
         }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
         // whether the provenance names a sandbox, and the restrictions that it records, read before it is released
@@ -6280,8 +6295,9 @@ private:
                 creation->deref();
             }
         }
-        // the callback that a capability or bound callback calls
-        const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref);
+        // the callback that a capability or bound callback calls (also a system thread capability and the guard of a
+        // thread capability, which are not bindings: qore#8245)
+        const ResolvedCallReferenceNode* bound = qore_get_call_reference_held_callback(ref);
         // the code that the reference runs: a closure's, function's or method's Program; the code of a bound callback
         // is its callback's, which a deep check judges below on its own (qore#8245: the Program of the wrapper is the
         // one that created its callback, not the one whose code it runs)
@@ -7399,10 +7415,11 @@ private:
                 return -1;
             }
         }
-        if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        // the callback of a bound callback or capability, which the check follows too (qore#8245)
+        if (const ResolvedCallReferenceNode* bound = qore_get_call_reference_held_callback(ref)) {
             work.push_back(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)));
             if (qore_registered_mark_trace) [[unlikely]] {
-                traceEdge(work.back(), v.getInternalNode(), " -> <the callback of a bound callback>");
+                traceEdge(work.back(), v.getInternalNode(), " -> <the callback of a bound callback or capability>");
             }
         }
         // the object that the code runs with: the object of a method reference, or the object that a closure is bound
@@ -7663,8 +7680,8 @@ bool qore_caller_under_isolation_domain() {
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
 //! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
-//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set); 10 a callback bound to
-//! an object that governed code registers (\a desc set; qore#8245)
+//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set); 11 a callback bound to
+//! an object or of an unknown kind that governed code registers (\a desc set; qore#8245)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
         QoreRegisteredObjectList* collect, bool* governed, bool publication) {
     assert(values || !count);
@@ -7705,7 +7722,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
                     return 8;
                 }
                 if (check->boundCallback()) {
-                    return 10;
+                    return 11;
                 }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
@@ -7718,9 +7735,17 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 }
 }
 
-bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep) {
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool governed,
+        bool* bound_callback) {
     QoreDetachedValueCheck check(desc, deep);
-    return check.check(v, 0);
+    if (governed) {
+        check.setGovernedRegistration();
+    }
+    bool rv = check.check(v, 0);
+    if (bound_callback) {
+        *bound_callback = !rv && check.boundCallback();
+    }
+    return rv;
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
@@ -8556,11 +8581,12 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "sandboxes), so the publication can neither freeze it nor leave it to another sandbox; nothing was "
                 "marked as shared", what, desc.c_str());
             return;
-        case 10:
-            // a callback bound to an object that governed code registers (qore#8245)
+        case 11:
+            // a callback bound to an object or of an unknown kind that governed code registers (qore#8245)
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: a "
                 "registered callback is called by the code of every Program in the process, which would reach the "
-                "object that it is bound to; register a function, a static method or a closure built in trusted code%s",
+                "object that it is bound to, or what a callback of a kind that the check does not know holds; register "
+                "a function, a static method or a closure built in trusted code%s",
                 what, desc.c_str(), publication ? "; nothing was marked as shared" : "");
             return;
         default:

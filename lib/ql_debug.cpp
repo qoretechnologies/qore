@@ -60200,6 +60200,42 @@ static QoreValue f_dbg_fail_next_program_creation_checks(const QoreListNode* par
 #endif
 
 #ifdef DEBUG
+namespace {
+//! A call reference of a class that the registration check of governed code does not classify, which calls its
+//! callback (qore#8245): for the tests that the check refuses every class that it does not know
+class QoreDbgUnclassifiedCallReference final : public ResolvedCallReferenceNode {
+public:
+    QoreDbgUnclassifiedCallReference(const ResolvedCallReferenceNode* callback) : callback(callback->refRefSelf()) {
+    }
+
+    QoreValue execValue(const QoreListNode* args, ExceptionSink* xsink) const override {
+        return callback->execValue(args, xsink);
+    }
+
+    QoreFunction* getFunction() const override {
+        return callback->getFunction();
+    }
+
+protected:
+    bool derefImpl(ExceptionSink* xsink) override {
+        callback->deref(xsink);
+        return ResolvedCallReferenceNode::derefImpl(xsink);
+    }
+
+private:
+    ResolvedCallReferenceNode* const callback;
+};
+}
+
+//! Returns a call reference of a class that the registration check of governed code does not classify, which calls
+//! \a callback (qore#8245)
+static QoreValue f_dbg_unclassified_call_reference(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const ResolvedCallReferenceNode* callback = get_param_value(params, 0).get<const ResolvedCallReferenceNode>();
+    assert(callback);
+    return new QoreDbgUnclassifiedCallReference(callback);
+}
+
 //! Sets the code that the next process-wide registration check of the calling thread runs between its walk of the
 //! values and the mark of their objects, or that its next walk of what the objects that it attaches to a registered
 //! object hold runs before it starts (qore#7882)
@@ -62081,6 +62117,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_fail_next_resolutions", f_dbg_sandbox_fail_next_resolutions,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "count");
+    qns.addBuiltinVariant("dbg_unclassified_call_reference", f_dbg_unclassified_call_reference, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, codeTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "callback");
     qns.addBuiltinVariant("dbg_registration_mark_hook", f_dbg_registration_mark_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registered_change_check_stop", f_dbg_registered_change_check_stop, QCF_NO_FLAGS,

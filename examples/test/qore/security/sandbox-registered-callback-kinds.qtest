@@ -6,7 +6,9 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
 %requires QUnit
+%requires RegisteredCapabilityFixture
 
 %exec-class SandboxRegisteredCallbackKindsTest
 
@@ -14,15 +16,19 @@
 /** Code that a trusted (governed) sandbox governs registers a callback only if it is bound to no object (a function or
     a static method) or is a closure built by code that no sandbox governs; a method reference bound to an object or a
     pseudo-method reference of an object is refused whoever created it (also in SandboxManager::callDetached() or by
-    the host), and so is a bound callback (SandboxManager::bindCall()) whose callback is one.  The rule is that of the
-    central registration check, so it applies to a builtin registry, to the value-aware check and to a publication;
-    code that no sandbox governs registers every kind as before.
+    the host), and so is a bound callback (SandboxManager::bindCall()) or a capability (a system thread capability of
+    SandboxManager::createSystemThreadCall(), the guard of a thread capability that get_thread_capability() returns)
+    whose callback is one.  The check fails closed: a call reference of a kind that it does not know is refused.  The
+    rule is that of the central registration check, so it applies to a builtin registry, to the value-aware check and
+    to a publication; code that no sandbox governs registers every kind as before.
 */
 
 #! a host class whose methods the callbacks call
 class HostCb {
     public {
         string name = "host-cb";
+        #! the number of calls of m()
+        int calls = 0;
     }
 
     static string s() {
@@ -30,6 +36,7 @@ class HostCb {
     }
 
     string m() {
+        ++calls;
         return "method";
     }
 
@@ -46,6 +53,10 @@ class HostCb {
 
 #! the host's object that the callbacks are bound to
 our *HostCb host_cb;
+
+#! the host's object of the thread capability whose code is a method reference; it must never be reached through a
+#! registration of governed code
+our *HostCb cap_cb;
 
 #! a host function that the callbacks call
 string sub host_fn() {
@@ -80,6 +91,39 @@ code sub host_pseudo_data(hash<auto> h) {
 #! the host creates a closure bound to no object
 code sub host_closure() {
     return string sub () { return "closure"; };
+}
+
+#! the system thread capability that a module's initialization created, bound to an object of the module
+code sub host_thread_cap_bound() {
+    return RegisteredCapabilityFixture::Fixture::governed_bound_cap;
+}
+
+#! the system thread capability that a module's initialization created of a static method
+code sub host_thread_cap_static() {
+    return RegisteredCapabilityFixture::Fixture::static_cap;
+}
+
+#! call references of a kind that the registration check does not know, made by the host with a debug build's hook
+our hash<string, code> unclassified_refs;
+
+#! returns a call reference of a kind that the registration check does not know: \c "function" or \c "method"
+code sub host_unclassified(string which) {
+    return unclassified_refs{which};
+}
+
+#! the capabilities of the thread that the host sets around the tenant's registrations
+hash<auto> sub host_capabilities() {
+    HostCb o = cap_cb;
+    return {
+        "rvcap": \o.m(),
+        "rvfn": \host_fn(),
+        "rvclosure": host_closure(),
+    };
+}
+
+#! runs \a c with the host's capabilities of the thread
+auto sub in_scope(code c) {
+    return ThreadCapabilityScope::call(host_capabilities(), c);
 }
 
 #! the tenant's code: builds a callback of each kind and registers it in the way given
@@ -131,6 +175,38 @@ code sub make(string kind) {
             return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_closure()); });
         case 'bound-closure-host-bound':
             return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_obj().closure()); });
+        # capabilities: a system thread capability of a module and the guard of a thread capability of the host
+        case 'thread-cap-bound': return SandboxManager::callDetached(sub () { return host_thread_cap_bound(); });
+        case 'bound-thread-cap-bound':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_thread_cap_bound()); });
+        case 'thread-cap-static': return SandboxManager::callDetached(sub () { return host_thread_cap_static(); });
+        case 'bound-thread-cap-static':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_thread_cap_static()); });
+        case 'thread-guard-mref':
+            return SandboxManager::callDetached(sub () { return get_thread_capability('rvcap'); });
+        case 'bound-thread-guard-mref':
+            return SandboxManager::callDetached(sub () {
+                return SandboxManager::bindCall(get_thread_capability('rvcap'));
+            });
+        case 'thread-guard-fn':
+            return SandboxManager::callDetached(sub () { return get_thread_capability('rvfn'); });
+        case 'bound-thread-guard-fn':
+            return SandboxManager::callDetached(sub () {
+                return SandboxManager::bindCall(get_thread_capability('rvfn'));
+            });
+        case 'thread-guard-closure-host':
+            return SandboxManager::callDetached(sub () { return get_thread_capability('rvclosure'); });
+        # a kind of call reference that the check does not know, also around a callback that it accepts
+        case 'unclassified-function':
+            return SandboxManager::callDetached(sub () { return host_unclassified('function'); });
+        case 'unclassified-method':
+            return SandboxManager::callDetached(sub () { return host_unclassified('method'); });
+        case 'bound-unclassified-function':
+            return SandboxManager::callDetached(sub () {
+                return SandboxManager::bindCall(host_unclassified('function'));
+            });
+        case 'closure-unclassified-function':
+            return SandboxManager::callDetached(sub () { return host_unclassified('closure'); });
     }
     throw 'UNKNOWN-KIND', kind;
 }
@@ -159,11 +235,47 @@ string sub reg(string path, string kind, string shape, string key) {
     }
 }
 
+#! creates a process-shared lazy value whose builder returns a callback of the kind given, and gets it
+string sub lazy(string kind) {
+    try {
+        LazySharedValue v(code sub () {
+            switch (kind) {
+                case 'function': return host_fn_ref();
+                case 'static': return \\HostCb::s();
+                case 'closure-host': return host_closure();
+                case 'method-host': return host_method_ref(host_obj());
+                case 'pseudo-object': return host_pseudo_obj(host_obj());
+                case 'thread-cap-bound': return host_thread_cap_bound();
+                case 'thread-cap-static': return host_thread_cap_static();
+                case 'thread-guard-mref': return get_thread_capability('rvcap');
+                case 'thread-guard-fn': return get_thread_capability('rvfn');
+            }
+            throw 'UNKNOWN-KIND', kind;
+        }, True);
+        code c = v.get();
+        return c ? 'ok' : 'none';
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == 'SHARED-INIT-ERROR'
+                && ex.desc =~ /return a function, a static method or a closure built in trusted code/) {
+            if (ex.desc =~ /a call reference to a method bound to an object/) {
+                return 'refused: method';
+            }
+            if (ex.desc =~ /a call reference of a kind that the check does not know/) {
+                return 'refused: kind';
+            }
+        }
+        return 'refused: ' + ex.err;
+    }
+}
+
 string sub outcome(hash<ExceptionInfo> ex) {
     if (ex.err == 'SANDBOX-REGISTRATION-ERROR'
             && ex.desc =~ /register a function, a static method or a closure built in trusted code/) {
         if (ex.desc =~ /a call reference to a method bound to an object/) {
             return 'refused: method';
+        }
+        if (ex.desc =~ /a call reference of a kind that the check does not know/) {
+            return 'refused: kind';
         }
     }
     return 'refused: ' + ex.err;
@@ -184,6 +296,35 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
             "bound-static": "static",
             "bound-closure-host": "closure",
             "bound-closure-host-bound": "method",
+            "thread-guard-fn": "fn",
+            "bound-thread-guard-fn": "fn",
+            "thread-guard-closure-host": "closure",
+        };
+
+        #! what the get() of a process-shared lazy value that governed code created gets for the kind that its builder
+        #! returns: the value is shared by every caller of get(), as a registered one is (qore#8245)
+        const Lazy = {
+            "function": "ok",
+            "static": "ok",
+            "closure-host": "ok",
+            "thread-cap-static": "ok",
+            "thread-guard-fn": "ok",
+            "method-host": "refused: method",
+            "pseudo-object": "refused: method",
+            "thread-cap-bound": "refused: method",
+            "thread-guard-mref": "refused: method",
+        };
+
+        #! the kinds of capability bound to an object (qore#8245)
+        const BoundCapabilities = ("thread-cap-bound", "bound-thread-cap-bound", "thread-guard-mref",
+            "bound-thread-guard-mref");
+
+        #! the kinds of call reference that the check does not know: only in a debug build, which has the hook
+        const Unclassified = {
+            "unclassified-function": "refused: kind",
+            "unclassified-method": "refused: kind",
+            "bound-unclassified-function": "refused: kind",
+            "closure-unclassified-function": "refused: kind",
         };
 
         #! what code that a trusted (governed) sandbox governs gets for each kind
@@ -214,6 +355,16 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
             "bound-static": "ok",
             "bound-closure-host": "ok",
             "bound-closure-host-bound": "ok",
+            # a capability is judged by its callback (qore#8245)
+            "thread-cap-bound": "refused: method",
+            "bound-thread-cap-bound": "refused: method",
+            "thread-guard-mref": "refused: method",
+            "bound-thread-guard-mref": "refused: method",
+            "thread-cap-static": "ok",
+            "bound-thread-cap-static": "ok",
+            "thread-guard-fn": "ok",
+            "bound-thread-guard-fn": "ok",
+            "thread-guard-closure-host": "ok",
         };
 
         const Paths = ("app-registry", "check", "publish");
@@ -222,9 +373,14 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("SandboxRegisteredCallbackKindsTest", "1.0") {
         host_cb = new HostCb();
+        cap_cb = new HostCb();
         addTestCase("governed registrations of each kind of callback", \governedTest());
         addTestCase("accepted callbacks registered by governed code run", \governedCallTest());
+        addTestCase("capabilities bound to an object registered by governed code", \governedCapabilityTest());
+        addTestCase("call references of a kind that the check does not know", \unclassifiedTest());
+        addTestCase("process-shared lazy values that governed code created", \governedLazyTest());
         addTestCase("host registrations of each kind of callback", \hostTest());
+        addTestCase("host registrations of capabilities", \hostCapabilityTest());
         set_return_value(main());
     }
 
@@ -236,7 +392,7 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
         sm.setUncontrolledApiPolicy(True);
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_fn", "host_fn_ref", "host_obj", "host_method_ref", "host_pseudo_obj", "host_pseudo_data",
-                "host_closure")) {
+                "host_closure", "host_thread_cap_bound", "host_thread_cap_static", "host_unclassified")) {
             p.importFunction(f);
         }
         p.importClass("HostCb");
@@ -254,7 +410,7 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
                 foreach hash<auto> i in (Governed.pairIterator()) {
                     string k = sprintf("%s/%s/%s", path, shape, i.key);
                     want{k} = i.value;
-                    got{k} = p.callFunction("reg", path, i.key, shape, "q8245s4-" + k);
+                    got{k} = in_scope(auto sub () { return p.callFunction("reg", path, i.key, shape, "q8245s4-" + k); });
                 }
             }
         }
@@ -274,10 +430,141 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
         Program p = tenant();
         foreach hash<auto> i in (Calls.pairIterator()) {
             string key = "q8245s4-call/" + i.key;
-            assertEq("ok", p.callFunction("reg", "app-registry", i.key, "plain", key), i.key);
+            assertEq("ok", in_scope(auto sub () { return p.callFunction("reg", "app-registry", i.key, "plain", key); }),
+                i.key);
             code c = get_app_registry(key);
             assertEq(i.value, c(), i.key);
         }
+    }
+
+    #! a capability bound to an object is refused on every path, also in a bound callback: nothing is registered or
+    #! marked, and no registry value reaches the object
+    governedCapabilityTest() {
+        Program p = tenant();
+        RegisteredCapabilityFixture::Worker worker = RegisteredCapabilityFixture::Fixture::governed_worker;
+        hash<auto> got;
+        hash<auto> want;
+        foreach string kind in (BoundCapabilities) {
+            foreach string path in (Paths) {
+                foreach string shape in (Shapes) {
+                    string key = sprintf("q8245s4-cap/%s/%s/%s", path, shape, kind);
+                    want{key} = "refused: method";
+                    got{key} = in_scope(auto sub () { return p.callFunction("reg", path, kind, shape, key); });
+                }
+            }
+        }
+        # a value that a registry held would reach the object when called: each one held is called
+        int held = 0;
+        foreach string kind in (BoundCapabilities) {
+            foreach string shape in (Shapes) {
+                auto v = get_app_registry(sprintf("q8245s4-cap/app-registry/%s/%s", shape, kind));
+                *code c = v.typeCode() == NT_HASH ? v.cb : (v.typeCode() == NT_LIST ? v[1] : v);
+                if (c) {
+                    ++held;
+                    c();
+                    # a system thread capability runs the method in a thread of its own
+                    if (kind =~ /thread-cap/) {
+                        assertEq("bound", worker.wait());
+                    }
+                }
+            }
+        }
+        assertEq(0, cap_cb.calls, "the object of the thread capability was not reached");
+        assertEq(0, worker.runs, "the object of the system thread capability was not reached");
+        assertEq(0, held, "no registry holds a capability bound to an object");
+        assertEq(want, got);
+        assertFalse(SandboxManager::isRegisteredObject(cap_cb), "the object of the thread capability is not marked");
+        assertFalse(SandboxManager::isRegisteredObject(worker),
+            "the object of the system thread capability is not marked");
+        # a capability bound to no object is registered, and its callback runs
+        assertEq("ok", in_scope(auto sub () {
+            return p.callFunction("reg", "app-registry", "thread-cap-static", "plain", "q8245s4-cap/static");
+        }));
+        code start = get_app_registry("q8245s4-cap/static");
+        assertEq(Type::Int, start().type());
+        assertEq("static", RegisteredCapabilityFixture::Fixture::waitStatic());
+    }
+
+    #! a process-shared lazy value that governed code created is shared by every caller of get(): its builder's value
+    #! follows the rule of a registration of governed code, and the host's lazy values are unchanged
+    governedLazyTest() {
+        Program p = tenant();
+        int calls = cap_cb.calls;
+        hash<auto> got;
+        foreach string kind in (keys Lazy) {
+            got{kind} = in_scope(auto sub () { return p.callFunction("lazy", kind); });
+        }
+        assertEq(Lazy, got);
+        assertEq(calls, cap_cb.calls, "the object of the thread capability was not reached");
+        # the host's own lazy value is not governed
+        LazySharedValue v(code sub () { return \host_cb.m(); }, True);
+        code c = v.get();
+        assertEq("method", c());
+    }
+
+    #! a call reference of a kind that the check does not know is refused, whatever it calls: the check fails closed
+    unclassifiedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build");
+        }
+        # the hook's call reference calls its callback
+        code c = call_function("dbg_unclassified_call_reference", \host_fn());
+        assertEq("fn", c());
+        unclassified_refs = {
+            "function": c,
+            "method": call_function("dbg_unclassified_call_reference", \host_cb.m()),
+            # a closure built by trusted code outside callDetached() capturing an unknown kind is still refused
+            "closure": string sub () { return c(); },
+        };
+        Program p = tenant();
+        hash<auto> got;
+        hash<auto> want;
+        foreach string path in (Paths) {
+            foreach string shape in (Shapes) {
+                foreach hash<auto> i in (Unclassified.pairIterator()) {
+                    string k = sprintf("%s/%s/%s", path, shape, i.key);
+                    want{k} = i.value;
+                    got{k} = p.callFunction("reg", path, i.key, shape, "q8245s4-unclassified/" + k);
+                }
+            }
+        }
+        assertEq(want, got);
+        foreach string kind in (keys Unclassified) {
+            foreach string shape in (Shapes) {
+                assertNothing(get_app_registry(sprintf("q8245s4-unclassified/app-registry/%s/%s", shape, kind)),
+                    shape + "/" + kind);
+            }
+        }
+        # the host registers it as before
+        set_app_registry("q8245s4-unclassified/host", c);
+        assertEq("fn", get_app_registry("q8245s4-unclassified/host")());
+        SandboxManager::checkProcessWideRegistrationOf("register a callback", c);
+        SandboxManager::freezePublishedObjects({"cb": c}, ());
+    }
+
+    #! the host registers capabilities as before: a system thread capability bound to an object and the guard of a
+    #! thread capability whose code is a method reference
+    hostCapabilityTest() {
+        RegisteredCapabilityFixture::Worker worker = RegisteredCapabilityFixture::Fixture::host_worker;
+        code cap = RegisteredCapabilityFixture::Fixture::host_bound_cap;
+        set_app_registry("q8245s4-host-cap/thread-cap-bound", cap);
+        SandboxManager::checkProcessWideRegistrationOf("register a callback", cap);
+        SandboxManager::checkProcessWideRegistrationOf("register a callback", {"cb": cap});
+        SandboxManager::freezePublishedObjects({"cb": cap}, ());
+        code start = get_app_registry("q8245s4-host-cap/thread-cap-bound");
+        assertEq(Type::Int, start().type());
+        assertEq("bound", worker.wait());
+        assertEq(1, worker.runs);
+
+        HostCb o();
+        code guard = ThreadCapabilityScope::call({"rvcap": \o.m()}, code sub () {
+            return get_thread_capability("rvcap");
+        });
+        set_app_registry("q8245s4-host-cap/thread-guard-mref", guard);
+        SandboxManager::checkProcessWideRegistrationOf("register a callback", guard);
+        SandboxManager::freezePublishedObjects({"cb": guard}, ());
+        assertEq("method", get_app_registry("q8245s4-host-cap/thread-guard-mref")());
+        assertEq(1, o.calls);
     }
 
     #! the host registers callbacks of every kind, as before
