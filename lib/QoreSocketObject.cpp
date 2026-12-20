@@ -1876,42 +1876,45 @@ public:
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, Action action,
             int32_t stream_id, const char* path, const QoreHashNode* headers)
             : sock(sock), action(action), stream_id(stream_id), path(path ? path : "") {
-        sock->ref();
         qore_socket_object_set_h2_headers(header_map, headers, text_error);
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, Action action,
             int32_t stream_id, int status_code, const QoreHashNode* headers, const void* body_ptr = nullptr,
             size_t body_len = 0)
             : sock(sock), action(action), stream_id(stream_id), status_code(status_code) {
-        sock->ref();
         qore_socket_object_set_h2_headers(header_map, headers, text_error);
         if (body_ptr && body_len) {
-            body = new BinaryNode;
-            body->append(body_ptr, body_len);
+            SimpleRefHolder<BinaryNode> b(new BinaryNode);
+            b->append(body_ptr, body_len);
+            body = b.release();
         }
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, const QoreHashNode* headers,
             const void* body_ptr, size_t body_len, bool streaming, bool wake_controller, ExceptionSink* xsink)
             : sock(sock), action(Action::Request), streaming(streaming), wake_controller(wake_controller) {
-        sock->ref();
         qore_get_http2_request_headers(headers, method, path, request_headers, xsink);
         if (body_ptr && body_len) {
-            body = new BinaryNode;
-            body->append(body_ptr, body_len);
+            SimpleRefHolder<BinaryNode> b(new BinaryNode);
+            b->append(body_ptr, body_len);
+            body = b.release();
         }
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, int32_t stream_id,
             const BinaryNode* data, bool end_stream, bool ws_close = false)
             : sock(sock), action(Action::StreamData), stream_id(stream_id), end_stream(end_stream),
             ws_close(ws_close) {
-        sock->ref();
         if (data && data->size()) {
-            body = new BinaryNode;
-            body->append(data->getPtr(), data->size());
+            SimpleRefHolder<BinaryNode> b(new BinaryNode);
+            b->append(data->getPtr(), data->size());
+            body = b.release();
         }
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, Action action,
@@ -1932,8 +1935,8 @@ public:
             int status_code, const QoreHashNode* headers, InputStream* input_stream, int64_t content_length)
             : sock(sock), action(Action::StreamingResponseWithStream), stream_id(stream_id),
             status_code(status_code), input_stream(input_stream), content_length(content_length) {
-        sock->ref();
         qore_socket_object_set_h2_headers(header_map, headers, text_error);
+        sock->ref();
     }
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
@@ -2196,9 +2199,9 @@ public:
             : sock(sock), action(streaming ? Action::RequestStreaming : Action::Request),
             method(method ? method : ""), path(path ? path : ""), use_first_session(true),
             wake_controller(wake_controller) {
-        sock->ref();
         qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setBody(body_ptr, body_len);
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectQuicEnqueuePollOperation(QoreSocketObject* sock, Action action,
@@ -2208,9 +2211,9 @@ public:
             end_stream(end_stream), ws_close(ws_close) {
         assert(!ws_close || action == Action::StreamData);
         assert(action == Action::ClientStreamData || action == Action::StreamData || action == Action::Datagram);
-        sock->ref();
         use_first_session = action == Action::ClientStreamData;
         setBody(body_ptr, body_len);
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectQuicEnqueuePollOperation(QoreSocketObject* sock, Action action,
@@ -2220,10 +2223,10 @@ public:
             status_code(status_code) {
         assert(action == Action::Response || action == Action::ResponseStreaming
             || action == Action::ConnectResponse || action == Action::Trailers);
-        sock->ref();
         use_first_session = action == Action::Trailers;
         qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setBody(body_ptr, body_len);
+        sock->ref();
     }
 
     DLLLOCAL QoreSocketObjectQuicEnqueuePollOperation(QoreSocketObject* sock, Action action,
@@ -2256,9 +2259,9 @@ public:
             bool ref_input_stream)
             : sock(sock), action(Action::StreamingResponseWithStream), session_id(session_id),
             stream_id(stream_id), status_code(status_code) {
-        sock->ref();
         qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setInputStream(input_stream, ref_input_stream);
+        sock->ref();
     }
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {

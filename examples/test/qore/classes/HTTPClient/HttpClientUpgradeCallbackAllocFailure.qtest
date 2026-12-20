@@ -7,9 +7,25 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
 %requires ../../../HashAllocFailureSweep.qm
+%requires ../../../TestCertificates.qm
 
 %exec-class HttpClientUpgradeCallbackAllocFailureTest
+
+class PlainAllocHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "text/plain; charset=utf-8; format=flowed",
+            },
+            "body": "ok",
+        };
+    }
+}
 
 #! The hash given to the receive callback of a WebSocket upgrade is freed when it cannot be built (qore#8772)
 /** HTTPClient::sendWithRecvCallback() with a WebSocket upgrade request gives the callback the response header, the
@@ -236,10 +252,53 @@ sub setup() {
     next.connect();
 }
 " + PollOp;
+
+        #! minimal swept code for HTTP/2 and HTTP/3 poll sweeps (in-process HttpServer)
+        const H23CommonSource = "class CountedClient inherits HTTPClient {
+    public {
+        static int created = 0;
+        static int destroyed = 0;
+    }
+
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+        ++created;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+list<int> sub counts() {
+    return (CountedClient::created, CountedClient::destroyed);
+}
+
+sub teardown() {
+}
+";
+
+        const H23PollConnectedSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    next.connect();
+}
+" + PollOp;
+
+        const H23PollEventsSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    next.setEventQueue(new Queue());
+    next.connect();
+}
+" + PollOp;
     }
 
     constructor() : QUnit::Test("HttpClientUpgradeCallbackAllocFailure", "1.0") {
         addTestCase("the receive callback of a WebSocket upgrade", \upgradeCallbackTest());
+        addTestCase("HTTP/2 poll request allocation failure", \http2PollAllocFailureTest());
+        addTestCase("HTTP/3 poll request allocation failure", \http3PollAllocFailureTest());
         set_return_value(main());
     }
 
@@ -431,5 +490,116 @@ sub setup() {
                 assertEq(counts[0], counts[1], what + ": the client is freed");
             }
         }
+    }
+
+    #! Runs the connected and connected-with-events poll allocation-failure sweeps over HTTP/2 or HTTP/3 (qore#9588)
+    private runHttp23PollSweep(string http_version, bool quic) {
+        # Warm up one server+client cycle so one-time module/TLS/nghttp2/ngtcp2 caches are already populated
+        {
+            HttpServer warm(<HttpServerOptionInfo>{
+                "logger": new Logger("h23-alloc-warm", LoggerLevel::getLevelError()),
+            });
+            warm.setDefaultHandler("plain", new PlainAllocHandler());
+            on_exit warm.stop();
+            int wport;
+            if (quic) {
+                try {
+                    wport = warm.addQuicListener(<HttpListenerOptionInfo>{
+                        "node": "127.0.0.1",
+                        "cert": new SSLCertificate(TestCertificates::CertPem),
+                        "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                    }).port;
+                } catch (hash<ExceptionInfo> ex) {
+                    testSkip("QUIC/HTTP3 is not available: " + ex.desc);
+                }
+            } else {
+                wport = warm.addListener(<HttpListenerOptionInfo>{
+                    "service": 0,
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+            }
+            warm.waitForAsyncIo();
+            HTTPClient wc({
+                "url": sprintf("https://127.0.0.1:%d", wport),
+                "http_version": http_version,
+                "ssl_verify_cert": False,
+                "timeout": 10s,
+            });
+            wc.connect();
+            AbstractPollOperation op = wc.startPollSendRecv("GET", "/plain");
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 10s);
+            }
+            assertEq(200, op.getOutput().code, sprintf("HTTP/%s warm-up request succeeds", http_version));
+        }
+        call_function("dbg_async_io_wait_sync_releases");
+        int hashes_before = call_function("dbg_live_hash_count");
+
+        {
+            HttpServer srv(<HttpServerOptionInfo>{
+                "logger": new Logger("h23-alloc-sweep", LoggerLevel::getLevelError()),
+            });
+            srv.setDefaultHandler("plain", new PlainAllocHandler());
+            on_exit srv.stop();
+            int port;
+            if (quic) {
+                port = srv.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+            } else {
+                port = srv.addListener(<HttpListenerOptionInfo>{
+                    "service": 0,
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+            }
+            srv.waitForAsyncIo();
+
+            hash<auto> globals = {
+                "opts": {
+                    "url": sprintf("https://127.0.0.1:%d", port),
+                    "http_version": http_version,
+                    "ssl_verify_cert": False,
+                    "timeout": 10s,
+                },
+                "timeout": 10s,
+                "method": "GET",
+            };
+
+            foreach hash<auto> sweep in (
+                    {"label": sprintf("HTTP/%s poll connected", http_version), "source": H23PollConnectedSource},
+                    {"label": sprintf("HTTP/%s poll connected with events", http_version), "source": H23PollEventsSource},
+                ) {
+                HashAllocFailureSweep::SweptCode pcode(H23CommonSource + sweep.source, globals, sweep.label);
+                foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+                    string what = sprintf("%s (%s)", sweep.label, kind == HashAllocFailureSweep::HashMember
+                        ? "hash members" : "storage");
+                    hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, pcode, 5000,
+                        False);
+                    assertEq((), r.problems, what + ": every run fails cleanly");
+                    assertTrue(r.done, what + ": the request succeeds once no allocation fails");
+                    assertGt(0, r.failed, what + ": an allocation of the request failed");
+                    list<int> counts = pcode.call("counts");
+                    assertEq(counts[0], counts[1], what + ": the client is freed");
+                }
+            }
+        }
+        call_function("dbg_async_io_wait_sync_releases");
+        int hashes_after = call_function("dbg_live_hash_count");
+        assertLe(hashes_before, hashes_after, sprintf("HTTP/%s poll alloc-failure sweep leaked no hashes "
+            "(before=%d after=%d)", http_version, hashes_before, hashes_after));
+    }
+
+    http2PollAllocFailureTest() {
+        runHttp23PollSweep("2.0", False);
+    }
+
+    http3PollAllocFailureTest() {
+        runHttp23PollSweep("3.0", True);
     }
 }

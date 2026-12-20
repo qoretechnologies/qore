@@ -1340,17 +1340,32 @@ std::shared_ptr<AsyncIoSyncRelease> qore_dbg_sync_release_controller_handle(
     return rv;
 }
 
-int64 qore_dbg_wait_sync_releases() {
+int64 qore_dbg_wait_sync_releases(int64 timeout_ms, ExceptionSink* xsink) {
     assert(!on_async_io_thread);
+    if (timeout_ms < 0) {
+        timeout_ms = 30000;
+    }
+    int64 deadline_us = q_get_monotonic_us() + timeout_ms * 1000;
     AsyncIoDebugSyncReleases& state = AsyncIoDebugSyncReleases::get();
     std::thread::id tid = std::this_thread::get_id();
     AutoLocker al(state.lock);
     auto i = state.pending.find(tid);
     int64 rv = i == state.pending.end() ? 0 : i->second;
     // the controller drops each handle once it has handed over or released the references of the operation, which
-    // follows the delivery of its result: a wait that never ends would be an operation that the controller keeps
-    while (state.pending.find(tid) != state.pending.end()) {
-        state.cond.wait(state.lock);
+    // follows the delivery of its result: a deadline raises an error instead of hanging if an operation is leaked
+    while ((i = state.pending.find(tid)) != state.pending.end()) {
+        int64 remaining_us = deadline_us - q_get_monotonic_us();
+        if (remaining_us <= 0) {
+            if (xsink) {
+                xsink->raiseException("ASYNC-IO-SYNC-RELEASE-TIMEOUT",
+                    "timed out after " QLLD " ms waiting for " QLLD " synchronous async I/O "
+                    "operation(s) of the calling thread to release their controller references",
+                    timeout_ms, i->second);
+            }
+            return -1;
+        }
+        int wait_ms = static_cast<int>((remaining_us + 999) / 1000);
+        state.cond.wait(state.lock, wait_ms);
     }
     return rv;
 }
@@ -2273,8 +2288,10 @@ void AsyncIoControllerPriv::releaseOffIoThread(AsyncIoDeferredRelease& refs, Exc
         AsyncIoSyncRelease* sync_release) {
     if (sync_release && on_async_io_thread && !refs.empty()) {
 #ifdef DEBUG
-        // a test that holds the releases (dbg_async_io_hold_releases()) holds those of synchronous operations as well
+        // a test that holds the releases (dbg_async_io_hold_releases()) holds those of synchronous operations as well;
+        // keep dbg_sync_pending attached so qore_dbg_wait_sync_releases() waits until the held references are released
         if (AsyncIoDebugHeldReleases::get().hold.load(std::memory_order_acquire)) {
+            refs.dbg_sync_pending = sync_release->dbg_controller_handle.lock();
             releaseOffIoThread(refs, xsink);
             return;
         }

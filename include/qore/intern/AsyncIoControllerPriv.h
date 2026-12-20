@@ -309,9 +309,14 @@ DLLLOCAL std::shared_ptr<AsyncIoSyncRelease> qore_dbg_sync_release_controller_ha
     caller refused have been released (see qore_dbg_sync_release_controller_handle()), so that the hashes and objects
     of the calling thread's synchronous operations are gone; for dbg_async_io_wait_sync_releases()
 
-    @return the number of operations of the thread that the controller was not done with when the call was made
+    @param timeout_ms maximum milliseconds to wait before raising \c ASYNC-IO-SYNC-RELEASE-TIMEOUT (negative uses the
+    default 30 s deadline)
+    @param xsink exception sink for deadline expiry
+
+    @return the number of operations of the thread that the controller was not done with when the call was made, or
+    -1 if the deadline expired
 */
-DLLLOCAL int64 qore_dbg_wait_sync_releases();
+DLLLOCAL int64 qore_dbg_wait_sync_releases(int64 timeout_ms = 30000, ExceptionSink* xsink = nullptr);
 #endif
 
 //! A native task run on a callback worker, off the async I/O execution path

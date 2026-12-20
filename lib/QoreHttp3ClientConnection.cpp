@@ -363,8 +363,9 @@ QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const cha
     ReferenceHolder<QoreObject> future_obj(
         qore_new_future_impl_object(pgm, future_holder.release()), xsink);
 
-    HttpClientPromiseAction* action = new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
-        event_sink ? *future_obj : nullptr);
+    ReferenceHolder<HttpClientPromiseAction> action(
+        new HttpClientPromiseAction(promise_raw, /* promise_obj */ nullptr,
+            event_sink ? *future_obj : nullptr), xsink);
     // the events of this request are reported to the sink of the client that issued it
     action->setEventSink(event_sink);
     if (event_sink) {
@@ -372,7 +373,7 @@ QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const cha
     }
 
     int64_t stream_id = op_ref->submitRequest(method, path, headers,
-        body, body_len, /* streaming */ false, action,
+        body, body_len, /* streaming */ false, action.release(),
         max_concurrent_streams_, xsink);
     if (*xsink || stream_id < 0) {
         return nullptr;
@@ -391,30 +392,28 @@ QoreHashNode* Http3ClientConnection::submitRequest(const char* method, const cha
 int64_t Http3ClientConnection::submitRequestWithAction(const char* method, const char* path,
         const QoreHashNode* headers, const void* body, size_t body_len,
         AbstractAsyncAction* action, ExceptionSink* xsink) {
+    ReferenceHolder<AbstractAsyncAction> action_holder(action, xsink);
     MethodGuard g(this);
     // the poll operation is taken with a reference of its own under op_mu_, which guards the members
     Http3PollOperationReaderRef op_ref(getReferencedPollOp());
     if (!g.acquired()) {
-        action->deref(xsink);
         xsink->raiseException("HTTPCLIENT-STATE-ERROR",
             "cannot submit request: connection has been closed");
         return -1;
     }
     if (!op_ref || isClosed()) {
-        action->deref(xsink);
         raiseClosedSubmitError("cannot submit request: connection is closed",
             xsink);
         return -1;
     }
     if (!isReady()) {
-        action->deref(xsink);
         xsink->raiseException("HTTPCLIENT-STATE-ERROR",
             "cannot submit request: connection is not ready");
         return -1;
     }
 
     int64_t stream_id = op_ref->submitRequest(method, path, headers,
-        body, body_len, /* streaming */ false, action,
+        body, body_len, /* streaming */ false, action_holder.release(),
         max_concurrent_streams_, xsink);
     if (*xsink || stream_id < 0) {
         return -1;
@@ -453,7 +452,7 @@ int64_t Http3ClientConnection::submitRequestStreaming(const char* method, const 
     QoreChannel* ch = *ch_holder;
     ch->markSendStart(q_get_monotonic_us());
 
-    ChannelAction* action = new ChannelAction(ch);
+    ReferenceHolder<ChannelAction> action(new ChannelAction(ch), xsink);
     action->setEventSink(event_sink);
 
     // streaming=false: `streaming` at this layer means request-body streaming
@@ -462,7 +461,7 @@ int64_t Http3ClientConnection::submitRequestStreaming(const char* method, const 
     // END_STREAM (via nghttp3 with drp=nullptr) when the body is empty —
     // otherwise the server waits for body data that never arrives.
     int64_t stream_id = op_ref->submitRequest(method, path, headers,
-        body, body_len, /* streaming */ false, action,
+        body, body_len, /* streaming */ false, action.release(),
         max_concurrent_streams_, xsink);
     if (*xsink || stream_id < 0) {
         return -1;
@@ -510,7 +509,7 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
     }
     StreamingSendSetupGuard setup_guard(this);
 
-    AbstractAsyncAction* action = nullptr;
+    ReferenceHolder<AbstractAsyncAction> action(xsink);
     ReferenceHolder<QoreObject> future_obj(xsink);
     ReferenceHolder<QoreChannel> ch_holder(xsink);
 
@@ -530,19 +529,19 @@ QoreHashNode* Http3ClientConnection::submitRequestStreamingSend(const char* meth
         if (*xsink) {
             return nullptr;
         }
-        HttpClientPromiseAction* pa = new HttpClientPromiseAction(promise_raw, nullptr,
-            event_sink ? *future_obj : nullptr);
+        ReferenceHolder<HttpClientPromiseAction> pa(new HttpClientPromiseAction(promise_raw, nullptr,
+            event_sink ? *future_obj : nullptr), xsink);
         if (event_sink) {
             event_sink->registerRequestPhaseState(*future_obj, pa->getPhaseStateShared());
         }
-        action = pa;
+        action = pa.release();
         promise_holder.release()->deref(xsink);
     }
     action->setEventSink(event_sink);
 
     // Submit with streaming=true (no END_STREAM — bidirectional streaming)
     int64_t stream_id = op_ref->submitRequest(method, path, headers,
-        nullptr, 0, /* streaming */ true, action,
+        nullptr, 0, /* streaming */ true, action.release(),
         max_concurrent_streams_, xsink);
     if (*xsink || stream_id < 0) {
         return nullptr;
