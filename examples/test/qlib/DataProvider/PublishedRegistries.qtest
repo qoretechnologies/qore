@@ -233,13 +233,13 @@ string sub load_it(string path) {
         addTestCase("a reader with restricting parse options in a module load leaves a trusted deferred registration "
             "pending", \restrictedReaderModuleLoadTest());
         addTestCase("process-wide callbacks follow the value-aware registration rule", \callbackTest());
-        addTestCase("restricted code cannot register the factories of a module outside of library code",
+        addTestCase("sandboxed code cannot register the factories of a module outside of library code",
             \outOfLibraryTest());
-        addTestCase("restricted code cannot register the types of a module outside of library code",
+        addTestCase("code restricted only by parse options registers the types of a module outside of library code",
             \outOfLibraryTypeTest());
         addTestCase("restricted code can register the factories of a library module", \libraryModuleTest());
-        addTestCase("the refusal of a restricted caller does not blame a module that unrestricted code loaded",
-            \restrictedCallerModuleTest());
+        addTestCase("a caller restricted only by parse options registers the factory of a module that unrestricted "
+            "code loaded", \restrictedCallerModuleTest());
         set_return_value(main());
     }
 
@@ -627,17 +627,19 @@ public class Factory inherits AbstractDataProviderFactory {
         assertFalse(inlist(factory, DataProvider::listFactories()), what + ": nothing is registered");
     }
 
-    #! A module that is not library code takes the restrictions of the code that loads it first: if restricted code
-    #! loads it first, its classes are declared by restricted code, and its factory is not published (qore#8245)
+    #! A module that is not library code takes the restrictions of the code that loads it first: if sandboxed code
+    #! loads it first, its classes are declared by sandboxed code, and its factory is not published; the restrictions
+    #! of code restricted only by parse options refuse nothing (qore#8245)
     outOfLibraryTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
 
-        # code with a restricting parse option
+        # code with a restricting parse option and no sandbox: the factory is published
         string mod = "Q8245PoRestricted";
         string path = writeFactoryModule(dir, mod, "q8245-po-restricted");
         Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        checkRefused(loadIn(p, path), mod, path, "q8245-po-restricted", "parse option");
+        assertEq("loaded", loadIn(p, path), "parse option");
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getFactoryEx("q8245-po-restricted")), "parse option");
 
         # sandboxed code
         mod = "Q8245Sandboxed";
@@ -685,12 +687,9 @@ public class T inherits HashDataType {
         string type_path = "/qore/test/" + new_name("q8245-po-type");
         string path = writeTypeModule(dir, mod, type_path);
         Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-        string result = loadIn(p, path);
-        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", result);
-        assertTrue(result.find(sprintf("the type's class is declared by module %y (%s)", mod, path)) >= 0,
-            "the module and its file: " + result);
-        assertRegex("install the module in a directory of library code", result, "the remedy");
-        assertFalse(exists DataProvider::getType(type_path), "nothing is registered");
+        # code restricted only by parse options declared the class: its restrictions refuse nothing (qore#8245)
+        assertEq("loaded", loadIn(p, path));
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(type_path)), "the type is published");
 
         # code that is not restricted registers the type of such a module, which is published
         mod = "Q8245UnrestrictedType";
@@ -701,8 +700,8 @@ public class T inherits HashDataType {
     }
 
     #! A caller that a restricting parse option restricts without a sandbox creates objects that record its
-    #! restrictions, so their publication is refused; when unrestricted code loaded the module that declares the
-    #! factory's class first, the refusal does not name the module as its cause (qore#8245)
+    #! restrictions, which refuse nothing: it publishes the factory of a module that unrestricted code loaded first
+    #! (qore#8245)
     restrictedCallerModuleTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
@@ -749,11 +748,10 @@ string sub reg() {
     }
 }
 ", mod, mod), "restricted");
-        string result = p.callFunction("reg");
-        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", result);
-        assertEq(-1, result.find("is declared by module"), "the module is not named as the cause: " + result);
-        assertEq(-1, result.find("install the module"), "no remedy for the module: " + result);
-        assertFalse(inlist(factory, DataProvider::listFactories()), "nothing is registered");
+        # the factory that code restricted only by parse options created is registered: its restrictions refuse
+        # nothing (qore#8245)
+        assertEq("registered", p.callFunction("reg"));
+        assertTrue(inlist(factory, DataProvider::listFactories()), "the factory is registered");
     }
 
     #! The factory of a library module that restricted code loads first is published: the module is library code

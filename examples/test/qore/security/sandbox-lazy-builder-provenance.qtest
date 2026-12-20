@@ -134,7 +134,7 @@ code sub own_passthrough_value_builder() {
         addTestCase("a governed builder's value is checked in depth", \governedBuilderTest());
         addTestCase("a provenance refusal names the origin of the refused object or closure", \provenanceMessageTest());
         addTestCase("a non-provenance refusal omits the sandbox origin clause", \nonProvenanceRefusalMessageTest());
-        addTestCase("a refusal for the restrictions of the creating code names the origin",
+        addTestCase("a value that only the restrictions of the creating code record is published",
             \restrictionsOnlyMessageTest());
         addTestCase("a governed builder's data is published", \governedDataTest());
         addTestCase("a host builder's value is checked as before", \hostBuilderTest());
@@ -181,7 +181,7 @@ code sub own_passthrough_value_builder() {
     #! a provenance refusal names the refused value (object or closure), the cause of its origin and the origin clause
     #! (qore#8245)
     provenanceMessageTest() {
-        const string OriginClause = " that code that is sandboxed or restricted created, or that runs the code of a "
+        const string OriginClause = " that code that a sandbox governs created, or that runs the code of a "
             "sandboxed Program; it is not published";
         # the cause that the check of the value appends (qore_append_refused_origin())
         const string Cause = " that records the provenance of a sandbox (create the value in "
@@ -227,16 +227,9 @@ code sub own_passthrough_value_builder() {
     }
 
     #! a governed builder returns a closure or an object that restricting code which no sandbox governs created: its
-    #! provenance records only the restrictions of that code, and its refusal names the origin as a sandbox's does
-    #! (qore#8245)
+    #! provenance records only the restrictions of that code, which refuse nothing without a sandbox, so the value is
+    #! published (qore#8245)
     restrictionsOnlyMessageTest() {
-        const string OriginClause = " that code that is sandboxed or restricted created, or that runs the code of a "
-            "sandboxed Program; it is not published";
-        # the cause that the check of the value appends (qore_append_refused_origin())
-        const string Cause = " that records the restrictions of the code that created it or declared its class "
-            "(PO_NO_FILESYSTEM; create the value, and declare its class, in code without these restrictions: a "
-            "module's classes are declared by the code that loads the module first, unless it is in a directory of "
-            "library code)";
         SandboxManager sm = manager();
         Program p = tenant(sm);
         # restricted by a parse option alone: no sandbox manager
@@ -244,29 +237,22 @@ code sub own_passthrough_value_builder() {
         rp.parse(RestrictedSource, "restricted");
         on_exit remove host_val;
 
-        # closure refusal for the restrictions alone
+        # a closure of the restricted code
         host_val = rp.callFunction("restricted_closure");
         LazySharedValue cv(p.callFunction("own_passthrough_value_builder"), True);
-        try {
-            cv.get();
-            fail("closure: not refused");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("SHARED-INIT-ERROR", ex.err, "closure");
-            assertEq("the builder of a lazy shared value returned a closure" + Cause + OriginClause, ex.desc,
-                "closure");
-        }
+        auto v = cv.get();
+        assertEq(NT_CLOSURE, v.typeCode(), "closure: published");
+        assertTrue(cv.isProcessShared(), "closure: a process-shared value");
+        assertTrue(v == cv.get(), "closure: stored");
 
-        # object refusal for the restrictions alone
+        # an object of a class that the restricted code declared
         host_val = rp.callFunction("restricted_object");
         LazySharedValue ov(p.callFunction("own_passthrough_value_builder"), True);
-        try {
-            ov.get();
-            fail("object: not refused");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("SHARED-INIT-ERROR", ex.err, "object");
-            assertEq("the builder of a lazy shared value returned an object of class 'RestrictedObj'" + Cause
-                + OriginClause, ex.desc, "object");
-        }
+        object o = ov.get();
+        assertEq("RestrictedObj", o.className(), "object: published");
+        assertEq(host_val, o, "object: the builder's value");
+        # stored: a later call gets the same value without building it again
+        assertEq(o, ov.get(), "object: stored");
     }
 
     #! non-provenance refusals (references, unreadable members, unwalkable builtin private data) keep their own

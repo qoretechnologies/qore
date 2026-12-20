@@ -167,25 +167,21 @@ class DataProviderSandboxState {
         }
     }
 
-    #! Refuses an initialization that reaches what restricted code created, which would run later as the code of a
-    #! registrant that no sandbox governs and that has no restrictions (qore#8245)
+    #! Refuses an initialization that cannot be checked, which would run later as the code of a registrant that no
+    #! sandbox governs and that has no restrictions (qore#8245)
     /** A deferred initialization (a pending app or action, a lazy action registration or a static initializer) that
-        code without restrictions registers runs later, for an unrelated caller, as the registrant's code; one that
-        restricted code created, or that reaches what restricted code created, would run with the rights of the
-        registrant.  It is refused to the registrant when Qore::SandboxManager::checkUnrestrictedOrigin() refuses it:
-        when anything that it reaches, however it reaches it, records a restricted origin, or when it cannot be checked
-        (fails closed).  The provenance of a sandbox is no restricted origin: code that no sandbox governs may register
-        an initialization that calls the code of a sandboxed Program that it created, such as a module's reader of its
-        private value (qore#6843); that code is checked as itself when it runs (see inTrustedDeferredInit())
+        code without restrictions registers runs later, for an unrelated caller, as the registrant's code.  It is
+        refused to the registrant when Qore::SandboxManager::checkUnrestrictedOrigin() refuses it: when it cannot be
+        checked to the end (fails closed).  What code restricted only by parse options created is accepted, as such
+        restrictions refuse nothing without a sandbox, and so is the code of a sandboxed Program, such as a module's
+        reader of its private value (qore#6843): that code runs restricted in its own Program, and is checked as itself
+        when it runs (see inTrustedDeferredInit())
 
         @param what the kind of registration, for the error
         @param name the name registered
         @param init the initialization
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init reaches what restricted code created, or cannot be checked;
-        the message gives its cause and remedy, and \c arg is the \c arg of the refusal of
-        Qore::SandboxManager::checkUnrestrictedOrigin() (its \c cause key gives the cause of a refusal for a
-        restricted origin)
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init cannot be checked; the message gives its cause
     */
     static checkTrustedInitialization(string what, string name, code init) {
         try {

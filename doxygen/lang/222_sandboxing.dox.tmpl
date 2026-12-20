@@ -2170,12 +2170,14 @@ authenticate();
       manager of its own publishes as that tenant.  The objects of a refused publication stay registered, and none is
       marked as shared
 
-    Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of
-    a sandbox (also an object of a library class that restricted code created, see @ref sandbox_provenance), an object
-    of a class that sandboxed code declared (also a subclass of a selected class), and code or a callback with origin
-    restrictions refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  Weak references to lists and hashes are
-    not followed, as for a registration; a reference is refused for code that a sandbox governs, and a publication of
-    code that no sandbox governs follows it as its registration does.
+    Before anything is marked, every object that the walk reaches is checked: an object that records the provenance of a
+    sandbox (see @ref sandbox_provenance), an object of a class that sandboxed code declared (also a subclass of a
+    selected class), and code or a callback that records the provenance of a sandbox or runs the code of a sandboxed
+    %Program refuse the publication (\c SANDBOX-REGISTRATION-ERROR).  Only a sandbox refuses a value for its origin: the
+    restrictions (parse options) of the code that created a value or declared its class, without a sandbox, are recorded
+    but refuse nothing, as code restricted only by parse options needs no protection (qore#8245).  Weak references to
+    lists and hashes are not followed, as for a registration; a reference is refused for code that a sandbox governs,
+    and a publication of code that no sandbox governs follows it as its registration does.
 
     A value that the check cannot walk whole is also refused (\c SANDBOX-REGISTRATION-ERROR): one with more than 256
     levels of nesting below it (lists, hashes and the members of objects; a list that holds 256 levels of nested lists
@@ -2192,11 +2194,6 @@ authenticate();
       @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()"
     - a value that runs the code of a sandboxed %Program, or an object of a class that sandboxed code declared: create
       it with code and classes that no sandbox governs
-    - a value that records the restrictions of the code that created it or that declared its class, named by their
-      parse options (ex: \c PO_NO_TERMINAL_IO): create it, and declare its class, in code without these restrictions.
-      Code with a restricting parse option and no sandbox may register values process-wide, but every value that it
-      creates records its restrictions, so it cannot publish them; and a module that is not in a directory of library
-      code takes the restrictions of the code that loads it first, which then declares its classes
 
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
@@ -2306,10 +2303,11 @@ authenticate();
     \c DATA-PROVIDER-REGISTRATION-DENIED and stores nothing.  The type cache and its entries, which trusted code
     keeps changing, are not frozen, but get the shared mark when trusted code creates them, so that restricted code
     cannot change, delete, copy or serialize them, also through their own methods.  A module that is not library code
-    takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if restricted code loads it
-    first, its classes are declared by restricted code, which a publication refuses, so its factories and types cannot
+    takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if sandboxed code loads it
+    first, its classes are declared by sandboxed code, which a publication refuses, so its factories and types cannot
     be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in
-    a directory of library code, or load it first from code that is not restricted.  This also applies to a module
+    a directory of library code, or load it first from code that no sandbox governs.  Classes that code restricted only
+    by parse options declared, with no sandbox, are accepted (qore#8245).  This also applies to a module
     that an entry of \c QORE_DATA_PROVIDERS given as a path names, which the code that reads the environment variable
     loads.  A deferred registration that trusted code made (see
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()") never runs on the thread
@@ -2326,17 +2324,15 @@ authenticate();
     @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" run the
     initialization at once, on the calling thread and not as trusted code, and raise its error to the caller (to the
     load, for a module's initialization).  Stored, it would run later for an unrelated reader, with the rights of
-    trusted code, and what it creates would be refused for the restrictions that it records, as a failure of that
-    reader.  The initialization of a library module has no restrictions, whichever code loads it first, and keeps its
-    deferred registrations.  Code without restrictions that no sandbox governs cannot register an initialization that
-    reaches what restricted code created, however it reaches it (what closures captured, the objects that they are
-    bound to, references, the contents of a @ref Qore::Thread::Queue "Queue", ...), nor one that cannot be checked
-    (\c DATA-PROVIDER-REGISTRATION-DENIED; see
+    trusted code.  The initialization of a library module has no restrictions, whichever code loads it first, and keeps
+    its deferred registrations.  Code without restrictions that no sandbox governs cannot register an initialization
+    that cannot be checked (\c DATA-PROVIDER-REGISTRATION-DENIED; see
     @ref Qore::SandboxManager::checkUnrestrictedOrigin() "SandboxManager::checkUnrestrictedOrigin()", which fails
-    closed).  The provenance of a sandbox is no restricted origin: an initialization that calls the code of a sandboxed
-    %Program that code without restrictions created, such as a module's reader of its private value, is accepted, but
-    the trust of the initialization extends only to the registrant's own code: code of a sandboxed or restricted
-    %Program that it calls is checked as itself, so that it registers nothing that it could not register itself.  Only
+    closed); what restricted code without a sandbox created, which the initialization reaches, is accepted, as such
+    code needs no protection (qore#8245).  An initialization that calls the code of a sandboxed %Program that code
+    without restrictions created, such as a module's reader of its private value, is accepted as well, but the trust of
+    the initialization extends only to the registrant's own code: code of a sandboxed or restricted %Program that it
+    calls is checked as itself, so that it registers nothing that it could not register itself.  Only
     code without restrictions that no sandbox governs can attribute a pending app to a module other than the one that
     its registration belongs to (the \c module_context argument of
     @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()").
@@ -2449,13 +2445,12 @@ authenticate();
     process-shared object creates it during its initialization, or checks \c isProcessShared(), or gives the
     constructor's \c require_shared option, which refuses to create a private object.
 
-    The value is published as it is: the builder marks or freezes the objects that it shares, as for any shared
-    object; the check of the value before it is published refuses objects and callable values that record the
-    provenance of a sandbox or the restrictions of the code that created them, or that run the code of a sandboxed
-    %Program, in the value and in the lists and hashes that it holds, and for a value that code which a trusted
-    (governed) sandbox governs created, or whose builder such code created or is the code of a sandboxed %Program
-    (whoever creates the value), also in what its objects and closures hold (the rule of the process-wide
-    registrations, see
+    The value is published as it is: the builder marks or freezes the objects that it shares, as for any shared object;
+    the check of the value before it is published refuses objects and callable values that record the provenance of a
+    sandbox, or that run the code of a sandboxed %Program, in the value and in the lists and hashes that it holds, and
+    for a value that code which a trusted (governed) sandbox governs created, or whose builder such code created or is
+    the code of a sandboxed %Program (whoever creates the value), also in what its objects and closures hold (the rule
+    of the process-wide registrations, see
     @ref sandbox_process_wide_registries).  The build of a process-shared object that
     code which a trusted (governed) sandbox governs created is detached from that sandbox, as in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()": the builder still runs governed by it,
