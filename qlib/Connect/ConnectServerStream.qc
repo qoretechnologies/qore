@@ -67,7 +67,8 @@ public class ConnectServerStream {
         bool m_http3;
         #! HTTP/3 session ID (HTTP/3 only)
         *int m_session_id;
-        #! The time that an HTTP/3 send may make no progress (see ConnectHelper::sendQuicStreamData())
+        #! The time that an HTTP/2 or HTTP/3 send may make no progress (see ConnectHelper::sendHttp2StreamData(),
+        #! ConnectHelper::sendQuicStreamData())
         timeout m_send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT;
         #! The minimum rate of a send that waits for the client, in bytes per second; 0: no check
         int m_send_min_rate = 0;
@@ -339,10 +340,11 @@ public class ConnectServerStream {
             # client has acknowledged it, also after the handler has returned (qoretechnologies/qore#7280)
             m_h3_sender.send(data, end_stream, m_send_timeout, m_io_wake);
         } else {
-            # Async send — the I/O thread flushes on the next tick, or immediately if m_io_wake nudges it; the data
-            # is charged to the client until the client has taken it, by the minimum rate of its connection
+            # Waits for flow-control window credit when the stream's send buffer is full (qoretechnologies/qore#9504),
+            # bounded by m_send_timeout and by the minimum rate of the connection; data handed to the stream is
+            # charged to the client until the client has taken it, also after the handler has returned
             # (qoretechnologies/qore#7280)
-            m_h2_sender.send(data, end_stream);
+            m_h2_sender.send(data, end_stream, m_send_timeout);
         }
     }
 }

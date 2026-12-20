@@ -840,7 +840,8 @@ handler.registerDatagramBidi("Sensor", "Exchange",
     #! Returns @ref True "True" if the exception means that the stream of the response failed, so that nothing more can
     #! be sent on it (qoretechnologies/qore#7282)
     private static bool isStreamFailure(hash<ExceptionInfo> ex) {
-        return ex.err == "STREAM-SEND-TIMEOUT" || ex.err == "QUIC-STREAM-CLOSED" || ex.err == "QUIC-STREAM-RESET";
+        return ex.err == "STREAM-SEND-TIMEOUT" || ex.err == "HTTP2-STREAM-RESET" || ex.err == "QUIC-STREAM-CLOSED"
+            || ex.err == "QUIC-STREAM-RESET";
     }
 
     #! Handle a client-streaming RPC request

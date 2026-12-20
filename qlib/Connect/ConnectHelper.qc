@@ -419,6 +419,175 @@ public class ConnectHelper {
         }
     }
 
+    #! Sends data on an HTTP/2 stream, waiting for flow-control window credit when the stream's send buffer is full
+    /** When @ref Qore::Socket::sendHttp2StreamData() "Socket::sendHttp2StreamData()" raises \c HTTP2-FLOW-CONTROL
+        because the stream's send buffer is full, this method wakes the async I/O controller (if \a io_wake is set)
+        and waits via @ref Qore::Socket::waitForHttp2StreamDrain() "Socket::waitForHttp2StreamDrain()" for the peer to
+        grant flow-control window credit (\c WINDOW_UPDATE).
+
+        The wait is bounded by \a send_timeout (maximum time with no progress in
+        @ref Qore::Socket::getHttp2StreamTakenBytes() "Socket::getHttp2StreamTakenBytes()") and, when \a min_rate is
+        non-zero, by the connection's minimum send rate via
+        @ref Qore::Socket::checkHttp2StreamSendRate() "Socket::checkHttp2StreamSendRate()".  If either bound is
+        exceeded, the stream is reset (@ref Qore::Socket::resetHttp2Stream() "Socket::resetHttp2Stream()") and
+        \c STREAM-SEND-TIMEOUT is thrown.
+
+        @param s the Socket of the HTTP/2 connection
+        @param stream_id the HTTP/2 stream ID
+        @param data the data to send
+        @param end_stream whether to set \c END_STREAM on the frame
+        @param send_timeout maximum time to wait with the peer taking no data; a value <= 0 disables the stall timeout
+        @param io_wake optional async I/O-thread wake closure
+        @param min_rate minimum send rate in bytes per second on the connection while waiting; 0 disables the rate check
+        @param min_rate_window window for \a min_rate
+
+        @throw SEND-RATE-ERROR \a min_rate is negative, or \a min_rate_window is not positive with a non-zero
+        \a min_rate
+        @throw STREAM-SEND-TIMEOUT the peer took no data for \a send_timeout, took less than the minimum rate on its
+        connection, or the stream ended with its send buffer full
+
+        @since Connect 1.5
+    */
+    static sendHttp2StreamData(Socket s, int stream_id, binary data, bool end_stream,
+            timeout send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT, *code<nothing()> io_wake, int min_rate = 0,
+            timeout min_rate_window = CONNECT_DEFAULT_SEND_MIN_RATE_WINDOW) {
+        int check_ms = 0;
+        if (min_rate) {
+            SendRateMonitor rate(min_rate, min_rate_window);
+            check_ms = rate.getCheckInterval();
+        }
+        *int stall_deadline;
+        int last_taken = -1;
+        int ended_waits = 0;
+        bool rate_wait;
+        bool conn_check_read;
+        on_error if (rate_wait) {
+            try {
+                s.checkHttp2StreamSendRate(stream_id, False, min_rate, min_rate_window);
+            } catch () {
+                # the stream or its session is gone, which ends the wait
+            }
+        }
+        while (True) {
+            try {
+                s.sendHttp2StreamData(stream_id, data, end_stream);
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "HTTP2-FLOW-CONTROL") {
+                    rethrow;
+                }
+            }
+            # the data already queued must be flushed before the peer can send WINDOW_UPDATE
+            if (io_wake) {
+                io_wake();
+            }
+            int wait_ms = -1;
+            if (send_timeout > 0) {
+                int now = clock_get_monotonic_us() / 1000;
+                int taken = -1;
+                try {
+                    taken = s.getHttp2StreamTakenBytes(stream_id);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the session is gone; taken stays -1 so the deadline is not extended
+                }
+                if (!stall_deadline || taken > last_taken) {
+                    last_taken = taken;
+                    stall_deadline = now + send_timeout;
+                }
+                wait_ms = stall_deadline - now;
+                if (wait_ms <= 0) {
+                    ConnectHelper::resetHttp2Stream(s, stream_id);
+                    throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the send buffer did not drain within %d "
+                        "ms and the peer took no data meanwhile; %d bytes were not sent", stream_id,
+                        send_timeout, data.size());
+                }
+            }
+            # the minimum rate of the connection, across its streams, while this send waits for window credit
+            # (qoretechnologies/qore#7280, qoretechnologies/qore#9504); the wait is capped at the rate's check interval
+            if (min_rate) {
+                if (!conn_check_read) {
+                    conn_check_read = True;
+                    int conn_ms = ConnectHelper::getHttp2ConnectionCheckInterval(s);
+                    if (conn_ms > 0) {
+                        check_ms = conn_ms;
+                    }
+                }
+                rate_wait = True;
+                bool below;
+                try {
+                    below = s.checkHttp2StreamSendRate(stream_id, True, min_rate, min_rate_window);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the stream or its session is gone: the next send reports the state of the stream
+                }
+                if (below) {
+                    ConnectHelper::resetHttp2Stream(s, stream_id);
+                    throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the peer took less than the minimum "
+                        "rate of %d bytes/s on its connection; %d bytes were not sent", stream_id,
+                        ConnectHelper::getHttp2DecidingRate(s, min_rate), data.size());
+                }
+                wait_ms = wait_ms < 0 ? check_ms : min(wait_ms, check_ms);
+            }
+            # 0: drained, 1: timed out, -1: stream not found or closed; retry in each case;
+            # a stream that has ended and still refuses it will never take it
+            if (s.waitForHttp2StreamDrain(stream_id, wait_ms) >= 0) {
+                ended_waits = 0;
+            } else if (++ended_waits > 1) {
+                ConnectHelper::resetHttp2Stream(s, stream_id);
+                throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the stream ended with its send buffer full; "
+                    "%d bytes were not sent", stream_id, data.size());
+            }
+        }
+        if (io_wake) {
+            io_wake();
+        }
+        # end the rate wait; if the connection's credit ran out between checks, decide here
+        if (rate_wait) {
+            bool below;
+            try {
+                below = s.checkHttp2StreamSendRate(stream_id, False, min_rate, min_rate_window);
+            } catch (hash<ExceptionInfo> ex) {
+                # the stream or its session is gone: nothing more is measured
+            }
+            if (below && !end_stream) {
+                ConnectHelper::resetHttp2Stream(s, stream_id);
+                throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the peer took less than the minimum rate of "
+                    "%d bytes/s on its connection", stream_id, ConnectHelper::getHttp2DecidingRate(s, min_rate));
+            }
+        }
+    }
+
+    #! Resets an HTTP/2 stream; ignores errors if the stream or session is already gone
+    private static resetHttp2Stream(Socket s, int stream_id) {
+        try {
+            s.resetHttp2Stream(stream_id);
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream or its session is gone already
+        }
+    }
+
+    #! Returns the deciding minimum rate for an HTTP/2 connection: the connection's, else \a min_rate
+    private static int getHttp2DecidingRate(Socket s, int min_rate) {
+        try {
+            int rate = s.getHttp2SendMinRate();
+            if (rate > 0) {
+                return rate;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the session is gone
+        }
+        return min_rate;
+    }
+
+    #! Returns the check interval of the HTTP/2 connection's minimum rate in milliseconds, or -1 if none or gone
+    private static int getHttp2ConnectionCheckInterval(Socket s) {
+        try {
+            return s.getHttp2SendRateCheckInterval();
+        } catch (hash<ExceptionInfo> ex) {
+            # the session is gone
+            return -1;
+        }
+    }
+
     #! Cancels a server's HTTP/3 stream after a failed send; an error (the stream or the session is gone) is ignored
     private static cancelQuicStream(Socket s, int session_id, int stream_id) {
         try {
@@ -1026,28 +1195,32 @@ class ConnectHttp2StreamSender inherits ConnectStreamRateSender {
         self.io_wake = io_wake;
     }
 
-    #! Sends data on the stream, and charges it to the client until the client has taken it
+    #! Sends data on the stream, waiting for flow-control window credit when the send buffer is full, and charges it
+    #! to the client until the client has taken it
     /** @param data the data
         @param end_stream ends the stream after the data
+        @param send_timeout the time that the send may wait with the client taking no data
 
-        @throw STREAM-SEND-TIMEOUT the client was found below the minimum rate of its connection, and its stream has
-        been reset; the data was not sent, or it was handed to the stream as the stream was reset, which discards it
+        @throw STREAM-SEND-TIMEOUT the client was found below the minimum rate of its connection, or took no data for
+        \a send_timeout, and its stream has been reset; the data was not sent, or it was handed to the stream as the
+        stream was reset, which discards it
     */
-    send(binary data, bool end_stream) {
+    send(binary data, bool end_stream, timeout send_timeout = CONNECT_DEFAULT_SEND_TIMEOUT) {
         checkBelow(data.size());
+        setSending(True);
         try {
-            sock.sendHttp2StreamData(stream_id, data, end_stream);
+            Connect::ConnectHelper::sendHttp2StreamData(sock, stream_id, data, end_stream, send_timeout, io_wake,
+                min_rate, window_ms);
         } catch (hash<ExceptionInfo> ex) {
+            setSending(False);
             # the stream was reset for the rate while the data was handed to it
             checkBelow(data.size());
             rethrow;
         }
+        setSending(False);
         # a check that found the client below the rate while the data was handed to the stream resets the stream,
         # which discards the data: the send reports it, as the data never reaches the client
         checkBelow(data.size());
-        if (io_wake) {
-            io_wake();
-        }
         if (!data.empty()) {
             noteSubmitted(data.size());
         }
