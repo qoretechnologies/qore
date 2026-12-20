@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket upgrades and extended CONNECT on HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) with TLS (qore#9253)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A tenant's WebSocket handler whose upgrade (HTTP/1.1) or extended CONNECT (HTTP/2, HTTP/3) a filter refuses is not
+    started: the client's connect fails, the tenant's connection is never registered and the client gets no message of
+    it.  The controls accept the filter and connect; the tenant's frames flow.
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerResponseFilterWebSocketTest
+
+#! A tenant's WebSocket upgrade (HTTP/1.1) or extended CONNECT (HTTP/2, HTTP/3) that the filter refuses gives the client
+#! a 500 and its connection is never registered (qore#9253)
+class HttpServerResponseFilterWebSocketTest inherits QUnit::Test {
+    private {
+        *Program p;
+    }
+
+    constructor() : QUnit::Test("HttpServerResponseFilterWebSocket", "1.0") {
+        addTestCase("refused upgrade h1", sub () { run("h1", True); });
+        addTestCase("refused extended CONNECT h2", sub () { run("h2", True); });
+        addTestCase("refused extended CONNECT h3", sub () { run("h3", True); });
+        addTestCase("accepted upgrade h1 (control)", sub () { run("h1", False); });
+        addTestCase("accepted extended CONNECT h2 (control)", sub () { run("h2", False); });
+        addTestCase("accepted extended CONNECT h3 (control)", sub () { run("h3", False); });
+        set_return_value(main());
+    }
+
+    private run(string proto, bool refuse) {
+        p = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(ReadOnlyFile::readTextFile(get_script_dir() + "/ResponseFilterTenant/tenant-ws.ql"), "tenant");
+        p.run();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("HttpServerResponseFilterWebSocket", LoggerLevel::getLevelFatal())});
+        on_exit hs.stopImmediate();
+        hs.setDefaultHandler("ws", p.callFunction("tenant_ws_handler"));
+        Queue seen();
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            seen.push(sprintf("%d %s", rv.code, cx."header-info".http3 ? "h3" : (cx."header-info".http2 ? "h2" : "h1")));
+            if (refuse) {
+                throw "PROBE-REFUSED", "refused";
+            }
+            return rv;
+        });
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto"};
+        if (proto == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        int port = (proto == "h3") ? hs.addQuicListener(lopt).port : hs.addListener(lopt).port;
+        hs.waitForAsyncIo();
+        Queue got();
+        hash<auto> opts = {"url": sprintf("wss://127.0.0.1:%d/ws", port), "ssl_verify_cert": False,
+            "connect_timeout": 10s};
+        opts.http_version = proto == "h3" ? "3.0" : (proto == "h2" ? "2.0" : "1.1");
+        WebSocketClient wsc(sub (*data msg) {
+            if (exists msg) {
+                got.push(msg.typeCode() == NT_BINARY ? msg.toString() : msg);
+            }
+        }, opts);
+        *hash<ExceptionInfo> err;
+        try {
+            wsc.connect();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        on_exit if (!err) {
+            wsc.disconnect();
+        }
+        string label = proto + (refuse ? " refused" : " accepted");
+        list<string> codes = ();
+        while (seen.size()) {
+            codes += seen.get();
+        }
+        assertEq((proto == "h1" ? "101" : "200") + " " + proto, codes[0], label
+            + ": the filter saw the upgrade on the protocol");
+        if (refuse) {
+            assertTrue(exists err, label + ": the client's connect fails");
+            # the server is stopped first: no request is in flight when the events are read, and the tenant's
+            # connection, created by the handler before its response, is never registered
+            hs.stopImmediate();
+            list<string> evs = ();
+            while (p.callFunction("tenant_ws_events")) {
+                evs += p.callFunction("tenant_ws_event", 1s);
+            }
+            assertFalse(evs.contains("registered"), label + ": the tenant's connection is never registered");
+            assertEq(0, got.size(), label + ": the client got no message of the tenant");
+        } else {
+            assertFalse(exists err, label + ": the client connects");
+            *string ev;
+            list<string> evs = ();
+            while (exists (ev = p.callFunction("tenant_ws_event", 10s))) {
+                evs += ev;
+                if (ev == "registered") {
+                    break;
+                }
+            }
+            assertTrue(evs.contains("registered"), label + ": registered");
+            assertEq("TENANT-SECRET-ws-registered", got.get(10s), label + ": the accepted stream is the tenant's");
+        }
+    }
+}

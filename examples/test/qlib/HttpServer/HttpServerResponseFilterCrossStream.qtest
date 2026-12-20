@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) streams of one connection with TLS (qore#9253)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  On HTTP/2 and HTTP/3 a sandboxed tenant's handler cannot submit a response, send data, push or reset on a stream of
+    its connection that is not its request's: while a request of the host's handler is held on another stream of the
+    same connection, the tenant tries each such call on the streams around its own, all are refused, and the held
+    request's response is the filter's.
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerResponseFilterCrossStreamTest
+
+#! A handler of the host that holds its request until released: the tenant sends while the stream is open
+class HeldTrusted inherits AbstractHttpRequestHandler {
+    public {
+        Counter entered(1);
+        Counter release(1);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (entered.getCount()) {
+            entered.dec();
+        }
+        release.waitForZero(20s);
+        return <HttpResponseInfo>{"code": 200, "body": "trusted-held"};
+    }
+}
+
+#! On HTTP/2 and HTTP/3 a tenant handler cannot send on another stream of its connection (qore#9253)
+class HttpServerResponseFilterCrossStreamTest inherits QUnit::Test {
+    private {
+        *Program p;
+        object handler;
+    }
+
+    constructor() : QUnit::Test("HttpServerResponseFilterCrossStream", "1.0") {
+        addTestCase("h2: another stream of the connection", \testH2());
+        addTestCase("h3: another stream of the connection", \testH3());
+        set_return_value(main());
+    }
+
+    testH2() {
+        run("h2");
+    }
+
+    testH3() {
+        run("h3");
+    }
+
+    private run(string proto) {
+        p = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(ReadOnlyFile::readTextFile(get_script_dir() + "/ResponseFilterTenant/tenant-http.ql"), "tenant");
+        handler = p.callFunction("tenant_handler");
+        HeldTrusted held();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("HttpServerResponseFilterCrossStream", LoggerLevel::getLevelFatal())});
+        on_exit hs.stopImmediate();
+        hs.setDefaultHandler("tenant", handler);
+        hs.setHandler("held", "held", NOTHING, held);
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            return <HttpResponseInfo>{"code": rv.code, "hdr": {"X-Filtered": "1", "Content-Type": "text/plain"},
+                "body": sprintf("FILTERED-%d", rv.code)};
+        });
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem)};
+        if (proto == "h3" && !Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available");
+        }
+        int port = (proto == "h3") ? hs.addQuicListener(lopt).port : hs.addListener(lopt).port;
+        hs.waitForAsyncIo();
+        string url = "https://127.0.0.1:" + port;
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE, "protocol": proto, "request_timeout": 30s, "connect_timeout": 10s,
+            "logger": new Logger("HttpServerResponseFilterCrossStream-c", LoggerLevel::getLevelFatal()),
+        });
+        on_exit mgr.closeAll();
+        # a request of the trusted handler is held while the tenant's runs on another stream of the same connection;
+        # an assertion that fails must not leave the held request waiting
+        on_exit {
+            if (held.release.getCount()) {
+                held.release.dec();
+            }
+        }
+        Queue res();
+        code<nothing()> send_held = sub () {
+            try {
+                res.push(mgr.request(url, "GET", "/held/1", {}));
+            } catch (hash<ExceptionInfo> ex) {
+                res.push(ex);
+            }
+        };
+        background send_held();
+        assertEq(0, held.entered.waitForZero(20s), proto + ": the held request started");
+        hash<auto> r = mgr.request(url, "GET", "/cross", {});
+        assertEq("FILTERED-200", r.body.typeCode() == NT_BINARY ? r.body.toString() : r.body, proto
+            + ": the tenant's own response is the filter's");
+        held.release.dec();
+        hash<auto> r1 = res.get(30s);
+        assertTrue(r1.hasKey("status_code"), proto + ": the held request completed");
+        string b1 = r1.body.typeCode() == NT_BINARY ? r1.body.toString() : r1.body;
+        assertEq(200, r1.status_code, proto + ": the held request's status is the filter's");
+        assertEq("FILTERED-200", b1, proto + ": the held request's body is the filter's");
+        assertEq("1", r1.headers."x-filtered", proto + ": the held request passed the filter");
+        list<string> l = ();
+        while (handler.results.size()) {
+            l += handler.results.get();
+        }
+        assertTrue(l.size() > 0, proto + ": the tenant tried");
+        foreach string x in (l) {
+            assertTrue(x !~ /: SENT/, proto + ": refused: " + x);
+        }
+    }
+}
