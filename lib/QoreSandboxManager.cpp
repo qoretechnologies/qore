@@ -5612,7 +5612,7 @@ public:
     //! Makes the check the check of a registration or publication of code that a sandbox governs (qore#8245)
     /** A callback is then accepted only if it is of a kind that the check knows to be bound to no object (a function
         or a static method), a closure built by code that no sandbox governs, a pseudo-method reference whose value
-        passes, or a bound callback or capability whose callback passes (qore_call_reference_registration_kind()): a
+        passes, or a bound callback or capability whose callback passes and which enters no sandboxed Program (qore#9037): a
         method reference bound to an object (also to a pseudo-method of an object) and a call reference of a class
         that the check does not know are refused (see boundCallback()), also as the callback of a bound callback or
         capability; fails closed
@@ -5621,8 +5621,7 @@ public:
         governed_registration = true;
     }
 
-    //! true if the check failed for a callback bound to an object, or of a kind that it does not know (see
-    //! setGovernedRegistration())
+    //! true if the registration rule for a callback or capability failed (see setGovernedRegistration())
     bool boundCallback() const {
         return bound_callback_found;
     }
@@ -6274,8 +6273,12 @@ private:
                         != NT_OBJECT);
                     break;
                 case QCRK_HOLDER:
-                    // a holder is accepted only through its callback, which is checked below: one whose callback
-                    // the check cannot see is refused (fails closed)
+                    // A capability can enter a different Program from the one that owns the callback's code.
+                    // Its sandbox would govern every later caller, even for a host callback (qore#9037).
+                    if (qore_program_is_sandboxed(qore_call_reference_entered_program(ref))) {
+                        return failBoundCallback("a capability that enters a sandboxed Program");
+                    }
+                    // A holder must also expose its callback to the walk below.
                     if (!qore_get_call_reference_held_callback(ref)) {
                         return failBoundCallback("a bound callback or capability whose callback the check cannot "
                             "see");

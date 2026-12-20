@@ -82,6 +82,9 @@ public class Fixture {
         #! a capability of a static method
         static code static_cap;
 
+        #! A static callback of this module, started in a governed Program (qore#9037)
+        static code governed_thread_cap;
+
         #! the object that the closure of closure_cap captured
         static Captured captured;
         #! a capability of a closure that captured an object
@@ -91,6 +94,7 @@ public class Fixture {
     private:internal {
         #! the threads that ran runStatic() push here
         static Queue static_done();
+        static Program creator(PO_NEW_STYLE);
     }
 
     #! creates the capabilities: only possible while the module is being loaded
@@ -102,6 +106,18 @@ public class Fixture {
         governed_bound_cap = SandboxManager::createSystemThreadCall(\gw.run());
         host_bound_cap = SandboxManager::createSystemThreadCall(\hw.run());
         static_cap = SandboxManager::createSystemThreadCall(\Fixture::runStatic());
+        # Only module initialization can make a system thread capability. Keep its callback in this
+        # module so the Program entered by the thread is the only sandboxed context (qore#9037).
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        creator.setSandboxManager(sm);
+        creator.parse("code sub make(code cb) {
+            return SandboxManager::callDetached(sub () { return SandboxManager::createSystemThreadCall(cb); });
+        }", "thread-capability-creator");
+        governed_thread_cap = creator.callFunction("make", \Fixture::runStatic());
+
         Captured c = captured = new Captured();
         closure_cap = SandboxManager::createSystemThreadCall(sub () { c.v = "ran"; });
     }

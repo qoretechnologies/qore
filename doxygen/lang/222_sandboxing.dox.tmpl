@@ -1292,8 +1292,14 @@ authenticate();
     \c SandboxManager::createSystemPolicyCall(), \c createTrustedBuildCall() or \c createSystemThreadCall(), or the
     guard of a thread capability that \c get_thread_capability() returns) whose own callback is one, and a call
     reference of a kind that the check does not know (a call reference class of a binary module, such as the
-    callables of the modules that run Python, Java or JavaScript code), as the check cannot see what it calls.  A
-    closure that code which no sandbox governs built is accepted also when it is bound to the object of the method
+    callables of the modules that run Python, Java or JavaScript code), as the check cannot see what it calls.
+    @par
+    Code governed by a sandbox also cannot register a system policy, trusted build or system thread capability
+    that enters a sandboxed @ref Qore::Program "Program", even if its callback is a host function or static method.
+    The capability enters that Program before calling the callback, so its sandbox would apply to later callers
+    of the registry.  Host code running outside any sandbox can still register the same capability.
+    @par
+    A closure that code which no sandbox governs built is accepted also when it is bound to the object of the method
     that built it, while a method reference to the same object is refused: the closure runs only the code that trusted
     code wrote for it, and the object that it is bound to is checked like the values that it captured.  As the check
     walks everything that the value holds, an object of the host whose member holds such a call reference, a closure

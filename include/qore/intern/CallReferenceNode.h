@@ -1394,6 +1394,10 @@ DLLLOCAL qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const Re
 */
 DLLLOCAL const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const ResolvedCallReferenceNode* ref);
 
+//! The Program a capability enters for the call or its thread, held alive by the capability (qore#9037)
+/** Returns nullptr for a reference that enters no separate Program. The held callback has its own code Program. */
+DLLLOCAL const QoreProgram* qore_call_reference_entered_program(const ResolvedCallReferenceNode* ref);
+
 //! Returns the node as a ResolvedCallReferenceNodeIntern if its class is one of the final classes of the call
 //! reference values that the library creates, otherwise nullptr (also for a closure)
 /** The type tests of qore_get_resolved_call_reference_intern() without its fallback: a nullptr result does not mean
