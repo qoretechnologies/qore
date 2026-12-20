@@ -1666,6 +1666,7 @@ parse(code, filename);
     }
 
     q_get_runtime_call_program(runtime_cfg)->parse(code, label, xsink, 0, 0, source, offset);
+    return QoreValue();
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
