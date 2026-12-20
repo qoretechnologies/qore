@@ -61509,6 +61509,30 @@ static QoreValue f_dbg_get_module_load_attempts(const QoreListNode* params, Runt
     QoreStringValueHelper name(get_param_value(params, 0));
     return QoreValue(qore_dbg_get_module_load_attempts(name->c_str()));
 }
+
+//! Debug-only: loads module \a name with QoreModuleManager::loadProviderModule() with the Program \a path_pgm for the
+//! module search (no Program if it is not given), as the initialization of an AOT module does with its Program; returns
+//! True if the load succeeded and False if it raised an exception, which it discards (qore#8988 fu9)
+/** The thread's current Program is not changed, so the load has a path Program that is not the current one, or none
+ */
+static QoreValue f_dbg_load_provider_module(const QoreListNode* params, RuntimeConfig&, ExceptionSink* xsink) {
+    QoreStringValueHelper name(get_param_value(params, 0));
+    const QoreObject* obj = get_param_value(params, 1).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> holder(xsink);
+    QoreProgram* path_pgm = nullptr;
+    if (obj) {
+        holder = static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (*xsink) {
+            return QoreValue();
+        }
+        path_pgm = *holder;
+    }
+    ExceptionSink load_xsink;
+    QMM.loadProviderModule(load_xsink, name->c_str(), path_pgm);
+    const bool ok = !load_xsink;
+    load_xsink.clear();
+    return ok;
+}
 #endif
 
 namespace {
@@ -63785,6 +63809,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_get_module_load_attempts", f_dbg_get_module_load_attempts, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "name");
+    qns.addBuiltinVariant("dbg_load_provider_module", f_dbg_load_provider_module, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name", QC_PROGRAM->getOrNothingTypeInfo(),
+        QORE_PARAM_NO_ARG, "path_pgm");
 #endif
 }
 
