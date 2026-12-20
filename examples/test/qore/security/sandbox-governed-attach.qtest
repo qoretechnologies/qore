@@ -26,6 +26,13 @@ Program sub host_program() {
     return lent_program;
 }
 
+#! an object of the host with a member that host code stores values in
+class Holder9569 {
+    public {
+        auto p;
+    }
+}
+
 class GovernedAttachTest inherits QUnit::Test {
     private {
         hash<string, bool> reg_keys;
@@ -87,6 +94,8 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         addTestCase("the host's own attaches: the registration accepts the Program", \hostTest());
         addTestCase("a tenant's removals: the registration accepts the Program", \removalTest());
         addTestCase("a registered Program refuses the tenant's attach: nothing is attached", \registeredFirstTest());
+        addTestCase("a store of the host in a registered object: a Program that a tenant attached code to is refused",
+            \hostStoreTest());
         set_return_value(main());
     }
 
@@ -295,5 +304,40 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         assertFalse(hp.existsFunction("tenant_fn"));
         assertRegex("^error: SANDBOX-", t.callFunction("import_global"));
         assertEq(NOTHING, hp.getGlobalVariable("tg"));
+    }
+
+    #! the host stores the Program that a tenant attached code to in a member of an object that it registered: the
+    #! store marks the Program as part of the registered graph, which refuses it as a registration does.  The Program
+    #! holds no member, which the marking walk would otherwise mark done at once, without the test of the mark
+    #! (qore#9569 fu1)
+    hostStoreTest() {
+        Program t = tenant();
+        Program hp = hostProgram();
+        Holder9569 h();
+        register("holder", h);
+        assertTrue(SandboxManager::isRegisteredObject(h));
+        assertEq("\"done\"", t.callFunction("import_fn"));
+        assertTrue(hp.existsFunction("tenant_fn"));
+        assertGovernedAttach(storeEx(h, hp), "import a function into", t, "member store");
+        assertNothing(h.p, "member store: nothing stored");
+        assertFalse(SandboxManager::isRegisteredObject(hp), "member store: the Program is not registered");
+        # also as a part of the value stored
+        assertGovernedAttach(storeEx(h, (1, {"p": hp})), "import a function into", t, "container store");
+        assertNothing(h.p, "container store: nothing stored");
+        assertFalse(SandboxManager::isRegisteredObject(hp), "container store: the Program is not registered");
+        # control: a Program that no tenant attached code to is stored and registered
+        Program clean = hostProgram();
+        assertNothing(storeEx(h, clean), "control store");
+        assertEq(clean, h.p);
+        assertTrue(SandboxManager::isRegisteredObject(clean), "control: the Program is registered");
+    }
+
+    #! stores \a v in the member of \a h and returns the exception of the store, if any
+    private *hash<ExceptionInfo> storeEx(Holder9569 h, auto v) {
+        try {
+            h.p = v;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
     }
 }
