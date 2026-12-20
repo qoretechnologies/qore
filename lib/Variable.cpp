@@ -3036,8 +3036,8 @@ void LValueHelper::commitWeakRegistered() noexcept {
             }
         }
     } catch (std::bad_alloc&) {
-        // a key that a hash did not hold could not be added: the change is applied in part, with every value that it
-        // gives the originals marked above
+        // lack of memory (a key that a hash did not hold could not be added) ends the process
+        // (ExceptionSink::outOfMemory()), so no change applied in part can be observed
         vl.xsink->outOfMemory();
     }
 }
@@ -3073,15 +3073,9 @@ void LValueHelper::markRegisteredPathValue() noexcept {
     try {
         qore_weak_target_mark_pinned_graph(getValue());
     } catch (std::bad_alloc&) {
+        // lack of memory ends the process (ExceptionSink::outOfMemory()), so no state in which a value is stored with
+        // its pinned containers unmarked can be observed
         vl.xsink->outOfMemory();
-        // the value is stored and its pinned containers are not marked: a write through a weak reference that governed
-        // code holds to one of them would not follow the rule of the graph.  Fail closed: the destination holds no value
-        // (clearing a slot allocates nothing), so no container of it is reachable from the graph
-        try {
-            removeValue(false).discard(vl.xsink);
-        } catch (std::bad_alloc&) {
-            vl.xsink->outOfMemory();
-        }
     }
 }
 
@@ -3108,19 +3102,6 @@ void LValueHelper::pinWeakSource() {
     // the weak reference designates it: it is pinned, and the helper writes the change of its state up the path
     // (qore#7318)
     qore_weak_target_pin(v);
-    if ((cold_flags & ColdRegisteredPath) || (cold_flags & (ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered)))
-            [[unlikely]] {
-        markWeakSourceRegistered(v);
-    }
-}
-
-void LValueHelper::markWeakSourceRegistered(const QoreValue& v) {
-    // reached through a list or a hash of a registered graph, or in the value of a registered member or captured
-    // variable that the lvalue is bound to: a write through the weak reference applies the rule of its owner
-    // (qore#8936)
-    if ((cold_flags & ColdRegisteredPath) || (cold_flags & ColdWeakRegistered)) {
-        qore_weak_target_mark_registered(v);
-    }
 }
 
 int LValueHelper::viewWeakContainer() {
@@ -6749,6 +6730,14 @@ int qore_weak_assignment_conversion(const QoreValue& source, const QoreValue& co
     return -1;
 }
 
+int LValueHelper::detachRegisteredStore(QoreValue& v) {
+    // no weak reference designates a container in the process: nothing to detach
+    if (!qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
+        return 0;
+    }
+    return qore_weak_target_detach(v, vl.xsink);
+}
+
 void LValueHelper::keepFailedInput(QoreValue& n) noexcept {
     // the value that the operation owns and has not stored or saved: the assignment makes room for each save before
     // the step that gives up the value, so a failure leaves it in n; released after the locks (qore#8081)
@@ -6877,9 +6866,8 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     // copied, with the containers on the path to it): a write through that reference, made outside the graph, cannot
     // reach what the graph holds (qore#8936); tested only if a weak reference designates a container at all
     if constexpr (!WeakOrOpaque) {
-        if (((cold_flags & ColdRegisteredPath) || (cold_flags & (ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered)))
-                && qore_weak_container_holders.load(std::memory_order_relaxed)) [[unlikely]] {
-            if (qore_weak_target_detach(n, vl.xsink)) {
+        if (needsRegisteredDetach()) [[unlikely]] {
+            if (detachRegisteredStore(n)) {
                 keepFailedInput(n);
                 return -1;
             }

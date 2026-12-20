@@ -197,6 +197,7 @@ class SandboxRegisteredWeakAliasesTest inherits QUnit::Test {
         addTestCase("a host write through a weak alias that cannot be marked", \hostMarkFailureTest());
         addTestCase("a host write through a weak alias whose objects another thread locks", \hostContentionTest());
         addTestCase("a governed write through a weak alias of a member", \memberGovernedTest());
+        addTestCase("a governed write through a weak alias of a hash that a member holds", \memberNestedAliasTest());
         addTestCase("an isolation write through a weak alias of a member", \memberIsolationTest());
         addTestCase("a host write through a weak alias of a member", \memberHostTest());
         addTestCase("weak aliases of containers that no registered graph holds", \plainTest());
@@ -221,9 +222,12 @@ class SandboxRegisteredWeakAliasesTest inherits QUnit::Test {
         addTestCase("a pinned container stored with the C++ member API in an update scope", \updateScopeSetValueTest());
         addTestCase("a nested container that a weak reference designates is copied for a registered graph",
             \nestedDetachTest());
+        addTestCase("a value that holds a designated container through 2^N paths is detached in linear time",
+            \nestedDetachDagTest());
         addTestCase("writes through weak aliases racing with the store of their container in a registered graph",
             \nestedDetachStressTest());
         addTestCase("the copy of a pinned container of a registered graph stays part of it", \cowCopyMarkedTest());
+        addTestCase("a value that every kind of store adds to a registered graph is detached", \storePathsDetachTest());
         addTestCase("the tenant Programs run in the mode of the test", \execModeTest());
         set_return_value(main());
     }
@@ -333,6 +337,11 @@ string sub getter_alias_push(string getter, string what) {
 #! writes a member's hash through a weak alias
 string sub member_alias(string what) {
     return run(sub () { object r = host_rec(); auto w := r.hv; w.k = value(what); });
+}
+
+#! writes a hash that a member's hash holds through a weak alias that this code makes of it
+string sub member_nested_alias(string what) {
+    return run(sub () { object r = host_rec(); auto w := r.th.o; w.k = value(what); });
 }
 
 #! writes the member's hash directly
@@ -747,6 +756,22 @@ string sub pair_own_object() {
         assertFalse(rec.hv.hasKey("gI"), "the copy is unchanged by the alias");
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("member_direct", "obj"));
         assertEq(5, rec.hv.d);
+    }
+
+    memberNestedAliasTest() {
+        # the host stores a plain hash in a registered member: nothing pins it, so only the weak alias that governed code
+        # makes of it marks it as part of the registered graph (qore#8936)
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        rec.th = {"o": {"i": 1}};
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("member_nested_alias", "obj"),
+                c.label + ": object");
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("member_nested_alias", "data"),
+                c.label + ": data");
+            assertEq({"o": {"i": 1}}, rec.th, c.label + ": the hash is unchanged");
+        }
     }
 
     memberIsolationTest() {
@@ -1167,10 +1192,12 @@ string sub pair_own_object() {
             SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
             assertRegex("^ok / ok", c.p.callFunction("merge_then_alias", "objmerge"), c.label + ": object merge");
             assertEq({"z": 1}, rec.x.i, c.label + ": object merge: the hash is unchanged");
-            # a merge into a member's hash refused for its second key keeps the first: its pinned hash is marked too
+            # a merge into a member's hash refused for its second key keeps the first: the first key holds a copy of
+            # the tenant's pinned hash (the merge detaches what it stores), so the tenant's write through its alias
+            # changes its own hash only
             rec = new HostRec();
             SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
-            assertRegex("^error: .* / error: SANDBOX-REGISTRATION-ERROR",
+            assertRegex("^error: .* / ok",
                 c.p.callFunction("merge_then_alias", "partial"), c.label + ": partial merge");
             assertEq({"z": 1}, rec.th.o.i, c.label + ": partial merge: the hash is unchanged");
         }
@@ -1358,6 +1385,164 @@ string sub pair_own_object() {
         }
         assertEq(0, bad_later, "no write through an alias reached the registered object after the store");
         assertEq(0, bad_registered, "an object that the graph holds is registered");
+    }
+
+    nestedDetachDagTest() {
+        # a directed acyclic graph of N lists that holds one designated container through 2^N paths: the detach for a
+        # registered graph copies each list once and keeps the sharing, so that it takes time linear in N (one copy of
+        # every path would take 2^N copies, with the write lock of the registered object held; qore#8936); with 40
+        # levels the store of an unmemoized walk does not end, so that the test needs no clock
+        const int DEPTH = 40;
+        foreach string how in (("member", "nested member")) {
+            rec = new HostRec();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+            list<auto> leaf = ((1,),);
+            list<auto> wl := leaf[0];
+            list<auto> d = leaf;
+            for (int i = 0; i < DEPTH; ++i) {
+                d = (d, d);
+            }
+            if (how == "member") {
+                rec.x = d;
+            } else {
+                rec.th.o = {"v": d};
+            }
+            # the alias changes the designated list of the host's value only: the graph holds a copy of the path to it
+            wl[1] = 2;
+            auto c = how == "member" ? rec.x : rec.th.o.v;
+            foreach int i in (xrange(DEPTH)) {
+                assertEq(2, c.size(), how + ": level " + i + " is a pair");
+                c = c[0];
+            }
+            assertEq(((1,),), c, how + ": the value of the graph's leaf is unchanged by the alias");
+            assertEq((1, 2), leaf[0], how + ": the alias changed the host's list");
+        }
+    }
+
+    #! returns the hash that the graph holds for the hash \a o that a store added, or NOTHING if there is none
+    static *hash<auto> findStoredInner(HostRec r) {
+        foreach auto v in (r.x, r.hv.k, r.lv[0], r.lv.last()) {
+            if (v.typeCode() == NT_HASH && v.i.typeCode() == NT_HASH) {
+                return v.i;
+            }
+        }
+    }
+
+    # the stores of a list that a nested member path reaches, which the IR and the JIT make with the path of the lvalue
+    # (and not with the operator, as for a single member)
+    static nestedPush(HostRec r, hash<auto> o) { push r.hv.l, o; }
+    static nestedUnshift(HostRec r, hash<auto> o) { unshift r.hv.l, o; }
+    static nestedSplice(HostRec r, hash<auto> o) { splice r.hv.l, 0, 0, (o,); }
+    static nestedExtract(HostRec r, hash<auto> o) { extract r.hv.l, 0, 0, (o,); }
+
+    storePathsDetachTest() {
+        # a nested container that a weak reference designates is detached when it enters a registered graph by any
+        # operation that stores a value in a member of a registered object or in a variable that a registered closure
+        # captured: assignment, push, unshift, splice, extract, +=, and a push through a reference (qore#8936).
+        # A write through the alias then cannot reach what the graph holds
+        hash<string, code> ops = {
+            "assign member": sub (HostRec r, hash<auto> o) { r.x = o; },
+            "assign key": sub (HostRec r, hash<auto> o) { r.hv.k = o; },
+            "assign elem": sub (HostRec r, hash<auto> o) { r.lv[0] = o; },
+            "push": sub (HostRec r, hash<auto> o) { push r.lv, o; },
+            "unshift": sub (HostRec r, hash<auto> o) { unshift r.lv, o; },
+            "splice": sub (HostRec r, hash<auto> o) { splice r.lv, 0, 0, (o,); },
+            "extract": sub (HostRec r, hash<auto> o) { extract r.lv, 0, 0, (o,); },
+            "list +=": sub (HostRec r, hash<auto> o) { r.lv += (o,); },
+            "hash +=": sub (HostRec r, hash<auto> o) { r.hv += {"k": o}; },
+            "object +=": sub (HostRec r, hash<auto> o) { r += {"x": o}; },
+            "list assignment": sub (HostRec r, hash<auto> o) { (r.x, auto y) = (o, 1); },
+            "hash key via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv; rr.k = o; },
+            "push via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.lv; push rr, o; },
+        };
+        foreach string name in (keys ops) {
+            HostRec r();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-store-" + name, r);
+            hash<auto!> inner = {"z": 1};
+            hash<auto!> outer = {"i": inner};
+            remove inner;
+            hash<auto> wi := outer.i;
+            ops{name}(r, outer);
+            wi.probe = 1;
+            *hash<auto> gi = findStoredInner(r);
+            assertTrue(exists gi, name + ": the graph holds the value");
+            assertFalse(gi.hasKey("probe"), name + ": a write through the alias does not reach the graph");
+            assertEq({"z": 1}, gi, name + ": the graph's value is its own");
+        }
+
+        hash<string, code> nested = {
+            "nested push": \SandboxRegisteredWeakAliasesTest::nestedPush(),
+            "nested unshift": \SandboxRegisteredWeakAliasesTest::nestedUnshift(),
+            "nested splice": \SandboxRegisteredWeakAliasesTest::nestedSplice(),
+            "nested extract": \SandboxRegisteredWeakAliasesTest::nestedExtract(),
+        };
+        foreach string name in (keys nested) {
+            HostRec r();
+            r.hv.l = ();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-store-" + name, r);
+            hash<auto!> inner = {"z": 1};
+            hash<auto!> outer = {"i": inner};
+            remove inner;
+            hash<auto> wi := outer.i;
+            nested{name}(r, outer);
+            wi.probe = 1;
+            *hash<auto> gi = r.hv.l[0].i;
+            assertTrue(exists gi, name + ": the graph holds the value");
+            assertFalse(gi.hasKey("probe"), name + ": a write through the alias does not reach the graph");
+            assertEq({"z": 1}, gi, name + ": the graph's value is its own");
+        }
+
+        # the members of an object that a hash of the graph takes in: a plain object, and the registered object itself
+        # (whose lock the lvalue holds)
+        foreach string name in ("object members into a hash", "own members into a hash") {
+            HostRec r();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-store-" + name, r);
+            hash<auto!> inner = {"z": 1};
+            hash<auto!> outer = {"i": inner};
+            remove inner;
+            hash<auto> wi := outer.i;
+            if (name =~ /^own/) {
+                r.x = outer;
+                r.hv += r;
+            } else {
+                HostRec src();
+                src.x = outer;
+                r.hv += src;
+            }
+            wi.probe = 1;
+            *hash<auto> gi = r.hv.x.i;
+            assertTrue(exists gi, name + ": the graph holds the value");
+            assertFalse(gi.hasKey("probe"), name + ": a write through the alias does not reach the graph");
+            assertEq({"z": 1}, gi, name + ": the graph's value is its own");
+        }
+
+        # a variable that a registered closure captured
+        auto cap;
+        hash<string, code> cops = {
+            "captured assign": sub (hash<auto> o) { cap = o; },
+            "captured key": sub (hash<auto> o) { cap = {}; cap.k = o; },
+            "captured push": sub (hash<auto> o) { cap = (); push cap, o; },
+            "captured unshift": sub (hash<auto> o) { cap = (); unshift cap, o; },
+            "captured list +=": sub (hash<auto> o) { cap = (); cap += (o,); },
+            "captured hash +=": sub (hash<auto> o) { cap = {}; cap += {"k": o}; },
+        };
+        code get = auto sub () { return cap; };
+        HostRec holder();
+        holder.x = cops + {"get": get};
+        SandboxManager::checkProcessWideRegistrationOf("q8936-store-captured", holder);
+        foreach string name in (keys cops) {
+            hash<auto!> inner = {"z": 1};
+            hash<auto!> outer = {"i": inner};
+            remove inner;
+            hash<auto> wi := outer.i;
+            cops{name}(outer);
+            wi.probe = 1;
+            auto v = get();
+            *hash<auto> gi = v.typeCode() == NT_LIST ? v[0].i : (v.k ? v.k.i : v.i);
+            assertTrue(exists gi, name + ": the graph holds the value");
+            assertFalse(gi.hasKey("probe"), name + ": a write through the alias does not reach the graph");
+            assertEq({"z": 1}, gi, name + ": the graph's value is its own");
+        }
     }
 
     cowCopyMarkedTest() {

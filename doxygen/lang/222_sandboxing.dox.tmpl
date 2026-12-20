@@ -1949,8 +1949,8 @@ authenticate();
     is made on a copy, whose graph is marked as registered first, and is then applied to the container in place, so
     that every weak reference and iterator that designates it, or a list or a hash that it holds where the change
     leaves it (through the same kind of reference, ordinary or opaque), keeps designating it; a change whose graph
-    cannot be marked is not made (fails closed), except that a hash that cannot add a key for lack of memory leaves
-    the change applied in part, with every value that it gave the container marked.  When the marking must wait for
+    cannot be marked is not made (fails closed); lack of memory ends the process, as anywhere in the library.  When
+    the marking must wait for
     the lock of an object that another
     thread holds, the lock of the variable or object that holds the weak reference is released while it waits, as for
     a member write of a registered object, and the change is refused (\c SANDBOX-REGISTRATION-ERROR, changed

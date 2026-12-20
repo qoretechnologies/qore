@@ -12,12 +12,16 @@
 %exec-class SandboxRegisteredWeakAllocTest
 
 #! A write through a weak alias of a registered hash that meets a failed allocation is made in full or not at all (qore#8936)
-/** The fixture makes the n-th creation of a hash member fail during the write, for n = 1, 2, ...: the hash is either as
+/** The fixture makes the n-th creation of a hash member fail during the write, for n = 1, 2, ... (one process each): the hash is either as
     it was or holds the member in full with its object marked as registered, the alias still designates the hash, and
     the write after the failures works.  The failure is armed with a debug-only builtin, so the case is skipped in a
     release build of the library.
 */
 class SandboxRegisteredWeakAllocTest inherits QUnit::Test {
+    public {
+        const MaxSteps = 40;
+    }
+
     private {
         string qore = realpath(TestInterpreter::qore_interpreter());
         string source = get_script_dir() + "/sandbox-registered-weak-alloc.qr";
@@ -37,28 +41,44 @@ class SandboxRegisteredWeakAllocTest inherits QUnit::Test {
             testSkip("dbg_fail_allocation() is in the debug library only");
         }
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
-            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
-                (map quote($1), (qore, "--exec-mode=" + mode, "--enable-debug", source)).join(" "));
-            assertEq(0, r.rc, mode + ": " + r.out);
-            assertEq("", r.stderr, mode + ": stderr");
-            list<string> lines = r.stdout.split("\n");
-            assertEq("done", pop lines, mode + ": the fixture ended");
-            assertEq("final ok", pop lines, mode + ": the write after the failures works");
             int failed = 0;
-            int applied = 0;
-            foreach string line in (lines) {
-                list<string> f = line.split(" ");
-                assertEq(3, f.size(), mode + ": " + line);
-                assertEq("ok", f[2], mode + ": " + line);
+            int ended = 0;
+            int runs = 0;
+            bool applied = False;
+            for (int n = 1; n <= MaxSteps && !applied; ++n) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                    (map quote($1), (qore, "--exec-mode=" + mode, "--enable-debug", source, n.toString())).join(" "));
+                string what = mode + ": n=" + n + ": ";
+                ++runs;
+                if (r.rc == 1 && r.stdout.find("done") < 0) {
+                    # lack of memory where the library cannot recover from it ends the process
+                    # (ExceptionSink::outOfMemory()); nothing else ends a run with this code
+                    assertEq("", r.stderr, what + "stderr");
+                    ++ended;
+                    continue;
+                }
+                assertEq(0, r.rc, what + r.out);
+                assertEq("", r.stderr, what + "stderr");
+                list<string> lines = r.stdout.split("\n");
+                assertEq("done", pop lines, what + "the fixture ended");
+                assertEq("final ok", pop lines, what + "the write after the failure works");
+                assertEq(1, lines.size(), what + r.stdout);
+                list<string> f = lines[0].split(" ");
+                assertEq(3, f.size(), what + lines[0]);
+                assertEq("ok", f[2], what + lines[0]);
                 if (f[1] == "failed") {
                     ++failed;
                 } else {
-                    assertEq("applied", f[1], mode + ": " + line);
-                    ++applied;
+                    assertEq("applied", f[1], what + lines[0]);
+                    applied = True;
                 }
             }
-            assertTrue(failed > 0, mode + ": at least one allocation failed");
-            assertEq(1, applied, mode + ": the sweep ends with the first write that meets no failure");
+            assertTrue(failed > 0, mode + ": at least one allocation failed with an exception");
+            # the fixture meets code that cannot recover from lack of memory (the commit of a weak registered write)
+            # at some step, and every other run is one of the two outcomes above
+            assertTrue(ended > 0, mode + ": at least one run is ended by lack of memory");
+            assertEq(runs, failed + ended + 1, mode + ": every run is accounted for");
+            assertTrue(applied, mode + ": the sweep ends with the first write that meets no failure");
         }
     }
 }

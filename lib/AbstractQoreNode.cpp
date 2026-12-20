@@ -53,6 +53,7 @@
 #include <cstring>
 #include <type_traits>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 #include <memory>
 
@@ -1473,14 +1474,48 @@ static bool qore_weak_graph_designated(const QoreValue& v) {
     return false;
 }
 
+//! the state of one qore_weak_detach_value() walk
+/** A container that the value holds more than once (a directed acyclic graph of N containers can have 2^N paths to a
+    leaf) is detached once: the result for it is kept here and returned, with a reference, for each further path, so
+    that the work is linear in the number of distinct containers and the sharing of the value is kept (qore#8936).
+    The keys are containers of the value being detached, which the caller holds for the whole walk, with the kind of
+    reference that holds it (ordinary or opaque: a result keeps the kind of the reference that it replaces, as the
+    other changes of a registered graph do).
+*/
+struct QoreWeakDetachState {
+    ExceptionSink* xsink;
+    std::unordered_map<uintptr_t, QoreValue> memo;
+    // the containers visited, for the cancellation check
+    size_t visited = 0;
+
+    DLLLOCAL QoreWeakDetachState(ExceptionSink* xs) : xsink(xs) {
+    }
+
+    //! the key of the container \a n held through \a v (nodes are aligned: the low bit is free)
+    DLLLOCAL static uintptr_t key(const AbstractQoreNode* n, const QoreValue& v) {
+        assert(!(reinterpret_cast<uintptr_t>(n) & 1));
+        return reinterpret_cast<uintptr_t>(n) | (v.isOpaque() ? 1 : 0);
+    }
+
+    // the results share the containers of the value being detached (a copy holds the elements of its original), and
+    // the caller holds the value until the walk ends, so that releasing the results does not free an element
+    // here, with the lock of the registered graph held, whatever the outcome of the walk
+    DLLLOCAL ~QoreWeakDetachState() {
+        for (auto& i : memo) {
+            i.second.discard(xsink);
+        }
+    }
+};
+
 // returns a value that holds no container that a weak reference designates: such a container is copied, and so is
 // each container on the path to it, which another holder may share; the value is returned with a reference of its own,
 // and unchanged if nothing is designated below it
-static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, ExceptionSink* xsink) {
+static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, QoreWeakDetachState& st) {
     qore_type_t t = v.getType();
     if (t != NT_LIST && t != NT_HASH) {
         return v.refSelf();
     }
+    ExceptionSink* xsink = st.xsink;
     if (depth > QORE_WEAK_DETACH_MAX_DEPTH) {
         xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "a value nested more than %d levels deep cannot be "
             "stored in a registered graph while a weak reference designates a container that it holds",
@@ -1488,13 +1523,27 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Exce
         return QoreValue();
     }
     const AbstractQoreNode* n = v.getInternalNode();
+    // the walk runs with the write lock of the registered graph held: it stops when the thread is cancelled, a
+    // sandbox limit passes or the program is interrupted; every container reached counts, the ones already detached too
+    if (!(++st.visited % 100) && qore_check_cancel(xsink, "weak reference detach")) {
+        return QoreValue();
+    }
+    // a container that another holder shares is detached once, whatever the number of paths to it
+    const bool shared = n->reference_count() > 1;
+    const uintptr_t memo_key = QoreWeakDetachState::key(n, v);
+    if (shared) {
+        auto i = st.memo.find(memo_key);
+        if (i != st.memo.end()) {
+            return i->second.refSelf();
+        }
+    }
     bool designated = qore_weak_designated_container(n);
     // the contents first: the copy is made only if the container itself is designated or something below it changed
     ValueHolder copy(xsink);
     if (t == NT_LIST) {
         const QoreListNode* l = static_cast<const QoreListNode*>(n);
         for (size_t i = 0; i < l->size(); ++i) {
-            ValueHolder e(qore_weak_detach_value(l->retrieveEntry(i), depth + 1, xsink), xsink);
+            ValueHolder e(qore_weak_detach_value(l->retrieveEntry(i), depth + 1, st), xsink);
             if (*xsink) {
                 return QoreValue();
             }
@@ -1512,7 +1561,7 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Exce
         const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
         ConstHashIterator hi(h);
         while (hi.next()) {
-            ValueHolder e(qore_weak_detach_value(hi.get(), depth + 1, xsink), xsink);
+            ValueHolder e(qore_weak_detach_value(hi.get(), depth + 1, st), xsink);
             if (*xsink) {
                 return QoreValue();
             }
@@ -1531,7 +1580,16 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Exce
         copy = t == NT_LIST ? QoreValue(static_cast<const QoreListNode*>(n)->copy())
             : QoreValue(static_cast<const QoreHashNode*>(n)->copy());
     }
-    return copy ? copy.release() : v.refSelf();
+    QoreValue rv = copy ? copy.release() : v.refSelf();
+    if (shared) {
+        try {
+            st.memo.emplace(memo_key, rv.refSelf());
+        } catch (...) {
+            rv.discard(xsink);
+            throw;
+        }
+    }
+    return rv;
 }
 
 int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink) {
@@ -1543,7 +1601,8 @@ int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink) {
         if (!qore_weak_graph_designated(v)) {
             return 0;
         }
-        ValueHolder nv(qore_weak_detach_value(v, 0, xsink), xsink);
+        QoreWeakDetachState st(xsink);
+        ValueHolder nv(qore_weak_detach_value(v, 0, st), xsink);
         if (*xsink) {
             return -1;
         }

@@ -28379,7 +28379,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             return v.assign(value, description);
         }
     };
-    const QoreValue right = *right_holder;
+    QoreValue right = *right_holder;
     qore_type_t vtype = v.getType();
     // an lvalue that holds a weak reference to a list or a hash: the container that it designates is changed, as an
     // element or key assignment through the lvalue changes it, and the lvalue keeps the weak reference (qore#7297);
@@ -28499,6 +28499,19 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         return v.getReferencedValue();
     }
 
+    // the elements and values that a list or a hash operand adds to a registered graph hold no container that a weak
+    // reference designates (qore#8936): the operand is replaced with a copy that holds none; the container that the
+    // lvalue changes is not touched
+    if ((vtype == NT_LIST || vtype == NT_HASH) && v.needsRegisteredDetach() && right.hasNode()) [[unlikely]] {
+        QoreValue operand = right_holder.release();
+        const bool failed = v.detachRegisteredStore(operand);
+        right_holder = operand;
+        if (failed) {
+            return QoreValue();
+        }
+        right = *right_holder;
+    }
+
     if (vtype == NT_LIST) {
         QoreListNode* l;
         if (weak_list) {
@@ -28546,6 +28559,22 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         }
     } else if (vtype == NT_HASH) {
         LValueMergeDerefHelper sdh(v, xsink);
+        // replaces the members of an object, which \a members holds, with a copy that holds no container that a weak
+        // reference designates, when the lvalue is part of a registered graph (qore#8936); -1 if an exception was raised
+        auto detach_members = [&](ReferenceHolder<QoreHashNode>& members) -> int {
+            if (!v.needsRegisteredDetach()) {
+                return 0;
+            }
+            QoreValue mv(members.release());
+            const int rc = v.detachRegisteredStore(mv);
+            // a value that is not detached is held as it was; the helper releases it after the locks
+            if (rc) {
+                v.saveTemp(mv);
+            } else {
+                members = mv.get<QoreHashNode>();
+            }
+            return rc;
+        };
         if (right.getType() == NT_HASH) {
             auto* hp = qore_hash_private::get(*target_hash());
             if constexpr (Lexical) {
@@ -28566,6 +28595,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     op->mergeDataToHashHeld(*members, sdh, xsink);
                 }
                 if (*xsink) {
+                    return QoreValue();
+                }
+                if (detach_members(members)) {
+                    return QoreValue();
+                }
+                auto* hp = qore_hash_private::get(*target_hash());
+                if constexpr (Lexical) {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink, policy);
+                } else {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink);
+                }
+            } else if (v.needsRegisteredDetach()) [[unlikely]] {
+                // the members of the object added to a registered graph hold no container that a weak reference
+                // designates (qore#8936): they are merged into a hash of their own first, which is detached
+                ReferenceHolder<QoreHashNode> members(new QoreHashNode(autoTypeInfo), xsink);
+                if constexpr (Lexical) {
+                    op->mergeDataToHash(*members, sdh, xsink, policy);
+                } else {
+                    op->mergeDataToHash(*members, sdh, xsink);
+                }
+                if (*xsink || detach_members(members)) {
                     return QoreValue();
                 }
                 auto* hp = qore_hash_private::get(*target_hash());
@@ -29221,7 +29271,14 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
     val.ensureUnique();
     QoreListNode* l = val.getValue().get<QoreListNode>();
     val.changedScannedValue(right);
-    qore_list_private::insertCanonical(*l, right.refSelf(), xsink);
+    // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
+    QoreValue added = right.refSelf();
+    if (val.needsRegisteredDetach() && val.detachRegisteredStore(added)) [[unlikely]] {
+        // released after the locks: it can be the last reference of a container that holds an object
+        val.saveTemp(added);
+        return -1;
+    }
+    qore_list_private::insertCanonical(*l, added, xsink);
     if (probe) [[unlikely]] {
         probe.reset();
     }

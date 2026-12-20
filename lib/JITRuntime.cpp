@@ -24735,14 +24735,26 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
 int qore_rt_list_replace_with_bind_probe(LValueHelper& lvh, QoreListNode& vl, size_t offset, size_t length,
         const QoreValue& replacement, bool extract, QoreListNode*& rv, ExceptionSink* xsink) {
     rv = nullptr;
+    // the values inserted into a registered graph hold no container that a weak reference designates (qore#8936);
+    // the copy is released by the helper after the locks
+    QoreValue ins = replacement;
+    if (lvh.needsRegisteredDetach() && !replacement.isNothing()) [[unlikely]] {
+        QoreValue detached = replacement.refSelf();
+        if (lvh.detachRegisteredStore(detached)) {
+            lvh.saveTemp(detached);
+            return -1;
+        }
+        lvh.saveTemp(detached);
+        ins = detached;
+    }
     // an element type that can bind a reference: the values are checked with a probe before the list is changed
     std::optional<QoreReferenceBindProbe> probe;
     if (qore_list_private::get(vl)->elementMayBindReference()) [[unlikely]] {
-        if (qore_container_store_probe(lvh, replacement, true, nullptr, probe)) {
+        if (qore_container_store_probe(lvh, ins, true, nullptr, probe)) {
             return -1;
         }
     }
-    rv = qore_list_private::replace(vl, offset, length, replacement, extract, xsink);
+    rv = qore_list_private::replace(vl, offset, length, ins, extract, xsink);
     if (probe) [[unlikely]] {
         probe.reset();
     }
@@ -24813,6 +24825,15 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
         // added through a weak reference: a value that needs a scan starts the scan of the lvalue's object
         // (qore#7297)
         lvh.changedScannedValue(*rhs_holder);
+        // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
+        if (lvh.needsRegisteredDetach()) [[unlikely]] {
+            QoreValue added = rhs_holder.release();
+            if (lvh.detachRegisteredStore(added)) {
+                rhs_holder = added;
+                return QoreValue();
+            }
+            rhs_holder = added;
+        }
         // the list takes the reference held for the value, as the AST interpreter hands the value over
         if (push) {
             qore_list_private::pushCanonical(*l, rhs_holder.release(), xsink);

@@ -1889,9 +1889,8 @@ public:
         place: each original keeps its identity, the entries of its hash and its pinned containers (a recorded copy that
         the copy of its parent holds where the original of the parent holds its original is applied to that original,
         which stays in place), so that every reference and iterator that designates them stays valid.  If a graph
-        cannot be marked, nothing is applied, with an exception, and the originals are unchanged (fails closed); the
-        one exception is lack of memory while a hash adds a key, which leaves the change applied in part, with every
-        value that it gave the originals marked (the values are marked before anything is applied).
+        cannot be marked, nothing is applied, with an exception, and the originals are unchanged (fails closed); lack
+        of memory ends the process (ExceptionSink::outOfMemory()), so no partial change can be observed.
     */
     struct WeakRegisteredWrite {
         struct Entry {
@@ -1954,10 +1953,6 @@ public:
     //! Marks the pinned lists and hashes of the value that a write of a registered path leaves (see registered_path),
     //! with the lvalue's locks held; raises an exception if it cannot mark them for lack of memory
     DLLLOCAL __attribute__((cold)) void markRegisteredPathValue() noexcept;
-
-    //! Marks the list or hash \a v that a weak source pinned as part of a registered graph if the path reached it
-    //! through a registered member or captured variable, or through a container of a registered graph (qore#8936)
-    DLLLOCAL __attribute__((cold)) void markWeakSourceRegistered(const QoreValue& v);
 
     //! Marks the whole graph of the new value of a write of code that no sandbox governs before it is committed, with
     //! the object's lock held (see RegisteredMemberWrite); raises SANDBOX-REGISTRATION-ERROR and returns -1 if it
@@ -2301,6 +2296,30 @@ public:
     DLLLOCAL void noteRegisteredPath() {
         cold_flags |= ColdRegisteredPath;
     }
+
+    //! Returns true if a value that is added to the lvalue must first be detached from the containers that a weak
+    //! reference designates (see detachRegisteredStore(), qore#8936)
+    /** True when the lvalue is on the path of a registered graph (a member of a registered object, a variable that a
+        registered closure captured, or a container of one): a store made there is a store into the graph, whatever
+        the operation (assignment, push, unshift, splice, extract, +=). The flags are a cheap test of the helper, so
+        that a store outside a registered graph pays nothing more.
+    */
+    DLLLOCAL bool needsRegisteredDetach() const {
+        return (cold_flags & (ColdRegisteredPath | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered));
+    }
+
+    //! Replaces the value \a v that an operation adds to the registered graph that the lvalue is part of with one that
+    //! holds no container that a live weak reference designates (qore#8936)
+    /** A container that a weak reference designates is copied, with the containers on the path to it, so that a write
+        through the reference, made outside the graph, cannot reach what the graph holds. Does the work of the test
+        needsRegisteredDetach() only if a weak reference designates a container in the process at all. The container
+        that the lvalue changes is not touched: only the value added to it is.
+
+        @param v the value to add, which the caller owns; replaced by the value to add instead (the reference it held
+        is released), or left as it is if the call fails
+        @return 0 if \a v can be added, -1 if an exception was raised (nothing was changed)
+    */
+    DLLLOCAL int detachRegisteredStore(QoreValue& v);
 
     //! Records that the value that the helper is set to is the value of a local variable (see local_var_lvalue)
     DLLLOCAL void setLocalVariableLValue() {
