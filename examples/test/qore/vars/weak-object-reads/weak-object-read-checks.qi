@@ -6,7 +6,8 @@
 
 /** A weak reference (\c ":=") held by a hash or an object member reads as its target while the target exists, and a
     method call through a weak reference to an object that has been destroyed, directly or through a call reference
-    created from it, raises \c OBJECT-ALREADY-DELETED.  Each check returns 1 when it passes.
+    created from it, raises \c OBJECT-ALREADY-DELETED; a member read by its name in a method (without \c "self.")
+    reads it as \c "self." does (qore#9601).  Each check returns 1 when it passes.
 */
 public namespace WeakObjectReadChecks {
     #! the target of the weak references
@@ -27,6 +28,399 @@ public namespace WeakObjectReadChecks {
         }
     }
 
+    #! a target that holds a strong reference to the object that holds a weak reference to it
+    class CycleTarget inherits Target {
+        public {
+            list<auto> kids = ();
+        }
+    }
+
+    #! a hashdecl whose freed hash a member of ImplicitHolder designates
+    hashdecl ImplicitDecl {
+        int n = 1;
+    }
+
+    #! reads its members that hold weak references by their names (without "self.") and through "self."
+    /** Each pair of methods reads a member in the two ways, which must give the same value (qore#9601)
+    */
+    class ImplicitHolder {
+        public {
+            #! a typed member
+            *Target parent;
+            #! an untyped member
+            auto untyped;
+            #! a weak reference to a hash
+            *hash<auto> wh;
+            #! a weak reference to a hashdecl hash
+            *hash<ImplicitDecl> hd;
+            #! a weak reference to a list
+            *list<auto> wl;
+            #! a hash whose key holds a weak reference
+            hash<auto> hm = {};
+            #! a weak reference to an object in a member of the exact type object
+            *object obj;
+            #! a strong reference to an object that is destroyed with delete while the member holds it
+            *object strong;
+            #! a weak reference to a hash of a complex type
+            *hash<string, int> wc;
+            #! a weak reference to a list of a complex type
+            *list<int> wli;
+        }
+
+        #! copies each member of a type that an assignment leaves unchanged to a local of the identical type, reading it
+        #! by its name; a destroyed object and a freed container are stored as no value, as through "self." (qore#9601)
+        list<auto> exactCopiesImplicit() {
+            *object o = obj;
+            *object so = strong;
+            *hash<auto> h = wh;
+            *hash<ImplicitDecl> d = hd;
+            *list<auto> l = wl;
+            *hash<string, int> c = wc;
+            *list<int> li = wli;
+            return (o, so, h, d, l, c, li);
+        }
+
+        #! copies the members as exactCopiesImplicit() does, through "self."
+        list<auto> exactCopiesSelf() {
+            *object o = self.obj;
+            *object so = self.strong;
+            *hash<auto> h = self.wh;
+            *hash<ImplicitDecl> d = self.hd;
+            *list<auto> l = self.wl;
+            *hash<string, int> c = self.wc;
+            *list<int> li = self.wli;
+            return (o, so, h, d, l, c, li);
+        }
+
+        int callImplicit() {
+            return parent.ping();
+        }
+
+        int callSelf() {
+            return self.parent.ping();
+        }
+
+        int callUntypedImplicit() {
+            return untyped.ping();
+        }
+
+        int callUntypedSelf() {
+            return self.untyped.ping();
+        }
+
+        auto pseudoImplicit() {
+            return parent.val();
+        }
+
+        auto pseudoSelf() {
+            return self.parent.val();
+        }
+
+        bool existsImplicit() {
+            return exists parent;
+        }
+
+        bool existsSelf() {
+            return exists self.parent;
+        }
+
+        bool existsUntypedImplicit() {
+            return exists untyped;
+        }
+
+        bool existsUntypedSelf() {
+            return exists self.untyped;
+        }
+
+        string typeImplicit() {
+            return type(parent);
+        }
+
+        string typeSelf() {
+            return type(self.parent);
+        }
+
+        bool argImplicit() {
+            return is_untyped_object_arg(parent);
+        }
+
+        bool argSelf() {
+            return is_untyped_object_arg(self.parent);
+        }
+
+        bool nothingImplicit() {
+            return parent === NOTHING;
+        }
+
+        bool nothingSelf() {
+            return self.parent === NOTHING;
+        }
+
+        bool notNothingImplicit() {
+            return parent !== NOTHING;
+        }
+
+        bool notNothingSelf() {
+            return self.parent !== NOTHING;
+        }
+
+        bool sameImplicit(object o) {
+            return parent == o;
+        }
+
+        bool typedLocalImplicit() {
+            *Target t = parent;
+            return exists t;
+        }
+
+        bool typedLocalSelf() {
+            *Target t = self.parent;
+            return exists t;
+        }
+
+        bool autoLocalImplicit() {
+            auto t = parent;
+            return exists t;
+        }
+
+        bool autoLocalSelf() {
+            auto t = self.parent;
+            return exists t;
+        }
+
+        int closureCallImplicit() {
+            code c = int sub () { return parent.ping(); };
+            return c();
+        }
+
+        bool closureExistsImplicit() {
+            code c = bool sub () { return exists parent; };
+            return c();
+        }
+
+        bool closureExistsSelf() {
+            code c = bool sub () { return exists self.parent; };
+            return c();
+        }
+
+        auto callRefImplicit() {
+            code c = \parent.ping();
+            return c();
+        }
+
+        auto getUntypedImplicit() {
+            return untyped;
+        }
+
+        auto getUntypedSelf() {
+            return self.untyped;
+        }
+
+        *Target getParentImplicit() {
+            return parent;
+        }
+
+        *Target getParentSelf() {
+            return self.parent;
+        }
+
+        int hashKeyCallImplicit() {
+            return hm.target.ping();
+        }
+
+        auto hashImplicit() {
+            return wh;
+        }
+
+        auto hashSelf() {
+            return self.wh;
+        }
+
+        *hash<auto> hashTypedImplicit() {
+            return wh;
+        }
+
+        *hash<auto> hashTypedSelf() {
+            return self.wh;
+        }
+
+        *list<auto> listTypedImplicit() {
+            return wl;
+        }
+
+        *list<auto> listTypedSelf() {
+            return self.wl;
+        }
+
+        bool hashExistsImplicit() {
+            return exists wh;
+        }
+
+        bool hashExistsSelf() {
+            return exists self.wh;
+        }
+
+        auto hashDeclImplicit() {
+            return hd;
+        }
+
+        auto hashDeclSelf() {
+            return self.hd;
+        }
+
+        auto listImplicit() {
+            return wl;
+        }
+
+        auto listSelf() {
+            return self.wl;
+        }
+
+        bool listExistsImplicit() {
+            return exists wl;
+        }
+
+        bool listExistsSelf() {
+            return exists self.wl;
+        }
+    }
+
+    #! the members of the getters of FinalGetterHolder, FinalMethodGetterHolder and InternalGetterHolder
+    /** Each getter returns a member by its name; compiled code loads the member of a getter that cannot be overridden
+        with no call of the getter (a getter summary), and the return type of the getter converts a destroyed object or a
+        freed container as the getter's return statement does in the AST interpreter (qore#9601)
+    */
+    class GetterMembers {
+        public {
+            *object obj;
+            *object strong;
+            *Target target;
+            *hash<auto> wh;
+            *hash<ImplicitDecl> hd;
+            *hash<string, int> wc;
+            *list<auto> wl;
+            *list<int> wli;
+        }
+    }
+
+    #! a final class: its getters cannot be overridden
+    final class FinalGetterHolder inherits GetterMembers {
+        *object getObj() { return obj; }
+        object getObjReq() { return obj; }
+        *object getStrong() { return strong; }
+        *Target getTarget() { return target; }
+        Target getTargetReq() { return target; }
+        *hash<auto> getWh() { return wh; }
+        hash<auto> getWhReq() { return wh; }
+        *hash<ImplicitDecl> getHd() { return hd; }
+        *hash<string, int> getWc() { return wc; }
+        *list<auto> getWl() { return wl; }
+        list<auto> getWlReq() { return wl; }
+        *list<int> getWli() { return wli; }
+        auto getObjAuto() { return obj; }
+        auto getWhAuto() { return wh; }
+        auto getWlAuto() { return wl; }
+
+        #! the getters called on self
+        list<auto> selfCalls() {
+            return (getObj(), getStrong(), getTarget(), getWh(), getHd(), getWc(), getWl(), getWli(), getObjAuto(),
+                getWhAuto(), getWlAuto());
+        }
+
+        #! the getters whose return type requires a value, called on self; each gives the code of its error
+        list<auto> selfRequiredCalls() {
+            # direct calls on self, which AOT code summarizes (a call reference would call the method)
+            list<string> errors = ();
+            try {
+                getObjReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            try {
+                getTargetReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            try {
+                getWhReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            try {
+                getWlReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            return errors;
+        }
+    }
+
+    #! final getters of a class that is not final
+    class FinalMethodGetterHolder inherits GetterMembers {
+        final *object getObj() { return obj; }
+        final object getObjReq() { return obj; }
+        final *Target getTarget() { return target; }
+        final *hash<auto> getWh() { return wh; }
+        final hash<auto> getWhReq() { return wh; }
+        final *list<int> getWli() { return wli; }
+        final auto getObjAuto() { return obj; }
+
+        #! the getters called on self
+        list<auto> selfCalls() {
+            # direct calls on self, which AOT code summarizes (a call reference would call the method)
+            list<string> errors = ();
+            try {
+                getObjReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            try {
+                getWhReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            return (getObj(), getTarget(), getWh(), getWli(), getObjAuto()) + errors;
+        }
+    }
+
+    #! private:internal getters, which no subclass can override, called on self
+    class InternalGetterHolder inherits GetterMembers {
+        private:internal *object getObj() { return obj; }
+        private:internal object getObjReq() { return obj; }
+        private:internal *Target getTarget() { return target; }
+        private:internal Target getTargetReq() { return target; }
+        private:internal *hash<auto> getWh() { return wh; }
+        private:internal *hash<ImplicitDecl> getHd() { return hd; }
+        private:internal *hash<string, int> getWc() { return wc; }
+        private:internal *list<auto> getWl() { return wl; }
+        private:internal *list<int> getWli() { return wli; }
+        private:internal auto getObjAuto() { return obj; }
+
+        list<auto> selfCalls() {
+            # direct calls on self, which AOT code summarizes (a call reference would call the method)
+            list<string> errors = ();
+            try {
+                getObjReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            try {
+                getTargetReq();
+                errors += "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                errors += ex.err;
+            }
+            return (getObj(), getTarget(), getWh(), getHd(), getWc(), getWl(), getWli(), getObjAuto()) + errors;
+        }
+    }
+
     #! returns all check results: check name -> 1 for pass, 0 for fail
     public hash<string, int> sub get_results() {
         return {
@@ -34,6 +428,28 @@ public namespace WeakObjectReadChecks {
             "live-object-member": check_live_object_member(),
             "destroyed-hash-value-call": check_destroyed_hash_value_call(),
             "destroyed-member-call": check_destroyed_member_call(),
+            "implicit-member-live": check_implicit_member_live(),
+            "implicit-member-destroyed-call": check_implicit_member_destroyed_call(),
+            "implicit-member-destroyed-untyped-call": check_implicit_member_destroyed_untyped_call(),
+            "implicit-member-destroyed-pseudo-call": check_implicit_member_destroyed_pseudo_call(),
+            "implicit-member-destroyed-exists": check_implicit_member_destroyed_exists(),
+            "implicit-member-destroyed-arg": check_implicit_member_destroyed_arg(),
+            "implicit-member-destroyed-compare": check_implicit_member_destroyed_compare(),
+            "implicit-member-destroyed-locals": check_implicit_member_destroyed_locals(),
+            "implicit-member-destroyed-closure": check_implicit_member_destroyed_closure(),
+            "implicit-member-destroyed-call-reference": check_implicit_member_destroyed_call_reference(),
+            "implicit-member-destroyed-getters": check_implicit_member_destroyed_getters(),
+            "implicit-member-destroyed-hash-key": check_implicit_member_destroyed_hash_key(),
+            "implicit-member-cycle": check_implicit_member_cycle(),
+            "implicit-member-freed-containers": check_implicit_member_freed_containers(),
+            "implicit-member-live-containers": check_implicit_member_live_containers(),
+            "implicit-member-exact-copies-destroyed": check_implicit_member_exact_copies_destroyed(),
+            "implicit-member-exact-copies-live": check_implicit_member_exact_copies_live(),
+            "getter-summary-final-class-destroyed": check_getter_summary_final_class_destroyed(),
+            "getter-summary-final-class-self-destroyed": check_getter_summary_final_class_self_destroyed(),
+            "getter-summary-final-method-destroyed": check_getter_summary_final_method_destroyed(),
+            "getter-summary-internal-destroyed": check_getter_summary_internal_destroyed(),
+            "getter-summary-live": check_getter_summary_live(),
         };
     }
 
@@ -56,6 +472,11 @@ public namespace WeakObjectReadChecks {
     #! returns @ref True if the argument has a value
     bool sub has_value(*object o) {
         return exists o;
+    }
+
+    #! returns @ref True if the untyped argument is an object, also one that has been destroyed
+    bool sub is_untyped_object_arg(auto v) {
+        return exists v && type(v) == Type::Object;
     }
 
     #! returns @ref True if the code raises OBJECT-ALREADY-DELETED
@@ -166,5 +587,356 @@ public namespace WeakObjectReadChecks {
             rv = c();
         }
         return rv == 7 && rejects_deleted(c) ? 1 : 0;
+    }
+
+    #! returns an ImplicitHolder whose members hold weak references to a destroyed object and to freed containers
+    ImplicitHolder sub implicit_destroyed_holder() {
+        ImplicitHolder holder();
+        {
+            Target t();
+            holder.parent := t;
+            holder.untyped := t;
+            holder.hm.target := t;
+            hash<auto> h = {"a": 1};
+            holder.wh := h;
+            hash<ImplicitDecl> d();
+            holder.hd := d;
+            list<auto> l = (1, 2);
+            holder.wl := l;
+            holder.obj := t;
+            hash<string, int> c = {"a": 1};
+            holder.wc := c;
+            list<int> li = (1, 2);
+            holder.wli := li;
+        }
+        # a strong reference to an object that delete destroys
+        holder.strong = new Target();
+        {
+            Target k = holder.strong;
+            delete k;
+        }
+        return holder;
+    }
+
+    #! a member read by its name reaches a live target as a read through "self." does
+    int sub check_implicit_member_live() {
+        Target t();
+        ImplicitHolder holder();
+        holder.parent := t;
+        holder.untyped := t;
+        return holder.callImplicit() == 7 && holder.callUntypedImplicit() == 7 && holder.existsImplicit()
+            && holder.sameImplicit(t) && holder.argImplicit() && holder.closureCallImplicit() == 7
+            && holder.callRefImplicit() == 7 && holder.getParentImplicit() == t && holder.getUntypedImplicit() == t
+            && !holder.nothingImplicit() && holder.typedLocalImplicit() ? 1 : 0;
+    }
+
+    #! a method call on a typed member read by its name raises OBJECT-ALREADY-DELETED as one through "self." does
+    int sub check_implicit_member_destroyed_call() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return rejects_deleted(auto sub () { return holder.callSelf(); })
+            && rejects_deleted(auto sub () { return holder.callImplicit(); }) ? 1 : 0;
+    }
+
+    #! as check_implicit_member_destroyed_call() for an untyped member
+    int sub check_implicit_member_destroyed_untyped_call() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return rejects_deleted(auto sub () { return holder.callUntypedSelf(); })
+            && rejects_deleted(auto sub () { return holder.callUntypedImplicit(); }) ? 1 : 0;
+    }
+
+    #! a pseudo-method call on a member read by its name raises OBJECT-ALREADY-DELETED
+    int sub check_implicit_member_destroyed_pseudo_call() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return rejects_deleted(auto sub () { return holder.pseudoSelf(); })
+            && rejects_deleted(auto sub () { return holder.pseudoImplicit(); }) ? 1 : 0;
+    }
+
+    #! exists is True for a destroyed object read by the name of the member
+    int sub check_implicit_member_destroyed_exists() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return holder.existsSelf() && holder.existsImplicit() && holder.existsUntypedSelf()
+            && holder.existsUntypedImplicit() ? 1 : 0;
+    }
+
+    #! a member read by its name and given to an untyped parameter is the destroyed object
+    int sub check_implicit_member_destroyed_arg() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return holder.argSelf() && holder.argImplicit() && holder.typeSelf() == Type::Object
+            && holder.typeImplicit() == Type::Object ? 1 : 0;
+    }
+
+    #! a member read by its name is compared as the destroyed object
+    int sub check_implicit_member_destroyed_compare() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return !holder.nothingSelf() && !holder.nothingImplicit() && holder.notNothingSelf()
+            && holder.notNothingImplicit() ? 1 : 0;
+    }
+
+    #! a typed local takes the destroyed object as no value, an untyped local keeps it, for both reads
+    int sub check_implicit_member_destroyed_locals() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return !holder.typedLocalSelf() && !holder.typedLocalImplicit() && holder.autoLocalSelf()
+            && holder.autoLocalImplicit() ? 1 : 0;
+    }
+
+    #! a member read by its name in a closure of the method reads as the destroyed object
+    int sub check_implicit_member_destroyed_closure() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return rejects_deleted(auto sub () { return holder.closureCallImplicit(); })
+            && holder.closureExistsSelf() && holder.closureExistsImplicit() ? 1 : 0;
+    }
+
+    #! a call reference created from a member read by its name raises OBJECT-ALREADY-DELETED when it is called
+    int sub check_implicit_member_destroyed_call_reference() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return rejects_deleted(auto sub () { return holder.callRefImplicit(); }) ? 1 : 0;
+    }
+
+    #! a method that returns the member returns the destroyed object for an untyped return and no value for a
+    #! typed one, as a read through "self." does
+    int sub check_implicit_member_destroyed_getters() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        auto u_self = holder.getUntypedSelf();
+        auto u_implicit = holder.getUntypedImplicit();
+        return exists u_self && exists u_implicit && type(u_implicit) == Type::Object
+            && !exists holder.getParentSelf() && !exists holder.getParentImplicit() ? 1 : 0;
+    }
+
+    #! a weak reference in a hash held by a member read by its name reads as the destroyed object
+    int sub check_implicit_member_destroyed_hash_key() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        return rejects_deleted(auto sub () { return holder.hashKeyCallImplicit(); }) ? 1 : 0;
+    }
+
+    #! a member read by its name in a method of an object that a member of the destroyed object held (qore#9601)
+    int sub check_implicit_member_cycle() {
+        ImplicitHolder child();
+        {
+            CycleTarget p();
+            child.parent := p;
+            p.kids += child;
+        }
+        return rejects_deleted(auto sub () { return child.callImplicit(); }) && child.existsImplicit() ? 1 : 0;
+    }
+
+    #! a weak reference to a freed hash or list reads by the name of the member as through "self.": as an empty
+    #! container, and as no value for a typed return
+    int sub check_implicit_member_freed_containers() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        auto h_self = holder.hashSelf();
+        auto h_implicit = holder.hashImplicit();
+        auto d_self = holder.hashDeclSelf();
+        auto d_implicit = holder.hashDeclImplicit();
+        auto l_self = holder.listSelf();
+        auto l_implicit = holder.listImplicit();
+        return h_self === {} && h_implicit === {} && d_self === {} && d_implicit === {}
+            && l_self === () && l_implicit === ()
+            && holder.hashExistsSelf() && holder.hashExistsImplicit()
+            && holder.listExistsSelf() && holder.listExistsImplicit()
+            && !exists holder.hashTypedSelf() && !exists holder.hashTypedImplicit()
+            && !exists holder.listTypedSelf() && !exists holder.listTypedImplicit() ? 1 : 0;
+    }
+
+    #! a weak reference to a live hash or list reads by the name of the member as its container
+    int sub check_implicit_member_live_containers() {
+        ImplicitHolder holder();
+        hash<auto> h = {"a": 1};
+        holder.wh := h;
+        list<auto> l = (1, 2);
+        holder.wl := l;
+        hash<ImplicitDecl> d();
+        holder.hd := d;
+        h.b = 2;
+        return holder.hashImplicit() == {"a": 1, "b": 2} && holder.hashSelf() == holder.hashImplicit()
+            && holder.listImplicit() == (1, 2) && holder.hashDeclImplicit().n == 1 && holder.hashExistsImplicit()
+            && holder.listExistsImplicit() ? 1 : 0;
+    }
+
+    #! a member of a type that an assignment leaves unchanged (an object, a hashdecl, a complex hash or list type) that
+    #! holds a destroyed object or a freed container is stored to a local of the identical type as no value, by its
+    #! name as through "self.", also by compiled code, which stores such a member without its conversion (qore#9601)
+    int sub check_implicit_member_exact_copies_destroyed() {
+        ImplicitHolder holder = implicit_destroyed_holder();
+        list<auto> implicit = holder.exactCopiesImplicit();
+        list<auto> self_copies = holder.exactCopiesSelf();
+        # negative: the members hold the destroyed objects and the freed containers
+        bool held = exists holder.obj && exists holder.strong && exists holder.wh && exists holder.hd
+            && exists holder.wl && exists holder.wc && exists holder.wli;
+        return held && implicit.size() == 7 && (foldl $1 && $2, (map !exists $1, implicit))
+            && self_copies.size() == 7 && (foldl $1 && $2, (map !exists $1, self_copies)) ? 1 : 0;
+    }
+
+    #! the members of check_implicit_member_exact_copies_destroyed() with live targets are stored unchanged
+    int sub check_implicit_member_exact_copies_live() {
+        ImplicitHolder holder();
+        Target t();
+        holder.obj := t;
+        Target s();
+        holder.strong = s;
+        hash<auto> h = {"a": 1};
+        holder.wh := h;
+        hash<ImplicitDecl> d();
+        holder.hd := d;
+        list<auto> l = (1, 2);
+        holder.wl := l;
+        hash<string, int> c = {"b": 2};
+        holder.wc := c;
+        list<int> li = (3, 4);
+        holder.wli := li;
+        foreach list<auto> copies in ((holder.exactCopiesImplicit(), holder.exactCopiesSelf())) {
+            if (copies[0] != t || copies[1] != s || copies[2] != {"a": 1} || copies[3].n != 1 || copies[4] != (1, 2)
+                    || copies[5] != {"b": 2} || copies[6] != (3, 4)) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+
+    #! sets the members of a GetterMembers object to weak references to a destroyed object and to freed containers, and
+    #! a strong reference to an object that delete destroys
+    GetterMembers sub set_destroyed_getter_members(GetterMembers holder) {
+        {
+            Target t();
+            holder.obj := t;
+            holder.target := t;
+            hash<auto> h = {"a": 1};
+            holder.wh := h;
+            hash<ImplicitDecl> d();
+            holder.hd := d;
+            hash<string, int> c = {"a": 1};
+            holder.wc := c;
+            list<auto> l = (1, 2);
+            holder.wl := l;
+            list<int> li = (1, 2);
+            holder.wli := li;
+        }
+        holder.strong = new Target();
+        {
+            Target k = holder.strong;
+            delete k;
+        }
+        return holder;
+    }
+
+    #! the getters of a final class, called on the object, return no value for a destroyed object or a freed container
+    #! when their return type accepts no value, raise RUNTIME-TYPE-ERROR when it requires one, and return the member as
+    #! it is for auto (qore#9601)
+    int sub check_getter_summary_final_class_destroyed() {
+        FinalGetterHolder holder = set_destroyed_getter_members(new FinalGetterHolder());
+        # negative: the members hold the destroyed objects and the freed containers
+        if (!exists holder.obj || !exists holder.strong || !exists holder.wh || !exists holder.wl) {
+            return 0;
+        }
+        # the calls are made with no closure that captures the object, so compiled code knows its class
+        list<auto> or_nothing = (holder.getObj(), holder.getStrong(), holder.getTarget(), holder.getWh(),
+            holder.getHd(), holder.getWc(), holder.getWl(), holder.getWli());
+        list<string> errors = ();
+        try {
+            holder.getObjReq();
+            errors += "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+        }
+        try {
+            holder.getTargetReq();
+            errors += "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+        }
+        try {
+            holder.getWhReq();
+            errors += "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+        }
+        try {
+            holder.getWlReq();
+            errors += "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            errors += ex.err;
+        }
+        auto obj_auto = holder.getObjAuto();
+        return or_nothing.size() == 8 && (foldl $1 && $2, (map !exists $1, or_nothing))
+            && errors == ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR")
+            && type(obj_auto) == Type::Object
+            && rejects_deleted(auto sub () { return obj_auto.ping(); })
+            && holder.getWhAuto() === {} && holder.getWlAuto() === () ? 1 : 0;
+    }
+
+    #! as check_getter_summary_final_class_destroyed() with the getters called on self
+    int sub check_getter_summary_final_class_self_destroyed() {
+        FinalGetterHolder holder = set_destroyed_getter_members(new FinalGetterHolder());
+        list<auto> r = holder.selfCalls();
+        list<auto> or_nothing = r[0..7];
+        return r.size() == 11 && (foldl $1 && $2, (map !exists $1, or_nothing))
+            && type(r[8]) == Type::Object && r[9] === {} && r[10] === ()
+            && holder.selfRequiredCalls()
+                == ("RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR", "RUNTIME-TYPE-ERROR") ? 1 : 0;
+    }
+
+    #! as check_getter_summary_final_class_destroyed() for the final getters of a class that is not final, called on
+    #! the object and on self
+    int sub check_getter_summary_final_method_destroyed() {
+        FinalMethodGetterHolder holder = set_destroyed_getter_members(new FinalMethodGetterHolder());
+        # the calls are made with no closure that captures the object, so compiled code knows its class
+        list<auto> ext = (holder.getObj(), holder.getTarget(), holder.getWh(), holder.getWli());
+        list<auto> r = holder.selfCalls();
+        string obj_error = "OK";
+        try {
+            holder.getObjReq();
+        } catch (hash<ExceptionInfo> ex) {
+            obj_error = ex.err;
+        }
+        string hash_error = "OK";
+        try {
+            holder.getWhReq();
+        } catch (hash<ExceptionInfo> ex) {
+            hash_error = ex.err;
+        }
+        return (foldl $1 && $2, (map !exists $1, ext)) && type(holder.getObjAuto()) == Type::Object
+            && obj_error == "RUNTIME-TYPE-ERROR" && hash_error == "RUNTIME-TYPE-ERROR"
+            && r.size() == 7 && (foldl $1 && $2, (map !exists $1, r[0..3])) && type(r[4]) == Type::Object
+            && r[5] == "RUNTIME-TYPE-ERROR" && r[6] == "RUNTIME-TYPE-ERROR" ? 1 : 0;
+    }
+
+    #! as check_getter_summary_final_class_destroyed() for private:internal getters called on self
+    int sub check_getter_summary_internal_destroyed() {
+        InternalGetterHolder holder = set_destroyed_getter_members(new InternalGetterHolder());
+        list<auto> r = holder.selfCalls();
+        return r.size() == 10 && (foldl $1 && $2, (map !exists $1, r[0..6])) && type(r[7]) == Type::Object
+            && r[8] == "RUNTIME-TYPE-ERROR" && r[9] == "RUNTIME-TYPE-ERROR" ? 1 : 0;
+    }
+
+    #! the getters of check_getter_summary_final_class_destroyed() return the members with live targets unchanged
+    int sub check_getter_summary_live() {
+        FinalGetterHolder holder();
+        Target t();
+        holder.obj := t;
+        holder.target := t;
+        Target s();
+        holder.strong = s;
+        hash<auto> h = {"a": 1};
+        holder.wh := h;
+        hash<ImplicitDecl> d();
+        holder.hd := d;
+        hash<string, int> c = {"b": 2};
+        holder.wc := c;
+        list<auto> l = (1, 2);
+        holder.wl := l;
+        list<int> li = (3, 4);
+        holder.wli := li;
+        list<auto> r = holder.selfCalls();
+        InternalGetterHolder internal();
+        internal.obj := t;
+        internal.wh := h;
+        list<auto> ir = internal.selfCalls();
+        return holder.getObj() == t && holder.getObjReq() == t && holder.getStrong() == s && holder.getTarget() == t
+            && holder.getTargetReq() == t && holder.getWh() == {"a": 1} && holder.getWhReq() == {"a": 1}
+            && holder.getHd().n == 1 && holder.getWc() == {"b": 2} && holder.getWl() == (1, 2)
+            && holder.getWlReq() == (1, 2) && holder.getWli() == (3, 4) && holder.getObjAuto() == t
+            && r[0] == t && r[1] == s && r[2] == t && r[3] == {"a": 1} && r[4].n == 1 && r[5] == {"b": 2}
+            && r[6] == (1, 2) && r[7] == (3, 4) && r[8] == t && r[9] == {"a": 1} && r[10] == (1, 2)
+            && holder.selfRequiredCalls() == ("OK", "OK", "OK", "OK")
+            && ir[0] == t && ir[2] == {"a": 1} && ir[7] == t && ir[8] == "OK" ? 1 : 0;
     }
 }

@@ -1546,8 +1546,9 @@ struct QoreIRValueFacts {
     //! a type that the value is known to have exactly, as the value of an lvalue of this declared type (qore#7856)
     /** Set for the value of a member of self whose declared type is one that an assignment leaves such a value
         unchanged with (see qore_ir_store_type_is_exact()): a store to a local of the identical type needs no
-        conversion.  Unlike \c type_info, which the other optimizations read, it is read only by that store; it is not
-        propagated through a phi.
+        conversion, but for a destroyed object or a freed container that the member holds, which the store checks for
+        (qore_rt_exact_member_store_value(), qore#9601).  Unlike \c type_info, which the other optimizations read, it
+        is read only by that store; it is not propagated through a phi.
     */
     const QoreTypeInfo* exact_lvalue_type = nullptr;
     QoreIRAssignedState assigned_state = QoreIRAssignedState::Unknown;

@@ -1385,6 +1385,11 @@ uint64_t qore_rt_load_self_member(const char* member_name, ExceptionSink* xsink)
 uint64_t qore_rt_load_self_getter_typed_aot(QoreAOTContext* ctx, const char* member_name,
         const char* return_type_path, ExceptionSink* xsink);
 
+//! Converts the member value that the summary of a getter of self whose return type accepts no value loaded: a
+//! destroyed object or a freed container is converted as the getter's return statement converts it (qore#9601)
+uint64_t qore_rt_getter_return_value_aot(QoreAOTContext* ctx, const char* type_path, uint64_t value,
+        ExceptionSink* xsink);
+
 //! Native int, float and bool variants of qore_rt_load_self_getter_typed_aot()
 int64_t qore_rt_load_self_getter_int_typed_aot(QoreAOTContext* ctx, const char* member_name,
         const char* return_type_path, ExceptionSink* xsink);
@@ -1445,6 +1450,11 @@ static_assert(alignof(QoreSelfMemberSiteCache) == alignof(uint64_t), "the site c
 */
 uint64_t qore_rt_load_self_member_cached(const char* member_name, QoreSelfMemberSiteCache* cache,
         ExceptionSink* xsink);
+
+//! qore_rt_load_self_member_cached() and qore_rt_getter_return_value_aot() in one call, for the summary of a getter of
+//! self whose return type accepts no value
+uint64_t qore_rt_load_self_getter_cached_aot(QoreAOTContext* ctx, const char* member_name,
+        QoreSelfMemberSiteCache* cache, const char* type_path, ExceptionSink* xsink);
 
 //! A hard comparison (\c === or, with \a negate, \c !==) of the value of \a other_bits with a member of self that
 //! the code reads only for it: qore_rt_load_self_member_cached() and the comparison in one call (qore#8233)
@@ -2260,6 +2270,12 @@ void qore_rt_assign_local_aot_throwing(QoreAOTContext* ctx, int32_t idx, uint64_
 //! Returns the variable of an AOT local slot
 LocalVar* qore_rt_aot_local_var(QoreAOTContext* ctx, int32_t idx);
 
+// the store of the value of a member of self to a local of the identical exact type: unchanged, or coerced if the
+// member holds a destroyed object or a freed container (qore#7856, qore#9601)
+uint64_t qore_rt_exact_member_store_value(const QoreTypeInfo* ti, uint64_t value, uint64_t* cleanup_ptr,
+        ExceptionSink* xsink);
+uint64_t qore_rt_exact_member_store_value_aot(QoreAOTContext* ctx, int32_t local_idx, uint64_t value,
+        uint64_t* cleanup_ptr, ExceptionSink* xsink);
 // the coercion of the value of a weak assignment to a local (qore#7237; see qore_weak_assignment_conversion())
 uint64_t qore_rt_coerce_value_weak(const QoreTypeInfo* ti, uint64_t value, uint64_t* cleanup_ptr,
         ExceptionSink* xsink);

@@ -597,6 +597,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_coerce_value_opaque_aot", reinterpret_cast<void*>(&qore_rt_coerce_value_opaque_aot) },
     { "qore_rt_coerce_value_opaque_aot_throwing",
         reinterpret_cast<void*>(&qore_rt_coerce_value_opaque_aot_throwing) },
+    { "qore_rt_exact_member_store_value", reinterpret_cast<void*>(&qore_rt_exact_member_store_value) },
+    { "qore_rt_exact_member_store_value_aot", reinterpret_cast<void*>(&qore_rt_exact_member_store_value_aot) },
     { "qore_rt_coerce_value_foreach",
         reinterpret_cast<void*>(&qore_rt_coerce_value_foreach) },
     { "qore_rt_coerce_value_foreach_throwing",
@@ -843,6 +845,10 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
         reinterpret_cast<void*>(&qore_rt_load_object_getter_aot) },
     { "qore_rt_load_object_getter_checked_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_checked_aot) },
+    { "qore_rt_getter_return_value_aot",
+        reinterpret_cast<void*>(&qore_rt_getter_return_value_aot) },
+    { "qore_rt_load_self_getter_cached_aot",
+        reinterpret_cast<void*>(&qore_rt_load_self_getter_cached_aot) },
     { "qore_rt_load_object_getter_int_aot",
         reinterpret_cast<void*>(&qore_rt_load_object_getter_int_aot) },
     { "qore_rt_load_object_getter_float_aot",
@@ -3586,6 +3592,81 @@ extern "C" DLLEXPORT uint64_t qore_rt_coerce_value(const QoreTypeInfo* ti, uint6
     return qore_rt_coerce_value_impl(ti, value, cleanup_ptr, xsink, true);
 }
 
+//! Returns true if an assignment to an lvalue of a type that qore_ir_store_type_is_exact() accepts leaves the value
+//! of a member of self of the identical type unchanged (qore#9601)
+/** NOTHING, an object that exists and a hash or list that can be changed: the member's own assignment gave its value
+    the member's type.  A member can also hold a value that such an assignment does not leave unchanged, which the
+    load of the member gives as it is: an object destroyed while the member holds it (a weak reference to it, or a
+    strong one after a delete) and a freed hash or list that a weak reference designated (see
+    WeakHashReferenceNode::lock()); any other value is coerced too.
+*/
+static QORE_INTERN_ALWAYS_INLINE bool qore_exact_member_value_unchanged(const QoreValue& val) {
+    if (!val.hasNode()) {
+        return true;
+    }
+    const AbstractQoreNode* n = val.getInternalNode();
+    switch (n->getType()) {
+        case NT_OBJECT:
+            return static_cast<const QoreObject*>(n)->isValid();
+        case NT_HASH:
+            return qore_hash_private::get(*static_cast<const QoreHashNode*>(n))->valid;
+        case NT_LIST:
+            return qore_list_private::get(*static_cast<const QoreListNode*>(n))->valid;
+        default:
+            return false;
+    }
+}
+
+//! Returns true if a member value is an object destroyed while the member holds it or a freed hash or list that a weak
+//! reference designated (see qore_exact_member_value_unchanged()), which a typed return statement converts (qore#9601)
+static QORE_INTERN_ALWAYS_INLINE bool qore_member_value_is_released(const QoreValue& val) {
+    if (!val.hasNode()) {
+        return false;
+    }
+    const AbstractQoreNode* n = val.getInternalNode();
+    switch (n->getType()) {
+        case NT_OBJECT:
+            // QoreObject::isValid(), inline
+            return qore_object_private::get(*static_cast<const QoreObject*>(n))->status.load(
+                std::memory_order_relaxed) == OS_DELETED;
+        case NT_HASH:
+            return !qore_hash_private::get(*static_cast<const QoreHashNode*>(n))->valid;
+        case NT_LIST:
+            return !qore_list_private::get(*static_cast<const QoreListNode*>(n))->valid;
+        default:
+            return false;
+    }
+}
+
+//! Stores the value of a member of self to a local of the identical exact type, as qore_rt_coerce_value() does
+/** The value of a member of self of a type that qore_ir_store_type_is_exact() accepts needs no conversion for a local
+    of the identical type (QoreIRValueFacts::exact_lvalue_type, qore#7856) unless it is a value that the assignment
+    changes (qore_exact_member_value_unchanged(), qore#9601), which qore_rt_coerce_value() converts; otherwise the
+    value is returned with a reference of its own in the cleanup slot, as qore_rt_coerce_value() returns a value that
+    it leaves unchanged.
+*/
+//! Returns a value that a store leaves unchanged with a reference of its own in the cleanup slot, as
+//! qore_rt_coerce_value_impl() returns such a value
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_exact_member_store_unchanged(QoreValue val, uint64_t value,
+        uint64_t* cleanup_ptr) {
+    if (val.needsRef()) {
+        val.refSelf();
+    }
+    if (cleanup_ptr) {
+        *cleanup_ptr = value;
+    }
+    return value;
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_exact_member_store_value(const QoreTypeInfo* ti, uint64_t value,
+        uint64_t* cleanup_ptr, ExceptionSink* xsink) {
+    QoreValue val = fromBits(value);
+    if (!qore_exact_member_value_unchanged(val)) [[unlikely]] {
+        return qore_rt_coerce_value(ti, value, cleanup_ptr, xsink);
+    }
+    return qore_exact_member_store_unchanged(val, value, cleanup_ptr);
+}
+
 //! Coerces the value of a weak assignment to a local as qore_rt_coerce_value() does
 /** A list or hash that the local's type converts to a copy, also one that it only strips, is refused with an
     exception, as the weak reference would designate the copy (qore#7572; see qore_weak_assignment_conversion())
@@ -5641,12 +5722,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member(const char* member_name, 
     if (qore_rt_check_closure_self_valid(obj, xsink)) {
         return toBits(QoreValue());
     }
-    // issue 3523: evaluate in case the value is a reference
+    // issue 3523: evaluate in case the value is a reference; a weak reference reads as its target (qore#9601)
     ValueHolder val(qore_object_private::get(*obj)->getReferencedMemberForSelf(member_name, xsink), xsink);
     if (*xsink) {
         return toBits(QoreValue());
     }
-    return toBits(val->needsEval() ? val->eval(xsink) : val.release());
+    return toBits(qore_read_member_value(val, xsink));
 }
 
 //! Loads the member of self that a getter returns, as a native value; \a accept_nothing gives the value of the
@@ -5664,8 +5745,8 @@ static T qore_rt_load_self_getter_native(const char* member_name,
     if (*xsink) {
         return T();
     }
-    ValueHolder value(
-        member->needsEval() ? member->eval(xsink) : member.release(), xsink);
+    // a weak reference reads as its target (qore#9601)
+    ValueHolder value(qore_read_member_value(member, xsink), xsink);
     if (*xsink) {
         return T();
     }
@@ -5692,16 +5773,11 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_for_call(const char* memb
     if (*xsink) {
         return toBits(QoreValue());
     }
-    // a member read without "self." reads a weak reference to a destroyed object as no value, as the AST
-    // interpreter does (SelfVarrefNode, WeakReferenceNode::evalImpl()), so a method call on it fails as one on no
-    // value does
-    if (qore_weak_reference_target_destroyed(*val)) {
-        return toBits(QoreValue());
-    }
-    // a weak reference to an object is read as its object: the receiver of a call read from a member is a temporary
-    // of the statement, which keeps the object until the statement ends, as in the AST interpreter (qore#6594)
+    // a weak reference to an object is read as its object, also when it has been destroyed, so that a method call on
+    // it raises OBJECT-ALREADY-DELETED, as in the AST interpreter (SelfVarrefNode, qore#9601): the receiver of a call
+    // read from a member is a temporary of the statement, which keeps the object until the statement ends (qore#6594)
     if (qore_value_is_object_weak_reference(*val)) {
-        return toBits(val->eval(xsink));
+        return toBits(qore_read_member_value(val, xsink));
     }
     return toBits(val.release());
 }
@@ -5808,7 +5884,8 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_rt_get_self_member_cached(QoreOb
     return object_priv->getReferencedMemberNoMethodResolvedPrehashed(member_name, key_hash, member_class_ctx, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_cached(const char* member_name,
+//! The load of qore_rt_load_self_member_cached(), inline for the helpers that convert the value
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_load_self_member_cached_impl(const char* member_name,
         QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
     assert(cache);
     QoreObject* obj = runtime_get_stack_object();
@@ -5816,12 +5893,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_cached(const char* member
     if (qore_rt_check_closure_self_valid(obj, xsink)) {
         return toBits(QoreValue());
     }
-    // issue 3523: evaluate in case the value is a reference
+    // issue 3523: evaluate in case the value is a reference; a weak reference reads as its target (qore#9601)
     ValueHolder val(qore_rt_get_self_member_cached(obj, member_name, cache, xsink), xsink);
     if (*xsink) {
         return toBits(QoreValue());
     }
-    return toBits(val->needsEval() ? val->eval(xsink) : val.release());
+    return toBits(qore_read_member_value(val, xsink));
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_cached(const char* member_name,
+        QoreSelfMemberSiteCache* cache, ExceptionSink* xsink) {
+    return qore_rt_load_self_member_cached_impl(member_name, cache, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_self_member_cached_hard_eq(const char* member_name,
@@ -5856,8 +5938,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_self_member_cached_hard_eq(const char* mem
     if (*xsink) {
         return toBits(QoreValue());
     }
-    // issue 3523: evaluate in case the value is a reference
-    ValueHolder val(read->needsEval() ? read->eval(xsink) : read.release(), xsink);
+    // issue 3523: evaluate in case the value is a reference; a weak reference reads as its target (qore#9601)
+    ValueHolder val(qore_read_member_value(read, xsink), xsink);
     if (*xsink) {
         return toBits(QoreValue());
     }
@@ -5881,11 +5963,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_self_member_for_call_cached(const cha
         return toBits(QoreValue());
     }
     // as in qore_rt_load_self_member_for_call()
-    if (qore_weak_reference_target_destroyed(*val)) {
-        return toBits(QoreValue());
-    }
     if (qore_value_is_object_weak_reference(*val)) {
-        return toBits(val->eval(xsink));
+        return toBits(qore_read_member_value(val, xsink));
     }
     return toBits(val.release());
 }
@@ -8133,6 +8212,78 @@ extern "C" DLLEXPORT uint64_t qore_rt_coerce_return_by_type_path_aot(
         type_info, value, cleanup_ptr, xsink);
 }
 
+//! Gives the value that the return statement of a getter with the given return type gives for the member value that
+//! the getter's summary loaded (qore#9601)
+/** A getter is summarized (it returns a member, which its call loads with no call of the getter) because the member's
+    type needs no conversion to the getter's return type; that holds for every value of the member but an object
+    destroyed while the member holds it and a freed hash or list (qore_member_value_is_released()), which the return
+    statement converts as for any other return: an or-nothing type gives no value, and a type that requires a value
+    raises its error, as in the AST interpreter.  A getter with no return type returns the value as it is, as its
+    return statement does.
+
+    @param ti the getter's return type
+    @param value the loaded member value, with a reference that the call takes over
+
+    @return the value with a reference of its own; no value if an exception was raised
+*/
+static uint64_t qore_rt_getter_return_value(const QoreTypeInfo* ti, uint64_t value, ExceptionSink* xsink) {
+    if (!qore_member_value_is_released(fromBits(value)) || !QoreTypeInfo::hasType(ti)) [[likely]] {
+        return value;
+    }
+    // the loaded value's reference; the conversion takes one of its own
+    ValueHolder loaded(fromBits(value), xsink);
+    uint64_t cleanup = toBits(QoreValue());
+    uint64_t rv = qore_rt_coerce_return_value(ti, value, &cleanup, xsink);
+    if (*xsink) {
+        ValueHolder converted(fromBits(cleanup), xsink);
+        return toBits(QoreValue());
+    }
+    return rv;
+}
+
+//! Converts a released member value with the getter's return type identified by its type path; see
+//! qore_rt_getter_return_value_by_type_path()
+static __attribute__((noinline)) uint64_t qore_rt_getter_return_released_value_by_type_path(QoreAOTContext* ctx,
+        const char* type_path, uint64_t value, ExceptionSink* xsink) {
+    const QoreTypeInfo* ti = qore_rt_resolve_full_type_path_cached(ctx, type_path, "return type", xsink);
+    if (*xsink) {
+        ValueHolder loaded(fromBits(value), xsink);
+        return toBits(QoreValue());
+    }
+    return qore_rt_getter_return_value(ti, value, xsink);
+}
+
+//! qore_rt_getter_return_value() with the getter's return type identified by its type path (none: no return type)
+/** The test of the value is inline: only a released value (qore_member_value_is_released()) of a getter with a return
+    type takes the call that converts it
+*/
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_getter_return_value_by_type_path(QoreAOTContext* ctx,
+        const char* type_path, uint64_t value, ExceptionSink* xsink) {
+    if (!qore_member_value_is_released(fromBits(value)) || !type_path || !*type_path) [[likely]] {
+        return value;
+    }
+    return qore_rt_getter_return_released_value_by_type_path(ctx, type_path, value, xsink);
+}
+
+//! Converts the member value that the summary of a getter of self whose return type accepts no value loaded, as the
+//! getter's return statement converts it; see qore_rt_getter_return_value()
+extern "C" DLLEXPORT uint64_t qore_rt_getter_return_value_aot(QoreAOTContext* ctx, const char* type_path,
+        uint64_t value, ExceptionSink* xsink) {
+    return qore_rt_getter_return_value_by_type_path(ctx, type_path, value, xsink);
+}
+
+//! Loads the member of self that a getter whose return type accepts no value returns, with the cache of the site
+/** As qore_rt_load_self_member_cached() and qore_rt_getter_return_value_aot() in one call
+*/
+extern "C" DLLEXPORT uint64_t qore_rt_load_self_getter_cached_aot(QoreAOTContext* ctx, const char* member_name,
+        QoreSelfMemberSiteCache* cache, const char* type_path, ExceptionSink* xsink) {
+    uint64_t value = qore_rt_load_self_member_cached_impl(member_name, cache, xsink);
+    if (*xsink) {
+        return value;
+    }
+    return qore_rt_getter_return_value_by_type_path(ctx, type_path, value, xsink);
+}
+
 #ifdef DEBUG
 //! Debug-only: the number of missing return values that the fast entries of native code have rejected in this thread
 static thread_local int64 missing_return_coercion_error_count = 0;
@@ -8254,6 +8405,11 @@ extern "C" DLLEXPORT void qore_rt_check_return_value_by_type_path_aot(QoreAOTCon
 extern "C" DLLEXPORT uint64_t qore_rt_load_self_getter_typed_aot(QoreAOTContext* ctx, const char* member_name,
         const char* return_type_path, ExceptionSink* xsink) {
     uint64_t result = qore_rt_load_self_member(member_name, xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    // a destroyed object or a freed container is converted as the getter's return statement converts it (qore#9601)
+    result = qore_rt_getter_return_value_by_type_path(ctx, return_type_path, result, xsink);
     if (!*xsink && fromBits(result).isNothing()) {
         return toBits(qore_rt_accept_return_statement_nothing_by_type_path(ctx, return_type_path, xsink));
     }
@@ -21510,6 +21666,17 @@ extern "C" DLLEXPORT uint64_t qore_rt_coerce_value_aot(QoreAOTContext* ctx, int3
     return qore_rt_coerce_value(ti, value, cleanup_ptr, xsink);
 }
 
+//! As qore_rt_exact_member_store_value() for the local with the given AOT slot (qore#9601)
+extern "C" DLLEXPORT uint64_t qore_rt_exact_member_store_value_aot(QoreAOTContext* ctx, int32_t local_idx,
+        uint64_t value, uint64_t* cleanup_ptr, ExceptionSink* xsink) {
+    assert(ctx && local_idx >= 0 && local_idx < ctx->num_locals);
+    QoreValue val = fromBits(value);
+    if (!qore_exact_member_value_unchanged(val)) [[unlikely]] {
+        return qore_rt_coerce_value_aot(ctx, local_idx, value, cleanup_ptr, xsink);
+    }
+    return qore_exact_member_store_unchanged(val, value, cleanup_ptr);
+}
+
 //! As qore_rt_coerce_int_list_value() for the local with the given AOT slot
 extern "C" DLLEXPORT QORE_INTERN_NOINLINE uint64_t qore_rt_coerce_int_list_value_aot(QoreAOTContext* ctx, int32_t local_idx,
         uint64_t value, uint64_t* cleanup_ptr, ExceptionSink* xsink) {
@@ -30492,10 +30659,17 @@ static QoreValue qore_rt_get_aot_object_member(
             member_name, descriptor->member_class_ctx, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_load_object_getter_aot(
-        QoreAOTContext* ctx, int32_t slot, uint64_t base_bits,
-        const char* member_name, ExceptionSink* xsink) {
+//! Loads the member that a getter returns from an object of the exact class of the call target as the getter's return
+//! statement reads it, or calls the getter
+/** @param loaded set to true if the member was loaded, false if the getter was called, whose return statement converted
+    its value
+
+    @return the value with a reference of its own; no value if an exception was raised
+*/
+static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_load_object_getter_member(QoreAOTContext* ctx, int32_t slot,
+        uint64_t base_bits, const char* member_name, bool& loaded, ExceptionSink* xsink) {
     assert(ctx && slot >= 0 && slot < ctx->num_exprs);
+    loaded = false;
     QoreAOTCallTarget& target = ctx->call_targets[slot];
     QoreValue base = fromBits(base_bits);
     if (!target.method || !target.qc || target.is_pseudo || qore_rt_aot_target_needs_dispatch(target)
@@ -30523,8 +30697,28 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_object_getter_aot(
     if (*xsink) {
         return toBits(QoreValue());
     }
-    ValueHolder result(
-        value->needsEval() ? value->eval(xsink) : value.release(), xsink);
+    loaded = true;
+    // the member as the getter's return statement reads it: a weak reference reads as its target (qore#9601)
+    ValueHolder result(qore_read_member_value(value, xsink), xsink);
+    return toBits(*xsink ? QoreValue() : result.release());
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_load_object_getter_aot(
+        QoreAOTContext* ctx, int32_t slot, uint64_t base_bits,
+        const char* member_name, ExceptionSink* xsink) {
+    bool loaded;
+    ValueHolder result(fromBits(qore_rt_load_object_getter_member(ctx, slot, base_bits, member_name, loaded, xsink)),
+        xsink);
+    if (!loaded || *xsink) {
+        return toBits(*xsink ? QoreValue() : result.release());
+    }
+    const QoreAOTCallTarget& target = ctx->call_targets[slot];
+    // a destroyed object or a freed container is converted as the getter's return statement converts it (qore#9601);
+    // the return type is read only for such a value
+    if (qore_member_value_is_released(*result) && target.variant) [[unlikely]] {
+        result = fromBits(qore_rt_getter_return_value(target.variant->getReturnTypeInfo(),
+            toBits(result.release()), xsink));
+    }
     if (!*xsink && result->isNothing() && target.variant
             && !QoreTypeInfo::parseAcceptsReturns(
                 target.variant->getReturnTypeInfo(), NT_NOTHING)) {
@@ -30544,8 +30738,16 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_object_getter_checked_aot(
         QoreAOTContext* ctx, int32_t slot, uint64_t base_bits,
         const char* member_name, int32_t rejects_nothing, const char* return_type_path,
         ExceptionSink* xsink) {
-    uint64_t result = qore_rt_load_object_getter_aot(
-        ctx, slot, base_bits, member_name, xsink);
+    bool loaded;
+    uint64_t result = qore_rt_load_object_getter_member(ctx, slot, base_bits, member_name, loaded, xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    // the getter's return type converts a destroyed object or a freed container that was loaded (qore#9601), and
+    // gives no value to a type that requires one; the call target's variant can be unknown at run time
+    if (loaded) {
+        result = qore_rt_getter_return_value_by_type_path(ctx, return_type_path, result, xsink);
+    }
     if (!*xsink && rejects_nothing && fromBits(result).isNothing()) {
         return toBits(qore_rt_accept_return_statement_nothing_by_type_path(ctx, return_type_path, xsink));
     }
@@ -30586,8 +30788,8 @@ static T qore_rt_load_object_getter_native_aot(QoreAOTContext* ctx,
                 object_priv, target.qc, member_name, descriptor, xsink),
                 xsink);
             if (!*xsink) {
-                value = member->needsEval()
-                    ? member->eval(xsink) : member.release();
+                // a weak reference reads as its target (qore#9601)
+                value = qore_read_member_value(member, xsink);
             }
         }
     }
@@ -30705,8 +30907,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_set_get_aot(
     if (*xsink) {
         return toBits(QoreValue());
     }
-    ValueHolder result(
-        value->needsEval() ? value->eval(xsink) : value.release(), xsink);
+    // the member as the method's return statement reads it: a weak reference reads as its target (qore#9601)
+    ValueHolder result(qore_read_member_value(value, xsink), xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    // a destroyed object or a freed container is converted as the method's return statement converts it (qore#9601)
+    result = fromBits(qore_rt_getter_return_value_by_type_path(ctx, return_type_path, toBits(result.release()),
+        xsink));
     if (!*xsink && rejects_nothing && result->isNothing()) {
         // as the method's return statement does in the AST interpreter
         return toBits(qore_rt_accept_return_statement_nothing_by_type_path(ctx, return_type_path, xsink));
@@ -30797,9 +31005,8 @@ static T qore_rt_object_member_set_get_native_aot(QoreAOTContext* ctx,
     if (*xsink) {
         return T();
     }
-    ValueHolder result(
-        fallback->needsEval() ? fallback->eval(xsink) : fallback.release(),
-        xsink);
+    // the member as the method's return statement reads it: a weak reference reads as its target (qore#9601)
+    ValueHolder result(qore_read_member_value(fallback, xsink), xsink);
     if (*xsink) {
         return T();
     }
@@ -30918,8 +31125,14 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_compound_get_aot(
         }
     }
 
-    ValueHolder result(
-        value->needsEval() ? value->eval(xsink) : value.release(), xsink);
+    // the member as the method's return statement reads it: a weak reference reads as its target (qore#9601)
+    ValueHolder result(qore_read_member_value(value, xsink), xsink);
+    if (*xsink) {
+        return toBits(QoreValue());
+    }
+    // a destroyed object or a freed container is converted as the method's return statement converts it (qore#9601)
+    result = fromBits(qore_rt_getter_return_value_by_type_path(ctx, return_type_path, toBits(result.release()),
+        xsink));
     if (!*xsink && rejects_nothing && result->isNothing()) {
         // as the method's return statement does in the AST interpreter
         return toBits(qore_rt_accept_return_statement_nothing_by_type_path(ctx, return_type_path, xsink));

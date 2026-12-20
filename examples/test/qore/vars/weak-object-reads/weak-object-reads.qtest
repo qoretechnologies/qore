@@ -35,7 +35,7 @@ class Holder {
 /** A weak reference held by a hash or an object member reads as its target while the target exists, and a method
     call through a weak reference to an object that has been destroyed, directly or through a call reference, raises
     \c OBJECT-ALREADY-DELETED.  The checks are in weak-object-read-checks.qi and run in this program, in a worker in
-    each execution mode and from a compiled module.
+    each execution mode, from a compiled module and in executables that qcc compiles.
 */
 class WeakObjectReadsTest inherits QUnit::Test {
     public {
@@ -47,6 +47,21 @@ class WeakObjectReadsTest inherits QUnit::Test {
 
         #! the execution modes that the worker is run in
         const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        #! getters of self that AOT code summarizes in the checks: class, calling method, member
+        const SelfGetterSummaries = (
+            ("FinalGetterHolder", "selfRequiredCalls", "obj"),
+            ("FinalGetterHolder", "selfRequiredCalls", "target"),
+            ("FinalGetterHolder", "selfRequiredCalls", "wh"),
+            ("FinalGetterHolder", "selfRequiredCalls", "wl"),
+            ("FinalGetterHolder", "selfCalls", "hd"),
+            ("FinalGetterHolder", "selfCalls", "wli"),
+            ("FinalMethodGetterHolder", "selfCalls", "obj"),
+            ("FinalMethodGetterHolder", "selfCalls", "wh"),
+            ("InternalGetterHolder", "selfCalls", "obj"),
+            ("InternalGetterHolder", "selfCalls", "target"),
+            ("InternalGetterHolder", "selfCalls", "wc"),
+        );
     }
 
     private {
@@ -62,6 +77,7 @@ class WeakObjectReadsTest inherits QUnit::Test {
         addTestCase("reads in the code of the test", \testInTestCode());
         addTestCase("each execution mode", \testExecModes());
         addTestCase("compiled module", \testCompiledModule());
+        addTestCase("qcc executables", \testCompiledProgram());
 
         set_return_value(main());
     }
@@ -110,6 +126,40 @@ class WeakObjectReadsTest inherits QUnit::Test {
         # the directory holds only the compiled module, so the worker cannot load the source instead
         checkWorkerOutput("aot", runWorker("weak-object-reads-module-worker.q", tmp.path, "", "call-references"),
             Checks + CallReferenceChecks);
+    }
+
+    #! the worker compiled by qcc at -O0 and -O3, whose getter summaries load a member with no call of the getter
+    testCompiledProgram() {
+        *string qcc_bin = TestInterpreter::qcc_compiler();
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        TmpDir tmp("qore-weak-object-reads-");
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        string src = get_script_dir() + DirSep + "weak-object-reads-worker.q";
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/weak-object-reads-worker-O%s", tmp.path, opt);
+            int rc;
+            # QORE_AOT_DEBUG reports the calls of getters of self that are summarized
+            string out = backquote(sprintf("%s QORE_AOT_DEBUG=1 %s -O%s -o %s %s 2>&1", env, qcc_bin, opt, exe, src),
+                \rc);
+            assertEq(0, rc, sprintf("qcc -O%s: %s", opt, out));
+            assertTrue(is_file(exe), sprintf("qcc -O%s made no executable: %s", opt, out));
+            # the checks test the summaries: the getters of self that they call are summarized
+            foreach list<string> summary in (SelfGetterSummaries) {
+                assertTrue(out.regex(sprintf("AOT: inlined implicit-self getter '%s' in "
+                    "'WeakObjectReadChecks__%s__%s__", summary[2], summary[0], summary[1])),
+                    sprintf("qcc -O%s: %s::%s() summarizes the getter of %s", opt, summary[0], summary[1],
+                        summary[2]));
+            }
+            # -b must be the first argument of a compiled program
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -b call-references",
+                env, exe));
+            assertEq(0, r.rc, sprintf("-O%s: exit status (output: %y)", opt, r.out));
+            assertEq("", r.stderr, sprintf("-O%s: stderr", opt));
+            checkWorkerOutput("qcc -O" + opt, r.stdout, Checks + CallReferenceChecks);
+        }
     }
 
     #! runs the given worker with the given module directory and returns its output
