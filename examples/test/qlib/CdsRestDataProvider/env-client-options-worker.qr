@@ -115,6 +115,9 @@ sub check(string suffix, *hash<auto> options, *hash<auto> explicit) {
 # without automatic configuration, no option is taken from the environment; the URL is required
 check("-no-auto-config", {"url": "https://explicit.invalid/cds"}, {"url": "https://explicit.invalid/cds"});
 
+# the URL is required by the CDS data providers only: the Business Central endpoint is derived from the instance type
+check("-no-url");
+
 DataProvider::setAutoConfig();
 
 check("");

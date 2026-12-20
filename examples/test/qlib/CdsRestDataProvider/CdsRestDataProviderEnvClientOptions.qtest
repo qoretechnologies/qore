@@ -18,8 +18,10 @@
 #! environment
 /** With automatic configuration from the environment enabled, \c CDS_URL, \c CDS_CLIENT_ID,
     \c CDS_CLIENT_SECRET, \c CDS_TENANT, and \c CDS_SCOPE give the \c url, \c oauth2_client_id,
-    \c oauth2_client_secret, \c tenant, and \c scope options of the \c CdsRestDataProvider,
-    \c CdsRestTablesDataProvider, \c BcRestDataProvider, and \c BcCompaniesDataProvider constructors.  Data providers
+    \c oauth2_client_secret, \c tenant, and \c scope options of the \c CdsRestDataProvider and
+    \c CdsRestTablesDataProvider constructors; all but \c CDS_URL, the URL of a CDS instance, give those of the
+    \c BcRestDataProvider and \c BcCompaniesDataProvider constructors, which derive the Business Central endpoint
+    from the instance type and need no URL.  Data providers
     read the environment that the process started with, so the checks are in env-client-options-worker.qr, which is
     run in each execution mode in an environment with only fake CDS values; no connection is made
 */
@@ -35,14 +37,18 @@ public class CdsRestDataProviderEnvClientOptionsTest inherits QUnit::Test {
             "cds-tables-no-auto-config": "explicit/none/none/none/none",
             "bc-no-auto-config": "explicit/none/none/none/none",
             "bc-companies-no-auto-config": "explicit/none/none/none/none",
+            "cds-no-url": "CONSTRUCTOR-ERROR",
+            "cds-tables-no-url": "CONSTRUCTOR-ERROR",
+            "bc-no-url": "none/none/none/none/none",
+            "bc-companies-no-url": "none/none/none/none/none",
             "cds": "env/env/env/env/env",
             "cds-tables": "env/env/env/env/env",
-            "bc": "env/env/env/env/env",
-            "bc-companies": "env/env/env/env/env",
+            "bc": "none/env/env/env/env",
+            "bc-companies": "none/env/env/env/env",
             "cds-explicit": "env/explicit/explicit/env/env",
             "cds-tables-explicit": "env/explicit/explicit/env/env",
-            "bc-explicit": "env/explicit/explicit/env/env",
-            "bc-companies-explicit": "env/explicit/explicit/env/env",
+            "bc-explicit": "none/explicit/explicit/env/env",
+            "bc-companies-explicit": "none/explicit/explicit/env/env",
             "cds-invalid": "CONSTRUCTOR-ERROR",
             "cds-tables-invalid": "CONSTRUCTOR-ERROR",
             "bc-invalid": "CONSTRUCTOR-ERROR",

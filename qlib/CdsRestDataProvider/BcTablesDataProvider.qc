@@ -34,7 +34,7 @@ public class BcTablesDataProvider inherits CdsRestDataProviderBase {
             "name": "tables",
             "type": "BcTablesDataProvider",
             "supports_children": True,
-            "constructor_options": BaseConstructorOptions,
+            "constructor_options": BcBaseConstructorOptions,
             "children_can_support_apis": False,
             "children_can_support_records": True,
             "children_can_support_observers": False,

@@ -33,7 +33,7 @@ public class BcCompanyDataProvider inherits CdsRestDataProviderBase {
         const ProviderInfo = <DataProviderInfo>{
             "type": "BcCompanyDataProvider",
             "supports_children": True,
-            "constructor_options": BaseConstructorOptions,
+            "constructor_options": BcBaseConstructorOptions,
             "children_can_support_apis": False,
             "children_can_support_records": True,
             "children_can_support_observers": False,
