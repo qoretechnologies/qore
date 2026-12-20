@@ -454,9 +454,14 @@ ServerSentEventClient sse(\event(), {
         @since ServerSentEventClient 1.3
     */
     ServerSentEventClientIo createAsyncClient() {
-        return new ServerSentEventClientIo(saved_opts + {
+        hash<auto> opts = saved_opts + {
             "data": serialization,
-        });
+        };
+        # strip host-wide logger for borrowers so a borrower-owned async client does not hold the host's Logger (Option C S3)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            opts -= "logger";
+        }
+        return new ServerSentEventClientIo(opts);
     }
 
     #! Sets an AsyncAPI validator for received SSE event data

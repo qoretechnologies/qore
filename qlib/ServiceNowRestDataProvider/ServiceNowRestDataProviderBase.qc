@@ -72,8 +72,12 @@ public class ServiceNowRestDataProviderBase inherits DataProvider::AbstractDataP
     */
     static ServiceNowRestClient::ServiceNowRestClientIo getAsyncClient(ServiceNowRestClient::ServiceNowRestClient rest) {
         # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
-        ServiceNowRestClient::ServiceNowRestClientIo rv(rest.getConstructorOptions()
-            + {"url_path_mask_source": rest});
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            opts -= ("logger", "update_options");
+        }
+        ServiceNowRestClient::ServiceNowRestClientIo rv(opts);
         rv.setConnectionPath(rest.getConnectionPath());
         return rv;
     }

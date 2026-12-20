@@ -36,7 +36,7 @@
 module FhirRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "FHIR REST data provider module for JSON-based FHIR servers";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -211,6 +211,11 @@ try {
     @endcode
 
     @section fhirrestdataprovider_relnotes Release Notes
+
+    @subsection fhirrestdataprovider_v1_1 FhirRestDataProvider v1.1
+    - \c getAsyncClient() no longer forwards the host's \c logger or \c update_options callback to an
+      asynchronous client built for a borrower (sandboxed, restricted from external information, or lent while
+      restricted from the \c NETWORK domain; see @ref sandbox_lent_ownership)
 
     @subsection fhirrestdataprovider_v1_0 FhirRestDataProvider v1.0
     - initial generic FHIR REST data provider foundation
