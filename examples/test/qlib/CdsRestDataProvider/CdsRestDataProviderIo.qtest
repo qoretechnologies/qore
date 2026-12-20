@@ -351,6 +351,7 @@ class CdsRestDataProviderIoTest inherits QUnit::Test {
         addTestCase("query literals", \queryLiteralTest());
         addTestCase("CDS errors", \cdsErrorTest());
         addTestCase("API profile clients", \apiProfileClientTest());
+        addTestCase("standalone Business Central companies", \bcCompaniesOptionsTest());
         addTestCase("sync client compatibility", \syncClientCompatibilityTest());
         addTestCase("client option", \clientOptionTest());
         addTestCase("event delivery", \eventDeliveryTest());
@@ -811,6 +812,18 @@ class CdsRestDataProviderIoTest inherits QUnit::Test {
         assertThrows("CDSRESTCLIENT-ERROR", "instance_type", sub () {
             BusinessCentralRestClientIo bad(getClientOptions());
         });
+    }
+
+    bcCompaniesOptionsTest() {
+        BcCompaniesDataProvider companies({
+            "instance_type": "production",
+            "cdsrestclient_options": getClientOptions() - "url",
+        });
+        assertEq("production", companies.getRestClient().getInstanceType());
+        assertEq("https://api.businesscentral.dynamics.com/v2.0/production/api/v2.0/",
+            companies.getRestClient().getConstructorOptions().url);
+        assertFalse(BcCompaniesDataProvider::ProviderInfo.constructor_options.instance_type.required);
+        assertTrue(BcRestDataProvider::ProviderInfo.constructor_options.instance_type.required);
     }
 
     syncClientCompatibilityTest() {
