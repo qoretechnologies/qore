@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.6";
+    version = "3.7";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,9 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_7 Util 3.7
+    - @ref Util::get_file_from_url() "get_file_from_url()" expands an unset file path variable to an empty string
 
     @section util_3_6 Util 3.6
     - the status message of an \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Util::get_file_from_http()
@@ -3661,7 +3664,9 @@ public data sub get_local_file(string path, *hash<UrlRetrievalOptions> options) 
 }
 
 #! Retrieves file data from the given URL
-/** @param url the URL for the file
+/** File paths expand <tt>\$NAME</tt> to the environment value or an empty string if unset or inaccessible.
+
+    @param url the URL for the file
     @param options retrieval options
 
     @throw GET-FILE-FROM-URL-ERROR unknown or unsupported scheme in URL or other error retrieving the file
@@ -3701,7 +3706,7 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
             # the environment of the host only for a caller that could read it itself (qore#6844)
             # (an empty value for each variable, as in the caller's own environment)
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
-            map path = replace(path, "\$" + $1, env_allowed ? ENV.$1 : ""), (path =~ x/\$(\w+)/g);
+            map path = replace(path, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (path =~ x/\$(\w+)/g);
 
             if (exists options.default_path && !absolute_path(path)) {
                 path = options.default_path + DirSep + path;
