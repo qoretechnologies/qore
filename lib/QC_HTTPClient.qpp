@@ -3631,6 +3631,13 @@ httpclient.setProxyURL("http://user:password@proxy_host:8080/path");
 
     @note a proxy URL that is refused does not change the proxy URL of the client
 
+    @note a request that another thread has already started when the proxy URL is set goes on with the proxy URL that
+    it started with: it takes one copy of the client's URL and proxy URL under the client's lock, and the proxy that it
+    connects through, the \c Proxy-Authorization value sent there and the credentials that answer a \c 407 challenge
+    all come from that copy, so the credentials of one proxy are never sent to another (since %Qore 3.0); only the
+    requests started afterwards use the new proxy URL; setting the proxy URL closes the client's connections, so a
+    request in progress on one of them can fail
+
     @note URLs with UNIX sockets are generally supported in Qore with the following syntax: <tt><b>scheme://socket=</b></tt><i>url_encoded_path</i><tt><b>/path</b></tt>, where <i>url_encoded_path</i> is a path with URL-encoding as performed by @ref encode_url() "encode_url(string, True)"; for example: \c "http://socket=%2ftmp%socket-dir%2fsocket-file-1/url/path"; this allows a filesystem path to be used in the host portion of the URL and for the URL to include a URL path as well.
  */
 nothing HTTPClient::setProxyURL(string url) [flags=NAMED_ARGS] {
