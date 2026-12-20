@@ -2410,14 +2410,30 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Parses a list or hash literal
+    /** The text between the quotes of a quoted value is read like that of any other DPQL string: it takes the
+        escapes of @ref unescapeString(), so that a value written by the serializer is read back unchanged and a
+        quote can be written in it.  The remaining text is read by @ref Util::parse_to_qore_value() "parse_to_qore_value()",
+        which reads a quoted string as it is and cannot hold a quote of its own kind: the quoted values are replaced
+        by words before and restored after.
+
+        A list or hash holds only literal values: a field reference or a function call is refused, as it would
+        otherwise be read as the text of its characters.
+    */
     private auto parseStructuredLiteral() {
         hash<DpqlTokenInfo> tok = nextToken();
         try {
-            return parse_to_qore_value(tok.value);
+            list<string> strings = ();
+            string prefix = "dpqlstr";
+            while (index(tok.value, prefix) >= 0) {
+                prefix += "x";
+            }
+            string text = substituteQuotedValues(tok, prefix, \strings);
+            checkLiteralItems(tok, text);
+            return restoreQuotedValues(parse_to_qore_value(text), prefix, strings);
         } catch (hash<ExceptionInfo> ex) {
             # an expression (%EVAL=) that the calling code may not have evaluated is refused, not a syntax error
-            # (qore#6954)
-            if (ex.err == "PERMISSION-DENIED") {
+            # (qore#6954); an error that was reported is not reported again
+            if (ex.err == "PERMISSION-DENIED" || ex.err == "DPQL-PARSE-ERROR") {
                 rethrow;
             }
             addError(tok.type == DPQL_TOK_HASH
@@ -2426,6 +2442,150 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                         "(1, 2).", "DPQL-E013", tok);
             throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
         }
+    }
+
+    #! Returns the text of a list or hash literal with each quoted value replaced by a word
+    /** @param tok the token of the literal
+        @param prefix the start of the words, which is not in the text
+        @param strings receives the values of the quoted text, unescaped, in the order of the words
+
+        @return the text with the word @a prefix followed by the index of the value and an underscore in place of each
+        quoted value
+    */
+    private string substituteQuotedValues(hash<DpqlTokenInfo> tok, string prefix,
+            reference<list<string>> strings) {
+        string text = "";
+        string quote = "";
+        string content = "";
+        bool escaped = False;
+        # the last character outside a quoted value that is not white space ("" at the start; a closed quoted value
+        # is not a character, it is the flag below)
+        string last = "";
+        # true when the last thing outside white space is the closing quote of a quoted value
+        bool closed = False;
+        foreach string c in (tok.value.iterator()) {
+            if (quote) {
+                if (escaped) {
+                    content += c;
+                    escaped = False;
+                } else if (c == "\\") {
+                    content += c;
+                    escaped = True;
+                } else if (c == quote) {
+                    text += sprintf("%s%d_", prefix, strings.size());
+                    strings += unescapeString(content);
+                    quote = "";
+                    content = "";
+                    last = "";
+                    closed = True;
+                } else {
+                    content += c;
+                }
+                continue;
+            }
+            if (c == "'" || c == '"') {
+                # a quoted value starts an item: it follows a "(", "{", "," or "="
+                if (closed || (last != "" && last != "(" && last != "{" && last != "," && last != "=")) {
+                    throwQuotedFragmentError(tok);
+                }
+                quote = c;
+                continue;
+            }
+            if (c =~ /^\s$/) {
+                text += c;
+                continue;
+            }
+            # a quoted value ends an item: it is followed by a ",", ")", "}" or "="
+            if (closed && c != "," && c != ")" && c != "}" && c != "=") {
+                throwQuotedFragmentError(tok);
+            }
+            closed = False;
+            last = c;
+            text += c;
+        }
+        if (quote) {
+            addError(sprintf("This %s has no closing quote (%s): add one after its last character.",
+                tok.type == DPQL_TOK_HASH ? "hash" : "list", quote), "DPQL-E013", tok);
+            throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
+        }
+        return text;
+    }
+
+    #! Throws the error for text that is joined to a quoted value of a list or hash literal
+    private throwQuotedFragmentError(hash<DpqlTokenInfo> tok) {
+        addError(sprintf("A quoted value of this %s is joined to other text: separate the values with commas, as "
+            "in (\"a\", \"b\").", tok.type == DPQL_TOK_HASH ? "hash" : "list"), "DPQL-E013", tok);
+        throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
+    }
+
+    #! Throws an error if an item of a list or hash literal is a field reference or a function call
+    /** @param tok the token of the literal
+        @param text the text of the literal with its quoted values replaced
+    */
+    private checkLiteralItems(hash<DpqlTokenInfo> tok, string text) {
+        # the characters of the text: it is read by character, and a character can be more than one byte
+        list<string> chars = map $1, text.iterator();
+        int len = chars.size();
+        # an item starts the text of a literal, or follows a "(", a "{", a "," or an "="
+        bool item_start = True;
+        for (int i = 0; i < len; ++i) {
+            string c = chars[i];
+            if (c == "," || c == "(" || c == "{" || c == "=") {
+                item_start = True;
+                continue;
+            }
+            if (c =~ /^\s$/) {
+                continue;
+            }
+            if (!item_start) {
+                continue;
+            }
+            item_start = False;
+            # a word of any characters but the delimiters, followed by a "(": a function call
+            int j = i;
+            while (j < len && chars[j] !~ /^[\s,(){}="']$/) {
+                ++j;
+            }
+            int k = j;
+            while (k < len && chars[k] =~ /^\s$/) {
+                ++k;
+            }
+            bool is_call = j > i && k < len && chars[k] == "(";
+            if (c == "@" || is_call) {
+                addError(sprintf("A %s holds only literal values: %y is a %s. Write the text in quotes to use it as a "
+                    "value.", tok.type == DPQL_TOK_HASH ? "hash" : "list", chars[i..(max(j, i + 1) - 1)].join(""),
+                    c == "@" ? "field reference" : "function call"), "DPQL-E013", tok);
+                throw "DPQL-PARSE-ERROR", "Invalid list/hash literal";
+            }
+            i = max(j, i + 1) - 1;
+        }
+    }
+
+    #! Returns a value read from a list or hash literal with its words replaced by the quoted values
+    private auto restoreQuotedValues(auto value, string prefix, list<string> strings) {
+        switch (value.typeCode()) {
+            case NT_STRING: return restoreQuotedString(value, prefix, strings);
+            case NT_LIST: return (map restoreQuotedValues($1, prefix, strings), value);
+            case NT_HASH: {
+                hash<auto> rv = {};
+                foreach hash<auto> i in (value.pairIterator()) {
+                    rv{restoreQuotedString(i.key, prefix, strings)} = restoreQuotedValues(i.value, prefix, strings);
+                }
+                return rv;
+            }
+        }
+        return value;
+    }
+
+    #! Returns the quoted value that a word stands for, or the text if it is not such a word
+    private string restoreQuotedString(string text, string prefix, list<string> strings) {
+        if (text.find(prefix) == 0) {
+            string rest = text.substr(prefix.size());
+            if (rest =~ /^\d+_$/) {
+                return strings[rest.substr(0, rest.size() - 1).toInt()];
+            }
+        }
+        return text;
     }
 
     #! Parses a function call

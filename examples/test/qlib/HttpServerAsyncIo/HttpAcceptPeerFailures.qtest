@@ -22,9 +22,11 @@ class AcceptLog inherits LoggerAppenderWithLayout {
         Queue accept_errors();
         #! the messages of failed TLS handshakes
         Queue handshake_errors();
+        #! the levels of the messages of failed TLS handshakes, in the same order
+        Queue handshake_levels();
     }
 
-    constructor() : LoggerAppenderWithLayout("accept-peer-failures", new LoggerLayoutPattern("%m")) {
+    constructor() : LoggerAppenderWithLayout("accept-peer-failures", new LoggerLayoutPattern("%p %m")) {
         open();
     }
 
@@ -32,10 +34,13 @@ class AcceptLog inherits LoggerAppenderWithLayout {
         if (type != EVENT_LOG) {
             return;
         }
-        if (params =~ /^Accept error|^Connection setup error|Accept errors in a row|ending backoff/) {
-            accept_errors.push(params);
-        } else if (params =~ /^SSL handshake error/) {
-            handshake_errors.push(params);
+        # the level, then the message
+        (*string level, *string msg) = (params =~ x/^(\S+) (.*)$/s);
+        if (msg =~ /^Accept error|^Connection setup error|Accept errors in a row|ending backoff/) {
+            accept_errors.push(msg);
+        } else if (msg =~ /^SSL handshake error/) {
+            handshake_levels.push(level);
+            handshake_errors.push(msg);
         }
     }
 }
@@ -73,6 +78,36 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
         const Peers = HttpAsyncSocketIoController::DefaultAcceptOps * 2;
         #! the start of a TLS 1.2 ClientHello record that announces 512 bytes and sends no more
         const PartialClientHello = <1603010200010001fc0303>;
+        #! a private key that does not belong to TestCertificates::CertPem
+        const OtherKeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
         #! the errors of accept() for a connection that its peer reset while it was queued
         const AbortedErrors = {
             "ECONNABORTED": Err::ECONNABORTED,
@@ -96,6 +131,10 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
             \connectionAcceptedTest());
         addTestCase("the TLS handshake of the accept operation completes and the operation can be released",
             \operationHandshakeTest());
+        addTestCase("the first failed TLS handshake of a listener in an interval is logged at WARN, the others at INFO",
+            \handshakeFailureLevelTest());
+        addTestCase("a TLS handshake that cannot be set up closes the accepted connection at once",
+            \handshakeSetupFailureTest());
         addTestCase("a deferred handshake: the accept operation accepts the TCP connection of a listener with a "
             "certificate", \deferredHandshakeTest());
         set_return_value(main());
@@ -170,6 +209,7 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
 
         list<Socket> peers = ();
         on_exit map $1.close(), peers;
+        date start = now_us();
         for (int i = 0; i < Peers; ++i) {
             # a peer that speaks plain HTTP on the TLS port
             Socket plain = connectPeer(s.port);
@@ -181,8 +221,24 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
             partial.close();
         }
         # every failed handshake is reported as such once, for its connection
+        list<string> levels = ();
         for (int i = 0; i < Peers * 2; ++i) {
-            assertRegex("^SSL handshake error", log.handshake_errors.get(HangGuard), sprintf("handshake %d", i));
+            string msg = log.handshake_errors.get(HangGuard);
+            assertRegex("^SSL handshake error", msg, sprintf("handshake %d", i));
+            assertRegex(sprintf(" on listener [^ ]+:%d: ", s.port), msg, sprintf("handshake %d names its listener", i));
+            levels += log.handshake_levels.get(HangGuard);
+        }
+        # the first failure of the listener is logged at WARN and the others, which are in its interval unless the
+        # failures took longer than the interval (which no failure here waits for), at INFO; the failures end
+        # concurrently and are logged after the controller's lock is released, so their order in the log is not
+        # that of their levels, and only the counts are checked
+        int warns = (select levels, $1 == "WARN").size();
+        if (now_us() - start < HttpHandshakeFailureLog::Interval) {
+            assertEq(1, warns, "one failed handshake of the listener is logged at WARN");
+            assertEq(Peers * 2 - 1, (select levels, $1 == "INFO").size(), "the other failures in the interval are "
+                "logged at INFO");
+        } else {
+            assertTrue(warns >= 1, "a failed handshake of the listener is logged at WARN");
         }
         assertEq(200, request(s.port, True), "a client is served after the failed handshakes");
         assertEq((), drain(log.accept_errors), "no accept error and no backoff of the listener");
@@ -221,6 +277,8 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
         on_exit peer.close();
         string msg = log.handshake_errors.get(HangGuard);
         assertRegex("^SSL handshake error", msg, "the silent peer's handshake ended at its deadline");
+        assertEq("WARN", log.handshake_levels.get(HangGuard), "the first failed handshake of the listener is logged "
+            "at WARN");
         # the server closed the connection without sending anything
         assertThrows("SOCKET-CLOSED", \peer.recvBinary(), (1, HangGuard), "the peer sees the end of the connection");
         assertEq(200, request(s.port, True), "a client is served after the deadline");
@@ -449,6 +507,26 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
         }
     }
 
+    handshakeSetupFailureTest() {
+        # the listener has no certificate, so the HTTP accept operation runs the handshake after the accept, with its
+        # own certificate and key; a key that does not belong to the certificate makes the setup of the handshake
+        # operation fail
+        SSLCertificate cert(TestCertificates::CertPem);
+        SSLPrivateKey key(OtherKeyPem);
+        Socket listener = listen();
+        on_exit listener.close();
+        HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, True, "1.1", True);
+        Socket peer = connectPeer(listener.getSocketInfo().port);
+        on_exit peer.close();
+        *hash<ExceptionInfo> ex = drive(op);
+        assertEq("SOCKET-SSL-ERROR", ex.err, "the setup of the handshake fails: " + (ex.desc ?? "no exception"));
+        # the key is refused when the handshake operation is created, before any data of the peer is read
+        assertRegex("SSL_CTX_use_PrivateKey", ex.desc, "the key is refused");
+        assertTrue(op.connectionAccepted(), "the connection was accepted");
+        # the failed connection is closed at once, while the operation still exists
+        assertThrows("SOCKET-CLOSED", \peer.isDataAvailable(), HangGuard, "the peer sees the close");
+    }
+
     deferredHandshakeTest() {
         SSLCertificate cert(TestCertificates::CertPem);
         SSLPrivateKey key(TestCertificates::KeyPem);
@@ -461,8 +539,10 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
         HttpAcceptPollOperation op(listener, True, cert, key, SSL_VERIFY_NONE, True, "1.1", False);
         Socket peer = connectPeer(listener.getSocketInfo().port);
         on_exit peer.close();
-        *hash<ExceptionInfo> ex = drive(op);
-        assertEq(NOTHING, ex.err, "the accept of a silent peer completes");
+        # the peer sends nothing: an operation that waited for its data after the accept would never end, so it fails
+        # as soon as it does
+        *hash<ExceptionInfo> ex = driveAccept(op);
+        assertEq(NOTHING, ex.err, "the accept of a silent peer completes: " + (ex.desc ?? ""));
         assertTrue(op.connectionAccepted(), "a connection was accepted");
         hash<auto> output = op.getOutput();
         assertTrue(output.ssl, "the connection is one of a TLS listener");
@@ -495,12 +575,69 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
         assertEq("ping", conn.recv(4, HangGuard), "data passes through the TLS connection");
     }
 
+    handshakeFailureLevelTest() {
+        HttpHandshakeFailureLog hlog();
+        date t0 = 2026-01-01T00:00:00Z;
+        date interval = HttpHandshakeFailureLog::Interval;
+
+        hash<HttpHandshakeFailureLevelInfo> info = hlog.record("a", t0);
+        assertEq(LoggerLevel::WARN, info.level, "the first failure of a listener");
+        assertEq(0, info.info_count, "no failure was logged at INFO before it");
+        assertEq(LoggerLevel::INFO, hlog.record("a", t0 + 1s).level, "a failure in the interval");
+        assertEq(LoggerLevel::INFO, hlog.record("a", t0 + interval - 1us).level, "a failure at the interval's end");
+        assertEq(LoggerLevel::WARN, hlog.record("b", t0 + 2s).level, "the first failure of another listener");
+
+        info = hlog.record("a", t0 + interval);
+        assertEq(LoggerLevel::WARN, info.level, "the first failure after the interval");
+        assertEq(2, info.info_count, "the failures logged at INFO since the previous one at WARN");
+        assertEq(LoggerLevel::INFO, hlog.record("a", t0 + interval + 1s).level, "that failure started an interval");
+
+        # a clock that goes back starts an interval
+        info = hlog.record("a", t0);
+        assertEq(LoggerLevel::WARN, info.level, "a failure before the last one at WARN");
+        assertEq(1, info.info_count, "the failure logged at INFO since the previous one at WARN");
+
+        # a listener that is forgotten starts again
+        hlog.forget("a");
+        info = hlog.record("a", t0 + 1s);
+        assertEq(LoggerLevel::WARN, info.level, "the first failure of a forgotten listener");
+        assertEq(0, info.info_count, "its count starts again");
+        assertEq(LoggerLevel::INFO, hlog.record("b", t0 + 3s).level, "the other listener is still in its interval");
+        hlog.clear();
+        assertEq(LoggerLevel::WARN, hlog.record("b", t0 + 4s).level, "every listener is forgotten");
+    }
+
     #! returns a listening socket on a port of its own
     private static Socket listen() {
         Socket listener();
         listener.bind("127.0.0.1:0");
         listener.listen();
         return listener;
+    }
+
+    #! runs an accept operation that must not wait for its peer to its end; returns the exception that ended it, if any
+    /** fails at once if the operation polls again after it accepted the connection: only the peer can make it go on
+        then
+    */
+    private static *hash<ExceptionInfo> driveAccept(HttpAcceptPollOperation op) {
+        while (True) {
+            *hash<SocketPollInfo> info;
+            try {
+                info = op.continuePoll();
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            if (!info) {
+                return;
+            }
+            if (op.connectionAccepted()) {
+                throw "ACCEPT-WAITS-FOR-PEER", sprintf("the accept operation waits for its peer (events: %d) after it "
+                    "accepted the connection", info.events);
+            }
+            if (!Socket::poll((info,), HangGuard) && !exists info.poll_timeout_ms) {
+                throw "POLL-TIMEOUT", sprintf("no socket event (events: %d) within %y", info.events, HangGuard);
+            }
+        }
     }
 
     #! runs a poll operation to its end; returns the exception that ended it, if any

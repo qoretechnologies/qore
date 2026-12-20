@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.11
+%requires(reexport) HttpServerUtil >= 1.13
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
@@ -573,6 +573,8 @@ log("started listener on %s", lh.desc);
     - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
       not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
       socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
+    - the server takes a digest of the credentials of a request when it receives it, before any code of the handler runs
+      for it, for @ref HttpServer::isServerAuthentication() "isServerAuthentication()" (requires HttpServerUtil 1.13)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -5882,7 +5884,8 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         set and whose later send was refused is reset instead (\c RST_STREAM, or \c RESET_STREAM and
         \c STOP_SENDING for HTTP/3), whatever the handler returns or raises: another response cannot be sent on the
         stream, and the client gets an error instead of a stream that is never ended; the same applies to the stream
-        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.
+        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started and before
+        it was ended (a complete response, whose end of the stream the handler queued, is sent).
         After a refused send on a started stream, the request's \c send_stream_data callback raises
         \c HTTP-STREAM-RESET instead of sending data or ending the stream ahead of the reset.
         Such a handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
@@ -8244,6 +8247,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ? dispatch_capability.beginRequest(handler, {
                     "id": cx.id,
                     "raw_path": cx.raw_path,
+                    # the credentials as received, before any code of the handler runs (isServerAuthentication())
+                    "hdr": hdr,
+                    "cx": cx,
                     "mask_path": string sub (string target) {
                         return http_mask_request_path(maskRequestTarget(target), \maskData());
                     },
@@ -8624,7 +8630,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
             # a handler whose socket refused a send on the stream whose response it started (a filter that was set
             # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
-            # the stream is reset, so that the client does not wait for a stream that is never ended
+            # the stream is reset, so that the client does not wait for a stream that is never ended; also a stream
+            # that the handler ended after the refusal, whose response lacks what was refused and must not reach the
+            # client as a complete one
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
                     && request_helper.hs_state.stream_response_started
                     && request_helper.handlerResponseSendsRefused()) {
@@ -8804,10 +8812,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # on_exit after the routing above; qore#7011)
 
             # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
-            # response on it would be a second response, which the connection refuses, and the stream would never be
-            # ended; it is reset instead, so that the client gets an error (qore#9253)
+            # response on it would be a second response, which the connection refuses (qore#9253)
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
-                    && request_helper.hs_state.stream_response_started) {
+                    && request_helper.hs_state.isStreamResponseStarted()) {
+                # a response that the handler ended (END_STREAM, or the FIN of an HTTP/3 stream, was queued after it)
+                # and none of whose sends was refused is complete: the connection sends the rest of it and the end of
+                # the stream by itself, which a reset would cut off (the data that is still queued, as for a body
+                # that waits for flow control, is dropped with it); the stream is left to the connection
+                if (request_helper.hs_state.isStreamResponseEnded() && !request_helper.handlerResponseSendsRefused()) {
+                    if (async_response_out) {
+                        async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+                    }
+                    logHandlerException(listener, cx, ex, log_str);
+                    return;
+                }
+                # a response that was not ended would never be: the stream is reset instead, so that the client gets
+                # an error
                 request_helper.stream_error_sender.resetStream(s);
             }
 

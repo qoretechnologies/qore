@@ -265,6 +265,18 @@ QORE_INTERN_ALWAYS_INLINE int QoreSpliceOperatorNode::spliceOn(LValueHelper& val
             if (!new_exp) {
                 holder = vl->splice(offset, length);
             } else {
+                // the values inserted into a registered graph hold no container that a weak reference designates
+                // (qore#8936); the copy is released by the helper after the locks
+                QoreValue ins = *exp;
+                if (val.needsRegisteredDetach()) [[unlikely]] {
+                    QoreValue detached = ins.refSelf();
+                    if (val.detachRegisteredStore(detached)) {
+                        val.saveTemp(detached);
+                        return -1;
+                    }
+                    val.saveTemp(detached);
+                    ins = detached;
+                }
                 // an element type that can bind a reference: the values are checked with a probe before the list
                 // is changed (qore#7391)
                 std::optional<QoreReferenceBindProbe> probe;
@@ -274,15 +286,15 @@ QORE_INTERN_ALWAYS_INLINE int QoreSpliceOperatorNode::spliceOn(LValueHelper& val
                         policy = getSemanticPolicy();
                     }
                     val.enableBindRetry();
-                    if (qore_container_store_probe(val, *exp, true, Lexical ? &policy : nullptr, probe)) {
+                    if (qore_container_store_probe(val, ins, true, Lexical ? &policy : nullptr, probe)) {
                         return -1;
                     }
                 }
                 if constexpr (Lexical) {
-                    holder = qore_list_private::replace(*vl, offset, length, *exp, false,
+                    holder = qore_list_private::replace(*vl, offset, length, ins, false,
                         xsink, getSemanticPolicy());
                 } else {
-                    holder = qore_list_private::replace(*vl, offset, length, *exp, false, xsink);
+                    holder = qore_list_private::replace(*vl, offset, length, ins, false, xsink);
                 }
                 if (probe) [[unlikely]] {
                     probe.reset();

@@ -120,6 +120,10 @@ BinaryNode* QoreSSLPrivateKey::getDER(ExceptionSink* xsink) const {
 
 const char* QoreSSLPrivateKey::getType() const {
     switch (EVP_PKEY_base_id(priv->pk)) {
+        case EVP_PKEY_EC:
+            return "EC";
+        case EVP_PKEY_ED25519:
+            return "Ed25519";
         case EVP_PKEY_RSA:
             return "RSA";
         case EVP_PKEY_RSA2:

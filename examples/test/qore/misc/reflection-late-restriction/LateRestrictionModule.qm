@@ -1,0 +1,31 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# module of reflection-late-restriction.qtest (qore#9366): library code that uses reflection on its own private members
+
+%modern
+%requires reflection
+
+module LateRestrictionModule {
+    version = "1.0";
+    desc = "a library module that uses reflection on its own private members";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace LateRestrictionModule {
+    class Own {
+        private {
+            static string skey = "tok-mod";
+        }
+    }
+
+    #! reads the private static member of the module's own class from a function that is in no class
+    public string sub run() {
+        try {
+            return Reflection::Class::forName("LateRestrictionModule::Own").getStaticMember("skey").getValue();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

@@ -314,6 +314,10 @@ DLLLOCAL void qore_dbg_sandbox_mark_counted();
 //! exemption (debug builds, tests; qore#7374): the invariant that QORE_ASSERT_SANDBOX_SEEN() checks is then broken on
 //! purpose
 DLLLOCAL bool qore_dbg_sandbox_seen_was_cleared();
+
+//! the number of calls of user constructors made on the direct path (UserConstructorVariant::evalDirectConstructor()),
+//! which a test reads with dbg_direct_user_constructor_calls() (debug builds; qore#8601); hidden like every debug hook
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_direct_user_constructor_calls;
 #endif
 
 //! Asserts the invariant of qore_sandbox_seen_flag in debug builds: the flag is set while a sandbox manager exists

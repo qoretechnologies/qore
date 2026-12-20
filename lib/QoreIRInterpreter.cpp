@@ -13261,7 +13261,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_reference_slot_store_b
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_lv_path_assign_bind_retry(LValueHelper& lvh,
         IRLVPath& path_copy, AssignmentMode mode) {
     auto resolve = [&path_copy](LValueHelper& helper) -> int {
-        return helper.navigatePath(path_copy.data(), path_copy.size(), false);
+        return path_copy.navigate(helper, false);
     };
     auto assign = [mode](LValueHelper& helper, QoreValue v) -> int {
         return helper.assign(v, "<lvalue>", true, mode);
@@ -14632,11 +14632,20 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // reading `step.name.c_str()` in navigatePath can see a stomped string
     // from another thread still patching.
     // Returns 0 for OK, -1 if an exception was raised converting a dynamic hash key to the default encoding.
-    auto patchLVPathLocal = [&](const QoreIRLValuePathInstruction* path_inst, IRLVPath& path) -> int {
+    // With last_index_in_place, a path whose only dynamic step is its last step, a list index, is read in place with
+    // the value of the index kept in the path, borrowed from its slot; the caller navigates it only with
+    // IRLVPath::navigate().
+    auto patchLVPathLocal = [&](const QoreIRLValuePathInstruction* path_inst, IRLVPath& path,
+            bool last_index_in_place = false) -> int {
         // a path with no dynamic step is read as it is: copying it allocated the vector and its strings in every
         // execution (a member assignment, self.q = q, takes this path)
         if (!qore_lv_path_has_dynamic_steps(path_inst->path)) {
             path.setShared(path_inst->path);
+            return 0;
+        }
+        if (last_index_in_place && qore_lv_path_dynamic_last_index_only(path_inst->path)) {
+            path.setSharedLastIndex(path_inst->path,
+                getIRValue(values, QoreIRValue(path_inst->path.back().operand_idx)));
             return 0;
         }
         std::vector<LVPathStep>& path_copy = path.makeCopy(path_inst->path);
@@ -23186,7 +23195,7 @@ load_local_done:
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
-                if (patchLVPathLocal(path_inst, path_copy)) {
+                if (patchLVPathLocal(path_inst, path_copy, true)) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -23233,7 +23242,7 @@ load_local_done:
                     // bound with no lvalue lock held, in this helper, and the path is resolved again with the keys
                     // evaluated already (qore#7391)
                     lvh.enableBindRetry();
-                    if (lvh.navigatePath(path_copy.data(), path_copy.size(), false)) {
+                    if (path_copy.navigate(lvh, false)) {
                         assignment_failed = true;
                     } else if (lvh.assign(consume
                                 ? (assign_eval ? eval_holder.release() : val_holder.release())
@@ -23290,7 +23299,7 @@ load_local_done:
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
-                if (patchLVPathLocal(path_inst, path_copy)) {
+                if (patchLVPathLocal(path_inst, path_copy, true)) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -23338,8 +23347,7 @@ load_local_done:
                     // helper is out of line, and not in the frame of execute() (qore#7391)
                     res = qore_rt_lvalue_compound_with_bind_retry(path_inst->compound_op, rhs_holder, xsink,
                         [](LValueHelper& lvh, void* arg) -> int {
-                            IRLVPath& path = *static_cast<IRLVPath*>(arg);
-                            return lvh.navigatePath(path.data(), path.size(), false);
+                            return static_cast<IRLVPath*>(arg)->navigate(lvh, false);
                         }, &path_copy, navigation_failed);
                 }
                 // lvh is now destructed — object lock released
@@ -23823,10 +23831,10 @@ load_local_done:
                                 // reference held by the variable and a value of another type are left as they are
                                 qore_type_t t = lvh.getType();
                                 if (t == NT_HASH || t == NT_LIST) {
-                                    lvh.ensureUnique();
                                     // the weak reference designates it: it is pinned, and the helper writes the
-                                    // change of its state up the path (qore#7318)
-                                    qore_weak_target_pin(lvh.getValue());
+                                    // change of its state up the path (qore#7318); marked if it is part of a
+                                    // registered graph (qore#8936)
+                                    lvh.pinWeakSource();
                                 }
                                 // the value of the variable as it is read, taken under the lock of the variable: the
                                 // weak assignment assigns it, so that a variable that another thread assigns is not
@@ -28402,7 +28410,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             return v.assign(value, description);
         }
     };
-    const QoreValue right = *right_holder;
+    QoreValue right = *right_holder;
     qore_type_t vtype = v.getType();
     // an lvalue that holds a weak reference to a list or a hash: the container that it designates is changed, as an
     // element or key assignment through the lvalue changes it, and the lvalue keeps the weak reference (qore#7297);
@@ -28522,6 +28530,19 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         return v.getReferencedValue();
     }
 
+    // the elements and values that a list or a hash operand adds to a registered graph hold no container that a weak
+    // reference designates (qore#8936): the operand is replaced with a copy that holds none; the container that the
+    // lvalue changes is not touched
+    if ((vtype == NT_LIST || vtype == NT_HASH) && v.needsRegisteredDetach() && right.hasNode()) [[unlikely]] {
+        QoreValue operand = right_holder.release();
+        const bool failed = v.detachRegisteredStore(operand);
+        right_holder = operand;
+        if (failed) {
+            return QoreValue();
+        }
+        right = *right_holder;
+    }
+
     if (vtype == NT_LIST) {
         QoreListNode* l;
         if (weak_list) {
@@ -28569,6 +28590,22 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
         }
     } else if (vtype == NT_HASH) {
         LValueMergeDerefHelper sdh(v, xsink);
+        // replaces the members of an object, which \a members holds, with a copy that holds no container that a weak
+        // reference designates, when the lvalue is part of a registered graph (qore#8936); -1 if an exception was raised
+        auto detach_members = [&](ReferenceHolder<QoreHashNode>& members) -> int {
+            if (!v.needsRegisteredDetach()) {
+                return 0;
+            }
+            QoreValue mv(members.release());
+            const int rc = v.detachRegisteredStore(mv);
+            // a value that is not detached is held as it was; the helper releases it after the locks
+            if (rc) {
+                v.saveTemp(mv);
+            } else {
+                members = mv.get<QoreHashNode>();
+            }
+            return rc;
+        };
         if (right.getType() == NT_HASH) {
             auto* hp = qore_hash_private::get(*target_hash());
             if constexpr (Lexical) {
@@ -28589,6 +28626,27 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
                     op->mergeDataToHashHeld(*members, sdh, xsink);
                 }
                 if (*xsink) {
+                    return QoreValue();
+                }
+                if (detach_members(members)) {
+                    return QoreValue();
+                }
+                auto* hp = qore_hash_private::get(*target_hash());
+                if constexpr (Lexical) {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink, policy);
+                } else {
+                    hp->merge(*qore_hash_private::get(**members), sdh, xsink);
+                }
+            } else if (v.needsRegisteredDetach()) [[unlikely]] {
+                // the members of the object added to a registered graph hold no container that a weak reference
+                // designates (qore#8936): they are merged into a hash of their own first, which is detached
+                ReferenceHolder<QoreHashNode> members(new QoreHashNode(autoTypeInfo), xsink);
+                if constexpr (Lexical) {
+                    op->mergeDataToHash(*members, sdh, xsink, policy);
+                } else {
+                    op->mergeDataToHash(*members, sdh, xsink);
+                }
+                if (*xsink || detach_members(members)) {
                     return QoreValue();
                 }
                 auto* hp = qore_hash_private::get(*target_hash());
@@ -29246,7 +29304,14 @@ static QORE_INTERN_ALWAYS_INLINE int qore_ir_unshift_on(LValueHelper& val, QoreV
     val.ensureUnique();
     QoreListNode* l = val.getValue().get<QoreListNode>();
     val.changedScannedValue(right);
-    qore_list_private::insertCanonical(*l, right.refSelf(), xsink);
+    // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
+    QoreValue added = right.refSelf();
+    if (val.needsRegisteredDetach() && val.detachRegisteredStore(added)) [[unlikely]] {
+        // released after the locks: it can be the last reference of a container that holds an object
+        val.saveTemp(added);
+        return -1;
+    }
+    qore_list_private::insertCanonical(*l, added, xsink);
     if (probe) [[unlikely]] {
         probe.reset();
     }

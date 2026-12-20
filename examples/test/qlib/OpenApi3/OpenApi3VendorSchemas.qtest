@@ -33,7 +33,48 @@ class OpenApi3VendorSchemasTest inherits QUnit::Test {
         addTestCase("object query parameter", \objectQueryParameter());
         addTestCase("undeclared required property", \undeclaredRequiredProperty());
         addTestCase("undeclared required property in a composition", \undeclaredRequiredComposition());
+        addTestCase("reference scan depth and order", \referenceScan());
         set_return_value(main());
+    }
+
+    # The scan of ordinary hashes and lists must not add one call frame per container (#7279).
+    # Programmatic iterators observe their place in the document and the depth of the scan.
+    referenceScan() {
+        list<string> visits;
+        list<int> depths;
+        auto probe = hash<auto> sub (string label) {
+            return {"pairIterator": auto sub () {
+                push visits, label;
+                push depths, get_thread_call_stack().size();
+                return {}.pairIterator();
+            }};
+        };
+        auto nested = probe("nested");
+        for (int i = 0; i < 32; ++i) {
+            nested = {"child": (nested,)};
+        }
+        hash<auto> doc = {
+            "openapi": "3.0.3",
+            "info": {"title": "scan", "version": "1"},
+            "paths": {},
+            "examples": (probe("first"), {"left": nested, "right": probe("sibling")}, probe("last"),
+                {"$ref": "#/local"}, {"$ref": "external.json#/Example"}),
+        };
+        OpenApi3Schema schema("", doc);
+        assertEq(("first", "nested", "sibling", "last"), visits);
+        assertEq((depths[0], depths[0], depths[0], depths[0]), depths);
+
+        # Only the external reference belongs to the serialized document's reference list.
+        hash<SerializationInfo> state = schema.serializeToData();
+        string cls = "RestSchemaValidator::RestSchemaExternalReferences";
+        foreach hash<auto> entry in (state._index.iterator()) {
+            if (entry.hasKey("_class") && entry._class == cls) {
+                string key = entry._class_data{cls}.refs._index;
+                assertEq(("external.json#/Example",), state._index{key}._elements);
+                return;
+            }
+        }
+        fail("missing serialized external references");
     }
 
     #! returns an OpenAPI 3 schema with the given paths
