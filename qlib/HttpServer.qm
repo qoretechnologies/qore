@@ -537,6 +537,13 @@ log("started listener on %s", lh.desc);
     - the HTTP/2 and HTTP/3 500 error response sent when a handler returns \c reply_sent without sending a response
       now passes through the response filter set with setResponseFilter(), matching HTTP/1.x
       (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
+    - a logger that the server sets on the process-wide async I/O controller is published (frozen) there (see
+      @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and a logger that cannot be
+      published is used only by the server, and the server cannot be created (\c SANDBOX-REGISTRATION-BUSY) while
+      another thread holds the lock of an object that the logger reaches; restricted code cannot process an event of
+      the server's callback appender itself (\c SHARED-OBJECT-ERROR, or \c SANDBOX-REGISTRATION-ERROR for code of an
+      isolation domain)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section http1_11 HttpServer 1.11
     - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
@@ -1307,7 +1314,18 @@ public hashdecl HttpServerOptionInfo {
         @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); when the server stops, the
         controller gets back the logger it had before, unless its logger has been replaced since.  The controller has
         one logger for the whole process: with more than one server running, it logs through the logger of the server
-        created last of those created with a logger.
+        created last of those created with a logger.  A logger that cannot be published (one that reaches an
+        object that sandboxed code, or code with restricting parse options, created) is used only by the server, not
+        set on the controller (see
+        @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger()).  Set on the controller, the logger and
+        the appenders, layouts and filters that it reaches are frozen for code that is restricted or acts for
+        restricted code (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); the server
+        cannot be created
+        (\c SANDBOX-REGISTRATION-BUSY) if another thread holds the lock of an object that the logger reaches then, as
+        a logger written in %Qore that logs with its own lock held can: create the server before other code uses the
+        logger.  The logger that the server restores when it stops is published then if only code that a sandbox
+        governs set it before (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and
+        the stop can then fail as busy in the same way.
 
         Without a logger, the server logs through a logger that has no appender, which discards its messages, and the
         controller's logger is left as it is, so that the controller's messages, such as the exception of a callback,
@@ -6472,21 +6490,35 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         of a server still running, or the one it had before the servers set theirs.
 
         A server that code that is restricted or acts for restricted code creates does not set its logger there, nor
-        a server that code that a sandbox governs creates with a logger that records the provenance of a sandbox: the
-        controller's logger is process-wide (see @ref sandbox_process_wide_registries), and the server logs its own
-        messages through its own logger anyway (qore#7745).
+        a server that code that a sandbox governs creates with a logger that records the provenance of a sandbox
+        (qore#7745), nor a server with a logger that cannot be published as the controller's logger (one that
+        reaches an object that sandboxed code, or code with restricting parse options, created, qore#8245): the
+        controller's logger is process-wide (see
+        @ref sandbox_process_wide_registries), and the server logs its own messages through its own logger anyway.
+        The reason is logged through the server's logger at debug level (see
+        @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger()).
     */
     private:internal setControllerLogger() {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
-            return;
+        *string reason;
+        {
+            AutoLock al(controller_logger_lck);
+            *LoggerInterfaceBase prev = Qore::AsyncIoController::getLogger();
+            # the decision of AsyncSocketIoController's constructors: a logger that the caller may not register
+            # (qore#7745) or that cannot be published (qore#8245) is not set, and is used only by the server.  The
+            # logger is set (and so published, which can fail as busy) before the entry is recorded, so that a server
+            # whose logger was not set leaves no entry that a later restore would act on
+            reason = AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger(logger);
+            if (!reason) {
+                controller_loggers += <Priv::ControllerLoggerInfo>{
+                    "owner": get_object_unique_hash(self),
+                    "logger": logger,
+                    "prev": prev,
+                };
+            }
         }
-        AutoLock al(controller_logger_lck);
-        controller_loggers += <Priv::ControllerLoggerInfo>{
-            "owner": get_object_unique_hash(self),
-            "logger": logger,
-            "prev": Qore::AsyncIoController::getLogger(),
-        };
-        Qore::AsyncIoController::setLogger(logger);
+        if (reason) {
+            logger.debug("the server's logger is not set on the global async I/O controller: %s", reason);
+        }
     }
 
     #! Gives the global async I/O controller back the logger that this server replaced; see setControllerLogger()
@@ -6510,20 +6542,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return;
             }
             info = controller_loggers[i];
-            if (i < (controller_loggers.size() - 1)) {
+            bool last = i == (controller_loggers.size() - 1);
+            if (!last && controller_loggers[i + 1].prev == info.logger) {
                 # a later server replaced this server's logger: that server restores the logger this server
                 # replaced
-                if (controller_loggers[i + 1].prev == info.logger) {
-                    controller_loggers[i + 1].prev = info.prev;
-                }
-            } else if (Qore::AsyncIoController::getLogger() == info.logger
+                controller_loggers[i + 1].prev = info.prev;
+            }
+            # the entry is removed before the logger is restored, so that a restore that raises an exception leaves
+            # no entry behind
+            splice controller_loggers, i, 1;
+            if (last && Qore::AsyncIoController::getLogger() == info.logger
                 && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
                 # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
                 # logger, so the controller keeps it until another server sets or restores its own
                 Qore::AsyncIoController::setLogger(info.prev);
             }
-            splice controller_loggers, i, 1;
         }
     }
 
@@ -18773,7 +18807,18 @@ class HttpServerCallbackAppender inherits LoggerAppenderWithLayout {
         open();
     }
 
+    /**
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     processEventImpl(int type, auto params) {
+        # gives the host's callback a line: only the appender's own processing of an event that it accepted, for
+        # restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case EVENT_LOG:
                 call_function(logfunc, params);

@@ -341,6 +341,12 @@
     @ref HttpServer::HttpServer "HttpServer" now dispatches stream requests with the process-wide module and still refuses them
     with a module from a directory the %Program added (see @ref module_parse_option_masks, <a href="https://github.com/qoretechnologies/qore/issues/6874">issue 6874</a> and <a href="https://github.com/qoretechnologies/qore/issues/8205">issue 8205</a>).
 
+    @par Restricted Code Cannot Register the Data Provider Factories and Types of a Module Outside the Library Directories
+    @ref DataProvider::DataProvider::registerFactory() "registerFactory()" and \c registerType() refuse the factories and
+    types of a module outside the library directories that restricted code loads first, also by a path in
+    \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
+    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
@@ -3394,12 +3400,12 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
       - see @ref astparser_3_0 for all changes
 
-    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.0)
+    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.1)
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see @ref qore_3_0_0_compatibility)
       - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs
         a warning when the waiter receives a completion more than two seconds after the operation's timeout
-      - see @ref asyncsocketio_3_0 for all changes
+      - see @ref asyncsocketio_3_1 and @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
       - an explicit host and port in the connection URL are preserved (see @ref awsrestclientv1_7)
@@ -3487,12 +3493,9 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_9, @ref connectionprovider_3_8, @ref connectionprovider_3_7,
-        @ref connectionprovider_3_6, @ref connectionprovider_3_5, @ref connectionprovider_3_4,
-        @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all
-        changes
-
-        @ref connectionprovider_3_2 and
+      - see @ref connectionprovider_3_10, @ref connectionprovider_3_9, @ref connectionprovider_3_8,
+        @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
+        @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
         @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module

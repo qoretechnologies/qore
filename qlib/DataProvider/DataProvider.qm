@@ -2323,6 +2323,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the errors that the data providers and pipelines log, and the records of the debug log of a pipeline, are
       masked, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - registered factories and the types of the process-wide type cache are published to every %Program, and the
+      type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
+      them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
+      the other process-wide registrations for the values that they set, so code that a trusted sandbox governs can
+      also clear them; the factories and types of a module outside the library directories that
+      restricted code loads first are refused with the module, its file and the remedy
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold

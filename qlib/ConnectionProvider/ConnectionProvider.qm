@@ -64,16 +64,17 @@ module ConnectionProvider {
         # (conservative default).
         #
         # The callback runs on the threads of every caller: from the module path, this module is initialized with no
-        # sandbox provenance and registers it, and so when code that a trusted (governed) sandbox governs loads it,
-        # also a copy of it by path (qore#7745); when restricted code loads a copy of it by path, its initialization is
-        # governed by that sandbox, and it is not registered: no app is then treated as a REST app.
-        if (SandboxManager::isSandboxed()) {
+        # sandbox provenance and registers it, and so when code that a trusted (governed) sandbox governs loads it
+        # (qore#7745); it is not registered when the setter would refuse it, with the setter's own value-aware check
+        # (qore#7939, qore#8245): when restricted code loads a copy of the module by path, or code that a sandbox
+        # governs does, whose callback then records that sandbox; no app is then treated as a REST app.
+        code<*hash<auto>(string)> cb = *hash<auto> sub (string scheme) {
+            return ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme);
+        };
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(cb)) {
             return;
         }
-        DataProvider::DataProviderActionCatalog::setSchemeLookupCallback(
-            *hash<auto> sub (string scheme) {
-                return ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme);
-            });
+        DataProvider::DataProviderActionCatalog::setSchemeLookupCallback(cb);
     };
 }
 
@@ -298,6 +299,13 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       redacted header options whose values are credential-derived, for clients to scrub when echoed in error messages
       and logs
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - the module registers the connection scheme lookup of the \c DataProvider module in its initialization only
+      when the setter accepts the callback (see
+      @ref Qore::SandboxManager::isProcessWideRegistrationAllowedFor()
+      "SandboxManager::isProcessWideRegistrationAllowedFor()"),
+      also for a copy of the module that code with restricting parse options and no sandbox loads by path, where it
+      was skipped only for code that a sandbox governs
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the

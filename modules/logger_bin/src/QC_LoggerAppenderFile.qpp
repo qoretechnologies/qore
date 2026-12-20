@@ -105,8 +105,22 @@ LoggerAppenderFile::constructor(LoggerLayout layout, string filename, *string en
 
 //! Returns the file object for the appender
 /**
+
+    @throw SHARED-OBJECT-ERROR the appender is shared (see
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a published
+        logger, and restricted code calls the method outside the appender's own processing of an event
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+        processing of an event
 */
 File LoggerAppenderFile::getFile() {
+    // the file that the appender writes to: whoever has it can write to it or close it, so it is handed out to no
+    // restricted code for a shared appender (one of a published logger), except to the appender's own code that
+    // processes an event that it accepted (the rotating appenders open the file there), and as a data change of an
+    // appender that a process-wide registration accepted (qore#8245)
+    if (qore_logger_check_appender_change(self, "get the file of", xsink)) {
+        return QoreValue();
+    }
     return a->getFile(xsink);
 }
 
@@ -132,7 +146,7 @@ string LoggerAppenderFile::getFileName() {
 private LoggerAppenderFile::setFileName(string filename) [dom=FILESYSTEM] {
     // a data change of an appender that a process-wide registration accepted (qore#7882)
     QoreValue fv(filename);
-    if (qore_check_registered_object_change(self, QRCK_DATA, &fv, 1, "change the file name of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_DATA, &fv, 1, "change the file name of", xsink)) {
         return QoreValue();
     }
     a->setFileName(filename, xsink);
@@ -142,8 +156,21 @@ private LoggerAppenderFile::setFileName(string filename) [dom=FILESYSTEM] {
 /**
     @param type the event type
     @param params parameters for the event
+
+    @throw SHARED-OBJECT-ERROR the appender is shared (see
+        @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a published
+        logger, and restricted code calls the method outside the appender's own processing of an event
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+        processing of an event
 */
 LoggerAppenderFile::processEventImpl(int type, auto params) {
+    // writes to, opens or closes the appender's file: a change of the appender, as processEvent() is, except for the
+    // appender's own processing of an event that it accepted, which runs in an update scope for it, also through a
+    // subclass's processEventImpl() (qore#8245)
+    if (qore_logger_check_appender_change(self, "process an event of", xsink)) {
+        return QoreValue();
+    }
     a->processEventImpl(xsink, type, params);
 }
 
@@ -151,8 +178,10 @@ LoggerAppenderFile::processEventImpl(int type, auto params) {
 /**
 */
 LoggerAppenderFile::openFile() {
-    // a data change of an appender that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "open the file of", xsink)) {
+    // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data
+    // change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_shared_object_update(self, "open the file of", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "open the file of", xsink)) {
         return QoreValue();
     }
     a->openFile(xsink);
@@ -162,8 +191,10 @@ LoggerAppenderFile::openFile() {
 /**
 */
 LoggerAppenderFile::closeFile() {
-    // a data change of an appender that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close the file of", xsink)) {
+    // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data
+    // change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_shared_object_update(self, "close the file of", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "close the file of", xsink)) {
         return QoreValue();
     }
     a->closeFile(xsink);
@@ -184,8 +215,10 @@ static LoggerAppenderFile::closeFileStatic(File[File] file) {
 /**
 */
 LoggerAppenderFile::reopen() {
-    // a data change of an appender that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "reopen the file of", xsink)) {
+    // a change of a shared appender, also one that SandboxManager::shareObject() shared (qore#8245), and a data
+    // change of an appender that a process-wide registration accepted (qore#7882)
+    if (qore_check_shared_object_update(self, "reopen the file of", xsink)
+            || qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "reopen the file of", xsink)) {
         return QoreValue();
     }
     a->reopen(xsink);
@@ -217,7 +250,7 @@ bool LoggerAppenderFile::lifecycleMarkersEnabled() [flags=CONSTANT] {
 LoggerAppenderFile::setLifecycleMarkers(bool enable) {
     // a data change of an appender that a process-wide registration accepted (qore#7882)
     QoreValue ev(enable);
-    if (qore_check_registered_object_change(self, QRCK_DATA, &ev, 1, "change the lifecycle markers of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_DATA, &ev, 1, "change the lifecycle markers of", xsink)) {
         return QoreValue();
     }
     a->setLifecycleMarkers(enable);
@@ -235,7 +268,8 @@ LoggerAppenderFile::setLifecycleMarkers(bool enable) {
 */
 LoggerAppenderFile::writeLifecycleMarker(string action, *string detail) {
     // writes to the file of an appender that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "write a lifecycle marker to", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_DATA, nullptr, 0, "write a lifecycle marker to", xsink)) {
         return QoreValue();
     }
     a->writeLifecycleMarker(xsink, action->c_str(), detail);

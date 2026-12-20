@@ -4450,6 +4450,50 @@ static nothing SandboxManager::checkSharedObjectChange(object obj, string what) 
     qore_object_private::get(*const_cast<QoreObject*>(obj))->checkSharedMethodChange(str->c_str(), xsink);
 }
 
+//! Raises an exception if sandboxed code changes a shared object outside the object's own update scope
+/** As checkSharedObjectChange(), for a method that both the object's callers and the object's own code call while
+    it updates the object in an update scope (as an appender of a published logger processes an event of restricted
+    code that it accepted): the change is allowed there, as a change of a member of the object is (the code of the
+    %Program that opened the scope, with no sandboxed code entered since).  Use it for a change of something that the
+    object holds outside its members (a file, a stream, a connection), or that hands it out, which the members'
+    protection does not cover.
+
+    It decides as isProcessWideRegistrationAllowed() does: if the sandbox that governs the code cannot be resolved,
+    the change is refused.  For an object that a process-wide registration accepted (as the publication of a logger
+    does), it then decides as for any change of such an object: code that a sandbox with an isolation domain governs
+    cannot change it either, outside the object's own update scope.
+
+    @param obj the object that the caller changes
+    @param what what is changed, phrased for an object (ex: \c "write to the stream of"), for the exception
+
+    @throw SHARED-OBJECT-ERROR the object is shared (see shareObject()), and code that is sandboxed or acts for
+    sandboxed code tried to change it outside the object's own update scope
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object, and code that a sandbox with an
+    isolation domain governs tried to change it outside the object's own update scope
+
+    @par Example:
+    @code{.py}
+public processEventImpl(int type, auto params) {
+    SandboxManager::checkSharedObjectUpdate(self, "process an event of");
+    writer.print(params);
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkSharedObjectUpdate(object obj, string what) {
+    TempEncodingHelper str(what, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (qore_object_private::get(*const_cast<QoreObject*>(obj))->checkSharedUpdateChange(str->c_str(), xsink)) {
+        return QoreValue();
+    }
+    // code that a sandbox governs, as for any change of an object that a process-wide registration accepted (the
+    // object's own update scope is allowed there too)
+    qore_check_registered_object_change(obj, QRCK_DATA, nullptr, 0, str->c_str(), xsink);
+}
+
 //! Returns the ID of the caller %Program: the %Program whose code called the running code
 /** The caller %Program is the first %Program, from the running code outward, that is not the %Program of a
     module: library module code that serves a call from a %Program's code, also through more library module code,

@@ -209,6 +209,12 @@ module OpenSearchLoggerAppender {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the REST client of an appender that is shared, such as an appender of a published logger (see
+      @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), is not given to restricted code
+      (\c SHARED-OBJECT-ERROR) nor to code of an isolation domain (\c SANDBOX-REGISTRATION-ERROR), and such code
+      cannot process an event of the appender itself outside of the appender's own processing of the events that it
+      accepted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection opensearchloggerappenderv12 v1.2
     - the host name is added to a log event only for code that may read external information
@@ -411,7 +417,15 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     }
 
     #! Returns the REST client
+    /** @throw SHARED-OBJECT-ERROR the appender is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), such as an appender of a published logger, and the calling code is restricted
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     public RestClientIo::RestClientIo getRestClient() {
+        # the client sends requests with the host's connection and credentials (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "get the REST client of");
         return rest;
     }
 
@@ -438,8 +452,17 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
     #! Processes log events
     /** @param type the event type (EVENT_OPEN, EVENT_LOG, EVENT_CLOSE)
         @param params the event parameters (serialized event for EVENT_LOG)
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
     */
     public processEventImpl(int type, auto params) {
+        # the appender's own processing of the events that it accepted, also in its update scope; its buffer, timer
+        # and client are changed by no other caller of a shared appender (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case LoggerAppender::EVENT_OPEN:
                 openImpl();

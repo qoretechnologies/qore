@@ -99,6 +99,28 @@ QoreObject* QoreLoggerAppenderWithLayout::getLayout() {
     return layout ? layout->objectRefSelf() : nullptr;
 }
 
+namespace {
+//! The arguments of the formatting of an event by a layout (qore#8245)
+struct LayoutFormatArgs {
+    QoreObject* layout;
+    //! the private data of a pattern layout, or nullptr
+    QoreLoggerLayoutPattern* lp;
+    const QoreObject* event;
+    QoreLoggerEvent* e;
+};
+
+QoreValue layout_format(void* arg, ExceptionSink* xsink) {
+    LayoutFormatArgs* a = static_cast<LayoutFormatArgs*>(arg);
+    if (a->lp) {
+        return a->lp->format(xsink, a->event, a->event, a->e);
+    }
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
+    args->push(a->event->objectRefSelf(), xsink);
+    assert(!*xsink);
+    return a->layout->evalMethod("format", *args, xsink);
+}
+}
+
 QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, const QoreObject* event,
         QoreLoggerEvent* e) {
     ReferenceHolder<QoreObject> layout(xsink);
@@ -117,13 +139,10 @@ QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, cons
     // through it, and an appender whose layout code restricted from external information set gets none of them
     // (qore#7586)
     QoreLoggerAppenderFormatHelper appender_format_helper(host_info);
-    if (lp) {
-        return lp->format(xsink, event, event, e);
-    }
-    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-    args->push(event->objectRefSelf(), xsink);
-    assert(!*xsink);
-    return layout->evalMethod("format", *args, xsink);
+    // a layout of a published logger that keeps state in its members (a subclass in Qore) keeps it for every caller,
+    // in an update scope for the layout (qore_logger_eval_for(), qore#8245)
+    LayoutFormatArgs fa{*layout, *lp, event, e};
+    return qore_logger_eval_for(*layout, layout_format, &fa, xsink);
 }
 
 void QoreLoggerAppenderWithLayout::derefIntern(ExceptionSink* xsink) {

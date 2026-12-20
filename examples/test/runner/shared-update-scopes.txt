@@ -35,6 +35,12 @@ derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseOp
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildWrite  # undo code of a build in progress, cleared when it ends; a shared schema takes only closures of trusted classes from restricted callers
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildUndo  # a copy of an undo record of a build in progress, cleared when it ends; its restore code is checked as for recordTypeBuildWrite()
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildCache  # a type or field of a build in progress, which the build freezes and then forgets
+helper modules/logger_bin/src/QoreLoggerAppender.cpp qore_logger_eval_for  # module-private (not exported): runs the logger module's code of a filter, layout or appender of a shared logger for a caller that cannot change it
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post  # a filter's eval() of the event that the caller logs, which a logger exists to take: the class of the host's filter decides what it keeps; the caller's code (message parameters) ran before, in post()
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#2  # the appender's serializeImpl() of the event that the caller logs, as for its filters
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#3  # the appender's own pushEvent() of the event that the caller logs, as for its serializeImpl()
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::dispatchEvent  # the appender's processing of the event that the caller logs, as for its filters; a direct processEvent() of a caller is refused
+caller-input modules/logger_bin/src/QoreLoggerAppenderWithLayout.cpp QoreLoggerAppenderWithLayout::serializeImpl  # the layout's format() of the event that the caller logs, as for the appender's filters
 helper qlib/Swagger.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/Swagger.qm SwaggerSchema::getType
 derived-state qlib/Swagger.qm SwaggerSchema::undoCachedType

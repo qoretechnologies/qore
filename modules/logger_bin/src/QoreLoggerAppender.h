@@ -99,8 +99,12 @@ public:
     //! Posts the given event to the output queue
     bool post(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e = nullptr);
 
-    //! Processes the event to the physical target
+    //! Processes the event to the physical target: the appender's ensureAtomicOperations() and processEventImpl()
     DLLLOCAL void processEvent(int type, const QoreValue params, ExceptionSink* xsink);
+
+    //! Processes an event that the appender accepted (post(), pushEvent()) synchronously: processEvent() in an update
+    //! scope for the appender if it is shared and the caller cannot change it (qore#8245)
+    DLLLOCAL void dispatchEvent(int type, const QoreValue params, ExceptionSink* xsink);
 
     //! Called when the appender object is destroyed; takes over the references to the objects it uses
     /** While the appender object exists, the references to its filters, queue and layout are held by its internal
@@ -242,5 +246,51 @@ protected:
 
 //! the private data visitor of the LoggerAppender classes (qore#7848)
 DLLLOCAL QoreListNode* qore_logger_appender_check_values(AbstractPrivateData* pd);
+
+//! Refuses the calling code a change of an appender by a builtin method that the appender's own code also calls
+/** For the primitives that process an event or hand out what the appender writes to (processEvent(),
+    processEventImpl() of the builtin appenders, getFile()): a shared appender (one of a published logger) is changed
+    by no restricted code, except by the appender's own code in the update scope in which it processes an event that
+    it accepted (QoreLoggerAppender::dispatchEvent()); an appender that a process-wide registration accepted is checked
+    as for any data change of it (qore#8245)
+
+    @param self the appender
+    @param what what is changed, phrased for an object (ex: \c "process an event of")
+    @param xsink for the exception
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_logger_check_appender_change(const QoreObject* self, const char* what, ExceptionSink* xsink);
+
+//! Returns true if the calling code may change \a obj itself (ex: the host's code): it needs no update scope
+/** The code may change it as a shared object (code that is not restricted) and as one that a process-wide
+    registration accepted (code of no isolation domain); true for an object that is neither
+*/
+DLLLOCAL bool qore_logger_caller_may_change(const QoreObject* obj);
+
+//! The code that qore_logger_eval_for() runs
+typedef QoreValue (*q_logger_eval_t)(void* arg, ExceptionSink* xsink);
+
+//! Runs code of the logger module that changes \a obj for the calling code
+/** \a obj is a filter, a layout or an appender of the logger, whose own code runs: for a caller that cannot change
+    the object (restricted code that logs through a published logger, whose objects every Program shares, or code of an
+    isolation domain, for an object that a process-wide registration accepted), the code runs in an update scope for
+    the object, so that the object's code keeps its state in its members, and writes to what it holds, as for any
+    caller (a filter that counts the events, a layout or an appender that buffers them, a file appender).  The scope
+    runs no code of the caller: post() renders the event's message, whose parameters run code that the caller gave,
+    before it runs the filters, for an appender that is shared or that the caller cannot change when the event is
+    posted (an appender of a logger that is published while the event is posted can render the message in the scope:
+    the caller's code then acts for the caller there and changes nothing); code of a restricted Program that the
+    object's code calls still acts for restricted code, and the object's code changes nothing once such code ran.  If
+    no scope can be opened, the code runs without one, as for any shared object (qore#8245)
+
+    @param obj the object that the code changes
+    @param f the code
+    @param arg the argument of \a f
+    @param xsink for the exceptions of \a f
+
+    @return the value of \a f
+*/
+DLLLOCAL QoreValue qore_logger_eval_for(QoreObject* obj, q_logger_eval_t f, void* arg, ExceptionSink* xsink);
 
 #endif
