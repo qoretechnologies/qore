@@ -92,10 +92,10 @@
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
 
     @par Lost Connections During Commit or Rollback Raise Errors
-    @ref Qore::SQL::Datasource::commit() "Datasource::commit()",
-    @ref Qore::SQL::DatasourcePool::commit() "DatasourcePool::commit()", and
-    @ref Qore::SQL::SQLStatement::commit() "SQLStatement::commit()" (and \c rollback()) now keep transaction state
-    visible until the driver returns, raising on ambiguous commits and lost-connection rollbacks (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
+    @ref Qore::SQL::Datasource::commit() "Datasource::commit()" and \c rollback(), and their DatasourcePool and SQLStatement
+    forms, keep the transaction state visible until the driver returns, so a driver that detects a lost connection
+    (pgsql 3.6) raises on ambiguous commits and lost rollbacks and never continues a started transaction in autocommit
+    mode (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
 
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in

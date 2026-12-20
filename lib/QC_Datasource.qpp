@@ -1284,6 +1284,10 @@ db.commit();
     @throw DATASOURCE-COMMIT-OUTCOME-UNKNOWN the commit failed or the connection was aborted during commit without a
     driver exception, leaving the transaction outcome unknown (since %Qore 3.0)
 
+    @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
+    transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
+    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
+
     @note see the documentation for the DBI driver being used for additional possible exceptions
 */
 nothing Datasource::commit() {
@@ -1300,6 +1304,10 @@ db.rollback();
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
+
+    @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
+    transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
+    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
 
     @note see the documentation for the DBI driver being used for additional possible exceptions
 */
@@ -1909,6 +1917,10 @@ db.beginTransaction();
     @throw TRANSACTION-LOCK-TIMEOUT Timeout trying to acquire the transaction lock
     @throw DATASOURCE-FORK-ERROR in a child process created with @ref Qore::fork() "fork()", the action would
     continue a transaction of the parent; see @ref datasource_fork (since %Qore 3.0)
+
+    @note A driver that finds the connection lost in a transaction raises an exception and does not continue the
+    transaction on a new connection in autocommit mode (the pgsql driver 3.6 and later raises for every statement and
+    for commit() until rollback() ends the lost transaction); see the documentation of the DBI driver
  */
 nothing Datasource::beginTransaction() {
     ds->beginTransaction(xsink);
