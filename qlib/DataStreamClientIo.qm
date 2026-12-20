@@ -28,9 +28,9 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.4
 %requires HttpUtil
-%requires RestClientIo >= 1.3
-%requires RestClient >= 2.12
-%requires ConnectionProvider >= 3.9
+%requires RestClientIo >= 1.4
+%requires RestClient >= 2.13
+%requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.2";
+    version = "1.3";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -102,6 +102,11 @@ ds.recvDataStream(
     @endcode
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_3 DataStreamClientIo v1.3
+    - echoed sensitive and credential-derived header values are scrubbed from the exception message, response
+      headers, and response body across REST, streaming, and Connect error paths
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection datastreamclientiov1_2 DataStreamClientIo v1.2
     - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception redacts the request headers declared with the
@@ -431,19 +436,26 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             # status_message is populated for HTTP/1 (carries reason
             # phrase on the wire); H2/H3 don't carry one and leave it
             # NOTHING — the description still has the status code.
-            *string status_message = raw.status_message;
+            hash<string, bool> sens = getSensitiveHeaderSet();
+            hash<string, bool> val_hdrs = getRedactedValueHeaderSet();
+            *string status_message = exists raw.status_message
+                ? RestClient::RestDiagnostics::redact(raw.status_message, hdr, sens, val_hdrs)
+                : NOTHING;
             # body is `auto` not `*data`: deserialized error bodies are
             # commonly typed-hash structures (e.g. {error:..., message:...})
             # which `*data` rejects with PARSE-TYPE-ERROR / RUNTIME-TYPE-ERROR
             # at this assignment, masking the actual server-side error code.
-            auto body = (ex.err == "REST-RESPONSE-ERROR") ? ex.arg.body : raw.body;
+            auto body = (ex.err == "REST-RESPONSE-ERROR") ? ex.arg.body
+                : RestClient::RestDiagnostics::redact(raw.body, hdr, sens, val_hdrs);
+            auto body_raw = RestClient::RestDiagnostics::redact(raw.body, hdr, sens, val_hdrs);
             hash<RestClient::RestResponseInfo> rv = <RestClient::RestResponseInfo>{
                 "status_code": raw.status_code,
-                # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
-                "headers": RestClient::RestDiagnostics::redact(raw.headers),
+                # the response headers can hold a URL with credentials, as in a Location header (qore#8885),
+                # and echoed credential-derived header values (qore#9536)
+                "headers": RestClient::RestDiagnostics::redact(raw.headers, hdr, sens, val_hdrs),
                 "body": body,
                 "content_type": raw.headers."content-type",
-                "response_body_raw": raw.body,
+                "response_body_raw": body_raw,
                 "request_method": method,
                 "request_path": path,
                 # the headers declared sensitive or redacted for this client are redacted too (qore#8748)
@@ -1161,6 +1173,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_exit deregisterActiveStream(track_token);
         on_exit populateInfo(\info, method, effective_path, merged_hdr,
             extractFinalHeaders(stream));
+        # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
+        on_error {
+            hash<auto> safe = RestClient::RestDiagnostics::redact($1, merged_hdr,
+                getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         if (use_connect) {
             # Connect: send request as Connect-framed streaming body
@@ -1228,6 +1247,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         list<auto> items = ();
 
         on_exit populateInfo(\info, method, effective_path, merged_hdr, rhdr);
+        # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
+        on_error {
+            hash<auto> safe = RestClient::RestDiagnostics::redact($1, merged_hdr,
+                getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         code recv_data_callback = sub (auto d) {
             if (exists d) {
@@ -1300,6 +1326,13 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         on_exit populateInfo(\info, method, effective_path, merged_hdr,
             extractFinalHeaders(stream));
+        # redact echoed sensitive and credential-derived request header values from streaming/Connect errors (qore#9536)
+        on_error {
+            hash<auto> safe = RestClient::RestDiagnostics::redact($1, merged_hdr,
+                getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         # Send phase
         *code enc_func = ds_get_content_encode(getSendEncoding());
@@ -2021,10 +2054,14 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
     private DataStreamClientIo getImpl(bool connect = True, *hash<auto> rtopts) {
         hash<auto> client_opts = {"url": getHttpUrl()} + opts;
         # the client redacts in its diagnostics the header options that the information of the connection redacts
-        # (qore#8748)
+        # (qore#8748), and scrubs echoed credential-derived header values (qore#9536)
         *list<string> redacted_hdrs = getRedactedHeaderNames();
         if (redacted_hdrs) {
             client_opts.redacted_headers = redacted_hdrs;
+        }
+        *list<string> cred_hdrs = getCredentialHeaderNames();
+        if (cred_hdrs) {
+            client_opts.redacted_value_headers = cred_hdrs;
         }
         return new DataStreamClientIo(client_opts);
     }

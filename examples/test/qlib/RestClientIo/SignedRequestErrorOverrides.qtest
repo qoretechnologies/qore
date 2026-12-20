@@ -7,6 +7,8 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires HttpServer
+%requires Logger
 %requires RestClient
 %requires RestClientIo
 %requires CdsRestClient
@@ -35,13 +37,81 @@ class ServiceNowSignedProbe inherits ServiceNowRestClient::ServiceNowRestClientI
     }
 }
 
+#! external-style subclass keeping the previous 8-parameter buildResponse() signature (like module-v8)
+class LegacyEightParamOverrideClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw, bool req_error_passthru,
+            bool req_allow_any_response, string method, string path, *hash<auto> request_headers,
+            *data request_body, *hash<RestClient::RestRequestContext> request_context) {
+        try {
+            return RestClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
+                request_headers, request_body, request_context);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "REST-RESPONSE-ERROR") {
+                throw "LEGACY-OVERRIDE-ERROR", sprintf("wrapped: %s", ex.arg.body), ex.arg;
+            }
+            rethrow;
+        }
+    }
+}
+
+#! external-style 8-parameter override that throws directly before calling RestClientIo::buildResponse()
+class DirectThrowEightParamOverrideClient inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw, bool req_error_passthru,
+            bool req_allow_any_response, string method, string path, *hash<auto> request_headers,
+            *data request_body, *hash<RestClient::RestRequestContext> request_context) {
+        if (!req_error_passthru && raw.status_code >= 300) {
+            throw "DIRECT-OVERRIDE-ERROR", sprintf("direct error: %s", raw.body), {"headers": request_headers};
+        }
+        return RestClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
+            request_headers, request_body, request_context);
+    }
+}
+
+#! loopback server echoing the X-Signature header in a 401 error response
+class EchoSignatureHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /^\/?ok/) {
+            return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+        }
+        return makeResponse(401, sprintf("bad signature: %s cred: %s",
+            hdr."x-signature" ?? "", hdr."x-cred-val" ?? ""),
+            {"Content-Type": "text/plain"});
+    }
+}
+
 #! The clients that override RestClientIo::buildResponse() raise their own errors for the error response of a signed
-#! request, with the value of the signature header redacted (qore#8748)
+#! request, with the value of the signature header redacted (qore#8748, qore#9536)
 class SignedRequestErrorOverridesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        int port;
+    }
+
     constructor() : Test("SignedRequestErrorOverridesTest", "1.0", \ARGV) {
         addTestCase("CdsRestClientIo raises the CDS error of a signed request", \cdsTest());
         addTestCase("ServiceNowRestClientIo raises the ServiceNow error of a signed request", \serviceNowTest());
+        addTestCase("8-parameter buildResponse() override is called for sync and async signed requests",
+            \legacyEightParamOverrideTest());
         set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("echo-sig", new EchoSignatureHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
     }
 
     cdsTest() {
@@ -76,6 +146,71 @@ class SignedRequestErrorOverridesTest inherits QUnit::Test {
             assertEq("application/json", ex.arg.request_headers.Accept,
                 what + ": the other request headers are kept");
             assertEq(-1, sprintf("%y", ex).find(signature), what + ": the signature is not in the exception");
+        }
+    }
+
+    legacyEightParamOverrideTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        LegacyEightParamOverrideClient client({"url": url});
+        on_exit client.close();
+        string ok_sig = "sig-legacy-ok-" + get_random_string(16);
+        hash<RestClient::RestResponseInfo> ok_resp = client.doSignedRequest("X-Signature",
+            string sub (hash<auto> req) { return ok_sig; }, "GET", "/ok", NOTHING);
+        assertEq(200, ok_resp.status_code, "8-param override: sync signed 200 OK succeeds");
+        assertEq("<redacted>", ok_resp.request_headers."X-Signature" ?? ok_resp.request_headers."x-signature",
+            "8-param override: signature is redacted in sync 200 OK request_headers");
+        string ok_async_sig = "sig-legacy-async-ok-" + get_random_string(16);
+        hash<RestClient::RestResponseInfo> ok_async_resp = client.doSignedRequestAsync("X-Signature",
+            string sub (hash<auto> req) { return ok_async_sig; }, "GET", "/ok", NOTHING).get();
+        assertEq(200, ok_async_resp.status_code, "8-param override: async signed 200 OK succeeds");
+        assertEq("<redacted>",
+            ok_async_resp.request_headers."X-Signature" ?? ok_async_resp.request_headers."x-signature",
+            "8-param override: signature is redacted in async 200 OK request_headers");
+        assertEq(-1, sprintf("%y", ok_async_resp).find(ok_async_sig),
+            "8-param override: signature does not appear in async 200 OK response");
+        foreach bool async in ((False, True)) {
+            string signature = "sig-legacy-" + get_random_string(16);
+            code signer = string sub (hash<auto> req) { return signature; };
+            string what = async ? "async 8-param override" : "sync 8-param override";
+            try {
+                if (async) {
+                    client.doSignedRequestAsync("X-Signature", signer, "GET", "/test", NOTHING).get();
+                } else {
+                    client.doSignedRequest("X-Signature", signer, "GET", "/test", NOTHING);
+                }
+                fail(what + ": signed request did not fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LEGACY-OVERRIDE-ERROR", ex.err, what + ": 8-param override was called");
+                assertEq("<redacted>", ex.arg.request_headers."X-Signature" ?? ex.arg.request_headers."x-signature",
+                    what + ": signature is redacted in request_headers");
+                assertEq(-1, sprintf("%y", ex).find(signature), what + ": signature is not in the exception");
+            }
+        }
+
+        string cred_val = "cred-direct-" + get_random_string(16);
+        DirectThrowEightParamOverrideClient direct({
+            "url": url,
+            "headers": {"X-Cred-Val": cred_val},
+            "redacted_value_headers": ("x-cred-val",),
+        });
+        on_exit direct.close();
+        foreach bool async in ((False, True)) {
+            string signature = "sig-direct-" + get_random_string(16);
+            code signer = string sub (hash<auto> req) { return signature; };
+            string what = async ? "async direct-throw 8-param override" : "sync direct-throw 8-param override";
+            try {
+                if (async) {
+                    direct.doSignedRequestAsync("X-Signature", signer, "GET", "/test", NOTHING).get();
+                } else {
+                    direct.doSignedRequest("X-Signature", signer, "GET", "/test", NOTHING);
+                }
+                fail(what + ": signed request did not fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DIRECT-OVERRIDE-ERROR", ex.err, what + ": 8-param override was called");
+                assertEq(-1, sprintf("%y", ex).find(signature), what + ": signature is not in the exception");
+                assertEq(-1, sprintf("%y", ex).find(cred_val),
+                    what + ": credential-derived header value is not in the exception");
+            }
         }
     }
 }

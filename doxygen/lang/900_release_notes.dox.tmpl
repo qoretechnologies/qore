@@ -4035,10 +4035,10 @@
       - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
-      - the clients of a REST connection redact the values of the headers of its \c headers and \c ping_headers
-        options that the connection information redacts, and the value of the header that a signed request is signed
-        with, where their request debug log and other diagnostics show the request headers (see
-        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+      - REST connection clients redact redacted header options and signed-request headers in diagnostics and scrub
+        echoed credential-derived values from failed-response errors and logs (see @ref restclientv2_13 and
+        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
@@ -4123,6 +4123,10 @@
       - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
+      - clients redact credential-derived header values in connection errors and logs, and
+        @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" honours \c sensitive_headers on
+        cross-origin redirects (see @ref serversenteventclient_v1_4;
+        <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
       - the exception of a failed connection has the argument of the HTTP client's exception masked
         (see @ref serversenteventclient_v1_2;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -4138,7 +4142,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - a host can close a client and know when its last event callback has returned (see
         @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref serversenteventclient_v1_1 for all changes
+      - see @ref serversenteventclient_v1_4, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
+        @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module
       - every SSE stream bounds the data held for its client, and a slow client is dropped instead of making the

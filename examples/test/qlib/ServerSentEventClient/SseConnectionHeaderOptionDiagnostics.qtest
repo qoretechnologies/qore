@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires ServerSentEventClient
+%requires Logger
+
+%exec-class SseConnectionHeaderOptionDiagnosticsTest
+
+#! captures logger messages
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    string getText() {
+        AutoLock al(m);
+        return messages.join("\n");
+    }
+}
+
+#! returns HTTP 500 echoing the request's credential-derived headers in the response header and body,
+#! or 200 with wrong content-type echoing credentials, or redirects to another origin
+class SseEchoErrorHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> requests = ();
+        *string redirect_url;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push requests, hdr;
+        }
+        if (hdr.path =~ /^\/?redir-other/) {
+            return makeResponse(302, "", {"Location": redirect_url});
+        }
+        if (hdr.path =~ /^\/?wrong-ct/) {
+            return makeResponse(200, "not-sse", {
+                "Content-Type": "text/plain; echo=" + (hdr."x-custom" ?? ""),
+            });
+        }
+        if (hdr.path =~ /^\/?events-ok/) {
+            return makeResponse(200, "data: ok\n\n", {
+                "Content-Type": "text/event-stream",
+            });
+        }
+        string echoed = sprintf("rejected x-custom=%s x-b64=%s x-hex=%s x-hex-upper=%s x-pct=%s x-scheme=%s "
+            "x-embedded=%s profile=%s",
+            hdr."x-custom" ?? "", hdr."x-b64" ?? "", hdr."x-hex" ?? "", hdr."x-hex-upper" ?? "",
+            hdr."x-pct" ?? "", hdr."x-scheme" ?? "", hdr."x-embedded" ?? "", hdr."accept-profile" ?? "");
+        return makeResponse(500, echoed, {
+            "Content-Type": "text/plain",
+            "X-Echo-Error": echoed,
+        });
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+}
+
+#! raw HTTP/1.1 listener that echoes X-Custom in a custom non-200 (201) reason phrase
+class RawNon200ReasonServer {
+    private {
+        Socket listener();
+        int port;
+        bool stopping = False;
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    stop() {
+        stopping = True;
+        try {
+            listener.close();
+        } catch () {
+        }
+        done.waitForZero(5s);
+    }
+
+    private acceptLoop() {
+        on_exit done.dec();
+        while (!stopping) {
+            *Socket client;
+            try {
+                client = listener.accept(200ms);
+            } catch () {
+                if (stopping) {
+                    break;
+                }
+                continue;
+            }
+            if (!client) {
+                continue;
+            }
+            try {
+                hash<auto> req = client.readHTTPHeader(5s);
+                string echoed = req."x-custom" ?? "";
+                string resp = sprintf("HTTP/1.1 201 Created %s\r\nContent-Type: text/event-stream\r\n"
+                    "Content-Length: 0\r\nConnection: close\r\n\r\n", echoed);
+                client.send(resp, 5s);
+            } catch () {
+            }
+            try {
+                client.close();
+            } catch () {
+            }
+        }
+    }
+}
+
+#! ServerSentEventConnection clients redact credential-derived header values in connection error logs and exceptions
+/** Covers qore#9536 item 2: the SSE client's connection error log and exception redact credential-derived header
+    values (both in request headers and when echoed by the server), while keeping plain headers visible and
+    non-credential safe-set-rejected headers redacted in request headers only.
+*/
+public class SseConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        SseEchoErrorHandler handler;
+        int port;
+        int other_port;
+        string secret;
+    }
+
+    constructor() : Test("SseConnectionHeaderOptionDiagnosticsTest", "1.0", \ARGV) {
+        addTestCase("ServerSentEventClient connection error log redacts credential-derived headers",
+            \sseSyncConnectErrorLogTest());
+        addTestCase("ServerSentEventClientIo redacts credential-derived headers on failed connect",
+            \sseAsyncConnectErrorTest());
+        addTestCase("ServerSentEventClient redacts echoed credentials in non-200 reason and wrong Content-Type",
+            \sseSyncPostSendErrorTest());
+        addTestCase("ServerSentEventClientIo strips sensitive_headers on cross-origin redirect",
+            \sseIoCrossOriginRedirectTest());
+        addTestCase("ServerSentEventClient invalid header names in options are refused", \invalidNameTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        secret = "sse/Opt+Secret=" + get_random_string(12);
+        handler = new SseEchoErrorHandler();
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("sse-echo", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        other_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        assertTrue(other_port != port);
+        handler.redirect_url = sprintf("http://127.0.0.1:%d/events-ok", other_port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private list<string> secretForms() {
+        return (
+            secret,
+            make_base64_string(secret),
+            make_hex_string(secret),
+            encode_url(secret, True),
+        );
+    }
+
+    private hash<auto> headerOptions() {
+        return {
+            "X-Custom": secret,
+            "X-B64": make_base64_string(secret),
+            "X-Hex": make_hex_string(secret),
+            "X-Hex-Upper": make_hex_string(secret).upr(),
+            "X-Pct": encode_url(secret, True),
+            "X-Scheme": "Key " + secret,
+            "X-Embedded": "prefix-" + secret + "-suffix",
+            "Accept-Profile": "application/vnd.test+json",
+            "X-Plain": "plain-visible-value",
+        };
+    }
+
+    private checkNoSecret(string text, string what) {
+        string lwr_text = text.lwr();
+        foreach string form in (secretForms()) {
+            assertEq(-1, lwr_text.find(form.lwr()), sprintf("%s: form %d of the secret", what, $#));
+        }
+    }
+
+    sseSyncConnectErrorLogTest() {
+        ServerSentEventConnection conn("sse-err", "test", sprintf("sse://127.0.0.1:%d/events", port), {}, {
+            "token": secret,
+            "headers": headerOptions(),
+        });
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("sse-err", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        ServerSentEventClient sse = conn.get(False);
+        string ex_text;
+        try {
+            sse.connect();
+            fail("SSE connect did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            ex_text = sprintf("%y", ex);
+        }
+
+        string logs = appender.getText();
+        assertNeq(-1, logs.find("error connecting to "), "premise: the connection error log is written");
+        assertNeq(-1, logs.find("plain-visible-value"), "the plain header is shown in the connection error log");
+        checkNoSecret(logs, "SSE connection error log");
+        checkNoSecret(ex_text, "SSE connection exception");
+        # Accept-Profile is redacted in request headers, not scrubbed from echoed response text
+        assertRegex("Accept-Profile: \"<redacted>\"", logs,
+            "the non-credential redacted header is redacted in the logged request headers");
+    }
+
+    sseAsyncConnectErrorTest() {
+        ServerSentEventConnection conn("sse-async-err", "test", sprintf("sse://127.0.0.1:%d/events", port), {}, {
+            "token": secret,
+            "headers": headerOptions(),
+        });
+        ServerSentEventClientIo sse = conn.getAsync(False);
+        on_exit sse.disconnect();
+        string ex_text;
+        try {
+            sse.connect();
+            fail("SSE async connect did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            ex_text = sprintf("%y", ex);
+        }
+        checkNoSecret(ex_text, "ServerSentEventClientIo connect exception");
+        assertNeq(-1, ex_text.find("application/vnd.test+json"),
+            "non-credential echoed value is preserved in ServerSentEventClientIo exception");
+    }
+
+    sseSyncPostSendErrorTest() {
+        # 1. Non-200 status (201) with custom reason phrase echoing a credential-derived header
+        RawNon200ReasonServer raw_srv();
+        on_exit raw_srv.stop();
+        ServerSentEventClient sse_201({
+            "url": sprintf("sse://127.0.0.1:%d/events", raw_srv.getPort()),
+            "headers": {"X-Custom": secret},
+            "redacted_value_headers": ("x-custom",),
+        });
+        try {
+            sse_201.connect();
+            fail("SSE connect to 201 did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSE-ERROR", ex.err);
+            checkNoSecret(sprintf("%y", ex), "SSE 201 status_message error");
+        }
+
+        # 2. HTTP 200 with wrong Content-Type echoing a credential-derived header
+        ServerSentEventClient sse_ct({
+            "url": sprintf("sse://127.0.0.1:%d/wrong-ct", port),
+            "headers": {"X-Custom": secret},
+            "redacted_value_headers": ("x-custom",),
+        });
+        try {
+            sse_ct.connect();
+            fail("SSE connect to wrong content-type did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSE-ERROR", ex.err);
+            checkNoSecret(sprintf("%y", ex), "SSE wrong Content-Type error");
+        }
+    }
+
+    sseIoCrossOriginRedirectTest() {
+        handler.clear();
+        ServerSentEventClientIo sse({
+            "url": sprintf("sse://127.0.0.1:%d/redir-other", port),
+            "headers": {
+                "X-Custom-Secret": secret,
+                "X-Keep": "keep-value",
+            },
+            "sensitive_headers": ("x-custom-secret",),
+        });
+        on_exit sse.disconnect();
+        try {
+            sse.connect();
+        } catch () {
+            # the server closes after sending one event; we only care about the requests sent
+        }
+        list<hash<auto>> reqs = handler.getRequests();
+        assertTrue(reqs.size() >= 2, sprintf("expected >= 2 requests across redirect, got %d", reqs.size()));
+        assertEq(secret, reqs[0]."x-custom-secret",
+            "origin 1 receives sensitive_headers value");
+        assertNothing(reqs[1]."x-custom-secret",
+            "origin 2 does not receive sensitive_headers value after cross-origin redirect");
+        assertEq("keep-value", reqs[1]."x-keep",
+            "origin 2 still receives non-sensitive header after cross-origin redirect");
+    }
+
+    invalidNameTest() {
+        string url = sprintf("sse://127.0.0.1:%d/events", port);
+        foreach auto name in ("", "x-a\r\nx-b", 1) {
+            assertThrows("SENSITIVE-HEADER-ERROR",
+                sub () { new ServerSentEventClient({"url": url, "redacted_headers": name}); },
+                NOTHING, sprintf("ServerSentEventClient redacted_headers: %y", name));
+            assertThrows("SENSITIVE-HEADER-ERROR",
+                sub () { new ServerSentEventClient({"url": url, "redacted_value_headers": name}); },
+                NOTHING, sprintf("ServerSentEventClient redacted_value_headers: %y", name));
+        }
+    }
+}
