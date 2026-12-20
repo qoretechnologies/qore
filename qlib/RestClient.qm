@@ -363,7 +363,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - an OAuth2 token whose expiry is known is renewed before a request from
       @ref RestClient::RestClient::Oauth2TokenRefreshWindow "10 minutes" before it expires, or halfway through its
       remaining lifetime if that is shorter (see @ref RestClient::RestClient::getTokenRefreshTime()
-      "RestClient::getTokenRefreshTime()"), where it was renewed only after it expired
+      "RestClient::getTokenRefreshTime()"), where it was renewed before every request in its last 10 minutes, so
+      that a token living 10 minutes or less was renewed before every request
+    - a token from a token response without \c expires_in, with no \c oauth2_token_expiry_hint, has no expiry, where
+      it kept the expiry of the token it replaced and was renewed before every request once that had passed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
     - an \c oauth2_token_expiry or \c oauth2_token_expiry_hint given to
       @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" is applied, where it was
       ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
@@ -5456,6 +5460,10 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
             setTokenExpiry(token_expiry);
         } else if (oauth2_token_expiry_hint) {
             setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
+        } else {
+            # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
+            remove oauth2_token_expiry;
+            remove oauth2_token_refresh_time;
         }
     }
 

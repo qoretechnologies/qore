@@ -267,8 +267,12 @@ resp = rc.restGet("/api/data");
       (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not a \c uniqueHash() method that a subclass
       can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
     - an OAuth2 token whose expiry is known is renewed before a request from 10 minutes before it expires, or
-      halfway through its remaining lifetime if that is shorter, where it was renewed only after it expired (see
+      halfway through its remaining lifetime if that is shorter, where it was renewed before every request in its
+      last 10 minutes, so that a token living 10 minutes or less was renewed before every request (see
       @ref restclientio_oauth2)
+    - a token from a token response without \c expires_in, with no \c oauth2_token_expiry_hint, has no expiry, where
+      it kept the expiry of the token it replaced and was renewed before every request once that had passed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
     - the \c oauth2_token_expiry_hint option gives the expiry of a \c token given when the client is created, where
       it was ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
     - added the \c redacted_value_headers option and @ref RestClientIo::RestClientIo::getRedactedValueHeaders()
@@ -6088,6 +6092,10 @@ rest.addSensitiveHeaders("Qorus-Token");
                 setTokenExpiryIntern(token_expiry);
             } else if (oauth2_token_expiry_hint) {
                 setTokenExpiryIntern(now_us() + seconds(oauth2_token_expiry_hint));
+            } else {
+                # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
+                remove oauth2_token_expiry;
+                remove oauth2_token_refresh_time;
             }
             token_timestamp = now_us();
         }

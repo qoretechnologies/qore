@@ -43,8 +43,9 @@ class TokenServer inherits AbstractHttpRequestHandler {
                 return makeResponse(401, make_json({"error": "invalid_client"}), {"Content-Type": MimeTypeJson});
             }
             token = sprintf("token-%d", token_requests);
-            return makeResponse(200, make_json({"access_token": token, "token_type": "Bearer",
-                "expires_in": expires_in}), {"Content-Type": MimeTypeJson});
+            # a lifetime of 0: the response has no expires_in, as RFC 6749 5.1 allows
+            return makeResponse(200, make_json({"access_token": token, "token_type": "Bearer"}
+                + (expires_in > 0 ? {"expires_in": expires_in} : {})), {"Content-Type": MimeTypeJson});
         }
         string auth = hdr.authorization ?? "";
         api_tokens += (auth =~ x/^Bearer (.*)$/)[0] ?? auth;
@@ -64,6 +65,9 @@ class RestClientIoTokenRefreshWindowTest inherits QUnit::Test {
         addTestCase("a token expiry set with setOAuth2Options() is renewed halfway", \setOptionsTest());
         addTestCase("invalid client credentials still fail", \invalidCredentialsTest());
         map addExpiryCell($1), expiryCells();
+        addTestCase("expiry: expires_in absent, initial", \noExpiresInTest());
+        addTestCase("expiry: expires_in absent, changed later (renewal after a known expiry)",
+            \noExpiresInRenewalTest());
         set_return_value(main());
     }
 
@@ -245,6 +249,40 @@ class RestClientIoTokenRefreshWindowTest inherits QUnit::Test {
         }
     }
 
+
+    #! a first token without expires_in, and with no hint, has no expiry and is not renewed before a request
+    noExpiresInTest() {
+        TokenServer handler(0);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url));
+            on_exit rest.close();
+            assertEq(1, handler.getTokenRequests());
+            assertFalse(exists rest.getOAuth2Options().oauth2_token_expiry, "no expiry is recorded");
+            assertFalse(rest.tokenRequiresRefresh());
+            rest.restGet("api");
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests(), "the token is not renewed before a request");
+        });
+    }
+
+    #! a token from a renewal without expires_in does not keep the expiry of the token it replaces
+    noExpiresInRenewalTest() {
+        TokenServer handler(0);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url) + {"token": "given", "oauth2_token_expiry": now_us() - 1m});
+            on_exit rest.close();
+            assertTrue(rest.tokenRequiresRefresh(), "the given token has expired");
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests(), "the expired token is renewed");
+            assertFalse(exists rest.getOAuth2Options().oauth2_token_expiry,
+                "the new token has no expiry: the expired one does not apply to it");
+            assertFalse(rest.tokenRequiresRefresh(), "the new token is not renewed before the next request");
+            rest.restGet("api");
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests(), "no more renewals");
+            assertEq(("token-1", "token-1", "token-1"), handler.getApiTokens());
+        });
+    }
 
     private hash<auto> getOpts(string url) {
         return {
