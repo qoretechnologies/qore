@@ -13261,7 +13261,7 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD void qore_ir_reference_slot_store_b
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_ir_lv_path_assign_bind_retry(LValueHelper& lvh,
         IRLVPath& path_copy, AssignmentMode mode) {
     auto resolve = [&path_copy](LValueHelper& helper) -> int {
-        return helper.navigatePath(path_copy.data(), path_copy.size(), false);
+        return path_copy.navigate(helper, false);
     };
     auto assign = [mode](LValueHelper& helper, QoreValue v) -> int {
         return helper.assign(v, "<lvalue>", true, mode);
@@ -14632,11 +14632,20 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // reading `step.name.c_str()` in navigatePath can see a stomped string
     // from another thread still patching.
     // Returns 0 for OK, -1 if an exception was raised converting a dynamic hash key to the default encoding.
-    auto patchLVPathLocal = [&](const QoreIRLValuePathInstruction* path_inst, IRLVPath& path) -> int {
+    // With last_index_in_place, a path whose only dynamic step is its last step, a list index, is read in place with
+    // the value of the index kept in the path, borrowed from its slot; the caller navigates it only with
+    // IRLVPath::navigate().
+    auto patchLVPathLocal = [&](const QoreIRLValuePathInstruction* path_inst, IRLVPath& path,
+            bool last_index_in_place = false) -> int {
         // a path with no dynamic step is read as it is: copying it allocated the vector and its strings in every
         // execution (a member assignment, self.q = q, takes this path)
         if (!qore_lv_path_has_dynamic_steps(path_inst->path)) {
             path.setShared(path_inst->path);
+            return 0;
+        }
+        if (last_index_in_place && qore_lv_path_dynamic_last_index_only(path_inst->path)) {
+            path.setSharedLastIndex(path_inst->path,
+                getIRValue(values, QoreIRValue(path_inst->path.back().operand_idx)));
             return 0;
         }
         std::vector<LVPathStep>& path_copy = path.makeCopy(path_inst->path);
@@ -23186,7 +23195,7 @@ load_local_done:
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
-                if (patchLVPathLocal(path_inst, path_copy)) {
+                if (patchLVPathLocal(path_inst, path_copy, true)) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -23233,7 +23242,7 @@ load_local_done:
                     // bound with no lvalue lock held, in this helper, and the path is resolved again with the keys
                     // evaluated already (qore#7391)
                     lvh.enableBindRetry();
-                    if (lvh.navigatePath(path_copy.data(), path_copy.size(), false)) {
+                    if (path_copy.navigate(lvh, false)) {
                         assignment_failed = true;
                     } else if (lvh.assign(consume
                                 ? (assign_eval ? eval_holder.release() : val_holder.release())
@@ -23290,7 +23299,7 @@ load_local_done:
                 // Per-invocation private path copy; see patchLVPathLocal for why
                 // mutating path_inst->path directly is a data race.
                 IRLVPath path_copy;
-                if (patchLVPathLocal(path_inst, path_copy)) {
+                if (patchLVPathLocal(path_inst, path_copy, true)) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -23338,8 +23347,7 @@ load_local_done:
                     // helper is out of line, and not in the frame of execute() (qore#7391)
                     res = qore_rt_lvalue_compound_with_bind_retry(path_inst->compound_op, rhs_holder, xsink,
                         [](LValueHelper& lvh, void* arg) -> int {
-                            IRLVPath& path = *static_cast<IRLVPath*>(arg);
-                            return lvh.navigatePath(path.data(), path.size(), false);
+                            return static_cast<IRLVPath*>(arg)->navigate(lvh, false);
                         }, &path_copy, navigation_failed);
                 }
                 // lvh is now destructed — object lock released

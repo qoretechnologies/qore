@@ -2229,7 +2229,12 @@ public:
 
     //! adds the step of a path that navigatePath() is given to the read of the source of a weak assignment, which
     //! stops at the current value if it did not before (see weakSourceReadStep(), qore#7351)
-    DLLLOCAL __attribute__((cold)) void weakSourceReadPathStep(const LVPathStep& step);
+    /** @param step the step
+        @param index_value if not null, the value of the step, a dynamic list index, given in place of the step's
+        own (see the \a last_index argument of navigatePath())
+    */
+    DLLLOCAL __attribute__((cold)) void weakSourceReadPathStep(const LVPathStep& step,
+            const QoreValue* index_value = nullptr);
 
     //! returns true if the step with the evaluated \a index from the current value is read as the operator reads it:
     //! a slice (a list of indexes), or an index of a value that is not a list or a hash (qore#7351)
@@ -2750,9 +2755,11 @@ public:
     //! @param remove_root true for the remove or delete of the root variable itself (a path of one step): a global,
     //! thread_local or static class variable holding a reference then gives its own value, as Var::remove() and
     //! StaticClassVarRefNode::remove() do in the AST interpreter, instead of the referenced lvalue
+    //! @param last_index if not null, the value of the last step, a dynamic list index, read in place of the
+    //! step's own index and value: the shared path of an instruction is read in place (IRLVPath::navigate())
     //! @return 0 on success, -1 on error (exception raised in vl.xsink)
     DLLLOCAL int navigatePath(const struct LVPathStep* steps, uint32_t num_steps, bool for_remove,
-            bool remove_root = false);
+            bool remove_root = false, const QoreValue* last_index = nullptr);
 
     //! Resolves the lvalue of a reference held by a variable, and keeps its Program entered until the lvalue has been
     //! used (see keepReferenceProgram())

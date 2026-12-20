@@ -5378,8 +5378,10 @@ bool qore_try_read_unique_weak_path(const LVPathStep* steps, size_t size, QoreVa
     return true;
 }
 
-int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool for_remove, bool remove_root) {
+int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool for_remove, bool remove_root,
+        const QoreValue* last_index) {
     assert(num_steps > 0);
+    assert(!last_index || (num_steps > 1 && steps[num_steps - 1].kind == LVPathStepKind::ListIndex));
     // a path resolved without creating its entries (for delete or remove, or only to read it) sets up the reference
     // types that references on it note (qore#6435)
     if (for_remove) {
@@ -5519,8 +5521,10 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
         const LVPathStep& step = steps[i];
         // the source of a weak assignment that reached a step that an lvalue cannot take reads the rest of the path
         // as the operators read it (qore#7351)
+        // the value of a dynamic list index given separately for the last step of a path read in place
+        const QoreValue* step_index_value = (last_index && i + 1 == num_steps) ? last_index : nullptr;
         if (weak_source_read) [[unlikely]] {
-            weakSourceReadPathStep(step);
+            weakSourceReadPathStep(step, step_index_value);
             continue;
         }
         qore_type_t t = val ? val->getType() : qv->getType();
@@ -5565,20 +5569,23 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                 break;
             }
             case LVPathStepKind::ListIndex: {
+                // the evaluated value of a dynamic index, if any
+                const QoreValue* index_value = step_index_value
+                    ? step_index_value
+                    : (step.slice_values.size() == 1 ? &step.slice_values[0] : nullptr);
                 // the source of a weak assignment reads a slice, and an index of a value that is not a list or a
                 // hash, as the operator reads them, as doListLValue() does (qore#7351)
                 if (weak_source_resolution
-                        && weakSourceIndexNeedsRead(step.slice_values.size() == 1 ? step.slice_values[0]
-                            : QoreValue(step.index))) [[unlikely]] {
-                    weakSourceReadPathStep(step);
+                        && weakSourceIndexNeedsRead(index_value ? *index_value : QoreValue(step.index)))
+                        [[unlikely]] {
+                    weakSourceReadPathStep(step, step_index_value);
                     continue;
                 }
                 // a list of indexes is a slice, as doListLValue() checks
-                if (step.slice_values.size() == 1
-                        && qore_check_lvalue_key_not_slice(step.slice_values[0], vl.xsink)) {
+                if (index_value && qore_check_lvalue_key_not_slice(*index_value, vl.xsink)) {
                     return -1;
                 }
-                int64_t idx = step.index;
+                int64_t idx = step_index_value ? step_index_value->getAsBigInt() : step.index;
                 int64_t original_idx = idx;
                 bool negative_offsets = runtime_check_parse_option(PO_NEGATIVE_OFFSETS);
                 if (t == NT_BUFFER) {
@@ -5631,8 +5638,7 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
                     }
                     pushPathContainer(h, t == NT_WEAKREF_HASH, for_remove);
                     // a dynamic index keeps the value it was given
-                    QoreHashKeyHelper key(step.slice_values.size() == 1 ? step.slice_values[0]
-                        : QoreValue(original_idx), vl.xsink);
+                    QoreHashKeyHelper key(index_value ? *index_value : QoreValue(original_idx), vl.xsink);
                     if (*vl.xsink) {
                         return -1;
                     }
@@ -5780,9 +5786,12 @@ int LValueHelper::navigatePath(const LVPathStep* steps, uint32_t num_steps, bool
     return weak_source_read ? -1 : 0;
 }
 
-void LValueHelper::weakSourceReadPathStep(const LVPathStep& step) {
+void LValueHelper::weakSourceReadPathStep(const LVPathStep& step, const QoreValue* index_value) {
+    assert(!index_value || step.kind == LVPathStepKind::ListIndex);
     if (step.kind == LVPathStepKind::ListIndex) {
-        weakSourceReadStep(step.slice_values.size() == 1 ? step.slice_values[0] : QoreValue(step.index), false,
+        weakSourceReadStep(index_value
+                ? *index_value
+                : (step.slice_values.size() == 1 ? step.slice_values[0] : QoreValue(step.index)), false,
             !runtime_check_parse_option(QoreParseOptions::NO_STRING_INDEX_CHAR),
             runtime_check_parse_option(PO_NEGATIVE_OFFSETS));
         return;
