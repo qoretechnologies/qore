@@ -2750,10 +2750,12 @@ static AbstractStatement* parse_discard_debug_statement(yyscan_t yyscanner, YYLT
     return rv;
 }
 
+#ifndef NDEBUG
 //! Returns true while a disabled @debug/@assert statement is parsed, which is discarded (qore#9184)
 static bool parse_discarding_debug(yyscan_t yyscanner) {
     return yyget_extra(yyscanner)->debug_discard_depth > 0;
 }
+#endif
 
 //! Marks the location of a rule that declares a variable of the given type as that of a local variable declaration
 /** A declaration without "my" is a local variable declaration only with %assume-local; otherwise it refers to a local
