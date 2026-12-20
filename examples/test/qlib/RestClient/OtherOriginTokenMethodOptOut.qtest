@@ -269,14 +269,14 @@ class OtherOriginTokenMethodOptOutTest inherits QUnit::Test {
             "no method": sub (RestClient rc) {},
         };
         foreach hash<auto> o in (with_mode.pairIterator()) {
-            foreach int mode in (SSL_VERIFY_PEER, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT) {
-                string what = sprintf("tolerant: ssl_verify_mode %d option: %s", mode, o.key);
+            foreach int verify_mode in (SSL_VERIFY_PEER, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT) {
+                string what = sprintf("tolerant: ssl_verify_mode %d option: %s", verify_mode, o.key);
                 foreach hash<auto> r in (tokenRequests().pairIterator()) {
-                    RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_verify_mode": mode}, True);
+                    RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_verify_mode": verify_mode}, True);
                     o.value(rc);
                     refused(sub () { r.value(rc); }, what + ": " + r.key);
                 }
-                RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_verify_mode": mode}, True);
+                RestClient rc(oauth2Options(tok.url + "/token") + {"ssl_verify_mode": verify_mode}, True);
                 o.value(rc);
                 RestClient copy = cast<RestClient>(rc.copyForOtherOrigin(tok.url));
                 refused(sub () { copy.setToken("Bearer", "x"); copy.get("/token"); }, what + ": copyForOtherOrigin()");

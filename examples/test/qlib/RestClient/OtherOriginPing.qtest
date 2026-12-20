@@ -471,7 +471,8 @@ class OtherOriginPingTest inherits QUnit::Test {
                 assertThrows("REST-COPY-ERROR", \rc.copyForOtherOrigin(), png.url, "RestClient: " + mode);
             }
             rc.mode = "first";
-            refused(sub () { rc.copyForOtherOrigin(png.url).get("/ping"); }, "RestClient subclass: first copy");
+            refused(sub () { cast<RestClient>(rc.copyForOtherOrigin(png.url)).get("/ping"); },
+                "RestClient subclass: first copy");
         }
         {
             CountingRestClientIo rcio({"url": api.url, "token": "ping-token", "accept_all_certs": True});
