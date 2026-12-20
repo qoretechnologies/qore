@@ -26,6 +26,7 @@ class A2aVersionTranslationTest inherits QUnit::Test {
         addTestCase("task translation test", \taskTranslationTest());
         addTestCase("agent card translation test", \agentCardTranslationTest());
         addTestCase("sse event translation test", \sseEventTranslationTest());
+        map addSseEventCell($1), sseEvents();
         addTestCase("send message params translation test", \sendMessageParamsTranslationTest());
         addTestCase("round trip state test", \roundTripStateTest());
         addTestCase("round trip role test", \roundTripRoleTest());
@@ -493,6 +494,61 @@ class A2aVersionTranslationTest inherits QUnit::Test {
         assertEq("TaskStatusUpdateEvent", v03_result.event_type);
         assertEq("task-1", v03_result.data.id);
         assertEq("working", v03_result.data.state);
+    }
+
+    #! events whose message, status or artifact must be translated both ways (#9566): one test case each
+    list<hash<auto>> sseEvents() {
+        hash<auto> v03_msg = {"role": "agent", "messageId": "m-1", "parts": (
+            {"type": "text", "text": "quote"},
+            {"type": "data", "data": {"price": 11.5}},
+            {"type": "file", "file": {"uri": "https://example.com/q.pdf", "mimeType": "application/pdf"}},
+        )};
+        hash<auto> v10_msg = {"role": "ROLE_AGENT", "messageId": "m-1", "parts": (
+            {"text": "quote"},
+            {"data": {"price": 11.5}},
+            {"url": "https://example.com/q.pdf", "mediaType": "application/pdf"},
+        )};
+        hash<auto> v03_parts = {"parts": v03_msg.parts};
+        hash<auto> v10_parts = {"parts": v10_msg.parts};
+
+        # each event: its v0.3 data (as the server's events carry it, then as the protocol nests it) and the
+        # same event in v1.0
+        return (
+            {"name": "status, message at the top level", "type": "TaskStatusUpdateEvent",
+                "v03": {"id": "t-1", "state": "completed", "message": v03_msg},
+                "v10": {"statusUpdate": {"taskId": "t-1", "state": "TASK_STATE_COMPLETED", "message": v10_msg}}},
+            {"name": "status, message in the status", "type": "TaskStatusUpdateEvent",
+                "v03": {"id": "t-1", "contextId": "c-1", "final": True,
+                    "status": {"state": "working", "message": v03_msg}},
+                "v10": {"statusUpdate": {"taskId": "t-1", "contextId": "c-1", "final": True,
+                    "status": {"state": "TASK_STATE_WORKING", "message": v10_msg}}}},
+            {"name": "status without a message", "type": "TaskStatusUpdateEvent",
+                "v03": {"id": "t-1", "status": {"state": "failed"}},
+                "v10": {"statusUpdate": {"taskId": "t-1", "status": {"state": "TASK_STATE_FAILED"}}}},
+            {"name": "artifact, parts at the top level", "type": "TaskArtifactUpdateEvent",
+                "v03": {"id": "t-1", "artifactId": "a-1"} + v03_parts,
+                "v10": {"artifactUpdate": {"taskId": "t-1", "artifactId": "a-1"} + v10_parts}},
+            {"name": "artifact, parts in the artifact", "type": "TaskArtifactUpdateEvent",
+                "v03": {"id": "t-1", "append": True, "artifact": {"artifactId": "a-1", "name": "quotes"} + v03_parts},
+                "v10": {"artifactUpdate": {"taskId": "t-1", "append": True,
+                    "artifact": {"artifactId": "a-1", "name": "quotes"} + v10_parts}}},
+            {"name": "message", "type": "TaskMessageUpdateEvent",
+                "v03": {"id": "t-1"} + v03_msg,
+                "v10": {"message": {"taskId": "t-1"} + v10_msg}},
+        );
+    }
+
+    #! adds the test case of one event; a method parameter, so that each closure has its own event
+    private addSseEventCell(hash<auto> e) {
+        addTestCase("sse event nested content: " + e.name, sub () {
+            assertEq(e.v10, a2aTranslateSseEventToV10(e.type, e.v03), "v0.3 -> v1.0");
+            assertEq({"event_type": e.type, "data": e.v03}, a2aTranslateSseEventToV03(e.v10), "v1.0 -> v0.3");
+            # an event already in the target form is left as it is
+            assertEq(e.v10, a2aTranslateSseEventToV10(e.type, a2aTranslateSseEventToV03(e.v10).data),
+                "round trip from v1.0");
+            assertEq(e.v10, a2aTranslateSseEventToV10(e.type, e.v10.firstValue() - "taskId" + {"id": "t-1"}),
+                "v1.0 content given again");
+        });
     }
 
     sendMessageParamsTranslationTest() {

@@ -136,6 +136,9 @@ module A2aClient {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the message of a streamed task status event and the parts of a streamed artifact event are translated between
+      the A2A v0.3 and v1.0 forms like those of the other events, where they kept the form of the other version
+      (<a href="https://github.com/qoretechnologies/qore/issues/9566">issue 9566</a>)
 
     @subsection A2aClient_1_0 A2aClient v1.0
     - initial release
