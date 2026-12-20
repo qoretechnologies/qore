@@ -305,19 +305,94 @@ for a deferred initialization of trusted code: the publication decides with the 
   published as trusted, and a type that the type cache would store unpublished (its code cannot create shared
   objects) is refused (`DataProviderTypeEntry::freezeShared()`).
 
+- **What a trusted deferred initialization may reach.** A deferred initialization that code without restrictions and
+  without a sandbox registers (the four catalog registrations and `registerPendingScheme()`) runs later as that code.
+  Two rules keep restricted code from getting its rights through it:
+  - *Registration.* `DataProviderSandboxState::checkTrustedInitialization()` (and the scheme cache's own copy) refuses
+    the initialization if `SandboxManager::checkUnrestrictedOrigin()` refuses it. That check is a walk of its own
+    (`QoreDetachedValueCheck::setRestrictedOrigin()`), not the publication's walk with its first refusal's cause. It
+    refuses any value whose origin is restricted, wherever it reaches it: the restrictions of the creating, declaring
+    or running code, including the creator of a sandboxed Program, which keeps them in its parse options; and the
+    provenance of restricted code. The provenance of a sandbox is accepted (qore#6843). The walk also follows what
+    a publication of host code skips: references and weak containers, the contents of a Queue, the bound objects of
+    closures and method references. It fails closed on a limit, a stop, a held lock, and data it cannot read. The
+    private data of a builtin class with no rule is accepted only if the class holds no values
+    (`qore_private_data_holds_no_values()`: `EventNotifier`, `SandboxManager`, the string iterators, ...); any other
+    such class (list and hash iterators, wrapping streams, `Socket`, the poll operations, ...) is refused, except
+    `Program`, which is judged by its own restricting parse options: its values are global state, which the walk
+    does not follow, like static variables.
+  - *Run.* The trusted flags (`inTrustedDeferredInit()`, `ConnectionSchemeCache::trustedSchemeInit()`) cover only
+    code that is not the code of a sandboxed Program (`SandboxManager::isCallingCodeSandboxed()`, the nearest
+    non-module caller's Program, not the thread: a trusted init can run on a sandboxed reader's thread) and that is not
+    restricted. Code of a sandboxed or restricted Program that the
+    initialization calls is checked as itself, and registers nothing it could not register itself. This also covers
+    code that the first rule cannot see, such as code reached through a static or global variable.
+
+  Only such trusted code may also attribute a pending app to a module other than its own (`module_context` of
+  `registerPendingApp()`, `checkModuleContext()`). The module an app is attributed to owns it, and for an app with
+  uncontrolled external I/O that module is marked as uncontrolled.
+
 - **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
   if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module
   initialization is refused by the admission check (as before), and one with a restricting parse option (such as
   `PO_NO_TERMINAL_IO`) by the publication's check of the classes, which is new: `registerFactory()` stored such a
   factory or type before.  Both refusals name the module, its file and the remedy (install the module in a directory
-  of library code, or load it first from code that is not restricted; `explainPublication()`), for factories and for
-  types (`registerType()` and the type cache's publication), unless the refusal can have another cause: a busy
-  publication, or a caller other than the module's initialization that may not register process-wide itself (a
-  restricted or sandboxed caller).  A library module
+  of library code, or load it first from code that is not restricted; `SandboxPublication::explainRefusal()`, which
+  the LLM, RAG, media and speech registries use as well), for factories and for types (`registerType()` and the type
+  cache's publication), unless the refusal can have another cause: a busy publication, or a caller other than the
+  module's initialization whose own restrictions can be the cause (a restricted or sandboxed caller, or one that a
+  restricting parse option restricts without a sandbox, whose objects record its restrictions:
+  `SandboxManager::isCallerRestricted(-1)`).  A library module
   that restricted code loads first is library code and registers its factories, as does a module outside of library
   code that unrestricted code loads first (coordinator decision, option A).
 
 `examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
+
+## The LLM, RAG, media and speech provider factories (qore#8245)
+
+`LlmProviderRegistry`, `RagProviderRegistry` (embedder, reranker, vector store and chunker factories),
+`MediaProviderRegistry` (image and video generator factories) and `SpeechProviderRegistry` (transcriber and speech
+synthesizer factories) hand every caller the registered factory itself.  Each `register*Factory()` method makes the
+admission check (`checkProcessWideRegistrationOf()`, unchanged), refuses a key that is taken (under the registry's
+lock, with the registry's own `*-CONFIG-ERROR`), publishes the factory with `SandboxManager::freezePublishedObjects()`
+outside of the lock, then takes the lock, checks the key again and stores the factory; the selected classes are the
+registry's abstract factory classes (`PublishedClasses`), so the factory gets the shared mark.
+
+- **Stateless factories.** The factories of the standard modules have no members (each method builds what it returns),
+  so freezing them changes nothing for their callers; a factory with state that its callers change through its methods
+  would need to be copied on hand-out instead.
+- **No retry.** As for DataProvider, the factory is published before any other thread can reach it through the
+  registry, so `SANDBOX-REGISTRATION-BUSY` means that it is in use elsewhere: the registration fails with it, and
+  nothing is stored.  A refused publication raises the sandbox's errors (`SANDBOX-REGISTRATION-ERROR` or
+  `SANDBOX-REGISTRATION-BUSY`) unchanged: they are not mapped to the registry's `*-CONFIG-ERROR`, as the admission
+  check already raised `SANDBOX-REGISTRATION-ERROR` before.
+- **A key that is taken.** The duplicate is refused before the publication, so that a refused registration leaves the
+  caller's factory as it was (not frozen).  Two threads that register the same key at once can both publish their
+  factory; the check under the lock at the store refuses the second, whose factory then stays frozen (harmless: its
+  trusted code still changes it, and no registry holds it).
+- **Modules that are not library code.** As for DataProvider, such a module takes the restrictions of the code that
+  loads it first: if restricted code (one with a restricting parse option such as `PO_NO_TERMINAL_IO`) loads it first,
+  its classes are declared by restricted code, and the publication refuses its factories, for every caller, as long as
+  the module stays loaded.  The refusal names the module, its file and the remedy (install the module in a directory
+  of library code, or load it first from code that is not restricted): `SandboxPublication::explainRefusal()` (module
+  `SandboxPublication`), which each register method calls, unless the refusal can have another cause (a busy
+  publication, or a caller other than the module's initialization that may not register process-wide itself).  A
+  library module that restricted code loads first is library code and registers its factories, as does a module
+  outside of library code that unrestricted code loads first (as for DataProvider: coordinator decision, option A).
+- **Lazy loads.** A getter that does not find a factory loads the module that provides it (`load_module()`), on the
+  reader's thread; the standard provider modules are library code, so their factories are published whoever reads
+  first (a trusted, restricted, sandboxed or governed reader).
+- **Modules that register several factories.** A module's `init` block registers its factories one by one; when one
+  registration fails (a refused or busy publication, or a key that is taken), the exception ends the initialization,
+  and the factories that it registered before stay registered: the registrations are not all-or-nothing (as before
+  qore#8245).  For a module outside of library code that restricted code loads first, the first registration is
+  refused, so nothing is registered.
+- **Module initialization.** The provider modules register their factories directly from their `init` blocks; the
+  registry methods make the check themselves, so no module-init gate guards these registries (none was left from
+  qore#7939).
+
+`examples/test/qlib/ProcessWideRegistries/PublishedProviderFactories.qtest` tests each registry, the refusal of a
+module outside of library code that restricted code loads first and the lazy loads of every kind of reader.
 
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 

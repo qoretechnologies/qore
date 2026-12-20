@@ -1,0 +1,119 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Module code that creates system thread capabilities in its initialization, for the registration tests (qore#8245)
+
+/*  Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module RegisteredCapabilityFixture {
+    version = "1.0";
+    desc = "test module whose initialization creates system thread capabilities of a bound and a static callback";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        RegisteredCapabilityFixture::Fixture::init();
+    };
+}
+
+public namespace RegisteredCapabilityFixture {
+#! an object whose method a capability starts
+public class Worker {
+    public {
+        #! the number of times that a thread ran the method
+        int runs = 0;
+    }
+
+    private:internal {
+        #! the threads that ran a method push here
+        Queue done();
+    }
+
+    #! the method that a capability bound to this object starts in a system thread
+    run() {
+        ++runs;
+        done.push("bound");
+    }
+
+    #! returns what a thread that ran run() pushed; waits at most \a timeout
+    string wait(timeout timeout = 60s) {
+        return done.get(timeout);
+    }
+}
+
+#! an object that a closure captures
+public class Captured {
+    public {
+        auto v;
+    }
+}
+
+#! the capabilities that the module's initialization creates
+public class Fixture {
+    public {
+        #! the object of the capability given to governed code; it must never be reached through a registration
+        static Worker governed_worker;
+        #! the object of the capability that the host registers
+        static Worker host_worker;
+
+        #! a capability bound to governed_worker
+        static code governed_bound_cap;
+        #! a capability bound to host_worker
+        static code host_bound_cap;
+        #! a capability of a static method
+        static code static_cap;
+
+        #! the object that the closure of closure_cap captured
+        static Captured captured;
+        #! a capability of a closure that captured an object
+        static code closure_cap;
+    }
+
+    private:internal {
+        #! the threads that ran runStatic() push here
+        static Queue static_done();
+    }
+
+    #! creates the capabilities: only possible while the module is being loaded
+    static init() {
+        governed_worker = new Worker();
+        host_worker = new Worker();
+        Worker gw = governed_worker;
+        Worker hw = host_worker;
+        governed_bound_cap = SandboxManager::createSystemThreadCall(\gw.run());
+        host_bound_cap = SandboxManager::createSystemThreadCall(\hw.run());
+        static_cap = SandboxManager::createSystemThreadCall(\Fixture::runStatic());
+        Captured c = captured = new Captured();
+        closure_cap = SandboxManager::createSystemThreadCall(sub () { c.v = "ran"; });
+    }
+
+    #! the static method that static_cap starts in a system thread
+    static runStatic() {
+        static_done.push("static");
+    }
+
+    #! returns what a thread that ran runStatic() pushed; waits at most \a timeout
+    static string waitStatic(timeout timeout = 60s) {
+        return static_done.get(timeout);
+    }
+}
+}

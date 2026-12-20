@@ -72,6 +72,11 @@ public class ConnectionSchemePendingSandboxBase inherits QUnit::Test {
         #! thread ends); a getLoadAll() of restricted code with the modules loaded from source takes more than a minute
         const JoinTimeout = 300s;
 
+        #! the sandbox kinds of the ways that a sandboxed lookup runs the host's initialization (see
+        #! ConnectionSchemeCache::runPendingInit()): restricted, with an isolation domain, and trusted (governed), for
+        #! which it runs detached
+        const TrustedInitKinds = ("default", "isolation-domain", "uncontrolled");
+
         #! the changes that the host makes to a scheme while its initialization runs for a sandbox, before it fails
         const ChangesInInit = ("deregistered", "registered", "registered as pending again");
 
@@ -226,6 +231,11 @@ sub add_through(code host_add, Queue ran) {
                         change));
                 }
             }
+        }
+        foreach string kind in (TrustedInitKinds) {
+            addPartCase(1, kind + ": the host's initialization run by a sandboxed lookup cannot register a pending "
+                "initialization that reaches what restricted code created", bindCase(\trustedInitReachesRestrictedTest(),
+                kind));
         }
         addPartCase(1, "a sandboxed getLoadAll() raises the first exception of its initializations",
             \sandboxedFirstExceptionTest());
@@ -486,6 +496,59 @@ sub add_through(code host_add, Queue ran) {
                 assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
                 break;
         }
+    }
+
+    #! the sandboxed kinds of TrustedInitKinds: the host's initialization, which a sandboxed lookup runs as the trusted
+    #! initialization of the host, registers two pending schemes: one whose initialization reaches an object that
+    #! restricted code created is refused, as it would run later as trusted code for another caller; the other is
+    #! registered (qore#8245)
+    trustedInitReachesRestrictedTest(string kind) {
+        string label = kind + " trusted init";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        # an object that restricted code created, of a class that it declared, which holds only data; the host's
+        # initialization takes it when it runs, so that only the initialization that it registers reaches it
+        Program rp(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        rp.parse("class RestrictedBox { public { int n = 1; } }\nobject sub make() { return new RestrictedBox(); }\n",
+            "restricted-box");
+        RestrictedHolder::program = rp;
+        RestrictedHolder::obj = rp.callFunction("make");
+        on_exit {
+            remove RestrictedHolder::obj;
+            remove RestrictedHolder::program;
+        }
+
+        string reaching = prefix + (++seq) + "-reaches-restricted";
+        string clean = prefix + (++seq) + "-clean";
+        *string reaching_err;
+        string scheme = registerPending(label, NOTHING, NOTHING, sub (string s) {
+            object restricted_obj = RestrictedHolder::obj;
+            try {
+                ConnectionSchemeCache::registerPendingScheme(reaching, sub () {
+                    if (restricted_obj.n != 1) {
+                        throw "TEST-ERROR", "unexpected restricted object";
+                    }
+                    ConnectionSchemeCache::registerScheme(reaching, info);
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                reaching_err = ex.err;
+            }
+            ConnectionSchemeCache::registerPendingScheme(clean, sub () {
+                ConnectionSchemeCache::registerScheme(clean, info);
+            });
+        });
+
+        hash<auto> res = invoke(kind, "getScheme", scheme);
+        assertEq({"ok": True, "val": True}, res, label + ": the sandboxed lookup runs the host's initialization");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", reaching_err,
+            label + ": the pending initialization that reaches the restricted object is refused");
+        assertFalse(inlist(reaching, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the refused scheme is neither pending nor registered");
+        assertEq(NOTHING, init_errors{scheme}, label + ": the pending initialization that reaches nothing that "
+            "restricted code created is registered");
+        checkPending(label + " clean", clean);
+        checkRegistered(label + " clean", clean);
+        checkRegistered(label, scheme);
     }
 
     #! a sandboxed getLoadAll() with two initializations that fail for it raises the first one's exception, and keeps
@@ -2600,5 +2663,16 @@ class PendingSandboxTestFactory inherits DataProvider::NullDataProviderFactory {
         hash<DataProviderFactoryInfo> info = NullDataProviderFactory::getInfoImpl();
         info.name = name;
         return info;
+    }
+}
+
+#! keeps what restricted code created for ConnectionSchemePendingSandboxBase::trustedInitReachesRestrictedTest(), out
+#! of reach of the host's closures, which capture the test object
+class RestrictedHolder {
+    public {
+        #! the restricted Program
+        static *Program program;
+        #! an object that it created
+        static *object obj;
     }
 }
