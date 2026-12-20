@@ -19679,6 +19679,18 @@ QoreParseOptions runtime_get_parse_options(void* thread_data_ptr) {
     return td->runtime_po_state.po;
 }
 
+QoreParseOptions runtime_get_parse_options_current(const QoreProgram* pgm) {
+    ThreadData* td = thread_data.get();
+    QoreParseOptions po = td->runtime_po_state.po;
+    if (pgm) {
+        // only the restrictions (the options that forbid a domain) are added; the positive options of the Program
+        // grant nothing here; the Program's own options, as the language's checks read them, not the parse overlay
+        // of a parse that this thread is running into it (qore#9366)
+        po |= qore_program_private::getParseOptions(*pgm) & ~QoreParseOptions::POSITIVE_OPTIONS;
+    }
+    return po;
+}
+
 bool runtime_no_external_info() {
     // no Program has had the restriction: no code is restricted, and the thread's data is not looked up
     if (!qore_no_external_info_used.load(std::memory_order_relaxed)) {

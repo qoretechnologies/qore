@@ -330,7 +330,9 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_check_sandboxed_delete(con
 // object of the class needs (the qpp class property delete_dom, qore#9125); the class has such domains
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_check_delete_domain(const QoreObject& obj, int64 dom,
         const char* action, ExceptionSink* xsink) {
-    int64 denied = qore_parse_options_denied_domains(runtime_get_parse_options(), dom);
+    // the restrictions that were added to the Program after the running code was parsed count, as for the language's
+    // own object access checks (qore#9366)
+    int64 denied = qore_parse_options_denied_domains(runtime_get_parse_options_current(::getProgram()), dom);
     if (!denied) {
         return 0;
     }

@@ -2723,6 +2723,18 @@ DLLLOCAL QoreParseOptions runtime_get_parse_options();
 //! runtime_get_parse_options() with the current thread's data (qore_get_thread_data(); qore#5725)
 DLLLOCAL QoreParseOptions runtime_get_parse_options(void* thread_data_ptr);
 
+//! returns the runtime parse options with the restrictions that the code's Program has now (qore#9366)
+/** the options of the running statement are those that the Program had when the statement was parsed; a restriction
+    that was added to the Program afterwards (QoreProgram::setParseOptions()) is in the Program's own options, which
+    the language's own checks of a call or access read as they are now.  Code that decides what its caller may do
+    (reflection) must apply the same restrictions.  The restricting domains of \a pgm, the Program of the running code,
+    are added to the options of the statement; the code of a library module runs in the module's own Program, so the
+    restrictions of the Program that imports the module are not added to it.
+
+    @param pgm the Program of the running code, or nullptr
+*/
+DLLLOCAL QoreParseOptions runtime_get_parse_options_current(const QoreProgram* pgm);
+
 //! returns the Program that the thread runs in if it is also the call Program context and its parse options are the
 //! thread's runtime parse options and those of \a rc, the thread's RuntimeConfig; nullptr otherwise
 /** Then code of the Program runs without entering it again: a class without a constructor whose source Program it is

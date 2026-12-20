@@ -1060,11 +1060,14 @@ const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, co
 static const QoreParseOptions qore_restricting_domains(QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS);
 static const QoreParseOptions qore_positive_domains(QoreParseOptions(QDOM_ALL) & QoreParseOptions::POSITIVE_OPTIONS);
 
-QoreReflectionCaller::QoreReflectionCaller() : pgm(::getProgram()), po(runtime_get_parse_options()),
+QoreReflectionCaller::QoreReflectionCaller() : pgm(::getProgram()),
         sm(qore_find_thread_sandbox_manager_ref()), caller_class(runtime_get_caller_class()) {
     if (!pgm) {
         pgm = rc_get_current_ref().getProgram();
     }
+    // the restrictions that were added to the Program after the running code was parsed, as the language's own checks
+    // read them (qore#9366)
+    po = runtime_get_parse_options_current(pgm);
     pgm_id = pgm ? pgm->getProgramId() : 0;
     // module Programs carry the in-module domain, which restricts nothing that the caller asks for here
     QoreParseOptions restricting = po & (qore_restricting_domains & ~QoreParseOptions(QDOM_IN_MODULE));
