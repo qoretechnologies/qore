@@ -150,16 +150,24 @@ public:
     }
 
     //! Associates this QoreTensor with its owning QoreObject so the live backing group can query
-    //! qore_object_is_shared() across all zero-copy views in any order (qore#9139)
+    //! qore_object_is_shared() across all zero-copy views in any order (qore#9139, qore#9574)
     DLLLOCAL void attachObject(const QoreObject* obj) const {
         if (!obj) {
             return;
         }
         std::shared_ptr<BackingGroup> grp;
+        const QoreObject* prev_obj = nullptr;
         {
             std::lock_guard<std::mutex> lg(backing_group_mtx);
-            owner_obj = obj;
+            if (owner_obj != obj) {
+                prev_obj = owner_obj;
+                obj->tRef();
+                owner_obj = obj;
+            }
             grp = backing_group;
+        }
+        if (prev_obj) {
+            const_cast<QoreObject*>(prev_obj)->tDeref();
         }
         if (grp) {
             addMemberToGroup(grp, obj);
@@ -178,8 +186,12 @@ public:
             std::lock_guard<std::mutex> lg(backing_group_mtx);
             backing_group = grp;
             my_obj = owner_obj;
+            if (my_obj) {
+                my_obj->tRef();
+            }
         }
         if (my_obj) {
+            WeakObjGuard guard{my_obj};
             addMemberToGroup(grp, my_obj);
         }
     }
@@ -218,14 +230,32 @@ public:
     }
 
 private:
-    //! Live shared-backing group shared by a Tensor and all of its zero-copy views (qore#9139).
-    //! Members are non-owning QoreObject* pointers unregistered in ~QoreTensor() while the QoreObject is still alive
-    //! (no reference cycles, no dangling pointers); once any member is observed shared (monotone), \c shared is latched
-    //! so the state persists even if that member is later destroyed.
+    //! RAII guard for a weak (tRef) QoreObject reference (qore#9574)
+    struct WeakObjGuard {
+        const QoreObject* obj;
+        ~WeakObjGuard() {
+            if (obj) {
+                const_cast<QoreObject*>(obj)->tDeref();
+            }
+        }
+    };
+
+    //! Live shared-backing group shared by a Tensor and all of its zero-copy views (qore#9139, qore#9574).
+    //! Members are weak (tRef/tDeref) QoreObject references so the QoreObject and its qore_object_private remain
+    //! valid to query via qore_object_is_shared() even when a QoreTensor outlives its QoreObject (e.g. held by
+    //! OnnxBoundOrtValue), without creating strong reference cycles; unregistered in ~QoreTensor() and released in
+    //! ~BackingGroup().  Once any member is observed shared (monotone), \c shared is latched so the state persists
+    //! even if that member is later destroyed.
     struct BackingGroup {
         std::mutex mtx;
         std::atomic<bool> shared{false};
         std::vector<const QoreObject*> members;
+
+        ~BackingGroup() {
+            for (const QoreObject* m : members) {
+                const_cast<QoreObject*>(m)->tDeref();
+            }
+        }
     };
 
     DLLLOCAL static void addMemberToGroup(const std::shared_ptr<BackingGroup>& grp, const QoreObject* obj) {
@@ -238,6 +268,7 @@ private:
         }
         if (std::find(grp->members.begin(), grp->members.end(), obj) == grp->members.end()) {
             grp->members.push_back(obj);
+            obj->tRef();
         }
     }
 
@@ -247,6 +278,7 @@ private:
         {
             std::lock_guard<std::mutex> lg(backing_group_mtx);
             if (!owner_obj && self_obj) {
+                self_obj->tRef();
                 owner_obj = self_obj;
             }
             if (!backing_group) {
@@ -254,8 +286,12 @@ private:
             }
             grp = backing_group;
             reg_obj = owner_obj ? owner_obj : self_obj;
+            if (reg_obj) {
+                reg_obj->tRef();
+            }
         }
         if (reg_obj) {
+            WeakObjGuard guard{reg_obj};
             addMemberToGroup(grp, reg_obj);
         }
         return grp;
