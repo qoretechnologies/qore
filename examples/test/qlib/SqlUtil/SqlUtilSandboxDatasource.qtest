@@ -2,11 +2,12 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Restricted code (that a restricting sandbox governs, also trusted code that acts for it) that was only lent a SqlUtil
-# object (a table, a database, a mapper, a bulk operation, a schema) gets no connection from it: with the connection it
-# would run any SQL, whether the policy of the sandbox for a raw datasource is on or off, so the confinement of the
-# table names and objects (qore#8947) would be void.  Code that created the object, code that no sandbox restricts and
-# the library's own code get it as before (qore#8977).
+# Lending a SqlUtil object (a table, a database, a mapper, a bulk operation, a schema) authorizes the borrower to
+# everything that it holds: restricted code (that a restricting sandbox governs, also trusted code that acts for it)
+# that the host lent such an object gets its connection, whether the policy of the sandbox for a raw datasource is on
+# or off (the policy decides only whether the code may choose a connection target itself), and so the other tables of
+# the connection; the objects that the library creates for it on the connection give it the connection as well.  Code
+# restricted from database access (PO_NO_DATABASE) gets the connection only of an object that it created.
 
 %modern
 
@@ -56,7 +57,7 @@ string sub get_err(object o, string method = \"getDatasource\") {
     }
 }
 
-# the attack: reads a table that was not lent to the code through the connection of the object that it was lent
+# reads a table that was not lent to the code through the connection of the object that it was lent
 auto sub attack(object o, string name) {
     try {
         AbstractDatasource ds = call_object_method(o, \"getDatasource\");
@@ -86,18 +87,6 @@ code sub make_getter() {
     return auto sub (object o) {
         return o.getDatasource();
     };
-}
-
-# makes the given object, which this code does not own, its own: returns whether the owner was changed
-bool sub set_owner(AbstractSqlUtilBase o) {
-    return o.setDatasourceOwner(SandboxManager::getCallerProgramId());
-}
-
-# gives a table that this code creates with the given datasource another owner: returns whether the owner was changed
-# and the table then gives this code no connection
-bool sub set_owner_of_own(AbstractDatasource ds) {
-    AbstractTable t = (new Table(ds, \"pub_t\")).getTable();
-    return t.setDatasourceOwner(-1) && get_err(t) == \"PERMISSION-DENIED\";
 }
 
 # a table object of the given name that this code creates with the given datasource
@@ -150,7 +139,7 @@ hash<auto> sub derived(AbstractDatabase db, AbstractTable self_t, AbstractTable 
         \"reversed database wrapper\": ds_err(auto sub () { return reverse.database(); }),
     };
     # the alignment of a schema with a table with a foreign constraint fills the table cache; its tables belong to the
-    # database object's owner already while the callbacks of the code run (qore#8977)
+    # database object's owner already while the callbacks of the code run
     Tables tc();
     code during = sub (string which) {
         foreach hash<auto> i in (tc.getHash().pairIterator()) {
@@ -176,8 +165,8 @@ hash<auto> sub derived(AbstractDatabase db, AbstractTable self_t, AbstractTable 
                     *string info) { during(\"info_callback\"); },
         }, tc);
     } catch (hash<ExceptionInfo> ex) {
-        # the alignment takes SQL text: code that may not take the connection is refused before any table is created
-        # (qore#8977)
+        # the alignment takes SQL text: code restricted from database access that may not take the connection is
+        # refused before any table is created
         if (ex.err == \"PERMISSION-DENIED\") {
             map rv{\"alignment \" + $1} = \"create: \" + ex.err, (\"during sql_callback new_t\",
                 \"during sql_callback self_t\", \"during info_callback new_t\", \"during info_callback self_t\",
@@ -237,6 +226,17 @@ hash<auto> sub derived_own_connection(string connstr) {
     return derived_own(new Datasource(connstr));
 }
 
+# opens a connection of this code's choice with the given connection string: returns \"ok\" or the error code
+string sub own_connect(string connstr) {
+    try {
+        Datasource ds(connstr);
+        ds.open();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # makes a table object of the connection of its own and tells what the connection gives back
 auto sub own_table(string connstr, string name) {
     try {
@@ -270,7 +270,7 @@ auto sub own_table(string connstr, string name) {
 
     constructor() : Test("SqlUtil connection of lent objects", "1.0") {
         addTestCase("trusted code gets the connection", \trustedTest());
-        addTestCase("restricted code is lent a table: no connection, so no read of another table", \tableTest());
+        addTestCase("restricted code is lent a table: the connection, so a read of another table", \tableTest());
         addTestCase("restricted code is lent a table: the same with the raw datasource policy off",
             \tableRawPolicyOffTest());
         addTestCase("restricted code is lent a database", \databaseTest());
@@ -404,32 +404,40 @@ auto sub own_table(string connstr, string name) {
     tableTest() {
         skipNoDb();
         Program p = tenant();
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", pub));
-        # the attack: a table that was not lent to it is not read
-        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "secret_t"));
-        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "pub_t"));
+        assertEq("ok", p.callFunction("get_err", pub));
+        # the connection of the lent table reaches the other tables of the connection
+        assertEq((1, 2), p.callFunction("attack", pub, "secret_t"));
+        assertEq((1,), p.callFunction("attack", pub, "pub_t"));
     }
 
     tableRawPolicyOffTest() {
         skipNoDb();
+        # the policy decides whether the code chooses a connection target, not whether it uses a lent connection
         Program p = tenant(False);
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", pub));
-        assertEq("PERMISSION-DENIED", p.callFunction("attack", pub, "secret_t"));
+        assertEq("ok", p.callFunction("get_err", pub));
+        assertEq((1, 2), p.callFunction("attack", pub, "secret_t"));
+        # but the code still cannot open a connection of its own choice
+        assertEq("DATASOURCE-ACCESS-DENIED", p.callFunction("own_connect", own_connstr));
+        # nor a table on one: SqlUtil reports the refused open of the connection, when it asks the driver for its
+        # name, as a driver error
+        assertEq("DATABASE-DRIVER-ERROR", p.callFunction("own_table", own_connstr, "pub_t"));
+        # with the policy on, it opens it
+        assertEq("ok", tenant().callFunction("own_connect", own_connstr));
     }
 
     databaseTest() {
         skipNoDb();
         Program p = tenant();
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", db));
-        assertEq("PERMISSION-DENIED", p.callFunction("attack", db, "secret_t"));
+        assertEq("ok", p.callFunction("get_err", db));
+        assertEq((1, 2), p.callFunction("attack", db, "secret_t"));
     }
 
     wrapperTest() {
         skipNoDb();
         Program p = tenant();
         foreach hash<auto> i in (objects().pairIterator()) {
-            assertEq("PERMISSION-DENIED", p.callFunction("get_err", i.value), i.key);
-            assertEq("PERMISSION-DENIED", p.callFunction("attack", i.value, "secret_t"), i.key);
+            assertEq("ok", p.callFunction("get_err", i.value), i.key);
+            assertEq((1, 2), p.callFunction("attack", i.value, "secret_t"), i.key);
         }
     }
 
@@ -437,7 +445,7 @@ auto sub own_table(string connstr, string name) {
         skipNoDb();
         # its method has another name
         assertEq("ok", host().callFunction("get_err", reverse, "datasource"));
-        assertEq("PERMISSION-DENIED", tenant().callFunction("get_err", reverse, "datasource"));
+        assertEq("ok", tenant().callFunction("get_err", reverse, "datasource"));
     }
 
     ownedTest() {
@@ -499,8 +507,8 @@ auto sub own_table(string connstr, string name) {
                     && i.value == "create: PERMISSION-DENIED") {
                 continue;
             }
-            # the methods that take SQL text or give the description objects of a table refuse the code before they
-            # create an object (qore#8977)
+            # the methods that take SQL text or give the description objects of a table refuse code restricted from
+            # database access before they create an object
             if (expected == "PERMISSION-DENIED" && GatedDerivedKeys.contains(i.key)) {
                 assertEq("create: PERMISSION-DENIED", i.value, what + ": " + i.key);
                 continue;
@@ -527,9 +535,10 @@ auto sub own_table(string connstr, string name) {
     derivedTest() {
         skipNoDb();
         # an object that the library creates for restricted code on the connection of an object that the code was lent
-        # belongs to the owner of that object: it gives the code no connection either
-        assertDerived("PERMISSION-DENIED", derivedOfHost(tenant()), "restricted");
-        assertDerived("PERMISSION-DENIED", derivedOfHost(tenant(False)), "restricted, raw datasource policy off");
+        # gives the code the connection, as the lent object does
+        assertDerived("ok", derivedOfHost(tenant()), "restricted");
+        assertDerived("ok", derivedOfHost(tenant(False)), "restricted, raw datasource policy off");
+        # it belongs to the owner of that object: it gives code restricted from database access no connection
         assertDerived("PERMISSION-DENIED", derivedOfHost(nodbP()), "no database");
         assertDerived("PERMISSION-DENIED", derivedOfHost(nodbImporting()), "no database, importing the host's modules");
         # code that no sandbox restricts gets the connection of the objects of the host's objects
@@ -541,8 +550,8 @@ auto sub own_table(string connstr, string name) {
         assertDerived("ok", tenant().callFunction("derived_own_connection", own_connstr),
             "restricted with a connection of its own");
 
-        # the mappers, iterators and bulk operations of a table give its connection to the table's owner, also when
-        # other code created them
+        # the mappers, iterators and bulk operations of a table give its connection to the code that holds them, also
+        # when other code created them, except to code restricted from database access that does not own the table
         Program p = tenant();
         AbstractTable own_pub = p.callFunction("own_table_of", ds, "pub_t");
         TableMapper::InboundTableMapper own_mapper_obj(own_pub, {"id": "id"});
@@ -552,54 +561,62 @@ auto sub own_table(string connstr, string name) {
             "inbound mapper iterator": new TableMapper::InboundTableMapperIterator(new ListIterator(({"id": 1},)),
                 own_mapper_obj),
         };
-        # a table that the host gives the restricted code as its owner
+        # a table that the host lends the restricted code
         AbstractTable given = (new Table(ds, "pub_t")).getTable();
-        assertTrue(given.setDatasourceOwner(p.getProgramId()));
         of_own."statement outbound mapper" = new TableMapper::SqlStatementOutboundMapper(given, {"columns": "id"},
             {"id": "id"});
+        Program nodb = nodbP();
         foreach hash<auto> i in (of_own.pairIterator()) {
-            assertEq("ok", p.callFunction("get_err", i.value), "the owner of the table: " + i.key);
-            assertEq("PERMISSION-DENIED", tenant().callFunction("get_err", i.value), "other code: " + i.key);
+            assertEq("ok", p.callFunction("get_err", i.value), "the creator of the table: " + i.key);
+            assertEq("ok", tenant().callFunction("get_err", i.value), "other code: " + i.key);
+            assertEq("PERMISSION-DENIED", nodb.callFunction("get_err", i.value), "no database: " + i.key);
         }
         assertEq("ok", p.callFunction("get_err", given));
+        assertEq("ok", get_err_host(given));
 
-        # the alignment takes SQL text: the code that was lent the database object does not align it (qore#8977)
-        assertEq({"alignment": "PERMISSION-DENIED"},
-            p.callFunction("align_keeps_own", AbstractDatabase::getDatabase(ds), ds, own_connstr, {}));
-        assertEq({"alignment": "PERMISSION-DENIED"}, p.callFunction("align_keeps_own",
-            AbstractDatabase::getDatabase(ds), ds, own_connstr,
-            {"tables": {"new_t": {"columns": {"id": {"native_type": "integer"}}}}}));
-
-        # the owner of an object that the calling code does not own is not changed
-        AbstractTable t = (new Table(ds, "pub_t")).getTable();
-        assertFalse(p.callFunction("set_owner", t));
-        assertEq("ok", get_err_host(t));
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", t));
-        # the owner of an object that it owns is
-        assertTrue(p.callFunction("set_owner_of_own", ds));
+        # the code that was lent the database object aligns it: the tables of its table cache keep giving it their
+        # connections
+        hash<auto> aligned = p.callFunction("align_keeps_own", AbstractDatabase::getDatabase(ds), ds, own_connstr, {});
+        assertEq("ok", aligned.pub_t);
+        assertEq("ok", aligned.own_t);
+        aligned = p.callFunction("align_keeps_own", AbstractDatabase::getDatabase(ds), ds, own_connstr,
+            {"tables": {"new_t": {"columns": {"id": {"native_type": "integer"}}}}});
+        assertFalse(aligned.hasKey("alignment"));
+        assertEq("ok", aligned.new_t);
+        map assertEq("ok", $1.value, $1.key), aligned.pairIterator();
     }
 
     copyDeserializeTest() {
         skipNoDb();
         Program p = tenant();
-        # a copy of a table that the host created is the host's: the code that copies it does not own the copy
+        Program nodb = nodbP();
+        # a copy of a table that the host created, lent to restricted code, gives it the connection; it is the
+        # host's: code restricted from database access gets no connection from it
         AbstractTable c = pub.copy();
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", c));
+        assertEq("ok", p.callFunction("get_err", c));
         assertEq("ok", host().callFunction("get_err", c));
+        assertEq("PERMISSION-DENIED", nodb.callFunction("get_err", c));
         # a deserialized object is owned by the code that deserialized it, here the host
         sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string conf) { return ds; });
         on_exit sqlutil_register_ds_deserializer();
         AbstractTable d = Serializable::deserialize(Serializable::serializeToData(pub));
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", d));
+        assertEq("ok", p.callFunction("get_err", d));
         assertEq("ok", host().callFunction("get_err", d));
+        assertEq("PERMISSION-DENIED", nodb.callFunction("get_err", d));
     }
 
     actsForTest() {
         skipNoDb();
         Program p = tenant();
-        # a closure that restricted code created, which the host calls (it acts for the restricted code): no connection
+        # a closure that restricted code created, which the host calls (it acts for the restricted code): it gets
+        # the connection of the table that it is called with, as the restricted code does
         code getter = p.callFunction("make_getter");
-        assertEq("PERMISSION-DENIED", closure_err(getter, pub));
+        assertEq("ok", closure_err(getter, pub));
+        # a closure of code restricted from database access does not
+        Program nodb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_DATABASE, True);
+        nodb.loadModule("Sqlite3SqlUtil");
+        nodb.parse(TenantSource, "no-database");
+        assertEq("PERMISSION-DENIED", closure_err(nodb.callFunction("make_getter"), pub));
         # a closure of the host's own code is the host's decision: its code is not confined
         code own = auto sub (object o) {
             return o.getDatasource();

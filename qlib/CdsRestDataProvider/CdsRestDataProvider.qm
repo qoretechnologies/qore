@@ -36,7 +36,7 @@
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.2.0";
+    version = "2.3.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -391,6 +391,11 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_3 CdsRestDataProvider v2.3
+    - \c getAsyncClient() no longer forwards the host's \c logger or \c update_options callback to an
+      asynchronous client built for a borrower (sandboxed, restricted from external information, or lent while
+      restricted from the \c NETWORK domain; see @ref sandbox_lent_ownership)
 
     @subsection cdsrestdataprovider_v2_2 CdsRestDataProvider v2.2
     - automatic configuration of \c BcRestDataProvider and \c BcCompaniesDataProvider ignores \c CDS_URL.

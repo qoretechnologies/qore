@@ -37,7 +37,7 @@
 module LemlistDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Lemlist sales outreach and email campaign services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -735,6 +735,10 @@ module LemlistDataProvider {
     All the public symbols in the module are defined in the LemlistDataProvider namespace.
 
     @section lemlistdataproviderrelnotes Release Notes
+
+    @subsection lemlistdataproviderv1_1 LemlistDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection lemlistdataproviderv1_0 LemlistDataProvider v1.0
     - initial release

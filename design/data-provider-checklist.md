@@ -44,6 +44,7 @@ its overlay, not by module code).
 - [ ] `oauth2_auth_args` in `DefaultOptions` and `ConnectionScheme`
 - [ ] `getConnectionOptions(*hash<auto> rtopts)` signature correct (accepts runtime options)
 - [ ] `getConnectionOptions()` passes `rtopts` to parent
+- [ ] `getImpl()` and `getAsyncImpl()` create their clients with `getClientCreationOptions(rtopts)`, not with the public `getConnectionOptions()`, which gives code that was lent the connection no `logger` and no `update_options` callback
 - [ ] `getConnectionOptions()` sets `oauth2_auth_args` if not present
 - [ ] OAuth2 auth/token URLs built dynamically from domain (not hardcoded)
 - [ ] `getConnectionOptions()` **always** rebuilds OAuth2 URLs (not just when unset)

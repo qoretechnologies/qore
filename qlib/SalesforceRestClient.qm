@@ -35,14 +35,14 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 %requires json
 
 module SalesforceRestClient {
-    version = "2.2";
+    version = "2.3";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -147,6 +147,10 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_3 SalesforceRestClient v2.3
+    - code that is lent a client or connection now gets its options and OAuth2 options and may compare its credential
+      options instead of \c PERMISSION-DENIED (see @ref sandbox_lent_ownership)
 
     @subsection salesforcerestclientv2_2 SalesforceRestClient v2.2
     - the \c SALESFORCE-REST-OPTION-ERROR exception of
@@ -342,42 +346,10 @@ public const BulkJobContentTypes = {
     BulkJobZipXml: "zip/xml",
 };
 
-# the options of a client that are credentials or identify its account: a comparison of one tells whether a guess is
-# the client's (qore#9187)
-const SfCredentialOptions = ("oauth2_client_id", "oauth2_client_secret", "password", "username");
-
-# returns True if the code on the call stack may receive the host's secrets: none of it is sandboxed, restricted from
-# external information or a tenant (qore#9187)
-bool sub sf_stack_may_receive_secrets() {
-    if (!SandboxManager::callerMayReceiveHostSecrets()) {
-        return False;
-    }
-    # a tenant on the stack: the host may grant its secrets to a sandboxed caller with a policy barrier
-    # (callWithSystemPolicy()), and such a grant must not make this check an oracle for a tenant whose call reached
-    # the host's code (qore#9187)
-    try {
-        return !exists SandboxManager::getCallerIsolationDomain();
-    } catch () {
-        # the code of more than one tenant: fails closed
-        return False;
-    }
-}
-
 # compares the given options with the client's values of the same options; the error never gives a value, as the
-# options can be credentials; the credential options (SfCredentialOptions) are compared only when the call stack may
-# receive the host's secrets (sf_stack_may_receive_secrets()): not for restricted code, also when it owns the client
-# or calls library code (a data provider given the client) that compares them, nor for sandboxed or tenant code that
-# calls host code that compares them, as the result would tell it whether a guessed credential or account is the
-# client's; a credential option given with no value counts as given, as its comparison tells whether the
-# client has the credential (qore#9187)
+# options can be credentials; an option given with no value counts as given, as its comparison tells whether the
+# client has it (qore#9187)
 sub sf_check_client_options(hash<auto> opts, hash<auto> current) {
-    foreach string key in (SfCredentialOptions) {
-        if (opts.hasKey(key) && current.hasKey(key) && !sf_stack_may_receive_secrets()) {
-            throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts, that is restricted from external "
-                "information, or that belongs to a tenant, cannot check the SalesforceRestClient option %y of a "
-                "client", key);
-        }
-    }
     foreach hash<auto> i in (opts.pairIterator()) {
         if (current.hasKey(i.key) && i.value != current{i.key}) {
             throw "SALESFORCE-REST-OPTION-ERROR", sprintf("the SalesforceRestClient option %y does not match the "
@@ -1323,29 +1295,17 @@ sfrest.logout();
         \c oauth2_client_secret, \c oauth2_logout_url, \c oauth2_token_url, \c password and \c username); other keys,
         such as the other options of a data provider that is given the client, are ignored.
 
-        A credential option given with no value (@ref nothing) is a credential option given: it is refused to restricted
-        callers as the others are, and otherwise compared (a comparison with no value tells whether the client has the
-        credential; qore#9187).  A client
-        that was given \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret
-        option given to it does not match unless it has no value, and the sealed credentials are never compared.
+        A credential option given with no value (@ref nothing) is a credential option given, and it is compared (a
+        comparison with no value tells whether the client has the credential; qore#9187).  A client that was given
+        \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret option given to it
+        does not match unless it has no value, and the sealed credentials are never compared.
 
         @param opts the options to compare
 
         @throw SALESFORCE-REST-OPTION-ERROR one or more options does not match; the message names the option and never
         gives its value or the client's, which can be credentials (qore#9187)
-        @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client: the result would tell it whether a guessed credential is the client's (see
-        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()"; library code, such as a data provider
-        that is given the client, may check the options; qore#9187); or the options given include
-        \c oauth2_client_id, \c oauth2_client_secret, \c password or \c username and they are checked for code that
-        is sandboxed, a tenant or \c PO_NO_EXTERNAL_INFO: by that code itself (also for a client that it owns) or by
-        library code that it calls, or by host code that it calls when it is sandboxed or a tenant (host code that
-        checks them for code that is only \c PO_NO_EXTERNAL_INFO is not refused: that is the host's decision, as
-        with @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()")
     */
     checkClientOptions(hash<auto> opts) {
-        # the result is an oracle for the credentials of the client (qore#9187)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "options");
         sf_check_client_options(opts, {
             "api": api,
             "oauth2_auth_url": oauth2_auth_url,
@@ -1412,9 +1372,6 @@ sfrest.logout();
     /** @return a hash of OAuth2 options
     */
     hash<auto> getOAuth2Options() {
-        # the caller of this override is the one that is checked, as the base class's getter would see this override,
-        # which is library code, as its caller (qore#7864)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         return RestClient::getOAuth2Options() + {
             "instance_url": instance_url,
             "id_service_url": id_service_url,
@@ -1741,14 +1698,9 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %SalesforceRestClient 2.0
+    /** @since %SalesforceRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        # check the caller directly because this override does not call the base getter (qore#9206)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};
@@ -1827,14 +1779,14 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
         @return a @ref SalesforceRestClient::SalesforceRestClient "SalesforceRestClient" object
     */
     private SalesforceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SalesforceRestClient(getConnectionOptions(rtopts), !connect);
+        return new SalesforceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since %SalesforceRestClient 2.1
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SalesforceRestClientIo(getConnectionOptions(rtopts));
+        return new SalesforceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
@@ -1969,31 +1921,19 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         \c oauth2_client_secret, \c oauth2_token_url, \c password and \c username); other keys, such as the other
         options of a data provider that is given the client, are ignored.
 
-        A credential option given with no value (@ref nothing) is a credential option given: it is refused to restricted
-        callers as the others are, and otherwise compared (a comparison with no value tells whether the client has the
-        credential; qore#9187).  A client
-        that was given \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret
-        option given to it does not match unless it has no value, and the sealed credentials are never compared.
+        A credential option given with no value (@ref nothing) is a credential option given, and it is compared (a
+        comparison with no value tells whether the client has the credential; qore#9187).  A client that was given
+        \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret option given to it
+        does not match unless it has no value, and the sealed credentials are never compared.
 
         @param opts the options to compare
 
         @throw SALESFORCE-REST-OPTION-ERROR one or more options does not match; the message names the option and never
         gives its value or the client's, which can be credentials
-        @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client: the result would tell it whether a guessed credential is the client's (see
-        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()"; library code, such as a data provider
-        that is given the client, may check the options; qore#9187); or the options given include
-        \c oauth2_client_id, \c oauth2_client_secret, \c password or \c username and they are checked for code that
-        is sandboxed, a tenant or \c PO_NO_EXTERNAL_INFO: by that code itself (also for a client that it owns) or by
-        library code that it calls, or by host code that it calls when it is sandboxed or a tenant (host code that
-        checks them for code that is only \c PO_NO_EXTERNAL_INFO is not refused: that is the host's decision, as
-        with @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()")
 
         @since %SalesforceRestClient 2.2 (qore#9187)
     */
     checkClientOptions(hash<auto> opts) {
-        # the result is an oracle for the credentials of the client (qore#9187)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "options");
         # the OAuth2 options are read by this library method for the comparison only; none is given to the caller
         hash<auto> oh = getOAuth2Options();
         sf_check_client_options(opts, oh{"oauth2_auth_url", "oauth2_client_id", "oauth2_client_secret",

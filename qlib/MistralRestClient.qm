@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires OpenAiRestClient
@@ -34,7 +34,7 @@
 %requires QoreRagTypes
 
 module MistralRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Mistral AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -115,6 +115,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section MistralRestClientRelnotes Release Notes
+
+    @subsection MistralRestClientv1_4 MistralRestClient v1.4
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection MistralRestClientv1_3 MistralRestClient v1.3
     - Mistral Large 4 (\c mistral-large-4, \c mistral-large-4-0) has the reasoning efforts \c low, \c medium and
@@ -354,11 +358,11 @@ public class MistralRestConnection inherits RestClient::RestConnection {
     }
 
     private MistralRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MistralRestClient(getConnectionOptions(rtopts), !connect);
+        return new MistralRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MistralRestClientIo(getConnectionOptions(rtopts));
+        return new MistralRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

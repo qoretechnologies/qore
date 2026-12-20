@@ -590,7 +590,7 @@ calls it.
 
 The same frame reading backs the library's own checks, which share `qore_innermost_builtin_frame()` in
 `lib/thread.cpp`: `qore_builtin_caller_program()`, `qore_builtin_caller_is_sandboxed()`,
-`qore_builtin_caller_is_restricted()`, `qore_caller_of_builtin_caller_is_library_code()` and
+`qore_builtin_caller_is_restricted()`, `qore_builtin_caller_is_library_code()` and
 `qore_innermost_frame_is_builtin()`; `thread_capability_call_refusal()` and the call-site API share the test that the
 frame below a builtin's is the calling code's (`qore_frame_called_by_code()`).
 
@@ -1255,68 +1255,74 @@ keeps the identities of its own listeners and checks them with `isOwnListener()`
 of `HttpServer` that is not private, takes an `HttpListener` and does not check it, except the methods listed in its
 `UNCHECKED_LISTENER_METHODS` table, which change no state of the server for the listener (qore#9539).
 
-#### Secrets of lent objects
+#### Lent objects and host-wide objects
 
-A class that a host creates and lends to restricted code (a client, a connection manager, a connection) holds secrets
-that the host gave it: tokens, passwords, headers with credentials, a URL with a password, proxy credentials.  The
-borrower uses the object but must not read them.  The library's own code that acts for the borrower (a data provider
-that signs a request with the token of the client that it was given) must read them.  The two cannot be told apart by
-`SandboxManager::getCallerProgramId()` or `isRestricted()`, which look through module frames to the borrower, and a
-token class that the modules share would be nameable by the borrower too.
+Lending an object authorizes the borrower to everything that the object holds.  A class that a host creates and lends
+to restricted code (a client, a connection manager, a connection, a data provider, a SqlUtil table, database, mapper,
+bulk operation or schema object) gives the borrower what it gives the host: the tokens, passwords, headers with
+credentials, URLs with passwords and proxy credentials that the host gave it, its connection options and information,
+and its datasource.  A module does not compare the caller with the object's creator to
+refuse a borrower what the object holds; a host that must keep a credential from restricted code does not lend an
+object that holds it.  Secrets are still never written unmasked into logs, user interfaces, events or exception text
+(the masking rules apply to every caller), and a class that seals a secret (`RestClient::SealedOAuth2Credentials`,
+whose state is `private:internal`) returns it to no caller, as a property of the class rather than an owner check.
 
-The method that gives a secret calls `SandboxManager::checkSecretAccess(owner, what)` first, with the program id of
-the object's owner (`SandboxManager::getCallerProgramId()` in the constructor; copies and objects that a connection
-creates for a borrower take the owner of the original or of the connection's creator):
+What a module still checks for a borrower is not ownership: the borrower's functional domains (a lent object lends
+only `FILESYSTEM`, `NETWORK` and `EXTERNAL_INFO` to its own methods; `PO_NO_DATABASE` code gets no datasource from a
+lent table), the policy of its sandbox (file system, network and SQL text: `qore_check_caller_raw_sql`,
+`sqlutil_check_caller_sql_text()`), the binding of a lent connection's clients to its creator's target, the host's
+ambient credentials (`SandboxManager::callerMayReceiveHostSecrets()`), the mutation and lifetime of objects
+(`SandboxManager::checkObjectOwnedByCaller()`, `qore_check_caller_owns_object()`; the options that the creator of a
+REST connection stores, and the `update_options` callback of a connection or REST client that persists them, are
+changed only by its creator or code that may receive the host's secrets and was not lent the object while restricted
+from `NETWORK`: `AbstractConnection::callerMayUpdateStoredOptions()`,
+`UpdateOptionsInterface::checkUpdateOptionsCaller()`; for the same reason the option readers give other code neither
+that callback nor the host's `Logger`: `AbstractRestConnection::getConnectionOptions()` and the clients'
+`getConstructorOptions()` omit `update_options` and `logger`, and the connection creates its clients with
+`getClientCreationOptions()`),
+certificate pinning, and the integrity of shared pool/authenticator state (an `HttpClientIo` pool's connections,
+leases and streams, its cookie jar, proxy authentication and origin authenticators, the authenticator of an
+`HttpServer` handler).  A reader that returns such a shared mutable object of a lent object returns a borrower a copy
+of it (`HttpClientConnectionManager::getCookieJar()`, `getProxyAuthenticator()`, `getAuthenticator()` and
+`getRequestAuthenticator()`, `RestClientIo::getCookieJar()`), so that a write through it does not bypass the writer's
+check.  By contrast, under Option C a borrower CAN mutate a lent connection's target (unless restricted from `NETWORK`)
+and ping state, and a lent `SqlUtil` table's name, description and SQL callback, and every other holder of that same
+object sees the change: hosts must lend each tenant an object of its own (a copy, or a wrapper that exposes only what
+that tenant needs), never one object shared between tenants or with the host's own later use.  An `HttpServer` is
+not lent to restricted code.
 
-```
-private:internal *int owner = SandboxManager::getCallerProgramId();
+The SQL text check of the core reads the frame of the call: the runtime marks the frame of a call that library code
+makes through a call reference that the code of a library module did not create (a callback that its caller gave it,
+also one that builtin code such as `getCallReference()` made for its caller), and the method in it has no library
+caller (qore#9172).  The frame of a builtin method or builtin function that such a reference names is marked as well,
+and the SQL text check does not count the builtin as called by library code (a reference to `Datasource::exec()` that
+a tenant gives a library callback, also run by library code with `foldl`, `map` or in a thread that `background`
+starts; qore#9135).  A builtin that takes SQL text later is covered by the same mark, and its check must use
+`qore_builtin_caller_is_library_code()`, which reads it.
 
-string getToken() {
-    SandboxManager::checkSecretAccess(owner, "token");
-    return token;
-}
-```
-
-Call it directly in the method that gives the secret, not in a helper that the method calls: it reads the frame of the
-method that calls it, so a helper makes it see the method as the caller, which is library code, and it allows everything.
-
-It raises `PERMISSION-DENIED` unless the caller of the method is the owner, is not restricted and not a tenant (a
-governing sandbox with an isolation domain), or is the code of a library module (a module from a trusted module
-directory; a module that restricted code loaded by its own path is not).  The caller is read from the call stack,
-never from a file name: a call through `call_object_method()`, `call_function()`, `call_function_args()` or
-`with_call_context()`, or of a call reference or closure of the borrower, is the borrower's code and is refused.  The
-runtime also refuses library code that calls a call reference that the code of a library module did not create (a
-callback that its caller gave it, also one that builtin code such as `getCallReference()` made for its caller): the
-frame of such a call is marked, and the method in it has no library caller (qore#9172).  The frame of a builtin
-method or builtin function that such a reference names is marked as well, and the SQL text check of the core does not
-count the builtin as called by library code (a reference to `Datasource::exec()` that a tenant gives a library
-callback, also run by library code with `foldl`, `map` or in a thread that `background` starts; qore#9135).  No
-builtin function takes SQL text or gives a secret today; one that does later is covered by the same mark, and its
-check must use `qore_builtin_caller_is_library_code()`, which reads it.
-It is not lifted by a policy barrier or a capability.  It fails closed: a method that is the first frame of its thread
-(what `call_async()`, a thread pool or the async I/O controller runs) has no caller, and a frame that records no
-library Program is refused.
-
-The check cannot tell that library code forwards a call that the borrower chose through code of its own: the rule of
-qore#7601 applies, a module must not call a method that its caller named, with arguments that its caller supplied, in
-a way that reaches a protected value, and it must not return a closure or call reference of its own that reaches a
-protected value (it is library code when the borrower calls it).  Do-not examples:
+The rule of qore#7601 applies to the rules that remain: a module must not call a method that its caller named, with
+arguments that its caller supplied, in a way that runs SQL text or reaches a domain for a caller that may not, and it
+must not return a closure or call reference of its own that does so (it is library code when the borrower calls it).
+Do-not example:
 
 ```
 # a public method of a library class: the borrower names the method, and the module calls it as library code
-string call(object client, string method) {
-    return call_object_method(client, method);   # reaches getToken() with the module as its caller
+auto call(object table, string method, softlist<auto> args) {
+    return call_object_method_args(table, method, args);   # runs the borrower's SQL text as library code
 }
 ```
 
-```
-# a closure of the module that reads the secret, handed to the borrower, runs as library code when the borrower calls it
-code getSigner(object client) {
-    return string sub () { return client.getToken(); }
-}
-```
+Give the borrower the operation and not the means to make library code call anything that it names.
 
-Give the borrower the operation (`client.request(...)`) and not the means to ask the client for anything.
+Objects that can make changes that reach the whole host (a `Logger` or `LoggerAppender`, an event queue, a model or
+pipeline of the `ml` module) are not lent to restricted code as they are: the host, or the module that hands such an
+object to restricted code, gives it a wrapper that holds the object in a `private:internal` member and offers only the
+accessor methods that the restricted code may use, so the restricted code never holds the raw object and cannot call
+its other methods, reach it by reflection or pass it on.  An owner check on a method of the raw object (as
+`Logger::LoggerWrapper` applies `checkObjectOwnedByCaller()` to `setLogger()` and the level setters) is defence in
+depth; it is not the boundary, as every method that it does not cover stays open to the holder.  The wrappers for the
+module objects of this kind are tracked in qore#9040 (`Logger`, `LoggerAppender`), qore#9059 (event queues, appender
+accessors) and qore#9139 (`ml` classes).
 
 #### Process-wide state built on first use
 

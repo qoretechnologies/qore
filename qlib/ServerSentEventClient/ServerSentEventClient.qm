@@ -192,6 +192,12 @@ sse.observersReady();
       \c sensitive_headers option to @ref RestClientIo::RestClientIo "RestClientIo", stripping declared sensitive
       headers on cross-origin redirects as well as redacting them in diagnostics
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - @ref ServerSentEventClient::ServerSentEventClient::getConstructorOptions() "getConstructorOptions()" no longer
+      gives the \c logger option to code that was lent the client; the new
+      @ref ServerSentEventClient::ServerSentEventClient::createAsyncClient() "createAsyncClient()" creates the
+      asynchronous client of
+      @ref ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient() "getAsyncClient()" with
+      it, so that such a client logs with the logger of the client that it is created from
 
     @subsection serversenteventclient_v1_2 Version 1.2
     - single-URL log and diagnostic masking sites (including redirect response \c Location headers) now mask URLs with

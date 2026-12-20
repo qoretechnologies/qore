@@ -442,12 +442,45 @@ ServerSentEventClient sse(\event(), {
     }
 
     #! Returns the options the object was created with
-    /** @return the options passed to the constructor
+    /** @return the options passed to the constructor; the \c logger option is given only to the code of a library
+        module that is not restricted (see @ref Qore::SandboxManager::getImmediateCaller()
+        "SandboxManager::getImmediateCaller()") and to code that may receive the host's secrets and is not restricted
+        from the \c NETWORK functional domain (as @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()" judges it), as with \c RestClient::getConstructorOptions(): the logger
+        of the client is not given to code that was lent the client
 
-        @since ServerSentEventClient 1.1
+        @since
+        - ServerSentEventClient 1.1
+        - ServerSentEventClient 1.3 code that was lent the client does not get the \c logger option
     */
     hash<auto> getConstructorOptions() {
-        return saved_opts;
+        hash<auto> rv = saved_opts;
+        # the immediate caller is read in this method, as the check needs the frame of its caller
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if ((!caller || !caller.library || caller.restricted)
+            && (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+            rv -= "logger";
+        }
+        return rv;
+    }
+
+    #! Returns an asynchronous client created with the options and the data serialization of this client
+    /** The new client gets all the options of this client, also its logger, which
+        @ref getConstructorOptions() does not give to code that was lent the client
+
+        @return an asynchronous client created with the options and the data serialization of this client
+
+        @since ServerSentEventClient 1.3
+    */
+    ServerSentEventClientIo createAsyncClient() {
+        hash<auto> opts = saved_opts + {
+            "data": serialization,
+        };
+        # strip host-wide logger for borrowers so a borrower-owned async client does not hold the host's Logger (Option C S3)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            opts -= "logger";
+        }
+        return new ServerSentEventClientIo(opts);
     }
 
     #! Sets an AsyncAPI validator for received SSE event data

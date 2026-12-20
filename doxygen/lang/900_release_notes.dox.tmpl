@@ -170,11 +170,10 @@
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other %Programs as \c <builtin>:-1
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
-    @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
-    Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
-    \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on unowned clients
-    or connections, and clients from lent \c get() or \c getAsync() are creator-owned and target-bound
-    (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
+    @par Lending an Object Authorizes the Borrower to Everything It Holds
+    A connection, client, data provider or SqlUtil object that the host lends to restricted code gives that code its
+    secrets, options and datasource, while functional domains, the sandbox's own policies, masking and pinning still
+    apply (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
 
     @par Subclasses Cannot Change the SQL That the Library Builds
     Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
@@ -863,44 +862,22 @@
     column operator is an SQL literal, an alias referenced in a superquery or a window is an identifier, and a string
     first argument of the Oracle \c in expression is bound (issue #6574).
 
-    @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
-    In @ref sqlutilintro "SqlUtil", restricted code, tenants and code that may not access a database
-    (\c PO_NO_DATABASE) get only the tables that they were given or created in a query (else \c TABLE-ACCESS-DENIED)
-    and give a lent table no \c "tablecode" option (see @ref sqlutil_sandbox_table_names; issues #8947 and #8977).
+    @par SqlUtil Gives Code Without Database Access No Other Tables of a Connection
+    In @ref sqlutilintro "SqlUtil", code that may not access a database (\c PO_NO_DATABASE) gets only the tables that
+    it was given or created in a query (else \c TABLE-ACCESS-DENIED; see @ref sqlutil_sandbox_table_names;
+    issue #8947).
 
-    @par A Lent SqlUtil Object Gives No Connection to Code That Does Not Own It
-    The \c getDatasource(), \c tryExec*(), \c getStatement*(), \c getRowIterator*() and \c setDatasource() methods
-    of SqlUtil, TableMapper, BulkSqlUtil and Schema objects, also through \c methodGate() of the wrappers, raise
-    \c PERMISSION-DENIED for restricted code, tenants and \c PO_NO_DATABASE code that owns neither the object nor its
-    datasource (see @ref sqlutil_sandbox_connection_owner; issue #8977).
-
-    @par A Lent SqlUtil Object Runs No SQL Text of Code That Does Not Own It
-    The SqlUtil table and database methods that take SQL text (ex: \c addTrigger(), \c addCustomCopOperator(),
-    \c addColumn(), \c makeFunction(), \c doDrop(), \c getAlignSql()) or give a table's description objects (ex:
-    \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
-    @ref sqlutil_sandbox_connection_sql_text; issue #8977).
-
-    @par A Lent SqlUtil Table Is Not Changed Without the Database by Code That Does Not Own It
-    The \c sql_callback_executed option of the SqlUtil table methods (ex: \c getRenameSql()), also through the Table
-    wrapper and a Tables cache, and \c rename(), \c setInDb() and \c setTempScope() raise \c PERMISSION-DENIED for
-    the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
-
-    @par A SqlUtil Table That Shares Description Objects Keeps Its Connection and Owner
-    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED for all code while a
-    table cache of one connection and owner links it with another table by a foreign constraint, or for a table and its
-    \c copy() made while it had an index, a foreign constraint or a key that recorded a foreign constraint of another
-    table; other copies and uncached targets share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
+    @par A SqlUtil Table That Shares Description Objects Keeps Its Connection
+    \c setDatasource() of a SqlUtil table raises \c PERMISSION-DENIED for all code while a table cache of one
+    connection links it with another table by a foreign constraint, or for a table and its \c copy() made while it
+    had an index, a foreign constraint or a key that recorded a foreign constraint of another table; other copies
+    and uncached targets share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
 
     @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
     The members that hold their table, database object or statement are \c private:internal; \c getTable() of
     AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
     Tables that take a datasource and those of the DbDataProvider classes that run SQL text are final (see
     @ref sqlutil_sandbox_subclasses; issue #8977).
-
-    @par A Tenant Uses Its Own and Provided Datasources Only
-    A tenant's SqlUtil and DbDataProvider objects give it the connection and run its SQL on a datasource that it
-    created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
-    another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
@@ -3133,8 +3110,8 @@
 
     @par The Host Hands Objects to a Sandboxed Program
     @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
-    sandboxed %Program, such as a datasource provisioned for a tenant; a datasource given to a tenant gives it the
-    connection, including SQL text, while lent objects give neither (see @ref sqlutil_sandbox_sql_text;
+    sandboxed %Program, such as a datasource provisioned for a tenant, which then owns it (see
+    @ref sandbox_object_ownership and @ref sqlutil_sandbox_sql_text;
     <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
     @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
@@ -3421,10 +3398,8 @@
     - @ref bulksqlutilintro "BulkSqlUtil" module
       - the opt-in \c bulk_load policy for driver-native inserts
       - bulk operations report themselves as @ref bulk_bounded_streams "bounded streams"
-      - a bulk operation that restricted code or a tenant was only lent gives it no connection or statement, and code
-        whose sandbox refuses SQL text creates no bulk operation subclass of its own (see
-        @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
-        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - code whose sandbox refuses SQL text creates no bulk operation subclass of its own (see
+        @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
       - see @ref bulksqlutil_v1_7 and @ref bulksqlutil_v1_6 for all changes
 
     - @ref cdsrestclientintro "CdsRestClient" module
@@ -3590,9 +3565,8 @@
       - the \c datasource option of the data providers is declared sensitive, as a connection string holds the
         password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
-      - a lent provider gives restricted code or a tenant no connection, SQL text follows the connection's owner, and
-        code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
-        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+      - code whose sandbox refuses SQL text gives a provider no SQL text and creates no provider subclass of its own
+        (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
       - see @ref dbdataprovider_v2_11, @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8,
         @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
@@ -3972,9 +3946,7 @@
       - an empty string literal in a partition bound or a column default, such as <tt>''</tt> or <tt>E''</tt>, is the
         empty string; it was not read as a value
         (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
-      - the static SQL helpers check the SQL text of their caller, and \c addTriggerFunction() refuses code that may
-        not take the table's connection (see @ref pgsqlsqlutilbasev120;
-        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+      - the static SQL helpers check the SQL text of their caller (see @ref pgsqlsqlutilbasev120;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
@@ -4068,10 +4040,8 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - under tenant isolation the clients give their logger only to their owner, and a synchronous client protects
-        its tokens, default headers and credentials from borrowers under
-        @ref Qore::SandboxManager::checkSecretAccess() "the secret access rules"
-        (issues <a href="https://github.com/qoretechnologies/qore/issues/7034">7034</a> and <a href="https://github.com/qoretechnologies/qore/issues/7864">7864</a>)
+      - under tenant isolation the clients give their logger only to their owner
+        (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)
@@ -4109,9 +4079,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5365">issue 5365</a>)
       - an identity service URL that starts with a query or a fragment gives no org ID instead of raising a type
         error (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
-      - option validation errors name the option but no longer give the values of the options, which can be
-        credentials, and the option check refuses code that is sandboxed, a tenant or restricted from external
-        information, also for the credentials of its own client (see @ref salesforcerestclientv2_2;
+      - option validation errors name the option but not the values of the options, which can be credentials (see
+        @ref salesforcerestclientv2_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9187">issue 9187</a>)
       - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
@@ -4127,17 +4096,13 @@
       - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
         @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
-      - a schema object that restricted code or a tenant was only lent gives it no connection (see
-        @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
       - @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and
         @ref Schema::AbstractSchema::drop() "AbstractSchema::drop()" print nothing at the default verbosity level
         without progress messages (<a href="https://github.com/qoretechnologies/qore/issues/9428">issue 9428</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.13.0) for all changes
+      - see @ref schema_relnotes (versions 1.5.0 to 1.15.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files
-      - a reversed object that restricted code or a tenant was only lent gives it no connection (see
-        @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
       - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
@@ -4224,17 +4189,15 @@
         @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
         (filegroups), returning @ref nothing on databases without tablespaces
         (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
-      - a tenant gives SQL text only on a connection of its own, and code whose sandbox refuses SQL text gives SQL
-        fragments only in a structured form, gets copies of a table's description objects and creates no object of a
-        subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
+      - code whose sandbox refuses SQL text gives SQL fragments only in a structured form, gets copies of a table's
+        description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
+        and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
       - see @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0, @ref sqlutilv3_15_0, @ref sqlutilv3_14_0,
         @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
-      - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
-        sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
-        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+      - code whose sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
       - see @ref tablemapperv1_5, @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
 

@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module SmartSheetRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Smartsheet REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -68,6 +68,10 @@ module SmartSheetRestClient {
       @ref connectionproviderintro "ConnectionProvider" module)
 
     @section smartsheetrestclientrelnotes Release Notes
+
+    @subsection smartsheetrestclientv1_1 SmartSheetRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection smartsheetrestclientv1_0 SmartSheetRestClient v1.0
     - initial release
@@ -481,12 +485,12 @@ public class SmartSheetRestConnection inherits RestClient::RestConnection {
         @return a @ref SmartSheetRestClient object
     */
     private SmartSheetRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SmartSheetRestClient(getConnectionOptions(rtopts), !connect);
+        return new SmartSheetRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SmartSheetRestClientIo(getConnectionOptions(rtopts));
+        return new SmartSheetRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

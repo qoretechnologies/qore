@@ -26,13 +26,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
 
 module JinaRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Jina AI REST services for search and content processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -105,6 +105,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section JinaRestClientRelnotes Release Notes
+
+    @subsection JinaRestClientv1_3 JinaRestClient v1.3
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection JinaRestClientv1_2 JinaRestClient v1.2
     - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
@@ -390,11 +394,11 @@ public class JinaRestConnection inherits RestClient::RestConnection {
     }
 
     private JinaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new JinaRestClient(getConnectionOptions(rtopts), !connect);
+        return new JinaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new JinaRestClientIo(getConnectionOptions(rtopts));
+        return new JinaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

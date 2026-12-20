@@ -26,13 +26,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
 
 module ChromaRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Chroma vector store REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -82,6 +82,10 @@ module ChromaRestClient {
     variables.
 
     @section ChromaRestClientRelnotes Release Notes
+
+    @subsection ChromaRestClientv1_1 ChromaRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection ChromaRestClientv1_0 ChromaRestClient v1.0
     - initial release
@@ -206,11 +210,11 @@ public class ChromaRestConnection inherits RestClient::RestConnection {
     }
 
     private ChromaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ChromaRestClient(getConnectionOptions(rtopts), !connect);
+        return new ChromaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ChromaRestClientIo(getConnectionOptions(rtopts));
+        return new ChromaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

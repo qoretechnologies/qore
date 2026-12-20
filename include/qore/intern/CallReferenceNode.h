@@ -138,7 +138,7 @@ public:
 
     //! returns true if the code that created the reference is the code of a library module (qore#9172)
     /** A method that library code calls through a reference that other code created is not called by library code
-        (see qore_caller_of_builtin_caller_is_library_code())
+        (see qore_builtin_caller_is_library_code())
     */
     DLLLOCAL bool creatorIsLibraryCode() const {
         return creator_library;

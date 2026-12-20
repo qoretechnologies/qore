@@ -5064,7 +5064,7 @@ std::string qore_caller_program_isolation_domain() {
     std::string domain;
     try {
         // code that restricted code created or declared, which runs in another Program as restricted code does
-        // (qore#7202): decided as the code that it acts for, as for SandboxManager::checkSecretAccess()
+        // (qore#7202): decided as the code that it acts for
         const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
             || qore_calling_class_is_restricted();
         QoreProgram* pgm = from_restricted ? nullptr : qore_get_caller_program();

@@ -361,27 +361,20 @@ Program is not counted, the provenance frames from the one innermost at entry do
 of native code are decided as without it. The user-facing text is `sandbox_lent_objects` in
 doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-restriction-capability.qtest.
 
-Ownership rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
+Lending rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
 trusted code lends it: for code that may not receive the host's secrets, `get_connection*()` use only the caller-scoped
 provider modules (qore#6844; in Qorus, its own group's connections), while other restricted code is trusted with the
-host's registered connections; a borrower sees exactly what it is lent, so a lent object's configuration or credentials
-reaching its borrower is not a cross-owner leak.  Security triage of such a report first establishes a concrete
-cross-owner scenario (who owns the object, which restricted code borrows it, why the borrower must not read it) before
-any core change (a member read filter, redaction of lent objects) is considered.  What a lent object holds without
-lending it stays with its owner: a data provider does not give restricted code that it is lent the connection that it
-was created from, while restricted code that created the provider gets it: the provider records its creator
-(`SandboxManager::getCallerProgramId()` in a transient member initializer, which also runs at deserialization: the
-code that deserializes it owns it; a copy keeps it; a GCS or SendCloud child gets it, a Mailgun child, whose key comes
-from a client that can be lent, has none), and each getter calls
-`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners
-where `isRestricted()` is false -- code restricted by parse options including `PO_NO_EXTERNAL_INFO`, `NETWORK`,
-`FILESYSTEM`, or `DATABASE`, and code governed by a trusting sandbox -- itself before `checkSecretAccess()` is
-reached) and, if it returns True, `SandboxManager::checkSecretAccess()` itself (refuses non-owners when
-`qore_caller_may_receive_host_secrets()` is false -- sandboxed callers, tenants, or `PO_NO_EXTERNAL_INFO`; a helper in
-between would make the check see library code as the caller).  `AbstractConnection::isRestrictedBorrower()` applies
-the same host-secrets boundary alongside `DOM_NETWORK` so that both `get()` (`RestConnection::getImpl()`) and
-`getAsync()` (`checkLentAsyncTarget()` + creator proof) bind clients created for those non-owner borrowers to the
-connection's creator and target.  User-facing text: `sandbox_lent_ownership`.
+host's registered connections.  Lending an object authorizes the borrower to everything that the object holds: its
+secrets, connection options and information, `update_options` callback and datasource, and the connection of a data
+provider or the client that it uses, so a lent object's configuration or credentials reaching its borrower is not a
+cross-owner leak, and no library method compares its caller with the object's creator to refuse it.  The rules that
+remain for a borrower are not ownership: functional domains, the policy of its sandbox (file system, network, SQL
+text), the host's ambient credentials (`qore_caller_may_receive_host_secrets()`), masking, pinning, the mutation and
+lifetime of objects (`qore_check_caller_owns_object()`), and the binding of a lent connection's clients:
+`AbstractConnection::isRestrictedBorrower()` is true for a borrower restricted from `DOM_NETWORK`, and for it both
+`get()` (`RestConnection::getImpl()`) and `getAsync()` (`checkLentAsyncTarget()` + creator proof) bind the clients that
+they create to the connection's creator and target.  User-facing text: `sandbox_lent_ownership` and
+`sandbox_lending_policy`.
 
 The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
 one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes

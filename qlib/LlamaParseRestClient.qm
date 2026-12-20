@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires Util >= 3.0
@@ -34,7 +34,7 @@
 %requires QoreAsyncJobUtils
 
 module LlamaParseRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling LlamaParse document-extraction REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -119,6 +119,10 @@ module LlamaParseRestClient {
     variables.
 
     @section LlamaParseRestClientRelnotes Release Notes
+
+    @subsection LlamaParseRestClientv1_1 LlamaParseRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection LlamaParseRestClientv1_0 LlamaParseRestClient v1.0
     - initial release
@@ -583,7 +587,9 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
         }
         foreach hash<auto> entry in (candidates) {
             # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
-            LlamaParseRestClientIo probe(getLentTargetSource().getConnectionOptions() + {
+            hash<auto> probe_opts = cast<RestClient::AbstractRestConnection>(getLentTargetSource())
+                .getClientCreationOptions();
+            LlamaParseRestClientIo probe(probe_opts + {
                 "url": LlamaParseRestConnection::normalizeUrl(entry.candidate_url),
             });
             try {
@@ -632,11 +638,11 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
     }
 
     private LlamaParseRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new LlamaParseRestClient(getConnectionOptions(rtopts), !connect);
+        return new LlamaParseRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new LlamaParseRestClientIo(getConnectionOptions(rtopts));
+        return new LlamaParseRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

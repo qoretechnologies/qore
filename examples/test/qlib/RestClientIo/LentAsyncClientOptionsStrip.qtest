@@ -1,0 +1,149 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires EmpathicBuildingDataProvider
+%requires ServerSentEventClient
+
+%exec-class LentAsyncClientOptionsStripTest
+
+class CountingAppender inherits LoggerAppenderWithLayout {
+    public {
+        int count = 0;
+    }
+
+    constructor() : LoggerAppenderWithLayout("counting", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            ++count;
+        }
+    }
+}
+
+#! Tests that provider getAsyncClient() helpers strip host-wide logger and update_options callback when called
+#! by a borrower, while preserving them for trusted host callers (Option C S3)
+class LentAsyncClientOptionsStripTest inherits QUnit::Test {
+    private {
+        const BorrowerCode = "%modern
+%requires EmpathicBuildingDataProvider
+%requires ServerSentEventClient
+
+hash<auto> sub test_eb(object rc) {
+    object async_c = EmpathicBuildingDataProvider::EmpathicBuildingDataProviderBase::getAsyncClient(rc);
+    hash<auto> opts = async_c.getConstructorOptions();
+    return {
+        \"has_logger\": exists opts.logger,
+        \"has_update_options\": exists opts.update_options,
+        \"url\": opts.url,
+    };
+}
+
+nothing sub test_sse_log(object sse) {
+    object async_c = ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient(sse);
+    async_c.info(\"borrower-log-probe\");
+}
+";
+    }
+
+    constructor() : QUnit::Test("LentAsyncClientOptionsStripTest", "1.0", \ARGV) {
+        addTestCase("getAsyncClient strips logger and update_options for borrowers and keeps them for host",
+            \stripForBorrowersTest());
+        set_return_value(main());
+    }
+
+    private hash<string, Program> makeBorrowers() {
+        hash<string, Program> rv;
+        # 1. Sandboxed borrower
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            SandboxManager sm();
+            sm.setNetworkDefaultPolicy(False);
+            sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            p.setSandboxManager(sm);
+            p.parse(BorrowerCode, "s3-borrower-sandboxed");
+            rv.sandboxed = p;
+        }
+        # 2. PO_NO_EXTERNAL_INFO borrower
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION
+                | PO_NO_EXTERNAL_INFO);
+            p.parse(BorrowerCode, "s3-borrower-noext");
+            rv.PO_NO_EXTERNAL_INFO = p;
+        }
+        # 3. Tenant borrower (isolation domain)
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("s3-tenant-lending");
+            p.setSandboxManager(sm);
+            p.parse(BorrowerCode, "s3-borrower-tenant");
+            rv.tenant = p;
+        }
+        return rv;
+    }
+
+    stripForBorrowersTest() {
+        CountingAppender app();
+        app.open();
+        Logger host_logger("s3-host-logger", LoggerLevel::getLevelInfo());
+        host_logger.addAppender(app);
+        code update_cb = sub (hash<auto> opts) {};
+
+        RestClient rc({
+            "url": "http://127.0.0.1:1",
+            "logger": host_logger,
+            "update_options": update_cb,
+        }, True);
+
+        ServerSentEventClient sse({
+            "url": "sse://127.0.0.1:1/events",
+            "data": "json",
+            "logger": host_logger,
+        });
+
+        # Host keeps logger and update_options
+        {
+            object host_eb = EmpathicBuildingDataProvider::EmpathicBuildingDataProviderBase::getAsyncClient(rc);
+            hash<auto> eb_opts = host_eb.getConstructorOptions();
+            assertTrue(eb_opts.logger == host_logger, "host EB getAsyncClient keeps logger");
+            assertTrue(exists eb_opts.update_options, "host EB getAsyncClient keeps update_options");
+
+            object host_sse = ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient(sse);
+            int before = app.count;
+            host_sse.info("host-log-probe");
+            assertEq(before + 1, app.count, "host SSE getAsyncClient keeps logger");
+        }
+
+        # Borrowers get neither logger nor update_options
+        foreach hash<auto> i in (makeBorrowers().pairIterator()) {
+            hash<auto> r_eb = i.value.callFunction("test_eb", rc);
+            assertFalse(r_eb.has_logger, i.key + " EB: no host logger");
+            assertFalse(r_eb.has_update_options, i.key + " EB: no host update_options");
+            assertEq("http://127.0.0.1:1", r_eb.url, i.key + " EB: url preserved");
+
+            int before = app.count;
+            i.value.callFunction("test_sse_log", sse);
+            assertEq(before, app.count, i.key + " SSE: borrower async client does not log to host logger");
+        }
+
+        # PO_NO_NETWORK borrower is refused creating a new HttpClientConnectionManager
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | PO_NO_NETWORK);
+            p.parse(BorrowerCode, "s3-borrower-nonet");
+            assertThrows("PERMISSION-DENIED", sub () {
+                p.callFunction("test_eb", rc);
+            }, NOTHING, "PO_NO_NETWORK: getAsyncClient cannot create a new connection manager");
+        }
+    }
+}

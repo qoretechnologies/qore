@@ -280,6 +280,15 @@ resp = rc.restGet("/api/data");
       signed requests now carry the signature header via @ref RestClient::RestRequestContext::signer_header so
       subclasses overriding \c buildResponse() with the 8-parameter signature are still dispatched
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - code that is lent a client now gets its URL, connection manager, options, OAuth2 options, default headers, tokens
+      and a copy of the cookie jar that it shares with its manager instead of \c PERMISSION-DENIED
+      (see @ref sandbox_lent_ownership);
+      @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" raises \c PERMISSION-DENIED for
+      code that is not the code that the client's options are of and that is sandboxed, restricted from external
+      information or restricted from the \c NETWORK functional domain, as the callback persists the options that the
+      creator of the connection stores
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" no longer gives the
+      \c logger and \c update_options options to code that was lent the client
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -922,9 +931,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The program of the code that the client's options and secrets are of (qore#7861)
             /** The creator of the client, or for a client that the connection of the host created for code that was lent
-                it, the host that the creator proof is of; code that a sandbox restricts and that is not this program
-                is refused by the methods that give the options, the OAuth2 options and the tokens of the client
-                (see SandboxManager::checkSecretAccess())
+                it, the host that the creator proof is of; see setUpdateOptionsCode()
             */
             transient *int owner_pgm_id;
         }
@@ -1943,16 +1950,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Returns the target URL
         string getUrl() {
-            # a URL with credentials is a secret of the client; the URL without them is not (see getSafeUrl())
-            if (urlHasCredentials()) {
-                SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
-            }
             return url;
-        }
-
-        #! Returns @ref True if the URL of the client has user information (credentials)
-        private:internal bool urlHasCredentials() {
-            return url =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/;
         }
 
         #! Returns the target URL with any password masked for safe display/logging
@@ -1961,20 +1959,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Returns the underlying connection manager
-        #! Returns the owner of the client for the classes that override a getter that gives a secret (qore#7863)
-        /** An override of such a getter (getToken(), getDefaultHeaders(), getUrl(), getConnectionManager()) checks the
-            caller itself with SandboxManager::checkSecretAccess() and this owner: a call of the base class's getter
-            from the override would see the override, which is library code, as its caller
-
-            @return the program id of the owner of the client, see SandboxManager::checkSecretAccess()
-        */
-        private:hierarchy *int getSecretOwner() {
-            return owner_pgm_id;
-        }
-
         HttpClientIo::HttpClientConnectionManager getConnectionManager() {
-            # the manager holds the connections, the cookies and the proxy credentials of the client (qore#7863)
-            SandboxManager::checkSecretAccess(owner_pgm_id, "connection manager");
             return mgr;
         }
 
@@ -2041,13 +2026,26 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 the names declared sensitive for this client, also those declared later
                 with @ref addSensitiveHeaders(), so that a client created from the options
                 strips them on a redirect to another origin, also on a shared connection
-                manager
+                manager; the \c logger and \c update_options options are given only to the code of a library
+                module that is not restricted (see
+                @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which
+                creates clients from them, and to code that may receive the host's secrets and is not restricted
+                from the \c NETWORK functional domain (as
+                @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it):
+                the logger and the callback that persists the options that the creator of a connection stores are
+                not given to code that was lent the client
         */
         hash<auto> getConstructorOptions() {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
             # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
             # values of other types to the returned hash, such as a token or flags, to create another client
             hash<auto!> rv = saved_opts;
+            # the immediate caller is read in this method, as the check needs the frame of its caller
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if ((!caller || !caller.library || caller.restricted)
+                && (!SandboxManager::callerMayReceiveHostSecrets()
+                    || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+                rv -= ("logger", "update_options");
+            }
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;
             }
@@ -2080,7 +2078,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @since %RestClientIo 1.0 (qore#8723)
         */
         hash<auto> getTlsOptionsForUrl(string url) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
             return RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), self.url, url);
         }
 
@@ -2100,7 +2097,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @since %RestClientIo 1.0 (qore#8723)
         */
         *hash<auto> getCredentialTlsOptions() {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "options");
             return RestClient::rest_credential_tls_options(getEffectiveTlsOptions());
         }
 
@@ -2291,7 +2287,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     }
                 }
             }
-            *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
             int min_copy_seq = copy_seq.next();
             RestClientIo copy;
             if (other_mgr) {
@@ -2303,9 +2298,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             } else {
                 copy = cast<RestClientIo>(copySelf(opts));
             }
-            # Verify copySelf() returned a newly constructed copy owned by this caller before propagating owner state
-            # (prevents a tenant copySelf() override from laundering a host client's owner/cookies/mask, qore#8630)
-            copy.claimFreshCopy(min_copy_seq, copy_caller_pgm_id, self);
+            # Verify copySelf() returned a newly constructed copy before propagating owner state (prevents a tenant
+            # copySelf() override from passing off an existing client as the copy, qore#8630)
+            copy.claimFreshCopy(min_copy_seq, self);
             if (other_mgr) {
                 # the copy for another origin uses the copy of the manager, which its owner closes (qore#9124)
                 copy.useOtherOriginManager(other_mgr, other_mgr_owner, mgr);
@@ -2351,25 +2346,28 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
-        private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClientIo original) {
-            # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the
-            # owner of the original (see RestClient::AbstractRestClient::copyOwnerAllowed())
-            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
-                    || !RestClient::AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id,
-                        original.owner_pgm_id, expected_owner_pgm_id)) {
+        private:internal nothing claimFreshCopy(int min_copy_seq, RestClientIo original) {
+            # the copy must be a new object of this call
+            if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed) {
                 throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClientIo instance";
             }
             copy_owner_sealed = True;
         }
 
         #! Returns the cookie jar of the client, or @ref nothing if cookies are disabled
-        /** @since RestClientIo 1.0
+        /** The jar of a client that owns its manager, and of a copy of it, is the manager's, whose cookies the requests
+            of every caller of the manager send: code that a sandbox restricts and that does not own the manager gets a
+            copy of it, so that it reads the cookies but cannot change the jar of the client (see
+            @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar()
+            "HttpClientConnectionManager::getCallerCookieJar()" and storeClientCookies(), which refuses such code)
+
+            @return the cookie jar of the client (a copy of it for code that a sandbox restricts and that does not own
+            the manager whose jar it is), or @ref nothing if cookies are disabled
+
+            @since RestClientIo 1.0
         */
         *HttpClientIo::CookieJar getCookieJar() {
-            # the jar of a client that owns its manager, and of a copy of it, is the manager's, which holds the cookies
-            # of the host for code that was lent the client: the manager refuses restricted code that does not own it
-            mgr.checkCookieJar(cookie_jar);
-            return cookie_jar;
+            return mgr.getCallerCookieJar(cookie_jar);
         }
 
         #! Returns the request options for the cookie jar and the declared sensitive headers of the client
@@ -2438,7 +2436,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             @since RestClientIo 1.0
         */
         hash<auto> addClientCookies(string url, string path, *hash<auto> hdr) {
-            checkCookieCaller();
             return addClientCookiesIntern(url, path, hdr);
         }
 
@@ -2456,14 +2453,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             return addClientCookiesIntern(url, path, hdr);
         }
 
-        #! The body of addClientCookies(), for the callers that were checked
+        #! The body of addClientCookies()
         private:internal hash<auto> addClientCookiesIntern(string url, string path, *hash<auto> hdr) {
-            return cookie_jar ? mgr.addCookieHeaders(url, path, hdr, cookie_jar, creator_proof) : (hdr ?? {});
+            return cookie_jar ? mgr.addCookieHeaders(url, path, hdr, cookie_jar) : (hdr ?? {});
         }
 
-        #! Raises an exception if restricted code that does not own the manager of the client takes its cookies (qore#7837)
-        /** The cookie jar of a client that owns its manager is the manager's, which holds the cookies of the host for
-            code that was lent the client
+        #! Raises an exception if restricted code that does not own the manager of the client stores cookies in its jar (qore#7837)
+        /** The cookie jar of a client that owns its manager is the manager's, whose cookies the requests of every caller
+            of the manager send
 
             @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
         */
@@ -6053,7 +6050,6 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Returns the hash of default headers
         hash<auto> getDefaultHeaders() {
             # the headers hold the credentials that the client sends (qore#7863)
-            SandboxManager::checkSecretAccess(owner_pgm_id, "default headers");
             AutoReadLock al(config_lock);
             return headers;
         }
@@ -6102,7 +6098,6 @@ rest.addSensitiveHeaders("Qorus-Token");
 
         #! Returns any token set for the connection
         *string getToken() {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "token");
             AutoReadLock al(config_lock);
             return token_val;
         }
@@ -6198,7 +6193,6 @@ rest.addSensitiveHeaders("Qorus-Token");
         /** @return a hash of OAuth2 option values
         */
         hash<auto> getOAuth2Options() {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "OAuth2 options");
             return getOAuth2OptionsIntern();
         }
 
@@ -6239,9 +6233,27 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets the callback for option updates (token changes)
-        /** @param update_options the callback to set, or NOTHING to clear
+        /** The callback of a client that a connection created persists the options that the creator of the connection
+            stores: code that is not the code that the client's options are of (see \c owner_pgm_id: the creator of
+            the client, or the host whose connection created it) and that is sandboxed, restricted from external
+            information, or restricted from the \c NETWORK functional domain (as
+            @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it, which
+            counts the code that a lent object was lent to) cannot replace or clear it
+
+            @param update_options the callback to set, or NOTHING to clear
+
+            @throw PERMISSION-DENIED the calling code is not the code of the %Program that the client's options are of,
+            and it is sandboxed, restricted from external information or restricted from the \c NETWORK functional
+            domain
         */
         setUpdateOptionsCode(*code update_options) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if ((!exists caller || !exists owner_pgm_id || caller != owner_pgm_id)
+                && (!SandboxManager::callerMayReceiveHostSecrets()
+                    || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+                throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that "
+                    "persists its stored options";
+            }
             self.update_options = update_options;
         }
 
@@ -6278,7 +6290,6 @@ rest.addSensitiveHeaders("Qorus-Token");
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
-            SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
             date ts;
             {
                 AutoReadLock al(config_lock);
@@ -7695,10 +7706,10 @@ hash<RestResponseInfo> resp = pool.restGet("/api/data");
 
 #! The access of this module's code to the cookies of its clients (qore#7837)
 /** Not exported: only this module's code can name it, and so get its token.  The cookie jar of a client that owns its
-    connection manager is the manager's, which holds the cookies of the host for code that was lent the client: the
-    public methods of the client that take or store cookies refuse code that a sandbox restricts and that does not own
-    the manager, while this module's code, which acts for the request that it makes, uses the variants that take the
-    token of this class.
+    connection manager is the manager's, whose cookies the requests of every caller of the manager send: the public
+    method of the client that stores cookies refuses code that a sandbox restricts and that does not own the manager,
+    while this module's code, which acts for the request that it makes, uses the variants that take the token of this
+    class.
 */
 class RestClientIoCookieAccess {
     private:internal {

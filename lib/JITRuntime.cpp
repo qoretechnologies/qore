@@ -16501,9 +16501,9 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // CEH semantics where the CEH frame captures current_pgm BEFORE any pgm switch.
     // Fast helpers capture caller_pgm before their ProgramThreadCountContextHelper
     // call; every call site passes it (it is a required parameter), and the frame records it as it is: the frame's
-    // Program is the Program of the call site, which SandboxManager::checkSecretAccess() reads to tell library code
-    // from restricted code, so it must never be the callee's (qore#7863).  A call with no Program records nullptr,
-    // which that check refuses.
+    // Program is the Program of the call site, which the checks that find the calling code on the call stack read to
+    // tell library code from restricted code, so it must never be the callee's (qore#7863).  A call with no Program
+    // records nullptr, which is not library code.
     assert(caller_pgm);
     const QoreProgramLocation* parse_loc = uvb->getUserSignature()->getParseLocation();
     const QoreProgramLocation* call_loc = take_runtime_call_location();

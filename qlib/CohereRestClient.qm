@@ -26,14 +26,14 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreLlmTypes
 %requires QoreRagTypes
 
 module CohereRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,10 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_2 CohereRestClient v1.2
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection CohereRestClientv1_1 CohereRestClient v1.1
     - @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider" extracts text from
@@ -378,11 +382,11 @@ public class CohereRestConnection inherits RestClient::RestConnection {
     }
 
     private CohereRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CohereRestClient(getConnectionOptions(rtopts), !connect);
+        return new CohereRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new CohereRestClientIo(getConnectionOptions(rtopts));
+        return new CohereRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

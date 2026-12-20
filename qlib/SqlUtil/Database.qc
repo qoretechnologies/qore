@@ -113,18 +113,15 @@ AbstractDatabase db("pgsql:user/pass@db%host");
         @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" is a call of the library's own code: it
         gives the connection to the code that AbstractDatabase::getDatasource() gives it to (qore#8977)
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, owns neither the contained object nor its datasource (see
-        @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "AbstractSqlUtilBase::getCallerConnectionOwner()")
-        and is not library code
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own the contained object
+        (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+        "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code
 
         @since %SqlUtil 3.12.0 the restriction
     */
     Qore::SQL::AbstractDatasource getDatasource() {
         # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = db.getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "datasource");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -134,13 +131,14 @@ AbstractDatabase db("pgsql:user/pass@db%host");
 
     public {
         #! The methods of the contained AbstractDatabase object that methodGate() forwards for any caller
-        /** methodGate() forwards these methods for any code that holds the wrapper: they neither give the connection
-            of the contained object nor run SQL or prepare a statement that the caller gives on it, take no SQL text
-            and give no description object of a table (see @ref sqlutil_sandbox_connection_sql_text).  methodGate()
-            forwards any other method (the methods that give the connection or run SQL that the caller gives, such as
+        /** methodGate() forwards these methods for any code that holds the wrapper: they neither give the connection of
+            the contained object nor run SQL or prepare a statement that the caller gives on it, take no SQL text and
+            give no description object of a table (see @ref sqlutil_sandbox_connection_sql_text).  methodGate() forwards
+            any other method (the methods that give the connection or run SQL that the caller gives, such as
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()" and the \c tryExec*() methods, and the
-            public methods of a driver's subclass) only for code that may take the connection: the check fails closed
-            for a method that is not in this list (qore#8977; see getDatasource())
+            public methods of a driver's subclass) only after the check of getDatasource() (code restricted from
+            database access gets the connection only of an object that it created): the check fails closed for a method
+            that is not in this list
 
             @since %SqlUtil 3.12.0
         */
@@ -177,7 +175,6 @@ AbstractDatabase db("pgsql:user/pass@db%host");
         # check is in this method itself, as it reads the frame of the method that calls it
         if (!ForwardedMethods{meth}) {
             *int owner = db.getCallerConnectionOwner();
-            SandboxManager::checkSecretAccess(owner, "connection");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());

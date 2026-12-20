@@ -31,12 +31,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module DeelRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Deel REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -96,6 +96,10 @@ Center|\c oauth2_client_id, \c oauth2_client_secret
     client does not try to run the OAuth2 flow.
 
     @section deelrestclientrelnotes Release Notes
+
+    @subsection deelrestclientv1_2 DeelRestClient v1.2
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection deelrestclientv1_1 DeelRestClient v1.1
     - added OAuth2 authorization code authentication with refresh tokens as the first alternative of the
@@ -526,14 +530,14 @@ public class DeelRestConnection inherits RestClient::RestConnection {
         @return a @ref DeelRestClient object
     */
     private DeelRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DeelRestClient(getConnectionOptions(rtopts), !connect);
+        return new DeelRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since DeelRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DeelRestClientIo(getConnectionOptions(rtopts));
+        return new DeelRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

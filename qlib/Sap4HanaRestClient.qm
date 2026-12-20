@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.2
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 2.0
 
 module Sap4HanaRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling SAP4Hana REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section sap4hanarestclientrelnotes Release Notes
+
+    @subsection sap4hanarestclientv1_3 Sap4HanaRestClient v1.3
+    - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
+      lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection sap4hanarestclientv1_2 Sap4HanaRestClient v1.2
     - @ref Sap4HanaRestClient::Sap4HanaRestConnection::getOAuth2Options() "Sap4HanaRestConnection::getOAuth2Options()"
@@ -361,14 +365,9 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %SapRestClient 2.0
+    /** @since %SapRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        # check the caller directly because this override does not call the base getter (qore#9206)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};
@@ -383,14 +382,14 @@ public class Sap4HanaRestConnection inherits RestClient::RestConnection {
         @return a @ref Sap4HanaRestClient::Sap4HanaRestClient "Sap4HanaRestClient" object
     */
     private Sap4HanaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new Sap4HanaRestClient(getConnectionOptions(rtopts), !connect);
+        return new Sap4HanaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since Sap4HanaRestClient 1.2
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new Sap4HanaRestClientIo(getConnectionOptions(rtopts));
+        return new Sap4HanaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

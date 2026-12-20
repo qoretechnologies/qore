@@ -184,15 +184,9 @@ public bool sub get_mod_caller_scoped() {
     @ref sandbox_lent_ownership).  Code that may not receive the host's secrets therefore gets connection objects from
     the functions above only from modules that resolve names for it, and other connection objects only when trusted code
     lends or grants them or when it creates them itself; other restricted code can look up the host's connections
-    itself.  A host that wants restricted code to use a connection without its credentials lends it a data provider or a
-    client created from the connection instead: a data provider does not give restricted code that it is lent the
-    connection object that it was created from, nor credentials that it keeps itself, while restricted code that created
-    the data provider itself gets them (see
-    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-    "AbstractConnection::checkCallerMayReceiveConnection()"), and a client, also the client that a data provider uses
-    and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
-    returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends
-    them with it.
+    itself.  Lending an object that holds a connection (a data provider or a client created from the connection) lends
+    the connection with it in the same way: the code that holds the object can take the connection object, its client
+    and the credentials that the object holds.
 
     Connection provider modules declared in the \c "QORE_CONNECTION_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
@@ -315,6 +309,22 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       also for a copy of the module that code with restricting parse options and no sandbox loads by path, where it
       was skipped only for code that a sandbox governs
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - removed \c AbstractConnection::checkCallerMayReceiveConnection() and the owner checks of the ping state methods
+      (@ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
+      @ref ConnectionProvider::AbstractConnection::handlePingFailed() "handlePingFailed()" no longer raise
+      \c PERMISSION-DENIED): code that is lent a connection or an object created from one now gets the connection and
+      its credentials, and changes its ping state and (unless restricted from \c NETWORK) its target — every other
+      holder of that same connection object sees those changes, so hosts must lend each tenant an object of its own (a
+      copy, or a wrapper that exposes only what that tenant needs), never one shared across tenants or with the host's
+      own later use (see @ref sandbox_lent_ownership); the new
+      @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+      "AbstractConnection::callerMayUpdateStoredOptions()" tells a connection class whether its caller may change the
+      options that the creator of the connection stores (not code that did not create the connection and that is
+      sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK functional
+      domain), and
+      @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()"
+      calls the new \c checkUpdateOptionsCaller() before it changes the callback, which a class whose callback
+      persists those options overrides to refuse code that was lent the object
 
     @section connectionprovider_3_8 ConnectionProvider 3.8
     - security fix: a callback of restricted or sandboxed code given to

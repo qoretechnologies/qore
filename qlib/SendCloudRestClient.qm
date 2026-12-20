@@ -35,13 +35,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires DataProvider
 
 module SendCloudRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "SendCloud REST client module";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -125,6 +125,10 @@ one hour|\c oauth2_client_id, \c oauth2_client_secret
     removed, so that the client does not request a token.
 
     @section sendcloudrestclientrelnotes Release Notes
+
+    @subsection sendcloudrestclientv1_2 SendCloudRestClient v1.2
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection sendcloudrestclientv1_1 SendCloudRestClient v1.1
     - added OAuth2 client credentials authentication as the first alternative of the connection, with the HTTP
@@ -876,7 +880,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
         @return a @ref SendCloudRestClient object
     */
     private SendCloudRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SendCloudRestClient(getConnectionOptions(rtopts), !connect);
+        return new SendCloudRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
@@ -885,7 +889,7 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
         @since SendCloudRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SendCloudRestClientIo(getConnectionOptions(rtopts));
+        return new SendCloudRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -293,7 +293,7 @@ class AbstractTableDropColumnTest inherits QUnit::Test {
             \implicitDdlFailureTest());
         addTestCase("missing column throws COLUMN-ERROR and releases lock", \missingColumnErrorTest());
         addTestCase("option validation runs before locking and rejects unknown keys", \optionValidationTest());
-        addTestCase("PO_NO_EXTERNAL_INFO non-owner caller receives PERMISSION-DENIED", \noExternalInfoGuardTest());
+        addTestCase("PO_NO_EXTERNAL_INFO caller that was lent the table drops the column", \noExternalInfoGuardTest());
         set_return_value(main());
     }
 
@@ -871,12 +871,12 @@ hash<auto> sub try_drop(AbstractTable t, string cname) {
             DropColumnProbeTable t = makeTable(ds, True, in_db);
             assertTrue(t.describe().hasKey("notes_2"), "precondition: column present");
 
+            # lending the table authorizes the borrower to change it as the host does
             hash<auto> res = restricted.callFunction("try_drop", t, "notes_2");
-            assertFalse(res.ok, sprintf("inDb=%y: restricted caller refused", in_db));
-            assertEq("PERMISSION-DENIED", res.err, sprintf("inDb=%y: exact error code", in_db));
-            assertEq((), ds.events, sprintf("inDb=%y: no DB calls", in_db));
-            assertEq(0, t.unlocked_calls, sprintf("inDb=%y: unlocked helper not reached", in_db));
-            assertTrue(t.describe().hasKey("notes_2"), sprintf("inDb=%y: column untouched", in_db));
+            assertTrue(res.ok, sprintf("inDb=%y: the borrower drops the column: %s: %s", in_db, res.err, res.desc));
+            list<string> expected_events = in_db ? ((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",)) : ();
+            assertEq(expected_events, ds.events, sprintf("inDb=%y: the DDL of the drop", in_db));
+            assertFalse(t.describe().hasKey("notes_2"), sprintf("inDb=%y: column dropped", in_db));
             assertFalse(t.isLockHeld(), sprintf("inDb=%y: mutex not held", in_db));
         }
     }
