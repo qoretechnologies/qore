@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.12";
+    version = "1.13";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -493,6 +493,12 @@ class MyHandler inherits AbstractHttpRequestHandler {
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
 
+    @section httputil1_13 HttpServerUtil 1.13
+    - the classes of the sockets of a request that the dispatch capability of a host registers
+      (\c registerStreamViewClass()) are a checked process-wide registration: code that acts for sandboxed code cannot
+      add one either (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+
     @section httputil1_12 HttpServerUtil 1.12
     - the masking functions are implemented by the masking functions of the \c Logger module, with the same
       results, so that modules can mask what they log without requiring this module; the error of an IP address
@@ -507,10 +513,6 @@ class MyHandler inherits AbstractHttpRequestHandler {
       parsed as URLs (quoted, in a parameter, a \c Refresh value without \c url=, with backslashes, or without
       \c "//" in a \c Location header)
       (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
-    - the classes of the sockets of a request that the dispatch capability of a host registers
-      (\c registerStreamViewClass()) are a checked process-wide registration: code that acts for sandboxed code cannot
-      add one either (see @ref sandbox_process_wide_registries;
-      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section httputil1_11 HttpServerUtil 1.11
     - the handler tables of the server modules (the persistent-thread handlers, the handler thread contexts and the

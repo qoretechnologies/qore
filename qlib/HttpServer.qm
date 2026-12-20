@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.11";
+    version = "1.12";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -542,6 +542,12 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
+    @section http1_12 HttpServer 1.12
+    - the logger that an @ref HttpServer::HttpServer "HttpServer" sets on the process-wide async I/O controller is
+      checked and marked as registered, so that sandboxed code cannot change it unchecked; one that trusted sandboxed
+      code created is set if it holds nothing that a sandbox governs (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+
     @section http1_11 HttpServer 1.11
     - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
       are logged masked, as they can carry credentials
@@ -573,10 +579,6 @@ log("started listener on %s", lh.desc);
     - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
       not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
       socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
-    - the logger that an @ref HttpServer::HttpServer "HttpServer" sets on the process-wide async I/O controller is
-      checked and marked as registered, so that sandboxed code cannot change it unchecked; one that trusted sandboxed
-      code created is set if it holds nothing that a sandbox governs (see @ref sandbox_process_wide_registries;
-      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
