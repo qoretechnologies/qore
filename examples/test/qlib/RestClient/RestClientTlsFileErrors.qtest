@@ -1,0 +1,101 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - open and read errors of the files of the client certificate and key options
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  A file of the ssl_cert_path or ssl_key_path option of HTTPClient, RestClient or RestClientIo that cannot be read
+    raises the error of the open or the read, with a message that names the option and the cause, but not the path,
+    which is a path of the system that runs the client (qore#9124)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires FsUtil
+%requires FileLocationHandler
+%requires RestClient
+%requires RestClientIo
+%exec-class RestClientTlsFileErrorsTest
+
+class RestClientTlsFileErrorsTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("rest-tls-file-errors-");
+        #! the clients: label -> closure (options) creating a client
+        hash<string, code> clients = {
+            "HTTPClient": sub (hash<auto> opts) {
+                new HTTPClient({"url": "https://127.0.0.1:1"} + opts);
+            },
+            "RestClient": sub (hash<auto> opts) {
+                new RestClient({"url": "https://127.0.0.1:1"} + opts, True);
+            },
+            "RestClientIo": sub (hash<auto> opts) {
+                new RestClientIo({"url": "https://127.0.0.1:1"} + opts);
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("RestClient TLS file errors", "1.0") {
+        addTestCase("a missing file", \missingFile());
+        addTestCase("a directory", \directory());
+        set_return_value(main());
+    }
+
+    #! checks that each client refuses the path for each option with the error of its read, without the path
+    private check(string path, string what) {
+        # the error codes of the reads: the File class reads the files of HTTPClient and RestClient, and
+        # FileLocationHandler those of RestClientIo
+        string file_err;
+        auto file_errno;
+        try {
+            File f();
+            f.open2(path);
+            f.read(-1);
+            fail(what + ": the premise: the file is read");
+        } catch (hash<ExceptionInfo> ex) {
+            file_err = ex.err;
+            file_errno = ex.arg;
+        }
+        string location_err;
+        auto location_errno;
+        try {
+            FileLocationHandler::getTextFileFromLocation(path);
+            fail(what + ": the premise: the location is read");
+        } catch (hash<ExceptionInfo> ex) {
+            location_err = ex.err;
+            location_errno = ex.arg;
+        }
+        # the error number of the read is kept as the argument of the error
+        assertEq(NT_INT, file_errno.typeCode(), what + ": the premise: the file error has an error number");
+        assertEq(NT_INT, location_errno.typeCode(), what + ": the premise: the location error has an error number");
+        foreach hash<auto> i in (clients.pairIterator()) {
+            foreach string opt in ("ssl_cert_path", "ssl_key_path") {
+                string label = sprintf("%s: %s: %s", what, i.key, opt);
+                try {
+                    i.value({opt: path});
+                    fail(label + ": accepted");
+                } catch (hash<ExceptionInfo> ex) {
+                    string text = sprintf("%s: %s %y", ex.err, ex.desc, ex.arg);
+                    assertEq(i.key == "RestClientIo" ? location_err : file_err, ex.err, label + ": " + text);
+                    assertEq(i.key == "RestClientIo" ? location_errno : file_errno, ex.arg,
+                        label + ": the error number: " + text);
+                    assertRegex(opt, ex.desc, label + ": the option is named: " + text);
+                    assertFalse(text.find(path) >= 0, label + ": the path is not shown: " + text);
+                    assertFalse(text.find(basename(path)) >= 0, label + ": the file name is not shown: " + text);
+                }
+            }
+        }
+    }
+
+    missingFile() {
+        check(join_paths(tmp.path, "missing-client-9124.pem"), "missing file");
+    }
+
+    directory() {
+        string dir = join_paths(tmp.path, "dir-client-9124.pem");
+        mkdir(dir);
+        check(dir, "directory");
+    }
+}

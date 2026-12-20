@@ -1,0 +1,964 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of HTTP connections with a CA file and without the SSL_CERT_* environment
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  HttpConnection, the connections based on HttpBasedConnection, the WebSocket, ServerSentEvent, DataStream, IMAP,
+    POP3, SMTP, MLLP, Redis and Memcached connections take the ssl_ca_file option; a file at a path that holds a
+    private key or no PEM certificate is refused when the connection is created, with CONNECTION-OPTION-ERROR naming
+    the option but neither the path nor the content, as by the REST connections (RestClient/RestConnectionCaFileCheck
+    .qtest); a file that cannot be read is left to the handshake, and the file is not read for restricted code; a
+    location with a scheme (file://) and the ssl_ca_cert_data option are checked by the same rule
+    (HttpClientIo::http_client_ca_data_has_private_key(): OpenSSL's PEM reader, a BEGIN line of a private key label
+    anywhere in a line, binary data in PEM text and a DER certificate with more bytes after it), when the client is
+    created and when the connection is created, so that the same content gives the same result in every form
+    (qore#9124, qore#8969)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires JsonRpcConnection
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires DataStreamClientIo
+%requires ImapClient
+%requires Pop3Client
+%requires MllpUtil
+%requires RedisDataProvider
+%requires MemcachedDataProvider
+%requires SmtpClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class HttpConnectionCaFileCheckTest
+
+class CaOkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": "text/plain"}, "body": "ok"};
+    }
+}
+
+class HttpConnectionCaFileCheckTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+        #! the connections: label -> closure (options) returning a new connection
+        hash<string, code> conns;
+    }
+
+    constructor() : QUnit::Test("HTTP connection CA file check", "1.0") {
+        addTestCase("a key file is refused", \keyFile());
+        addTestCase("a file without a certificate is refused", \notCertificate());
+        addTestCase("a valid CA is accepted", \validCa());
+        addTestCase("bundles of certificates are accepted", \bundles());
+        addTestCase("the forms of a private key block", \keyForms());
+        addTestCase("a file of begin words in one line is checked in linear time", \unclosedBegins());
+        addTestCase("a large CRL is checked in linear time", \largeCrls());
+        addTestCase("a file larger than 8 MiB is refused", \largeFile());
+        addTestCase("a missing file is left to the handshake", \missingFile());
+        addTestCase("a file is not read for restricted code", \restrictedCode());
+        addTestCase("a file is not read for code without file-system access", \noFilesystem());
+        addTestCase("a location and CA data are checked with OpenSSL's reader", \locationAndData());
+        addTestCase("one rule on every route of the CA certificates", \oneRule());
+        addTestCase("the CA bundles of the system are accepted", \systemBundles());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the connection's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new CaOkHandler());
+        }
+        conns = {
+            "http": AbstractConnection sub (hash<auto> opts) {
+                return new HttpConnection("http-ca", "", s.url, {}, opts);
+            },
+            "http from config": AbstractConnection sub (hash<auto> opts) {
+                return new HttpConnection({"name": "http-ca", "url": s.url, "opts": opts});
+            },
+            "jsonrpc": AbstractConnection sub (hash<auto> opts) {
+                return new JsonRpcConnection("jsonrpc-ca", "", s.url, {}, opts);
+            },
+            "jsonrpc from config": AbstractConnection sub (hash<auto> opts) {
+                return new JsonRpcConnection({"name": "jsonrpc-ca", "url": s.url, "opts": opts});
+            },
+            "ws": AbstractConnection sub (hash<auto> opts) {
+                return new WebSocketConnectionObject("ws-ca", "", "wss://127.0.0.1:1/", {}, opts);
+            },
+            "ws from config": AbstractConnection sub (hash<auto> opts) {
+                return new WebSocketConnectionObject({"name": "ws-ca", "url": "wss://127.0.0.1:1/", "opts": opts});
+            },
+            # the ServerSentEvent connection takes HttpConnection's options, but inherits AbstractConnectionWithInfo
+            "sse": AbstractConnection sub (hash<auto> opts) {
+                return new ServerSentEventConnection("sse-ca", "", "sses://127.0.0.1:1/", {}, opts);
+            },
+            "sse from config": AbstractConnection sub (hash<auto> opts) {
+                return new ServerSentEventConnection({"name": "sse-ca", "url": "sses://127.0.0.1:1/", "opts": opts});
+            },
+            # the DataStream connection takes RestConnection's options, but inherits AbstractConnectionWithInfo
+            "dsio": AbstractConnection sub (hash<auto> opts) {
+                return new DataStreamConnectionIo("dsio-ca", "", "dsios://127.0.0.1:1/", {}, opts);
+            },
+            "dsio from config": AbstractConnection sub (hash<auto> opts) {
+                return new DataStreamConnectionIo({"name": "dsio-ca", "url": "dsios://127.0.0.1:1/", "opts": opts});
+            },
+            # the connections that build a trust store of the option when their client is created
+            "imap": AbstractConnection sub (hash<auto> opts) {
+                return new ImapConnection("imap-ca", "", "imaps://127.0.0.1:1", {}, opts);
+            },
+            "imap from config": AbstractConnection sub (hash<auto> opts) {
+                return new ImapConnection({"name": "imap-ca", "url": "imaps://127.0.0.1:1", "opts": opts});
+            },
+            "pop3": AbstractConnection sub (hash<auto> opts) {
+                return new Pop3Connection("pop3-ca", "", "pop3s://127.0.0.1:1", {}, opts);
+            },
+            "pop3 from config": AbstractConnection sub (hash<auto> opts) {
+                return new Pop3Connection({"name": "pop3-ca", "url": "pop3s://127.0.0.1:1", "opts": opts});
+            },
+            "mllp": AbstractConnection sub (hash<auto> opts) {
+                return new MllpConnection("mllp-ca", "", "mllps://127.0.0.1:1", {}, opts);
+            },
+            "mllp from config": AbstractConnection sub (hash<auto> opts) {
+                return new MllpConnection({"name": "mllp-ca", "url": "mllps://127.0.0.1:1", "opts": opts});
+            },
+            "redis": AbstractConnection sub (hash<auto> opts) {
+                return new RedisConnection("redis-ca", "", "rediss://127.0.0.1:1", {}, opts);
+            },
+            "redis from config": AbstractConnection sub (hash<auto> opts) {
+                return new RedisConnection({"name": "redis-ca", "url": "rediss://127.0.0.1:1", "opts": opts});
+            },
+            "memcached": AbstractConnection sub (hash<auto> opts) {
+                return new MemcachedConnection("memcached-ca", "", "memcacheds://127.0.0.1:1", {}, opts);
+            },
+            "memcached from config": AbstractConnection sub (hash<auto> opts) {
+                return new MemcachedConnection({"name": "memcached-ca", "url": "memcacheds://127.0.0.1:1",
+                    "opts": opts});
+            },
+            # SmtpClient takes ssl_ca_file back after it removes the other trust options (the blind review of the GB
+            # delivery: it was checked only when its client was created)
+            "smtp": AbstractConnection sub (hash<auto> opts) {
+                return new SmtpConnection("smtp-ca", "", "smtps://127.0.0.1:1", {}, opts);
+            },
+            "smtp from config": AbstractConnection sub (hash<auto> opts) {
+                return new SmtpConnection({"name": "smtp-ca", "url": "smtps://127.0.0.1:1", "opts": opts});
+            },
+        };
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! writes a file in the test's directory and returns its path
+    private string writeFile(string name, data content) {
+        string file = tmp_location() + DirSep + sprintf("%s-%d", name, getpid());
+        File f();
+        f.open2(file, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(content);
+        f.close();
+        return file;
+    }
+
+    #! checks that creating each connection with the CA file raises CONNECTION-OPTION-ERROR naming the option
+    private refused(string file, string pattern, *list<string> secrets) {
+        foreach hash<auto> i in (conns.pairIterator()) {
+            try {
+                i.value({"ssl_ca_file": file});
+                fail(i.key + ": accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                string msg = ex.err + ": " + ex.desc;
+                assertEq("CONNECTION-OPTION-ERROR", ex.err, i.key + ": " + msg);
+                assertRegex("ssl_ca_file", msg, i.key + ": the option is named");
+                assertRegex(pattern, msg, i.key);
+                assertFalse(msg.find(file) >= 0, i.key + ": the path is not shown");
+                foreach string secret in (secrets) {
+                    assertFalse(msg.find(secret) >= 0, i.key + ": the content is not shown");
+                }
+            }
+        }
+    }
+
+    keyFile() {
+        checkPki();
+        refused(s.client_key_file, "private key", (s.client_key.substr(40, 32),));
+        # also with certificates in the file
+        string both = writeFile("ca-and-key.pem", s.pki.ca_pem + "\n" + s.client_key);
+        on_exit unlink(both);
+        refused(both, "private key");
+        # an encrypted key too
+        refused(s.client_enc_key_file, "private key");
+    }
+
+    notCertificate() {
+        checkPki();
+        string file = writeFile("not-a-ca.pem", "this is not a certificate secret-9124\n");
+        on_exit unlink(file);
+        refused(file, "does not hold certificates", ("secret-9124",));
+    }
+
+    #! checks that each connection accepts the CA file
+    private accepted(string file, string what) {
+        foreach hash<auto> i in (conns.pairIterator()) {
+            assertTrue(i.value({"ssl_ca_file": file}) instanceof AbstractConnection, what + ": " + i.key);
+        }
+    }
+
+    bundles() {
+        checkPki();
+        string bundle = s.pki.ca_pem + "\n" + s.client_cert;
+        string file = writeFile("ca-bundle.pem", bundle);
+        on_exit unlink(file);
+        accepted(file, "bundle");
+        # with CRLF line ends
+        string crlf = writeFile("ca-bundle-crlf.pem", replace(bundle, "\n", "\r\n"));
+        on_exit unlink(crlf);
+        accepted(crlf, "CRLF bundle");
+        # the handshake verifies the server with it
+        HttpConnection c("http-ca", "", s.url, {}, {"ssl_ca_file": crlf, "ssl_verify_cert": True});
+        assertEq("ok", c.get(False).get("/"));
+        # a BEGIN line of a private key label anywhere in a line, also in a comment, is refused (the blind review of
+        # the GB delivery: the rule took only a BEGIN line at the start of a line)
+        string comment = writeFile("ca-bundle-comment.pem", "# no -----BEGIN PRIVATE KEY----- here\n" + bundle);
+        on_exit unlink(comment);
+        refused(comment, "private key");
+        # a key block in a CRLF bundle is refused
+        string crlf_key = writeFile("ca-bundle-crlf-key.pem", replace(bundle + "\n" + s.client_key, "\n", "\r\n"));
+        on_exit unlink(crlf_key);
+        refused(crlf_key, "private key", (s.client_key.substr(40, 32),));
+    }
+
+    #! the body lines of the PEM block of the client key, without its BEGIN and END lines
+    private list<string> keyBody() {
+        list<string> lines = select s.client_key.split("\n"), $1.val() && $1 !~ /^-----/;
+        assertTrue(elements lines > 2, "the premise: the key has a body");
+        return lines;
+    }
+
+    #! the CA certificate in DER format
+    private binary caDer() {
+        return (new SSLCertificate(s.pki.ca_pem)).getDER();
+    }
+
+    #! the client key in DER format
+    private binary keyDer() {
+        return (new SSLPrivateKey(s.client_key)).getDER();
+    }
+
+    #! a DER element of the given tag and content
+    private binary tlv(int tag, binary content) {
+        int n = content.size();
+        string len = n < 0x80 ? sprintf("%02x", n) : (n < 0x100 ? sprintf("81%02x", n)
+            : (n < 0x10000 ? sprintf("82%04x", n) : sprintf("83%06x", n)));
+        return parse_hex_string(sprintf("%02x", tag) + len) + content;
+    }
+
+    #! the public key of the client key in PEM format (openssl pkey -pubout)
+    private string publicKey() {
+        string file = tmp_location() + DirSep + sprintf("public-key-%d.pem", getpid());
+        on_exit unlink(file);
+        int rc = system(sprintf("openssl pkey -in '%s' -pubout -out '%s' >/dev/null 2>&1", s.client_key_file, file));
+        assertEq(0, rc, "the premise: openssl writes the public key");
+        return ReadOnlyFile::readTextFile(file);
+    }
+
+    #! the client key in DER format, encrypted (PKCS#8 EncryptedPrivateKeyInfo, openssl pkcs8 -topk8)
+    private binary encryptedKeyDer() {
+        string file = tmp_location() + DirSep + sprintf("encrypted-key-%d.der", getpid());
+        on_exit unlink(file);
+        int rc = system(sprintf("openssl pkcs8 -topk8 -v2 aes-256-cbc -passout pass:test-9124 -in '%s' -outform DER "
+            "-out '%s' >/dev/null 2>&1", s.client_key_file, file));
+        assertEq(0, rc, "the premise: openssl writes the encrypted key");
+        return ReadOnlyFile::readBinaryFile(file);
+    }
+
+    #! a P-256 EC key in DER format (openssl genpkey), small enough for the alias of trust settings
+    private binary ecKeyDer() {
+        string file = tmp_location() + DirSep + sprintf("ec-key-%d.der", getpid());
+        on_exit unlink(file);
+        int rc = system(sprintf("openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER "
+            "-out '%s' >/dev/null 2>&1", file));
+        assertEq(0, rc, "the premise: openssl writes an EC key");
+        binary key = ReadOnlyFile::readBinaryFile(file);
+        assertTrue(key.size() < 256, "the premise: the EC key fits in an alias");
+        new SSLPrivateKey(key);
+        return key;
+    }
+
+    #! a real CRL in PEM format with a revoked certificate and extensions (openssl ca -gencrl)
+    private string realCrl() {
+        TmpDir dir("crl-9124-");
+        string d = dir.path;
+        int rc = system(sprintf("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout '%s/k.pem' "
+            "-out '%s/c.pem' -subj /CN=crl-ca -days 1 >/dev/null 2>&1", d, d));
+        assertEq(0, rc, "the premise: openssl writes a CA for the CRL");
+        File f();
+        f.open2(d + "/index.txt", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("R\t301231235959Z\t251201000000Z,keyCompromise\t01\tunknown\t/CN=revoked\n");
+        f.close();
+        f.open2(d + "/crlnumber", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("01\n");
+        f.close();
+        f.open2(d + "/ca.cnf", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("[ca]\ndefault_ca = d\n[d]\ndatabase = %s/index.txt\ncrlnumber = %s/crlnumber\n"
+            "default_md = sha256\ndefault_crl_days = 1\ncrl_extensions = e\n[e]\n"
+            "authorityKeyIdentifier = keyid:always\n", d, d));
+        f.close();
+        rc = system(sprintf("openssl ca -config '%s/ca.cnf' -gencrl -keyfile '%s/k.pem' -cert '%s/c.pem' "
+            "-out '%s/crl.pem' >/dev/null 2>&1", d, d, d, d));
+        assertEq(0, rc, "the premise: openssl writes the CRL");
+        string crl = ReadOnlyFile::readTextFile(d + "/crl.pem");
+        assertRegex("BEGIN X509 CRL", crl, "the premise: a CRL");
+        return crl;
+    }
+
+    #! an X509 CRL block with the given number of revoked entries (a serial number of 8 bytes and a date each)
+    private string largeCrl(int entries) {
+        binary list;
+        for (int i = 0; i < entries; ++i) {
+            list += tlv(0x30, tlv(0x02, parse_hex_string(sprintf("01%014x", i))) + tlv(0x17, binary("251201000000Z")));
+        }
+        binary alg = tlv(0x30, tlv(0x06, <2a8648ce3d040302>));
+        binary name = tlv(0x30, tlv(0x31, tlv(0x30, tlv(0x06, <550403>) + tlv(0x0c, binary("crl-ca")))));
+        binary tbs = tlv(0x30, tlv(0x02, <01>) + alg + name + tlv(0x17, binary("251201000000Z")) + tlv(0x30, list));
+        return derBlock("X509 CRL", tlv(0x30, tbs + alg + tlv(0x03, <00> + tlv(0x30, tlv(0x02, <01>) + tlv(0x02, <02>)))));
+    }
+
+    #! the client key in DER format cut into pieces of 60 bytes, each in an element of the given tag
+    private binary keyPieces(int tag) {
+        binary key = keyDer();
+        binary rv;
+        for (int i = 0; i < key.size(); i += 60) {
+            rv += tlv(tag, key.substr(i, 60));
+        }
+        return rv;
+    }
+
+    #! a PEM block of the given label with the given data
+    private string derBlock(string label, binary der) {
+        return "-----BEGIN " + label + "-----\n" + make_base64_string(der, 64) + "\n-----END " + label + "-----\n";
+    }
+
+    #! the CA certificate as a TRUSTED CERTIFICATE with trust settings (openssl x509 -addtrust)
+    private string trustedCa() {
+        string file = tmp_location() + DirSep + sprintf("trusted-ca-%d.pem", getpid());
+        on_exit unlink(file);
+        int rc = system(sprintf("openssl x509 -in '%s' -addtrust serverAuth -addreject clientAuth -setalias ca-alias "
+            "-out '%s' >/dev/null 2>&1", s.pki.ca_file, file));
+        assertEq(0, rc, "the premise: openssl writes a trusted certificate");
+        string pem = ReadOnlyFile::readTextFile(file);
+        assertRegex("BEGIN TRUSTED CERTIFICATE", pem, "the premise: a trusted certificate");
+        return pem;
+    }
+
+    #! a key block with the given label and line end
+    private string keyBlock(string label, string eol = "\n", string begin_tail = "", string end_tail = "") {
+        return "-----BEGIN " + label + "-----" + begin_tail + eol + keyBody().join(eol) + eol + "-----END " + label
+            + "-----" + end_tail + eol;
+    }
+
+    #! a key block whose BEGIN and END lines end with the given bytes after their closing dashes
+    private binary keyBlockTail(string label, binary tail) {
+        return binary("-----BEGIN " + label + "-----") + tail + binary("\n" + keyBody().join("\n") + "\n-----END "
+            + label + "-----") + tail + binary("\n");
+    }
+
+    #! the client key, encrypted in the traditional form (with Proc-Type and DEK-Info headers), with the given label
+    private string encTradKey(string label) {
+        string file = tmp_location() + DirSep + sprintf("enc-trad-%d.key", getpid());
+        on_exit unlink(file);
+        int rc = system(sprintf("openssl pkey -in '%s' -traditional -aes256 -passout pass:enc-pass-9124 -out '%s' "
+            ">/dev/null 2>&1", s.client_key_file, file));
+        assertEq(0, rc, "the premise: openssl encrypts the key in the traditional form");
+        string pem = ReadOnlyFile::readTextFile(file);
+        assertRegex("DEK-Info", pem, "the premise: a traditional encrypted key");
+        return regex_subst(pem, "-----(BEGIN|END) [A-Z ]*PRIVATE KEY-----", "-----$1 " + label + "-----", RE_Global);
+    }
+
+    #! a key block whose BEGIN line (and END line if \a both) ends with the given bytes after its closing dashes
+    private binary tailBlock(binary tail, bool both) {
+        return binary("-----BEGIN PRIVATE KEY-----") + tail + binary("\n" + keyBody().join("\n")
+            + "\n-----END PRIVATE KEY-----") + (both ? tail : binary()) + <0a>;
+    }
+
+    keyForms() {
+        checkPki();
+        string ca = s.pki.ca_pem;
+        string crlf_ca = replace(ca, "\n", "\r\n");
+        string key = keyBlock("PRIVATE KEY");
+        string secret = keyBody()[1];
+        # files with a key that OpenSSL reads: refused
+        hash<string, data> key_files = {
+            "PKCS#8": ca + key,
+            "traditional RSA": ca + keyBlock("RSA PRIVATE KEY"),
+            "EC": ca + keyBlock("EC PRIVATE KEY"),
+            "EC with parameters": ca + "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n"
+                + keyBlock("EC PRIVATE KEY"),
+            "DSA": ca + keyBlock("DSA PRIVATE KEY"),
+            "OpenSSH": ca + keyBlock("OPENSSH PRIVATE KEY"),
+            "encrypted PKCS#8": ca + keyBlock("ENCRYPTED PRIVATE KEY"),
+            "encrypted traditional": ca + "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"
+                "DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\n" + keyBody().join("\n")
+                + "\n-----END RSA PRIVATE KEY-----\n",
+            "the client key file": s.client_key,
+            "encrypted client key file": ReadOnlyFile::readTextFile(s.client_enc_key_file),
+            "CRLF": crlf_ca + keyBlock("PRIVATE KEY", "\r\n"),
+            "mixed line ends": crlf_ca + "-----BEGIN PRIVATE KEY-----\r\n" + keyBody().join("\n")
+                + "\r\n-----END PRIVATE KEY-----\n",
+            "key before the certificates": key + ca,
+            "key without a line end at the end": ca + key.substr(0, -1),
+            "blank line after BEGIN": ca + "-----BEGIN PRIVATE KEY-----\n\n" + keyBody().join("\n")
+                + "\n-----END PRIVATE KEY-----\n",
+            "spaces and tabs after BEGIN": ca + keyBlock("PRIVATE KEY", "\n", " \t "),
+            "spaces after END": ca + keyBlock("PRIVATE KEY", "\n", "", "  "),
+            # OpenSSL strips every trailing space, tab, CR, form feed, vertical tab and NUL of a BEGIN or END line
+            "a file converted to CRLF twice": replace(crlf_ca + keyBlock("PRIVATE KEY", "\r\n"), "\r\n", "\r\r\n"),
+            "a key converted to CRLF twice": ca + keyBlock("PRIVATE KEY", "\r\r\n"),
+            "CR and space before the line ends": ca + keyBlock("PRIVATE KEY", "\n", "\r ", "\r "),
+            "form feed, vertical tab and NUL before the line ends": binary(ca + "-----BEGIN PRIVATE KEY-----")
+                + <0c0b> + binary("\n" + keyBody().join("\n") + "\n-----END PRIVATE KEY-----") + <00> + binary("\n"),
+            # OpenSSL's PEM reader (the seat-2 review of fu3): a UTF-8 BOM before every BEGIN line, any byte up to a
+            # space after the closing dashes (and from 0x80 where char is signed), a line that ends at a NUL byte
+            # (fgets()), a long line read in chunks of 254 bytes
+            "a UTF-8 BOM before a later BEGIN line": binary(ca) + <efbbbf> + binary(key),
+            "a BOM before a later traditional RSA key": binary(ca) + <efbbbf> + binary(keyBlock("RSA PRIVATE KEY")),
+            "control bytes after the closing dashes": binary(ca) + keyBlockTail("PRIVATE KEY", <011b>),
+            "control and space bytes after the closing dashes": binary(ca) + keyBlockTail("PRIVATE KEY", <1f200d>),
+            "high bytes after the closing dashes": binary(ca) + keyBlockTail("PRIVATE KEY", <80ff>),
+            "text after a NUL after the closing dashes": binary(ca) + keyBlockTail("PRIVATE KEY", <006a756e6b>),
+            "text after a NUL after BEGIN only": binary(ca + "-----BEGIN PRIVATE KEY-----") + <006a756e6b>
+                + binary("\n" + keyBody().join("\n") + "\n-----END PRIVATE KEY-----\n"),
+            "a BEGIN line after 254 bytes of a line": ca + strmul("x", 254) + key,
+            # OpenSSL's labels of a private key in a CA file (the seat-1 review of fu3): any label that ends in
+            # "PRIVATE KEY" (PEM_X509_INFO_read_bio()), its prefix in any case and with any characters
+            "a lower-case algorithm prefix": ca + keyBlock("rsa PRIVATE KEY"),
+            "a mixed-case algorithm prefix": ca + keyBlock("Rsa PRIVATE KEY"),
+            "a label with a dash": ca + keyBlock("FOO-RSA PRIVATE KEY"),
+            "a label with an underscore": ca + keyBlock("RSA_X PRIVATE KEY"),
+            "a label without a space before PRIVATE KEY": ca + keyBlock("XPRIVATE KEY"),
+            # and any label that holds "PRIVATE KEY" (strstr() in PEM_X509_INFO_read_bio(); the fu4 security review)
+            "a label PRIVATE KEYS": ca + keyBlock("PRIVATE KEYS"),
+            "a label PRIVATE KEY BLOB": ca + keyBlock("PRIVATE KEY BLOB"),
+            "a label PRIVATE KEYPAIR": ca + keyBlock("PRIVATE KEYPAIR"),
+            "a label RSA PRIVATE KEY2": ca + keyBlock("RSA PRIVATE KEY2"),
+            "a label RSA PRIVATE KEY X": ca + keyBlock("RSA PRIVATE KEY X"),
+            "an encrypted key with the label RSA PRIVATE KEY Z": ca + encTradKey("RSA PRIVATE KEY Z"),
+            # the line scan: a key that the reader takes as the data of an incomplete object before it
+            "a PRIVATE KEYS key after an unclosed BEGIN line": ca + "-----BEGIN RSA PRIVATE KEY-----\n"
+                + keyBlock("PRIVATE KEYS"),
+
+            "a BEGIN line after 508 bytes of a line": ca + strmul("x", 508) + key,
+            # a BEGIN line of a private key label anywhere in a line, whatever follows it (the blind review of the GB
+            # delivery: OpenSSL's reader does not read these, but the key is in the file)
+            "labels in a comment": "# no -----BEGIN PRIVATE KEY----- and no -----END PRIVATE KEY----- here\n" + ca,
+            "BEGIN without END": ca + "-----BEGIN PRIVATE KEY-----\n" + keyBody().join("\n") + "\n",
+            "labels in the middle of lines": "x -----BEGIN PRIVATE KEY-----\n" + keyBody().join("\n")
+                + "\nx -----END PRIVATE KEY-----\n" + ca,
+            "END of another label": ca + "-----BEGIN PRIVATE KEY-----\n" + keyBody().join("\n")
+                + "\n-----END RSA PRIVATE KEY-----\n",
+            "an indented END line": ca + "-----BEGIN PRIVATE KEY-----\n" + keyBody().join("\n")
+                + "\n -----END PRIVATE KEY-----\n",
+            "text after the dashes of BEGIN and END": ca + keyBlock("PRIVATE KEY", "\n", " x", " x"),
+            "DEL after the dashes of BEGIN and END": binary(ca) + keyBlockTail("PRIVATE KEY", <7f>),
+            "DEL after the dashes of BEGIN": binary(ca) + tailBlock(<7f>, False),
+            "a UTF-8 BOM after a blank line": binary(ca + "\n") + <efbbbf> + binary(key),
+            "a BEGIN line after 253 bytes of a line": ca + strmul("x", 253) + key,
+            "an indented key": ca + join("\n", map "  " + $1, key.split("\n")) + "\n",
+            "a tab-indented key": ca + join("\n", map "\t" + $1, key.split("\n")) + "\n",
+            "text before BEGIN on its line": ca + "text" + key,
+            "CR line ends": replace(ca + key, "\n", "\r"),
+            # binary data in PEM text, and a certificate in DER format with more bytes after it (a key in DER format)
+            "a key in DER format after the certificates": binary(ca) + keyDer(),
+            "a key in DER format after a certificate in DER format": caDer() + keyDer(),
+            # the header of a key in any form and case (the second blind review of the GB delivery)
+            "a lower-case label": ca + keyBlock("rsa private key"),
+            "a mixed-case label": ca + keyBlock("RSA Private Key"),
+            "a label PRIVATEKEY": ca + keyBlock("PRIVATEKEY"),
+            "a BEGIN line with four dashes": ca + replace(key, "-----BEGIN", "----BEGIN"),
+            "a label with two spaces": ca + replace(key, "PRIVATE KEY", "PRIVATE  KEY"),
+            "a tab after BEGIN": ca + replace(key, "BEGIN PRIVATE", "BEGIN\tPRIVATE"),
+            "an SSH2 key": ca + "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\n" + keyBody().join("\n")
+                + "\n---- END SSH2 ENCRYPTED PRIVATE KEY ----\n",
+            # a key in DER format in a PEM block: after the certificate of a certificate block, or as the data of a
+            # block of another label
+            "a key after the certificate of a CERTIFICATE block": ca + derBlock("CERTIFICATE", caDer() + keyDer()),
+            "a key after the certificate of an X509 CERTIFICATE block": ca + derBlock("X509 CERTIFICATE",
+                caDer() + keyDer()),
+            "a key after the certificate of a TRUSTED CERTIFICATE block": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + keyDer()),
+            "a key in DER format in a PUBLIC KEY block": ca + derBlock("PUBLIC KEY", keyDer()),
+            # only the blocks of a file of CA certificates, each of one DER structure, and trust settings too small to
+            # hold a key (the third blind review of the GB delivery)
+            "a key in the key identifier of the trust settings": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0x04, keyDer()))),
+            "a key in the alias of the trust settings": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0x0c, keyDer()))),
+            "other data in the trust settings": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0xa1, tlv(0x04, <00>)))),
+            "a byte and a key in a block of another label": ca + derBlock("FOO", <00> + keyDer()),
+            "a certificate in a block of an unknown label": ca + derBlock("FOO", caDer()),
+            "a certificate and a key in a CRL block": ca + derBlock("X509 CRL", caDer() + keyDer()),
+            "a key in a block of a label with a dash": ca + derBlock("X-Y", keyDer()),
+            "a block with an END line of another label": ca + replace(derBlock("PUBLIC KEY", keyDer()),
+                "-----END PUBLIC KEY-----", "-----END FOO-----"),
+            "a BEGIN line of another label without an END line": ca + "-----BEGIN FOO-----\n"
+                + make_base64_string(keyDer(), 64) + "\n",
+            # trust settings of at most 1 KiB, with one alias, one key identifier and valid object identifiers; no key
+            # wrapped in another DER structure in a block (the fourth blind review of the GB delivery)
+            "a key in the object identifiers of the trusted uses": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0x30, keyPieces(0x06)))),
+            "a key in the object identifiers of the rejected uses": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0xa0, keyPieces(0x06)))),
+            "a key in many key identifiers of the trust settings": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, keyPieces(0x04))),
+            "a small EC key in the alias of the trust settings": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0x0c, ecKeyDer()))),
+            # the end of the ciphertext of an encrypted key: only the size limit of a field refuses it
+            "100 bytes of an encrypted key in the key identifier": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0x04, encryptedKeyDer().substr(-100)))),
+            "300 bytes of an encrypted key in the alias": ca + derBlock("TRUSTED CERTIFICATE",
+                caDer() + tlv(0x30, tlv(0x0c, encryptedKeyDer().substr(-300)))),
+            "a key in a SEQUENCE in a PUBLIC KEY block": ca + derBlock("PUBLIC KEY", tlv(0x30, keyDer())),
+            "a key in an OCTET STRING in a CRL block": ca + derBlock("X509 CRL", tlv(0x04, keyDer())),
+            "a key in a SEQUENCE in a PARAMETERS block": ca + derBlock("EC PARAMETERS", tlv(0x30, keyDer())),
+            "a certificate and a key in a SEQUENCE in a CRL block": ca + derBlock("X509 CRL",
+                tlv(0x30, caDer() + keyDer())),
+            "an encrypted key in a PUBLIC KEY block": ca + derBlock("PUBLIC KEY", encryptedKeyDer()),
+            # a key at any alignment and under any tag in the bytes of a block, and blocks that a file of CA
+            # certificates does not hold (the fifth blind review of the GB delivery)
+            "a byte and a key in an OCTET STRING in a CRL block": ca + derBlock("X509 CRL",
+                tlv(0x30, tlv(0x04, <00> + keyDer()))),
+            "an EC key under another tag in a PUBLIC KEY block": ca + derBlock("PUBLIC KEY",
+                <a0> + ecKeyDer().substr(1)),
+            "a PKCS7 block": ca + derBlock("PKCS7", tlv(0x30, tlv(0x06, <2a864886f70d010702>))),
+            "a CERTIFICATE REQUEST block": ca + derBlock("CERTIFICATE REQUEST", tlv(0x30, tlv(0x02, <00>))),
+            # written with the BOM bytes below
+            "UTF-8 BOM before the key": key + ca,
+            "a key after an unclosed BEGIN line": ca + "-----BEGIN RSA PRIVATE KEY-----\n" + key,
+        };
+        # every byte up to a space (and from 0x80 where char is signed) after the closing dashes, after BEGIN only
+        # and after both lines
+        foreach binary tail in (<01>, <08>, <0e>, <1b>, <1f>, <80>, <a0>, <ff>) {
+            key_files{sprintf("the byte %s after BEGIN", tail.toHex())} = binary(ca) + tailBlock(tail, False);
+            key_files{sprintf("the byte %s after BEGIN and END", tail.toHex())} = binary(ca) + tailBlock(tail, True);
+        }
+        foreach hash<auto> i in (key_files.pairIterator()) {
+            string file = writeFile("key-form.pem", i.key == "UTF-8 BOM before the key"
+                ? <efbbbf> + binary(i.value) : i.value);
+            on_exit unlink(file);
+            try {
+                refused(file, "private key", (secret,));
+            } catch (hash<ExceptionInfo> ex) {
+                fail(i.key + ": " + ex.desc);
+            }
+        }
+        # files without a private key label: accepted (they hold the CA certificate)
+        hash<string, data> plain_files = {
+            "CRLF bundle": crlf_ca + replace(s.client_cert, "\n", "\r\n"),
+            "public key": ca + publicKey(),
+            "a real CRL": ca + realCrl(),
+            "a CRL of 1000 revoked certificates": ca + largeCrl(1000),
+            # a comment that mentions a private key without a BEGIN header
+            "a comment that mentions a private key": "# this file holds no PRIVATE KEY\n" + ca,
+            "EC parameters only": ca + "-----BEGIN EC PARAMETERS-----\nBggqhkjOPQMBBw==\n-----END EC PARAMETERS-----\n",
+            # a tab, a vertical tab and a form feed are white space, not binary data
+            "white space": ca + "\t\x0b\x0c\r\n",
+            # the end-of-file byte and NUL bytes at the end of a legacy file are not binary data
+            "an end-of-file byte at the end": binary(ca) + <1a>,
+            "NUL bytes at the end": binary(ca) + <0000>,
+            # a TRUSTED CERTIFICATE block holds the certificate and its trust settings
+            "a TRUSTED CERTIFICATE with trust settings": trustedCa(),
+            # written with the BOM bytes below
+            "UTF-8 BOM before the certificates": ca,
+        };
+        foreach hash<auto> i in (plain_files.pairIterator()) {
+            string file = writeFile("no-key-form.pem", i.key == "UTF-8 BOM before the certificates"
+                ? <efbbbf> + binary(i.value) : i.value);
+            on_exit unlink(file);
+            accepted(file, i.key);
+        }
+    }
+
+    #! the fewest microseconds that the connections take, in the given number of runs, to check a file of a
+    #! certificate, a comment with "private" and the given words "begin" in one line, with CR line ends (the best run
+    #! is the one least disturbed by the load of the host)
+    private int checkTime(string name, int bytes, int runs) {
+        return checkContentTime(name, "# private\n" + s.pki.ca_pem + strmul("begin \r", bytes / 7), runs,
+            "begin words in one line");
+    }
+
+    #! the fewest microseconds that the connections take, in the given number of runs, to check a file of the given
+    #! content
+    private int checkContentTime(string name, string content, int runs, string what) {
+        string file = writeFile(name, content);
+        on_exit unlink(file);
+        *int best;
+        for (int i = 0; i < runs; ++i) {
+            date start = now_us();
+            accepted(file, what);
+            int us = get_duration_microseconds(now_us() - start);
+            if (!exists best || us < best) {
+                best = us;
+            }
+        }
+        return best;
+    }
+
+    unclosedBegins() {
+        checkPki();
+        # a certificate and about 2 MiB of words "begin" in one line: the check searches the rest of the line after
+        # its first "begin" once (a search to the end of the line from each "begin", as a regular expression of a
+        # BEGIN header anywhere in a line does, takes minutes for such a file of 8 MiB);
+        # the time is compared with that of a file of 256 KiB, so that the bound holds on a slow host and under
+        # valgrind: 8 times the size takes at most 8 times as long when the check is linear (less with the fixed
+        # cost of creating each connection), and 64 times as long when it is quadratic; each is the best of a few
+        # runs, and the bound allows 2.5 times the linear ratio and 50 ms more, so that a quadratic check fails also
+        # when the small file takes only a few milliseconds (64 x 2 ms = 128 ms > 20 x 2 ms + 50 ms)
+        int small = checkTime("unclosed-begins-256k.pem", 256 * 1024, 5);
+        int large = checkTime("unclosed-begins-2m.pem", 2 * 1024 * 1024, 3);
+        assertLt(20 * small + 50000, large, sprintf("%d connections checked 256 KiB in %d us and 2 MiB in %d us",
+            conns.size(), small, large));
+    }
+
+    largeCrls() {
+        checkPki();
+        # a certificate and a CRL of about 128 KiB and 1 MiB (27 bytes for each revoked certificate): the bytes of
+        # the CRL are searched natively for the start of a private key, and only such an element is parsed, so that
+        # the time is linear and small (a walk of every element in Qore code took 5 s for 1 MiB in a debug build);
+        # the bound is that of the BEGIN words above, and the large CRL must be checked in at most 2 s by each
+        # connection
+        int small = checkContentTime("crl-128k.pem", s.pki.ca_pem + largeCrl(4800), 5, "a CRL of 128 KiB");
+        int large = checkContentTime("crl-1m.pem", s.pki.ca_pem + largeCrl(38400), 3, "a CRL of 1 MiB");
+        assertLt(20 * small + 50000, large, sprintf("%d connections checked a CRL of 128 KiB in %d us and of 1 MiB in "
+            "%d us", conns.size(), small, large));
+        assertLt(2000000 * conns.size(), large, "a CRL of 1 MiB is checked in at most 2 s by each connection");
+        # a block of 1 MiB of 63 nested elements, each of which starts with the version of a key and runs to the end
+        # of the data: no element larger than 64 KiB is parsed as a key, so that it takes about as long as the CRL of
+        # the same size (parsing each one, which copies 1 MiB, takes many times as long)
+        binary nested = tlv(0x04, binary(strmul("x", 1024 * 1024)));
+        for (int i = 0; i < 63; ++i) {
+            nested = tlv(0xa0, <020100> + nested);
+        }
+        int candidates = checkContentTime("candidates-1m.pem", s.pki.ca_pem + derBlock("X509 CRL", tlv(0x30, nested)),
+            3, "63 large elements that start with the version of a key");
+        assertLt(3 * large + 50000, candidates, sprintf("%d connections checked a CRL of 1 MiB in %d us and 63 large "
+            "elements in %d us", conns.size(), large, candidates));
+    }
+
+    validCa() {
+        checkPki();
+        foreach hash<auto> i in (conns.pairIterator()) {
+            assertTrue(i.value({"ssl_ca_file": s.pki.ca_file}) instanceof AbstractConnection, i.key);
+        }
+        # the handshake of an HTTP connection verifies the server with the CA file
+        HttpConnection c("http-ca", "", s.url, {}, {"ssl_ca_file": s.pki.ca_file, "ssl_verify_cert": True});
+        assertEq("ok", c.get(False).get("/"));
+        # and refuses it without
+        c = new HttpConnection("http-ca", "", s.url, {}, {"ssl_verify_cert": True});
+        assertThrows("SOCKET-SSL-ERROR", sub () { c.get(False).get("/"); });
+    }
+
+    largeFile() {
+        checkPki();
+        # valid certificates followed by blank lines up to one byte more than 8 MiB: refused for its size; a file of
+        # exactly 8 MiB is read and accepted
+        int max = 8 * 1024 * 1024;
+        string ca = s.pki.ca_pem;
+        string file = writeFile("large-ca.pem", ca + strmul("\n", max + 1 - ca.size()));
+        on_exit unlink(file);
+        refused(file, "larger than 8 MiB");
+        string limit = writeFile("limit-ca.pem", ca + strmul("\n", max - ca.size()));
+        on_exit unlink(limit);
+        accepted(limit, "a file of 8 MiB");
+    }
+
+    missingFile() {
+        checkPki();
+        string file = tmp_location() + DirSep + sprintf("missing-ca-%d.pem", getpid());
+        foreach hash<auto> i in (conns.pairIterator()) {
+            assertTrue(i.value({"ssl_ca_file": file}) instanceof AbstractConnection, i.key);
+        }
+        HttpConnection c("http-ca", "", s.url, {}, {"ssl_ca_file": file, "ssl_verify_cert": True});
+        assertThrows("SOCKET-SSL-ERROR", sub () { c.get(False).get("/"); });
+    }
+
+    #! checks that the exception names the option and the cause, but neither the location nor the content
+    private checkError(hash<ExceptionInfo> ex, string what, string opt, *string location, string secret) {
+        string msg = ex.err + ": " + ex.desc;
+        assertRegex(opt, msg, what + ": the option is named");
+        assertRegex("private key", msg, what);
+        if (location.val()) {
+            assertFalse(msg.find(location) >= 0, what + ": the location is not shown");
+        }
+        assertFalse(msg.find(secret) >= 0, what + ": the content is not shown");
+    }
+
+    locationAndData() {
+        checkPki();
+        string ca = s.pki.ca_pem;
+        string secret = keyBody()[1];
+        # a key that only OpenSSL's PEM reader finds (the expression of a BEGIN line of a private key misses these
+        # labels) and a key that both find, after valid CA certificates, so that only the key check refuses them
+        hash<string, string> forms = {
+            "a label with a dash": ca + keyBlock("FOO-RSA PRIVATE KEY"),
+            "a lower-case algorithm prefix": ca + keyBlock("rsa PRIVATE KEY"),
+            "PKCS#8": ca + keyBlock("PRIVATE KEY"),
+        };
+        foreach hash<auto> form in (forms.pairIterator()) {
+            string file = writeFile("location-key.pem", form.value);
+            on_exit unlink(file);
+            # a location with a scheme is not read when the connection is created: the client reads it with the
+            # FileLocationHandler module (qore#8969) and refuses it then
+            string location = "file://" + file;
+            foreach hash<auto> i in (conns.pairIterator()) {
+                # the IMAP and POP3 clients need a user name and a password (none is sent: no client connects)
+                hash<auto> opts = {"ssl_ca_file": location};
+                if (i.key =~ /^(imap|pop3)/) {
+                    opts += {"username": "user", "password": "pass"};
+                }
+                AbstractConnection c = i.value(opts);
+                try {
+                    c.get(False);
+                    fail(form.key + ": " + i.key + ": a client was created");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkError(ex, form.key + ": " + i.key, "ssl_ca_file", location, secret);
+                }
+            }
+            # the CA data of the connection is refused when the connection is created
+            foreach hash<auto> i in (conns.pairIterator()) {
+                try {
+                    i.value({"ssl_ca_cert_data": form.value});
+                    fail(form.key + ": " + i.key + ": ssl_ca_cert_data accepted");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("CONNECTION-OPTION-ERROR", ex.err, form.key + ": " + i.key + ": " + ex.desc);
+                    checkError(ex, form.key + ": " + i.key, "ssl_ca_cert_data", NOTHING, secret);
+                }
+            }
+            # and the same checks of HttpClientIo, which the clients use
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "private key", \HttpClientIo::http_client_check_ca_cert_data(),
+                (form.value,));
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "private key", \HttpClientIo::http_client_ca_trust_store(),
+                ({"ssl_ca_file": location},));
+            assertThrows("HTTPCLIENT-OPTION-ERROR", "private key", \HttpClientIo::http_client_ca_trust_store(),
+                ({"ssl_ca_file": file},));
+        }
+        # the premise: the CA certificates alone are accepted in every form
+        string file = writeFile("location-ca.pem", ca);
+        on_exit unlink(file);
+        assertTrue(HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": "file://" + file})
+            instanceof SSLTrustStore);
+        assertTrue(HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": ca}) instanceof SSLTrustStore);
+        foreach hash<auto> i in (conns.pairIterator()) {
+            assertTrue(i.value({"ssl_ca_cert_data": ca}) instanceof AbstractConnection, i.key);
+            assertTrue(i.value({"ssl_ca_file": "file://" + file}) instanceof AbstractConnection, i.key);
+        }
+    }
+
+    #! the client of a connection with the given options: the IMAP and POP3 clients need a user name and a password
+    #! (none is sent: no client connects)
+    private auto clientOf(string conn, hash<auto> opts) {
+        if (conn =~ /^(imap|pop3)/) {
+            opts += {"username": "user", "password": "pass"};
+        }
+        return conns{conn}(opts).get(False);
+    }
+
+    #! the result of one route for one content: "refused" (with an error that names the option and "private key"),
+    #! "accepted", or the unexpected error
+    private string routeResult(code route, string what, string opt, *string location, string secret) {
+        try {
+            route();
+            return "accepted";
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.desc !~ /private key/) {
+                return sprintf("%s: %s", ex.err, ex.desc);
+            }
+            checkError(ex, what, opt, location, secret);
+            return "refused";
+        }
+    }
+
+    #! the route of a path when the given connection is created; the name is bound by the parameter (a closure in
+    #! the loop would see the loop variable's last value)
+    private code pathRoute(string conn, string file) {
+        return sub () { conns{conn}({"ssl_ca_file": file}); };
+    }
+
+    oneRule() {
+        checkPki();
+        string ca = s.pki.ca_pem;
+        string key = keyBlock("PRIVATE KEY");
+        string secret = keyBody()[1];
+        string indented = join("\n", map "  " + $1, key.split("\n")) + "\n";
+        # one table through every route (the blind reviews of the GB delivery: a path followed OpenSSL's reader, while
+        # a file:// location, ssl_ca_cert_data and the trust stores of the clients took a BEGIN line anywhere; then
+        # the one rule was the reader and a complete key block, which accepted what develop refused): a key is what
+        # OpenSSL's PEM reader reads, a BEGIN line of a private key label anywhere in a line, binary data in PEM text
+        # or a certificate in DER format with more bytes after it
+        hash<string, hash<auto>> variants = {
+            "a real bundle": {"content": binary(ca + "\n" + s.client_cert), "refused": False},
+            "a bundle with CR line ends": {"content": binary(replace(ca + "\n" + s.client_cert, "\n", "\r")),
+                "refused": False},
+            "a key after the certificates": {"content": binary(ca + key), "refused": True},
+            "an indented key": {"content": binary(ca + indented), "refused": True},
+            "a tab-indented key": {"content": binary(ca + join("\n", map "\t" + $1, key.split("\n")) + "\n"),
+                "refused": True},
+            "a key with a BOM after a blank line": {"content": binary(ca + "\n") + <efbbbf> + binary(key),
+                "refused": True},
+            "an unclosed BEGIN after a certificate": {"content": binary(ca + "-----BEGIN PRIVATE KEY-----\n"
+                + keyBody().join("\n") + "\n"), "refused": True},
+            "an indented END line": {"content": binary(ca + "-----BEGIN PRIVATE KEY-----\n" + keyBody().join("\n")
+                + "\n  -----END PRIVATE KEY-----\n"), "refused": True},
+            "an END line of another label": {"content": binary(ca + "-----BEGIN PRIVATE KEY-----\n"
+                + keyBody().join("\n") + "\n-----END RSA PRIVATE KEY-----\n"), "refused": True},
+            "CR line ends": {"content": binary(replace(ca + key, "\n", "\r")), "refused": True},
+            "text before BEGIN on its line": {"content": binary(ca + "text" + key), "refused": True},
+            "a comment line that mentions the label": {"content": binary("# a CA bundle; no -----BEGIN PRIVATE "
+                "KEY----- in it\n" + ca), "refused": True},
+            "a key in DER format after a certificate in DER format": {"content": caDer() + keyDer(),
+                "refused": True},
+            "a key in DER format after the certificates": {"content": binary(ca) + keyDer(), "refused": True},
+            "a key after the certificate of a CERTIFICATE block": {"content": binary(ca + derBlock("CERTIFICATE",
+                caDer() + keyDer())), "refused": True},
+            "a key in DER format in a block of another label": {"content": binary(ca + derBlock("PUBLIC KEY",
+                keyDer())), "refused": True},
+            "a lower-case key header": {"content": binary(ca + keyBlock("private key")), "refused": True},
+            "a TRUSTED CERTIFICATE with trust settings": {"content": binary(trustedCa()), "refused": False},
+        };
+        # every result is compared at the end, so that a failure shows every route that disagrees
+        hash<string, string> expected;
+        hash<string, string> results;
+        foreach hash<auto> v in (variants.pairIterator()) {
+            string file = writeFile("one-rule.pem", v.value.content);
+            on_exit unlink(file);
+            string location = "file://" + file;
+            string want = v.value.refused ? "refused" : "accepted";
+            # the routes: a path when each connection is created; a location and a path read into the trust store
+            # of a client (the route of the IMAP, POP3, SMTP, MLLP, Redis and Memcached clients); the CA data of a
+            # client and of a connection; and the client of each connection with a location (the blind review of
+            # the GB delivery: the clients of the HTTP connections were not in the table)
+            hash<string, code> routes;
+            foreach string conn in (keys conns) {
+                routes{"path: " + conn} = pathRoute(conn, file);
+                routes{"file:// client: " + conn} = clientRoute(conn, location);
+            }
+            routes += {
+                "file:// trust store": sub () { HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": location}); },
+                "path trust store": sub () { HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": file}); },
+                "ssl_ca_cert_data": sub () { HttpClientIo::http_client_check_ca_cert_data(v.value.content); },
+                "ssl_ca_cert_data trust store": sub () {
+                    HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": v.value.content});
+                },
+                "ssl_ca_cert_data: http": sub () { conns.http({"ssl_ca_cert_data": v.value.content}); },
+                "ssl_ca_cert_data: smtp": sub () { conns.smtp({"ssl_ca_cert_data": v.value.content}); },
+                "ssl_ca_cert_data: sse client": sub () { clientOf("sse", {"ssl_ca_cert_data": v.value.content}); },
+                "ssl_ca_cert_data: dsio client": sub () {
+                    clientOf("dsio", {"ssl_ca_cert_data": v.value.content});
+                },
+            };
+            foreach hash<auto> route in (routes.pairIterator()) {
+                string what = v.key + ": " + route.key;
+                string opt = route.key =~ /ssl_ca_cert_data/ ? "ssl_ca_cert_data" : "ssl_ca_file";
+                expected{what} = want;
+                results{what} = routeResult(route.value, what, opt, route.key =~ /file:/ ? location : file, secret);
+            }
+        }
+        assertEq(expected, results);
+        # the premise of the DER rows: a certificate in DER format alone is accepted as CA data, and the rule does not
+        # take it for a key
+        assertFalse(HttpClientIo::http_client_ca_data_has_private_key(caDer()));
+        assertTrue(HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": caDer()}) instanceof SSLTrustStore);
+        assertTrue(HttpClientIo::http_client_ca_data_has_private_key(caDer() + <00>));
+    }
+
+    #! the client of the given connection with a CA file location; the name is bound by the parameter
+    private code clientRoute(string conn, string location) {
+        return sub () { clientOf(conn, {"ssl_ca_file": location}); };
+    }
+
+    #! the CA bundles of the system, which no rule may refuse: the bundle of the distribution and a few files of the
+    #! Mozilla CA certificates
+    systemBundles() {
+        checkPki();
+        list<string> files;
+        foreach string f in ("/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                "/etc/ssl/cert.pem") {
+            if (is_file(f)) {
+                files += f;
+            }
+        }
+        string dir = "/usr/share/ca-certificates/mozilla";
+        if (is_dir(dir)) {
+            Dir d();
+            d.chdir(dir);
+            *list<string> certs = sort(select d.listFiles() ?? (), $1 =~ /\.crt$/);
+            files += map dir + "/" + $1, certs[0..4];
+        }
+        if (!files) {
+            testSkip("no CA bundle of the system was found");
+        }
+        foreach string f in (files) {
+            binary content = ReadOnlyFile::readBinaryFile(f);
+            assertFalse(HttpClientIo::http_client_ca_data_has_private_key(content), f);
+            assertTrue(HttpClientIo::http_client_ca_trust_store({"ssl_ca_file": "file://" + f})
+                instanceof SSLTrustStore, f);
+            assertTrue(HttpClientIo::http_client_ca_trust_store({"ssl_ca_cert_data": content.toString()})
+                instanceof SSLTrustStore, f);
+            assertTrue(conns.http({"ssl_ca_file": f}) instanceof AbstractConnection, f);
+            assertTrue(conns.smtp({"ssl_ca_file": "file://" + f}).get(False) instanceof SmtpClient, f);
+        }
+    }
+
+    noFilesystem() {
+        checkPki();
+        # code of a Program without file-system access (PO_NO_FILESYSTEM): the CA file is not read for it when the
+        # connection is created, and it gets no error that tells what the file holds; here a key file
+        string key = s.client_key_file;
+        Program p(PO_MODERN | PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("ConnectionProvider");
+        p.loadModule("WebSocketClient");
+        p.parse("auto sub make(string url, string file) { return new HttpConnection(\"ca\", \"\", url, {}, "
+            "{\"ssl_ca_file\": file}); }\n"
+            "auto sub make_ws(string file) { return new WebSocketConnectionObject(\"ca\", \"\", "
+            "\"wss://127.0.0.1:1/\", {}, {\"ssl_ca_file\": file}); }", "nofs");
+        assertTrue(p.callFunction("make", s.url, key) instanceof AbstractConnection);
+        assertTrue(p.callFunction("make_ws", key) instanceof AbstractConnection);
+    }
+
+    restrictedCode() {
+        checkPki();
+        # code that a sandbox restricts: the CA file is not read for it when the connection is created, also when its
+        # file-system policy allows the file, which is then left to the handshake; here a key file, which is refused
+        # when trusted code creates the connection
+        string key = s.client_key_file;
+        SandboxManager sm();
+        sm.addFilesystemAllowedPath(path: dirname(key), access_modes: QSEC_READ);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.loadModule("ConnectionProvider");
+        p.loadModule("WebSocketClient");
+        p.parse("auto sub make(string url, string file) { return new HttpConnection(\"ca\", \"\", url, {}, "
+            "{\"ssl_ca_file\": file}); }\n"
+            "auto sub make_ws(string file) { return new WebSocketConnectionObject(\"ca\", \"\", "
+            "\"wss://127.0.0.1:1/\", {}, {\"ssl_ca_file\": file}); }", "tenant");
+        assertTrue(p.callFunction("make", s.url, key) instanceof AbstractConnection);
+        assertTrue(p.callFunction("make_ws", key) instanceof AbstractConnection);
+        # the premise: trusted code reading the same file refuses it
+        assertThrows("CONNECTION-OPTION-ERROR", "private key", sub () {
+            new HttpConnection("ca", "", s.url, {}, {"ssl_ca_file": key});
+        });
+    }
+}
