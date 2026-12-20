@@ -16,9 +16,9 @@
 #! A Program that the code of a deleted sandboxed Program created is not restricted when the deleted Program's sandboxes
 #! trusted its code (qore#9373)
 /** The host calls methods of a Program object that the code of a tenant Program created; such a call runs with the
-    tenant as its call context, so once the tenant is deleted, its sandboxes are gone.  What the call captures (the
-    context of a parse in the created Program, a thread that it starts) is restricted code only if a sandbox of the
-    deleted tenant (its own, or that of the code that created it) did not trust its code.  The uncontrolled-API walk
+    tenant as its call context, which keeps the rules of a restricting tenant after deletion (qore#9396).
+    What the call captures (the context of a parse in the created Program, a thread that it starts) is restricted code only if
+    a sandbox of the deleted tenant (its own, or that of the code that created it) did not trust its code.  The uncontrolled-API walk
     (SandboxManager::isRestricted()) and the policy lookup (SandboxManager::isUncontrolledApiAllowed()) are checked at
     parse time, at run time and in a thread that the created Program's code starts.
 */
@@ -140,6 +140,7 @@ Program sub make() {
         addTestCase("the creator alive, deleted and out of scope", \creatorMatrixTest());
         addTestCase("a trusting creator whose parent restricts", \restrictingParentTest());
         addTestCase("a trusting creator whose parent trusts", \trustingParentTest());
+        addTestCase("the creator acquired a sandbox later", \lateSandboxTest());
         addTestCase("restricted code added code to the creator later", \restrictingAdderTest());
         addTestCase("a call into the Program while the creator is deleted", \callDuringDeleteTest());
         addTestCase("calls racing the deletion of the creator", \raceTest());
@@ -194,11 +195,22 @@ Program sub make() {
         }
     }
 
-    #! code that a sandbox that does not trust it governs adds code to the trusting creator after the Program was
-    #! created: the creator is restricted from then on, also once it is deleted
-    /** The created Program and the objects that the creator's code created before do not record the restricting
-        sandbox: the deleted creator's recorded trust alone makes the parse restricted
-    */
+    #! The child has no sandbox to keep at creation. Only the call context supplies the later rules (qore#9396).
+    lateSandboxTest() {
+        foreach bool del in ((False, True)) {
+            foreach bool files in ((False, True)) {
+                Program tenant = newTenant(NOTHING);
+                Program p = tenant.callFunction("make");
+                tenant.setSandboxManager(files ? untrustingFiles() : untrusting());
+                if (del) {
+                    delete tenant;
+                }
+                checkLatePolicy(p, del, files);
+            }
+        }
+    }
+
+    #! The child kept a trusting sandbox. Restricted code subsequently committed code in its creator (qore#9396).
     restrictingAdderTest() {
         foreach bool del in ((False, True)) {
             Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
@@ -217,14 +229,23 @@ Program sub make() {
             } else {
                 push kept, tenant;
             }
-            p.parse(ParseCode, "created");
-            hash<auto> state = p.callFunction("parse_state");
-            assertTrue(state.restricted, "parse, creator " + (del ? "deleted" : "alive"));
-            # while the creator exists, its sandboxes govern the policy of the call as well; once it is deleted, none
-            # of them is left to govern it (the policy lookup counts a context only if the policy lookup of the
-            # capturing code refused it)
-            assertEq(del, state.allowed, "parse policy, creator " + (del ? "deleted" : "alive"));
+            checkLatePolicy(p, del, False);
         }
+    }
+
+    private checkLatePolicy(Program p, bool del, bool files) {
+        string label = del ? "deleted" : "alive";
+        p.parse(ParseCode + "
+const F = SandboxManager::isFilesystemAccessAllowed(\"/policy-query\", QSEC_READ);
+list sub files() {
+    return (F, SandboxManager::isFilesystemAccessAllowed(\"/policy-query\", QSEC_READ));
+}
+", "created");
+        hash<auto> states = p.callFunction("states");
+        assertEq((files, files), p.callFunction("files"), label + ": file policy at parse and run time");
+        assertEq(Restricted, states.parse, label + ": parse");
+        assertEq(Restricted, states.run, label + ": run");
+        assertEq(Restricted, states.thread, label + ": thread");
     }
 
     #! another thread is in a call into the created Program when the host deletes the creator; it reads the state

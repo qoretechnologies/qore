@@ -3762,7 +3762,7 @@ static QoreSandboxManager* qore_program_ref_sandbox_manager(const QoreProgram* p
 }
 
 void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreSandboxManager*& creator,
-        bool policy, bool* own_additive, QoreSandboxManager** pending) {
+        bool policy, bool* own_additive, QoreSandboxManager** pending, bool context) {
     own = nullptr;
     creator = nullptr;
     if (own_additive) {
@@ -3785,17 +3785,19 @@ void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreS
     // Almost every program has no manager, and this runs at every cancellation point of every thread running in
     // the program, so that is decided without sm_lock.  A manager set concurrently is found by the next lookup,
     // exactly as if this one had taken the lock just before it was set.
-    if (!hasSandboxManager()) {
+    if (!hasSandboxManager() && !(context && getReleasedSandboxTrust() == QPRT_RESTRICTED)) {
         return;
     }
-    // a manager has to be referenced under the lock, which keeps it from being released in between
+    // Read the live slots and their replacements under the same lock as the transfer at clear().
     AutoLocker al(sm_lock);
-    own = qore_program_ref_sandbox_manager(pgm, sandbox_manager.load(std::memory_order_relaxed), policy);
+    bool kept = context && !hasSandboxManager();
+    own = qore_program_ref_sandbox_manager(pgm, kept ? context_own : sandbox_manager.load(std::memory_order_relaxed),
+        policy);
     if (own && own_additive) {
         *own_additive = own_manager_additive.load(std::memory_order_relaxed);
     }
-    creator = qore_program_ref_sandbox_manager(pgm,
-        (policy ? creator_policy_manager : creator_sandbox_manager).load(std::memory_order_relaxed), policy);
+    creator = qore_program_ref_sandbox_manager(pgm, kept ? (policy ? context_policy : context_creator)
+        : (policy ? creator_policy_manager : creator_sandbox_manager).load(std::memory_order_relaxed), policy);
 }
 
 void qore_program_private::getCreatorSandboxRefs(QoreSandboxManager*& creator, QoreSandboxManager*& policy) {
@@ -4336,6 +4338,7 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
     QoreSandboxManager* creator_policy;
     QoreSandboxManager* old_retired_sm = nullptr;
     QoreSandboxManager* old_retired_policy = nullptr;
+    QoreSandboxManager* old_context[3] = {};
     // a sandboxed Program whose managers are gone is restricted (qore#7303)
     QoreRestrictionChangeHelper rch;
     {
@@ -4367,6 +4370,26 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);
+        // A Program object made before these rules were attached relies on its call context alone (qore#9396).
+        // Keep the original managers, including the distinction between all and policy, without allocating.
+        if (keep_creator && getReleasedSandboxTrust() == QPRT_RESTRICTED && (sm || creator_sm || creator_policy)) {
+            assert(!context_own && !context_creator && !context_policy);
+            context_own = sm;
+            sm = nullptr;
+            context_creator = creator_sm;
+            context_policy = creator_policy;
+            // Module teardown below keeps its own references.
+            if (context_creator) {
+                context_creator->ref();
+            }
+            if (context_policy) {
+                context_policy->ref();
+            }
+        } else if (!keep_creator) {
+            old_context[0] = std::exchange(context_own, nullptr);
+            old_context[1] = std::exchange(context_creator, nullptr);
+            old_context[2] = std::exchange(context_policy, nullptr);
+        }
         any_sandbox_manager.store(false, std::memory_order_release);
         // the managers that an earlier teardown kept are released in any case; they are replaced if this one keeps
         // the creator's (qore#7028)
@@ -4383,7 +4406,8 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
         }
     }
     // outside the lock: a release can destroy a manager
-    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy}) {
+    for (QoreSandboxManager* m : {sm, creator_sm, creator_policy, old_retired_sm, old_retired_policy,
+            old_context[0], old_context[1], old_context[2]}) {
         if (m) {
             m->deref(xsink);
         }

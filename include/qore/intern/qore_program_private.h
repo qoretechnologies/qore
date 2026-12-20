@@ -2077,6 +2077,12 @@ public:
     //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
     QoreSandboxManager* retired_creator_policy = nullptr;
 
+    //! A restricting Program can still be a call context after clear(). Keep its rules for stack walks until
+    //! the last dependency reference goes away (qore#9396). Protected by sm_lock, separate from module teardown.
+    QoreSandboxManager* context_own = nullptr;
+    QoreSandboxManager* context_creator = nullptr;
+    QoreSandboxManager* context_policy = nullptr;
+
     //! the sandbox of the code that parsed the pending code of the Program (referenced), or nullptr
     /** Set by a parse entry point for sandboxed code (pendCreatorSandbox()) once the parse may go ahead, attached to
         the Program (addCreatorSandbox()) when internParseCommit() commits the code, and dropped when the code is
@@ -3575,9 +3581,10 @@ public:
         (\c pending_creator_sandbox, or \c pending_creator_policy for \a policy) if the calling thread holds the
         parse lock: it governs the code that the thread parses and commits with the managers returned, as it governs
         all of the Program's code once the code is committed (qore#8243); otherwise to nullptr.
+        A stack walk (\a context) also sees the rules of a restricting Program retained as a call context.
     */
     DLLLOCAL void getSandboxManagerRefs(QoreSandboxManager*& own, QoreSandboxManager*& creator, bool policy = false,
-            bool* own_additive = nullptr, QoreSandboxManager** pending = nullptr);
+            bool* own_additive = nullptr, QoreSandboxManager** pending = nullptr, bool context = false);
 
     //! Returns a ref'd pointer to the sandbox manager set with QoreProgram::setSandboxManager(), or nullptr
     DLLLOCAL QoreSandboxManager* getOwnSandboxManagerRef();
