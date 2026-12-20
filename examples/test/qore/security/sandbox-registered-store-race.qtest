@@ -14,8 +14,9 @@
 #! that code of the library stores in the background in a registered Future, are checked as any store in a registered
 #! object is (qore#6948)
 /** - a builtin method that checked its values while its object was not registered pins the object until its store
-      has ended, and the marking walk of a registration waits for the pin before it reads the object (or fails closed
-      when it cannot wait): so the registration reads the value stored, and refuses code of a sandboxed Program
+      has ended, and every walk of a registration marks the object only once no store pins it (or fails closed when it
+      cannot wait): so the registration reads the value stored, and refuses code of a sandboxed Program, and a store
+      that sees the mark checks its values before it stores them: no store is refused after it was made (qore#9569)
     - the background thread of call_async() resolves (or rejects) its Future through the checked store of the state of
       a Promise and its Future: a value that a registered Future refuses rejects it with
       \c SANDBOX-REGISTRATION-ERROR, and its readers never get it
@@ -93,6 +94,16 @@ string sub program_import_fn() {
     return run(sub () { host_program().importFunction('tenant_fn'); return 'done'; });
 }
 
+#! the tenant registers a hash of its own that holds the Program that its host lends it
+string sub tenant_register(string key) {
+    try {
+        set_app_registry(key, {'p': host_program()});
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
 #! the tenant loads a module into the Program that its host lends it
 string sub program_load_module() {
     return run(sub () { host_program().loadModule('Util'); return 'done'; });
@@ -109,8 +120,13 @@ string sub program_load_module() {
         addTestCase("a registration of another thread waits for the store and refuses tenant code",
             \storeOtherThreadTest());
         addTestCase("a registration of another thread waits for the store of plain data", \storeOtherThreadDataTest());
-        addTestCase("a registration of another thread fails when the recheck of the store refuses its value",
-            \storeOtherThreadRefusedTest());
+        addTestCase("a registration of another thread accepts what a store that ended before its mark stored",
+            \storeOtherThreadHostValueTest());
+        addTestCase("a store into a registered object is refused before it is made", \storeAfterMarkRefusedTest());
+        addTestCase("a store of the host into a registered object waits for the store of another thread in a value",
+            \storeIntoRegisteredWaitsTest());
+        addTestCase("a governed registration waits for the store of another thread before it marks",
+            \governedRegistrationWaitsTest());
         addTestCase("a registration of another thread fails when tenant code imports into the Program meanwhile",
             \attachImportRaceTest());
         addTestCase("a registration of another thread fails when tenant code loads a module into the Program meanwhile",
@@ -119,12 +135,8 @@ string sub program_load_module() {
         addTestCase("every registration that waits for an import of tenant code fails", \attachImportTwoWaitersTest());
         addTestCase("a registration of another thread fails when tenant code imports a function meanwhile",
             \attachImportFnRaceTest());
-        addTestCase("a registration fails when tenant code ends an import after the walk marked the Program",
-            \attachEndsBeforeReadTest());
-        addTestCase("a walk that waited fails when a refusal record that it could need is lost",
-            \refusalLostSlowPathTest());
-        addTestCase("a walk that reads an object after a refusal record that it could need was lost fails",
-            \refusalLostFastPathTest());
+        addTestCase("a thread that stores waits for no store of another thread", \pinHolderWaitsForNoneTest());
+        addTestCase("a store that raises an exception releases its pin", \storeThrowsUnpinsTest());
         set_return_value(main());
     }
 
@@ -284,9 +296,10 @@ string sub program_load_module() {
         hash<auto> r = registerDuringStore(t, "other-thread", hp, "program_set_global_code");
         assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-other-thread-%d", getpid())));
-        # the store was made, as the object was not registered when it was checked; its recheck refuses the tenant's
-        # code, as the object was marked meanwhile
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
+        # the store was made, as the object was not registered when it was checked, and the tenant is told so: the
+        # walk marked the object only after the store had ended
+        assertEq("\"set\"", r.store);
+        assertEq("TENANT-CODE-RAN", hp.getGlobalVariable("g")());
         # a later registration reads the tenant's closure and refuses it too
         assertThrows("SANDBOX-REGISTRATION-ERROR", \register(), ("other-thread-2", hp));
 %else
@@ -311,20 +324,90 @@ string sub program_load_module() {
     }
 
     #! the tenant stores a Queue of the host that is not registered, which host code may register and code that a
-    #! sandbox governs may not store in a registered object: the store was checked before the registration, and its
-    #! recheck refuses the value while the store is still pinned, so the registration, which waited for the store,
-    #! fails with it instead of accepting what the tenant's call reports as refused (qore#6948)
-    storeOtherThreadRefusedTest() {
+    #! sandbox governs may not store in a registered object, while the host registers the Program: the walk marks the
+    #! Program only once the store has ended, so the store, made in an object that was not registered, is not
+    #! refused, and the host's registration accepts the Program with the host's Queue in it, as for a store made
+    #! before the registration (qore#9569: the store was refused after it was made, and the Queue stayed in the
+    #! Program while the tenant was told that it was refused)
+    storeOtherThreadHostValueTest() {
 %ifdef QoreDebug
         lent_queue = new Queue();
         Program t = tenant();
         Program hp = hostProgram();
-        hash<auto> r = registerDuringStore(t, "other-thread-refused", hp, "program_set_global_host_queue");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
-        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
-        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-other-thread-refused-%d", getpid())));
-        # the objects that a failed registration marked stay marked (fails closed; see the marking walk)
+        hash<auto> r = registerDuringStore(t, "other-thread-host-value", hp, "program_set_global_host_queue");
+        assertEq("\"set\"", r.store);
+        assertEq(NOTHING, r.reg_ex);
+        assertEq(lent_queue, hp.getGlobalVariable("g"));
+        Program rp = get_app_registry(sprintf("q6948fu8-other-thread-host-value-%d", getpid()));
+        assertEq(lent_queue, rp.getGlobalVariable("g"));
         assertTrue(SandboxManager::isRegisteredObject(hp));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the same store once the host has registered the Program: the store sees the mark and checks its value before
+    #! it stores it, so the refusal stores nothing (qore#9569)
+    storeAfterMarkRefusedTest() {
+        lent_queue = new Queue();
+        Program t = tenant();
+        Program hp = hostProgram();
+        hp.setGlobalVarValue("g", "before");
+        register("after-mark", hp);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", t.callFunction("program_set_global_host_queue"));
+        assertEq("before", hp.getGlobalVariable("g"));
+        # plain data is stored
+        assertEq("\"set\"", t.callFunction("program_set_global", 42));
+        assertEq(42, hp.getGlobalVariable("g"));
+    }
+
+    #! the host stores in a registered Program a hash that holds a second Program, which a tenant's setter of another
+    #! thread is storing its closure in: the walk of the store of the host (qore_registered_object_mark_store())
+    #! marks the second Program only once that store has ended, reads the tenant's closure and refuses the store of
+    #! the host, which stores nothing (qore#9569)
+    storeIntoRegisteredWaitsTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program reg = hostProgram();
+        register("into-registered", reg);
+        Program hp = hostProgram();
+        *string store;
+        hash<auto> r = registerDuringCall("into-registered-store", hp, sub () {
+            store = t.callFunction("program_set_global_code");
+        }, 1, NOTHING, sub (string key, auto obj) { reg.setGlobalVarValue("g", {"p": obj}); });
+        assertTrue(r.hooked);
+        assertEq("\"set\"", store);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "store of the host refused");
+        assertEq(NOTHING, reg.getGlobalVariable("g"));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! tenant code registers a value of its own that holds a Program that its host lends it, while a store of the host
+    #! in another thread pins that Program: the marks of the governed registration (QoreRegisteredObjectList::
+    #! markPending()) wait for the store, and its next check reads the value stored (qore#9569)
+    governedRegistrationWaitsTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        *string reg_result;
+        hash<auto> r = registerDuringCall("governed", hp, sub () { hp.setGlobalVarValue("g", 42); }, 1, NOTHING,
+            sub (string key, auto obj) {
+                string k = sprintf("q6948fu8-%s-%d", key, getpid());
+                reg_keys{k} = True;
+                reg_result = t.callFunction("tenant_register", k);
+                if (reg_result != "registered") {
+                    throw "TENANT-REGISTRATION", reg_result;
+                }
+            });
+        assertTrue(r.hooked);
+        if (r.reg_ex.err == "TENANT-REGISTRATION") {
+            # the tenant cannot register the host's Program at all: the case does not apply to this policy
+            testSkip("the tenant cannot register the Program that its host lends it: " + r.reg_ex.desc);
+        }
+        assertEq(NOTHING, r.reg_ex);
+        assertEq(42, get_app_registry(sprintf("q6948fu8-governed-%d", getpid())).p.getGlobalVariable("g"));
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
@@ -429,124 +512,81 @@ string sub program_load_module() {
 %endif
     }
 
-    #! tenant code imports into the Program while a registration of the host checks it, and the import ends after the
-    #! marking walk marked the Program and before it reads it: the walk reads it unpinned and finds the mark
-    #! (qore_registered_store_wait_unpinned() without a wait; qore#9569)
-    attachEndsBeforeReadTest() {
+    #! two threads of the host store in a Program each, and the code that each store runs (between its check and its
+    #! store) registers the other's Program: each thread holds a pin and finds the other's Program pinned, and waits
+    #! for none, as the other's store waits for it (a cycle): both registrations fail closed at once, and both stores
+    #! are made (qore#9569)
+    pinHolderWaitsForNoneTest() {
 %ifdef QoreDebug
-        Program t = tenant();
-        Program hp = hostProgram();
-        Queue go();
-        Queue proceed();
-        Counter imported(1);
-        *hash<ExceptionInfo> reg_ex;
-        bool read_hooked;
-        Counter reg_done(1);
+        Program a = hostProgram();
+        Program b = hostProgram();
+        # both threads are in their stores, holding their pins, before either registers
+        Counter both_pinned(2);
+        Queue b_done();
+        *hash<ExceptionInfo> a_ex;
+        *hash<ExceptionInfo> b_ex;
+        date start = now_us();
         background sub () {
-            on_exit reg_done.dec();
-            if (!go.get()) {
-                return;
-            }
-            # before the walk reads the Program that it marked, the import ends
-            dbg_registration_contents_hook(bool sub (object obj) {
-                if (obj == hp && !read_hooked) {
-                    read_hooked = True;
-                    proceed.push(True);
-                    imported.waitForZero();
+            on_exit b_done.push(True);
+            dbg_registered_store_hook(sub () {
+                both_pinned.dec();
+                both_pinned.waitForZero();
+                try {
+                    register("pin-cycle-b", a);
+                } catch (hash<ExceptionInfo> ex) {
+                    b_ex = ex;
                 }
-                return False;
             });
-            on_exit dbg_registration_contents_hook();
-            try {
-                register("ends-before-read", hp);
-            } catch (hash<ExceptionInfo> ex) {
-                reg_ex = ex;
-            }
+            on_exit dbg_registered_store_hook();
+            b.setGlobalVarValue("g", "b");
         }();
-        bool hooked;
         dbg_registered_store_hook(sub () {
-            hooked = True;
-            go.push(True);
-            # the import is checked (and pinned); it goes on once the walk marked the Program
-            if (!proceed.get(60000)) {
-                throw "TEST-ERROR", "the registration did not mark the Program";
+            both_pinned.dec();
+            both_pinned.waitForZero();
+            try {
+                register("pin-cycle-a", b);
+            } catch (hash<ExceptionInfo> ex) {
+                a_ex = ex;
             }
         });
-        *string store;
         {
             on_exit dbg_registered_store_hook();
-            on_exit imported.dec();
-            store = t.callFunction("program_import_fn");
+            a.setGlobalVarValue("g", "a");
         }
-        if (!hooked) {
-            go.push(False);
+        b_done.get();
+        date elapsed = now_us() - start;
+        # at least one of them found the other's Program pinned (the other may have ended its store first)
+        list<hash<ExceptionInfo>> exs = select (a_ex, b_ex), $1;
+        assertTrue(exs.size() > 0, "a registration found a pin");
+        foreach hash<ExceptionInfo> ex in (exs) {
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+            assertRegex("builtin method is storing a value", ex.desc);
         }
-        reg_done.waitForZero();
-        assertTrue(hooked, "the import made a pinned check");
-        assertTrue(read_hooked, "the walk marked the Program before the import ended");
-        assertEq("\"done\"", store);
-        assertGovernedAttach(reg_ex, "import a function into", t);
-        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-ends-before-read-%d", getpid())));
-        assertTrue(hp.existsFunction("tenant_fn"));
+        # no wait for the limit of a pin (5 s), which a cycle would have needed to end
+        assertTrue(elapsed < 4s, sprintf("no wait for the other thread's pin (%y)", elapsed));
+        assertEq("a", a.getGlobalVariable("g"));
+        assertEq("b", b.getGlobalVariable("g"));
 %else
-        testSkip("needs a debug build (dbg_registration_contents_hook())");
+        testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
     }
 
-    #! a registration waits for the store of plain data, which it would accept, while more refusals than the entry of
-    #! the pin table of the object keeps are recorded: it cannot tell whether one of the records lost was a refusal of
-    #! the object, and fails closed (QoreRegisteredStorePinStripe::refusedSince(); qore#6948, qore#9569)
-    refusalLostSlowPathTest() {
+    #! a store whose check raises an exception (the hook of the test) releases its pin, so that a registration made
+    #! after it neither waits nor fails (qore#9569)
+    storeThrowsUnpinsTest() {
 %ifdef QoreDebug
-        Program t = tenant();
         Program hp = hostProgram();
-        *string store;
-        hash<auto> r = registerDuringCall("lost-slow", hp, sub () { store = t.callFunction("program_set_global", 42); },
-            1, sub () { dbg_registered_store_stripe(hp, True); });
-        assertTrue(r.hooked);
-        assertEq("\"set\"", store);
-        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
-        assertRegex("builtin method is storing a value", r.reg_ex.desc);
-        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-lost-slow-%d", getpid())));
-        # the walks created after the loss accept it
-        register("lost-slow-2", hp);
-        assertEq(42, get_app_registry(sprintf("q6948fu8-lost-slow-2-%d", getpid())).getGlobalVariable("g"));
+        dbg_registered_store_hook(sub () { throw "STORE-ERROR", "the store fails after its check"; });
+        assertThrows("STORE-ERROR", \hp.setGlobalVarValue(), ("g", 1));
+        dbg_registered_store_hook();
+        int waiting_before = dbg_registered_store_pin_waiters();
+        date start = now_us();
+        register("throws-unpins", hp);
+        assertTrue(now_us() - start < 4s);
+        assertEq(waiting_before, dbg_registered_store_pin_waiters());
+        assertEq(hp, get_app_registry(sprintf("q6948fu8-throws-unpins-%d", getpid())));
 %else
-        testSkip("needs a debug build (dbg_registered_store_stripe())");
-%endif
-    }
-
-    #! a registration of a list of two Programs waits for the store of plain data in the first, while more refusals
-    #! than the entry of the second keeps are recorded; the second is not pinned when the walk reads it, and the walk
-    #! fails closed there (the test of the refusals when no store is pending; qore#6948, qore#9569)
-    refusalLostFastPathTest() {
-%ifdef QoreDebug
-        Program t = tenant();
-        # the second Program, in another entry of the pin table than the first, so that the walk reads no lost
-        # record when it waits for the first
-        Program second;
-        Program hp;
-        for (int i = 0; i < 64; ++i) {
-            second = hostProgram();
-            hp = hostProgram();
-            if (dbg_registered_store_stripe(hp) != dbg_registered_store_stripe(second)) {
-                break;
-            }
-        }
-        if (dbg_registered_store_stripe(hp) == dbg_registered_store_stripe(second)) {
-            testSkip("no two Programs in different entries of the pin table");
-        }
-        *string store;
-        hash<auto> r = registerDuringCall("lost-fast", (hp, second), sub () {
-                store = t.callFunction("program_set_global", 42);
-            }, 1, sub () { dbg_registered_store_stripe(second, True); });
-        assertTrue(r.hooked);
-        assertEq("\"set\"", store);
-        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
-        assertRegex("builtin method is storing a value", r.reg_ex.desc);
-        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-lost-fast-%d", getpid())));
-%else
-        testSkip("needs a debug build (dbg_registered_store_stripe())");
+        testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
     }
 
@@ -587,11 +627,17 @@ string sub program_load_module() {
     #! runs \a call with the hook that lets \a count threads of the host, started before, register \a obj, and
     #! returns once those registrations wait for the store of the first builtin method that \a call runs that checks
     #! it; returns whether the hook ran, the registrations' exceptions (\c reg_ex: the first one's) and the call's
-    private hash<auto> registerDuringCall(string name, auto obj, code call, int count = 1, *code after_wait) {
+    /** \a do_reg, if given, makes the registration (with the key and \a obj) in place of register(); every walk
+        waits for the store before it marks \a obj (qore#9569), which is checked while it waits
+    */
+    private hash<auto> registerDuringCall(string name, auto obj, code call, int count = 1, *code after_wait,
+            *code do_reg) {
         Counter done(count);
         Queue go();
         list<*hash<ExceptionInfo>> reg_exs = map NOTHING, xrange(count);
         bool hooked;
+        # true if obj was marked while a registration waited for the store
+        bool marked_while_waiting;
         for (int i = 0; i < count; ++i) {
             string key = count == 1 ? name : sprintf("%s-%d", name, i);
             background sub (int n) {
@@ -600,7 +646,11 @@ string sub program_load_module() {
                     return;
                 }
                 try {
-                    register(key, obj);
+                    if (do_reg) {
+                        do_reg(key, obj);
+                    } else {
+                        register(key, obj);
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     reg_exs[n] = ex;
                 }
@@ -627,6 +677,8 @@ string sub program_load_module() {
                 }
                 usleep(1ms);
             }
+            # the walk waits for the store before it marks the object (qore#9569)
+            marked_while_waiting = SandboxManager::isRegisteredObject(obj);
             if (after_wait) {
                 after_wait();
             }
@@ -645,6 +697,7 @@ string sub program_load_module() {
             }
         }
         done.waitForZero();
+        assertFalse(marked_while_waiting, "the object was not marked while the registration waited for the store");
         return {"hooked": hooked, "reg_ex": reg_exs[0], "reg_exs": reg_exs, "call_ex": call_ex};
     }
 %endif

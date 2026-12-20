@@ -6080,6 +6080,12 @@ private:
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
         // for every caller, governed or ungoverned (qore#6948)
         std::vector<const AbstractPrivateData*> visited_pd;
+        // governed code attached code to the object by name when it was not registered: no registration accepts it,
+        // also one that did not mark it yet, and also as an opaque handle of a sandboxed Program, which a governed
+        // parse into it can have made it after the attach (qore#9569)
+        if (!pdl.data.empty() && qore_object_private::get(*obj)->hasGovernedAttach()) {
+            return failGovernedAttach(obj);
+        }
         for (const auto& i : pdl.data) {
             q_private_data_values_t visitor = nullptr;
             // a sandboxed Program that code that no sandbox governs registers is an opaque handle: its contents are
@@ -6134,11 +6140,6 @@ private:
             // the list is held with the other copies until the check is destroyed (see held); the entry first, so that
             // a failed allocation leaves no reference behind
             held.values.push_back(QoreValue());
-            // governed code attached code to the object by name: no registration accepts it, also one that did not
-            // mark it yet (qore#9569)
-            if (qore_object_private::get(*obj)->hasGovernedAttach()) {
-                return failGovernedAttach(obj);
-            }
             qore_private_data_visit_busy = false;
             qore_private_data_visit_decl_values = false;
             QoreListNode* values;
@@ -7172,6 +7173,12 @@ private:
         // depend on whether its lock is free now: the walk waits for a lock of another thread when it may wait, and
         // fails as busy otherwise, as for any lock that it cannot wait for
         if (!checked) {
+            // not one that code that a sandbox governs attached code to by name when it was not registered: a governed
+            // parse into it after the attach can have made it a handle (qore#9569)
+            if (opriv->hasGovernedAttach()) [[unlikely]] {
+                setGovernedAttachFailure(obj);
+                return -1;
+            }
             // with no lock held, the walk waits for the lock of another thread, however often it is taken (qore#6948)
             int handle = opriv->isSandboxedProgramHandle(!no_wait);
             if (handle < 0) {

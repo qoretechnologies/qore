@@ -14,7 +14,7 @@
 #! load, a parse), is never accepted by a process-wide registration, then or later, as the registry would then hold
 #! that code; host code attaches as before, and a removal records nothing (qore#9569)
 /** The marking walk of a registration does not read what an import attaches by name, so the Program records the
-    change instead (see QoreRegisteredStore::recheck()); these are the cases with no race: the attach is made before
+    change instead (see QoreRegisteredStore::endAttach()); these are the cases with no race: the attach is made before
     the registration starts.  The races are in sandbox-registered-store-race.qtest.
 */
 
@@ -61,6 +61,16 @@ string sub import_hashdecl() {
 }
 string sub import_missing() { return run(sub () { host_program().importFunction('no_such_fn'); return 'done'; }); }
 string sub load_mod() { return run(sub () { host_program().loadModule('Util'); return 'done'; }); }
+string sub expr_eval() {
+    return run(sub () { return host_program().getExpression('1 + 1', 'tenant-expr').eval(); });
+}
+string sub expr_declare(string src) {
+    return run(sub () { host_program().getExpression(src, 'tenant-expr'); return 'created'; });
+}
+string sub load_apply() { return run(sub () { host_program().loadApplyToUserModule('Util'); return 'done'; }); }
+string sub load_apply_private() {
+    return run(sub () { host_program().loadApplyToPrivateUserModule('Util'); return 'done'; });
+}
 string sub parse_code() {
     return run(sub () { host_program().parse('string sub parsed_fn() { return \"PARSED\"; }', 'tenant-parse');
         return 'done'; });
@@ -96,6 +106,10 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         addTestCase("a registered Program refuses the tenant's attach: nothing is attached", \registeredFirstTest());
         addTestCase("a store of the host in a registered object: a Program that a tenant attached code to is refused",
             \hostStoreTest());
+        addTestCase("a tenant's parse after its import does not make the Program acceptable as a handle",
+            \launderTest());
+        addTestCase("a tenant's expression in the Program attaches nothing by name", \expressionTest());
+        addTestCase("a tenant cannot give the Program to a module that it loads", \loadApplyTest());
         set_return_value(main());
     }
 
@@ -325,11 +339,88 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         assertGovernedAttach(storeEx(h, (1, {"p": hp})), "import a function into", t, "container store");
         assertNothing(h.p, "container store: nothing stored");
         assertFalse(SandboxManager::isRegisteredObject(hp), "container store: the Program is not registered");
+        # also by a merge of a hash into the object
+        assertGovernedAttach(mergeEx(h, {"p": hp}), "import a function into", t, "merge store");
+        assertNothing(h.p, "merge store: nothing stored");
+        # also a Program with no code of the host: the tenant's import is all that it holds
+        Program empty = hostProgram(False);
+        assertEq("\"done\"", t.callFunction("import_fn"));
+        assertGovernedAttach(storeEx(h, empty), "import a function into", t, "store of an empty Program");
+        assertNothing(h.p, "store of an empty Program: nothing stored");
+        assertGovernedAttach(registerEx("empty", empty), "import a function into", t, "registration of an empty Program");
         # control: a Program that no tenant attached code to is stored and registered
         Program clean = hostProgram();
         assertNothing(storeEx(h, clean), "control store");
         assertEq(clean, h.p);
         assertTrue(SandboxManager::isRegisteredObject(clean), "control: the Program is registered");
+    }
+
+    #! merges \a v into \a h and returns the exception of the merge, if any
+    private *hash<ExceptionInfo> mergeEx(Holder9569 h, hash<auto> v) {
+        try {
+            h += v;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! the tenant imports a function into a Program with no code and then parses code into it, which makes it a
+    #! sandboxed Program (its code is governed from then on): the mark of the import is still tested, before the
+    #! Program is taken as an opaque handle of a sandboxed Program, by the registration of the host and by a store
+    #! of the host in a registered object (qore#9569 fu1, S3 of the review)
+    launderTest() {
+        Program t = tenant();
+        Program hp = hostProgram(False);
+        assertEq("\"done\"", t.callFunction("import_fn"));
+        assertEq("\"done\"", t.callFunction("parse_code"));
+        assertEq("PARSED", hp.callFunction("parsed_fn"));
+        assertGovernedAttach(registerEx("launder", hp), "import a function into", t);
+        Holder9569 h();
+        register("launder-holder", h);
+        assertGovernedAttach(storeEx(h, hp), "import a function into", t, "store");
+        assertNothing(h.p);
+        # control: the parse alone makes it a handle that the host's registration accepts (parseTest())
+        Program hp2 = hostProgram(False);
+        assertEq("\"done\"", t.callFunction("parse_code"));
+        assertEq(hp2, get_app_registry(register("launder-control", hp2)));
+    }
+
+    #! an expression that the tenant creates in the Program declares nothing in it (an expression cannot declare a
+    #! global variable, a function, a class or a namespace), and its code is held by the Expression object only: the
+    #! Program records nothing, and the host's registration accepts it with no code of the tenant (qore#9569 fu1, S2
+    #! of the review)
+    expressionTest() {
+        Program t = tenant();
+        Program hp = hostProgram();
+        assertEq("2", t.callFunction("expr_eval"));
+        foreach string src in (("our int zz = 1", "sub () { our int zy = 1; }()", "class X {}",
+                "int sub g() { return 1; }", "namespace N { const C = 1; }")) {
+            assertRegex("^error: PARSE-EXCEPTION", t.callFunction("expr_declare", src), src);
+        }
+        assertEq(hp, get_app_registry(register("expression", hp)));
+        assertEq(("Qore::ARGV", "Qore::QORE_ARGV", "Qore::ENV", "g").sort(), hp.getGlobalVars().keys().sort());
+        assertFalse(hp.existsFunction("g"));
+    }
+
+    #! the tenant cannot hand the Program to a module that it loads into it (which deletes the Program object): the
+    #! call is in the functional domains of module loads and injection, and the Program stays the host's, with no
+    #! mark; a Program that the registration accepted refuses it before anything is changed (qore#9569 fu1, S4 of the
+    #! review)
+    loadApplyTest() {
+        foreach string func in ("load_apply", "load_apply_private") {
+            Program t = tenant();
+            Program hp = hostProgram();
+            string rv = t.callFunction(func);
+            assertRegex("^error: ", rv, func + " refused");
+            # the Program object is still the host's
+            hp.setGlobalVarValue("g", 42);
+            assertEq(42, hp.getGlobalVariable("g"), func + ": the Program is still usable");
+            assertEq(hp, get_app_registry(register(func, hp)), func + ": the registration accepts it");
+            # registered first: refused too
+            rv = t.callFunction(func);
+            assertRegex("^error: ", rv, func + " of a registered Program refused");
+            assertEq(42, hp.getGlobalVariable("g"), func + ": the registered Program is still usable");
+        }
     }
 
     #! stores \a v in the member of \a h and returns the exception of the store, if any
