@@ -976,6 +976,11 @@ protected:
     DLLLOCAL QoreStringNode* checkLineStart(QoreStringNode* str, ExceptionSink* xsink) {
         if (str && !text_started && enc == QCS_UTF8) {
             q_remove_utf8_line_bom(*str);
+            // A signature alone does not make a line. A trimmed blank line still has a terminator.
+            if (str->empty() && line_terminator.empty()) {
+                str->deref();
+                return nullptr;
+            }
         }
         return checkByteOrderAfter(str, xsink);
     }

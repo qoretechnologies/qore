@@ -2284,6 +2284,7 @@ struct qore_qf_private {
         @param include_marker if true, the marker is included in the string
         @param cr_marker if not empty, a carriage return in \a enc that also ends the line, followed
         or not by the marker
+        @param terminated if supplied, set to true when the full marker is read, even if trimmed
         @param xsink for exceptions; may be nullptr
 
         @return 0 if data was read, -1 if no data was read (end of file) or an exception was raised
@@ -2292,7 +2293,7 @@ struct qore_qf_private {
         readFirstUntilMarker())
     */
     DLLLOCAL int readUntilMarker(const QoreEncoding* enc, const std::string& marker, QoreString& str,
-            bool include_marker, const std::string& cr_marker, ExceptionSink* xsink) {
+            bool include_marker, const std::string& cr_marker, ExceptionSink* xsink, bool* terminated = nullptr) {
         assert(!marker.empty());
         const bool tty = (bool)isatty(fd);
         // the line starts at a character boundary
@@ -2314,6 +2315,9 @@ struct qore_qf_private {
             boundary.update(str.c_str(), str.size());
             rc = 0;
             if (ends_with(marker)) {
+                if (terminated) {
+                    *terminated = true;
+                }
                 if (!include_marker) {
                     str.terminate(str.size() - marker.size());
                 }
@@ -2417,12 +2421,16 @@ struct qore_qf_private {
                     str->setEncoding(enc);
                 }
                 bool regular;
+                bool terminated = false;
                 bool first_utf8 = enc == QCS_UTF8 && atTextStart(regular);
                 rc = first_len
                     ? readFirstUntilMarker(enc, marker, **str, incl_eol, std::string(), first, first_len, xsink)
-                    : readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink);
+                    : readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink, &terminated);
                 if (!rc && first_utf8) {
                     q_remove_utf8_line_bom(**str);
+                    if (str->empty() && !terminated) {
+                        return nullptr;
+                    }
                 }
                 if (!rc && !*xsink && q_check_read_text(**str, getMessageEncoding(str->getEncoding()),
                         encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
@@ -2449,9 +2457,13 @@ struct qore_qf_private {
         TextEncodingTag tag(*this, str);
         bool regular;
         bool first_utf8 = charset == QCS_UTF8 && atTextStart(regular);
-        int rc = readLineIntern(str, incl_eol, xsink);
+        bool terminated = false;
+        int rc = readLineIntern(str, incl_eol, xsink, terminated);
         if (!rc && first_utf8) {
             q_remove_utf8_line_bom(str);
+            if (str.empty() && !terminated) {
+                return -1;
+            }
         }
         if (xsink && !rc && !*xsink && !useDecoder(false)
             && q_check_read_text(str, getMessageEncoding(str.getEncoding()), encoding_errors, "ReadOnlyFile",
@@ -2462,7 +2474,7 @@ struct qore_qf_private {
     }
 
     //! reads a line; the lock must be held
-    DLLLOCAL int readLineIntern(QoreString& str, bool incl_eol, ExceptionSink* xsink) {
+    DLLLOCAL int readLineIntern(QoreString& str, bool incl_eol, ExceptionSink* xsink, bool& terminated) {
         // text in a stateful encoding that continues the text read with the decoder is read with it, and also any
         // text in it that is checked; without an exception sink, text is not checked
         if (xsink ? useDecoder(false) : (qore_encoding_private::isStateful(charset) && decoder.active())) {
@@ -2534,12 +2546,14 @@ struct qore_qf_private {
                         }
                     }
                 }
+                terminated = true;
                 if (!incl_eol)
                     str.terminate(str.strlen() - 1);
                 break;
             }
 
             if (ch == '\n') {
+                terminated = true;
                 if (!incl_eol)
                     str.terminate(str.strlen() - 1);
                 break;

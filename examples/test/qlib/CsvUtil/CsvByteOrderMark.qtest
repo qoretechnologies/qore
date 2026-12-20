@@ -75,6 +75,7 @@ public class CsvByteOrderMarkTest inherits QUnit::Test {
         addTestCase("binary data", \binaryData());
         addTestCase("string data", \stringData());
         addTestCase("a quoted first header", \quotedFirstHeader());
+        addTestCase("a signature alone is not a record", \signatureOnly());
         addTestCase("no byte order mark", \noByteOrderMark());
         addTestCase("an explicit encoding", \explicitEncoding());
         addTestCase("UTF-16 byte order marks", \utf16());
@@ -156,6 +157,24 @@ public class CsvByteOrderMarkTest inherits QUnit::Test {
         assertEq(Records[0], read(new CsvIterator(new BinaryInputStream(data), "UTF-8", Options))[0]);
         string text = binary_to_string(data, "UTF-8");
         assertEq(Records[0], read(new CsvDataIterator(text, Options))[0]);
+    }
+
+    signatureOnly() {
+        foreach bool skip in (False, True) {
+            hash<auto> opts = {"header_names": False, "ignore_empty": skip, "headers": ("col",)};
+            foreach binary data in (binary(), Utf8Bom, <efbbbf0a>, <0a>, <efbbbf580a>) {
+                bool has_row = data == <efbbbf580a> || (!skip && (data == <efbbbf0a> || data == <0a>));
+                foreach AbstractCsvIterator it in (new CsvIterator(new CsvBomTrickleInputStream(data), "UTF-8", opts),
+                        new CsvDataIterator(binary_to_string(data, "UTF-8"), opts),
+                        new CsvFileIterator(writeFile("signature.csv", data), opts + {"encoding": "UTF-8"})) {
+                    assertEq(has_row, it.next());
+                    if (has_row) {
+                        assertEq(data == <efbbbf580a> ? "X" : NOTHING, it.getValue().col);
+                        assertFalse(it.next());
+                    }
+                }
+            }
+        }
     }
 
     noByteOrderMark() {
