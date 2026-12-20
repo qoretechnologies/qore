@@ -1,0 +1,174 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# qore#9564: RestDiagnostics::redact() decodes the JSON escapes of a value one by one only where a native
+# approximation of the decoded text can hold a form of a secret; these tests count that decoding with the private
+# counters of RestDiagnostics, which they read with the reflection module, as a deterministic measure of its cost
+#
+# the counters are process-wide, so a redact() call in another thread would change them between the readings of a
+# test: this test starts no thread, and each measured section asserts that its thread is the only thread of the
+# process before the first reading and after the last one, so no redact() call of another thread can be counted
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires RestClient
+
+%exec-class RestDiagnosticsEscapeCostTest
+
+# the decoding counted in a measured section
+hashdecl EscapeDecodeCount {
+    # the number of values, or chunks of large values, whose escapes were decoded one by one
+    int calls;
+    # the number of bytes whose escapes were decoded one by one
+    int bytes;
+}
+
+# the result of a redact() call and the decoding counted while it ran
+hashdecl EscapeDecodeMeasure {
+    # the redacted value
+    auto result;
+    # the decoding counted in the call
+    hash<EscapeDecodeCount> count;
+}
+
+class RestDiagnosticsEscapeCostTest inherits QUnit::Test {
+    public {
+        # the names of the private counters of RestDiagnostics
+        const CallsMember = "escapeDecodeCalls";
+        const BytesMember = "escapeDecodeBytes";
+
+        # the size of a chunk of a large value and the overlap of the chunks (RestDiagnostics::EscapeChunkSize and
+        # EscapeChunkOverlap)
+        const ChunkSize = 16384;
+        const ChunkOverlap = 4096;
+
+        # the secret of the tests
+        const Secret = "pass-9564-word";
+    }
+
+    private {
+        # the class whose counters are read
+        Class diag;
+    }
+
+    constructor() : Test("RestDiagnosticsEscapeCostTest", "1.0") {
+        diag = Class::forName("RestClient::RestDiagnostics");
+        addTestCase("the counters are private and no public method gives them", \counterAccessTest());
+        addTestCase("a large value with many escapes and no secret is not decoded escape by escape",
+            \noSecretTest());
+        addTestCase("large values of escapes that the decoding does not decode are not decoded escape by escape",
+            \undecodedEscapeTest());
+        addTestCase("an escaped echo at the end of a large value is decoded only in the chunks that hold it",
+            \escapedSecretTest());
+        set_return_value(main());
+    }
+
+    # the counters are no API: they are private:internal, and the public method that gave them in an earlier
+    # version of this change does not exist (qore#9564)
+    counterAccessTest() {
+        foreach string name in ((CallsMember, BytesMember)) {
+            AbstractClassMember m = diag.getStaticMember(name);
+            assertTrue(m.isStatic(), name + " is static");
+            assertEq("private:internal", m.getAccessModifierString(), name + " is private:internal");
+        }
+        assertThrows("UNKNOWN-METHOD", \diag.findStaticMethod(), "getEscapeDecodeStats");
+    }
+
+    # a large value with many escapes and no secret is not decoded escape by escape, but only by the native
+    # approximation of its decoded text: none of its bytes is decoded one by one, also if it holds the private use
+    # characters that an earlier approximation used (U+E000, U+E001) or every byte value, as the delimiter byte of
+    # the approximation, which one character or byte made it decode the whole value one by one (qore#9564)
+    noSecretTest() {
+        binary all_bytes = binary();
+        for (int i = 0; i < 256; ++i) {
+            all_bytes += parse_hex_string(sprintf("%02x", i));
+        }
+        checkNotDecoded((
+            {"name": "UTF-8 \\n", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\"}"},
+            {"name": "UTF-16LE \\u0041", "value": binary(convert_encoding("{\"e\":\"" + strmul("\\u0041", 136000)
+                + "\"}", "UTF-16LE"))},
+            {"name": "U+E000 at the end", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\ue000\"}"},
+            {"name": "U+E000 at the start", "value": "\ue000{\"e\":\"" + strmul("\\n", 400000) + "\"}"},
+            {"name": "U+E001", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\ue001\"}"},
+            {"name": "UTF-16LE U+E000", "value": binary(convert_encoding("\ue000{\"e\":\""
+                + strmul("\\u0041", 136000) + "\"}", "UTF-16LE"))},
+            {"name": "every byte value", "value": all_bytes + binary(strmul("\\n", 400000)) + all_bytes},
+            {"name": "delimiter bytes", "value": binary(strmul("\\n", 200000)) + parse_hex_string("ff02ff03ff01ff")
+                + binary(strmul("\\n", 200000))},
+        ));
+    }
+
+    # the escapes that the decoding of redact() does not decode, a lone surrogate and NUL, are text to it; the
+    # approximation must not find them either, or every chunk of a large value of them is decoded one by one
+    # (qore#9564)
+    undecodedEscapeTest() {
+        list<hash<auto>> tcs = ();
+        foreach list<string> l in ((("a lone high surrogate", "\\ud800"), ("a lone low surrogate", "\\udc00"),
+            ("a high surrogate in upper case", "\\uD8FF"), ("NUL", "\\u0000"))) {
+            string text = "{\"e\":\"" + strmul(l[1], 100000) + "\"}";
+            push tcs, {"name": "UTF-8 " + l[0], "value": text};
+            push tcs, {"name": "UTF-16LE " + l[0], "value": binary(convert_encoding(text, "UTF-16LE"))};
+        }
+        # high surrogates in a row are no pair
+        push tcs, {"name": "UTF-8 two high surrogates in a row", "value": "{\"e\":\""
+            + strmul("\\ud800\\udbff", 50000) + "\"}"};
+        checkNotDecoded(tcs);
+    }
+
+    # an escaped echo at the end of a large value: only the chunks that hold it (two at most, as the chunks
+    # overlap) are decoded one by one (qore#9564)
+    escapedSecretTest() {
+        string escaped = "";
+        for (int i = 0; i < Secret.length(); ++i) {
+            escaped += sprintf("\\u%04x", Secret[i].getUnicode());
+        }
+        string value = "{\"e\":\"" + strmul("\\n", 400000) + escaped + "\"}";
+        hash<EscapeDecodeMeasure> m = measure(value);
+        assertEq("{\"e\":\"" + strmul("\\n", 400000) + "<redacted>\"}", m.result, "the escaped echo is replaced");
+        assertTrue(m.count.calls >= 1 && m.count.calls <= 2,
+            sprintf("one or two chunks are decoded one by one: %d", m.count.calls));
+        assertTrue(m.count.bytes > 0 && m.count.bytes <= 2 * (ChunkSize + ChunkOverlap),
+            sprintf("only the bytes of those chunks: %d", m.count.bytes));
+    }
+
+    # asserts that each value is kept and that none of its bytes is decoded one by one
+    private checkNotDecoded(list<hash<auto>> tcs) {
+        foreach hash<auto> tc in (tcs) {
+            hash<EscapeDecodeMeasure> m = measure(tc.value);
+            assertEq(tc.value, m.result, tc.name + ": the value is kept");
+            assertEq(0, m.count.bytes, tc.name + ": no byte is decoded one by one");
+            assertEq(0, m.count.calls, tc.name + ": no value or chunk is decoded one by one");
+        }
+    }
+
+    # redacts the secret from a value, and returns the result and the decoding counted while it ran; the section is
+    # single-threaded: no other thread exists when the counters are read, so the difference is that of this call
+    private hash<EscapeDecodeMeasure> measure(data value) {
+        assertEq(1, num_threads(), "premise: the measuring thread is the only thread before the call");
+        hash<EscapeDecodeCount> before = getCount();
+        auto result = RestDiagnostics::redact(value, NOTHING, NOTHING, NOTHING, Secret);
+        hash<EscapeDecodeCount> after = getCount();
+        assertEq(1, num_threads(), "premise: the measuring thread is the only thread after the call");
+        return <EscapeDecodeMeasure>{
+            "result": result,
+            "count": <EscapeDecodeCount>{
+                "calls": after.calls - before.calls,
+                "bytes": after.bytes - before.bytes,
+            },
+        };
+    }
+
+    # returns the current values of the counters
+    private hash<EscapeDecodeCount> getCount() {
+        return <EscapeDecodeCount>{
+            "calls": diag.getStaticMember(CallsMember).getValue(),
+            "bytes": diag.getStaticMember(BytesMember).getValue(),
+        };
+    }
+}

@@ -286,8 +286,6 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
         addTestCase("the decoded bytes of an escape in a form of a secret at another offset", \escapedMisalignedTest());
         addTestCase("a large value: a match in a chunk and one that no chunk holds whole", \escapedChunkTest());
         addTestCase("the decoded bytes of an escape are a pair of bytes of a form of a secret", \escapedBytePairTest());
-        addTestCase("a large value with many escapes and no secret is not decoded escape by escape",
-            \escapeCostTest());
         addTestCase("text before an escape does not complete another escape in the approximation", \escapedJoinTest());
         addTestCase("the delimiter bytes of the approximation in a value and in the characters it writes",
             \escapedDelimiterTest());
@@ -948,55 +946,6 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
         string expected = "{\"a\":\"<redacted>\",\"b\":\"" + pad + "<redacted>\",\"c\":\"" + strmul("\\n", 10000)
             + "\"}";
         assertEq(expected, RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, (short_secret, token)));
-    }
-
-    # a large value with many escapes and no secret is not decoded escape by escape, but only by the native
-    # approximation of its decoded text: none of its bytes is decoded one by one (see
-    # RestDiagnostics::getEscapeDecodeStats()), also if it holds the private use characters that an earlier
-    # approximation used (U+E000, U+E001) or every byte value, as the delimiter byte of the approximation, which one
-    # character or byte made it decode the whole value one by one; an escaped secret at the end of a large value is
-    # decoded one by one in the chunks that hold it only (qore#9564)
-    escapeCostTest() {
-        string secret = "pass-9564-word";
-        binary all_bytes = binary();
-        for (int i = 0; i < 256; ++i) {
-            all_bytes += parse_hex_string(sprintf("%02x", i));
-        }
-        foreach hash<auto> tc in ((
-                {"name": "UTF-8 \\n", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\"}"},
-                {"name": "UTF-16LE \\u0041", "value": binary(convert_encoding("{\"e\":\"" + strmul("\\u0041", 136000)
-                    + "\"}", "UTF-16LE"))},
-                {"name": "U+E000 at the end", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\ue000\"}"},
-                {"name": "U+E000 at the start", "value": "\ue000{\"e\":\"" + strmul("\\n", 400000) + "\"}"},
-                {"name": "U+E001", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\ue001\"}"},
-                {"name": "UTF-16LE U+E000", "value": binary(convert_encoding("\ue000{\"e\":\""
-                    + strmul("\\u0041", 136000) + "\"}", "UTF-16LE"))},
-                {"name": "every byte value", "value": all_bytes + binary(strmul("\\n", 400000)) + all_bytes},
-                {"name": "delimiter bytes", "value": binary(strmul("\\n", 200000)) + parse_hex_string("ff02ff03ff01ff")
-                    + binary(strmul("\\n", 200000))},
-            )) {
-            hash<string, int> before = RestDiagnostics::getEscapeDecodeStats();
-            auto r = RestDiagnostics::redact(tc.value, NOTHING, NOTHING, NOTHING, secret);
-            hash<string, int> after = RestDiagnostics::getEscapeDecodeStats();
-            assertEq(tc.value, r, tc.name + ": the value is kept");
-            assertEq(0, after.bytes - before.bytes, tc.name + ": no byte is decoded one by one");
-            assertEq(0, after.calls - before.calls, tc.name + ": no value or chunk is decoded one by one");
-        }
-        # an escaped echo at the end of a large value: only the chunks that hold it (two at most, as the chunks of
-        # 16384 bytes overlap by 4096 bytes) are decoded one by one
-        string escaped = "";
-        for (int i = 0; i < secret.length(); ++i) {
-            escaped += sprintf("\\u%04x", secret[i].getUnicode());
-        }
-        string value = "{\"e\":\"" + strmul("\\n", 400000) + escaped + "\"}";
-        hash<string, int> before = RestDiagnostics::getEscapeDecodeStats();
-        assertEq("{\"e\":\"" + strmul("\\n", 400000) + "<redacted>\"}",
-            RestDiagnostics::redact(value, NOTHING, NOTHING, NOTHING, secret), "the escaped echo is replaced");
-        hash<string, int> after = RestDiagnostics::getEscapeDecodeStats();
-        int calls = after.calls - before.calls;
-        int bytes = after.bytes - before.bytes;
-        assertTrue(calls >= 1 && calls <= 2, sprintf("one or two chunks are decoded one by one: %d", calls));
-        assertTrue(bytes > 0 && bytes <= 2 * (16384 + 4096), sprintf("only the bytes of those chunks: %d", bytes));
     }
 
     # text before an escape does not complete another escape: a \u00 that is not an escape before the escape of a hex

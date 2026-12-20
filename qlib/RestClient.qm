@@ -365,10 +365,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       \c _method, such as \c token_type_hint, are not secrets, and when the secrets cannot be determined, only the
       \c err codes of the exception and its chained exceptions are kept
       (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
-    - added @ref RestClient::RestDiagnostics::getEscapeDecodeStats() "RestDiagnostics::getEscapeDecodeStats()", which
-      gives how often the JSON escapes of a value were decoded one by one, as a deterministic measure of the work of
-      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()"
-      (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
 
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
@@ -1034,27 +1030,10 @@ public class RestDiagnostics {
 
     private:internal {
         # the number of times that the JSON escapes of a value or of a chunk of a value were decoded one by one, and
-        # the number of bytes decoded so (see getEscapeDecodeStats(); qore#9564)
+        # the number of bytes decoded so, for all threads; they are no API: they give the tests a deterministic
+        # measure of the cost of redact(), which they read with the reflection module (qore#9564)
         static int escapeDecodeCalls = 0;
         static int escapeDecodeBytes = 0;
-    }
-
-    #! Returns how often the JSON escapes of a value were decoded one by one by redact()
-    /** redact() decodes the JSON escapes of a value one by one only if a native approximation of the decoded text,
-        made without a loop over the escapes, can hold a form of a secret; this gives the cost of that decoding, as
-        a deterministic measure of the work of redact(), for example in tests.
-
-        @return a hash with the following keys, counted since the program started, for all threads:
-        - \c calls: the number of values, or chunks of large values, whose escapes were decoded one by one
-        - \c bytes: the number of bytes whose escapes were decoded one by one
-
-        @since RestClient 2.13
-    */
-    static hash<string, int> getEscapeDecodeStats() {
-        return {
-            "calls": escapeDecodeCalls,
-            "bytes": escapeDecodeBytes,
-        };
     }
 
     #! Returns True if a header is sensitive
@@ -1641,7 +1620,7 @@ public class RestDiagnostics {
         return RestDiagnostics::byteView(RestDiagnostics::replaceRanges(src, ranges, mark));
     }
 
-    # counts a value or a chunk whose escapes are decoded one by one (see getEscapeDecodeStats(); qore#9564)
+    # counts a value or a chunk whose escapes are decoded one by one (see escapeDecodeCalls; qore#9564)
     private static countEscapeDecode(int size) {
         ++escapeDecodeCalls;
         escapeDecodeBytes += size;
