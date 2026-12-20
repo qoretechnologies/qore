@@ -279,21 +279,48 @@ struct qore_dbi_private {
         assert((!rc && !*xsink) || (rc && *xsink));
         // set option if init was successful
         if (!rc && f.opt.set) {
-            ConstHashIterator hi(ds->getConnectOptions());
-            while (hi.next()) {
-                // the entry of an option that is being set and that has no value yet (a connection opened by the
-                // driver while it is given the value) is not an option value (qore#5741)
-                if (qore_ds_is_option_placeholder(*ds, hi.getKey())) {
-                    continue;
+            // true once the connection has been closed
+            bool closed = false;
+            try {
+                ConstHashIterator hi(ds->getConnectOptions());
+                while (hi.next()) {
+                    // the entry of an option that is being set and that has no value yet (a connection opened by the
+                    // driver while it is given the value) is not an option value (qore#5741)
+                    if (qore_ds_is_option_placeholder(*ds, hi.getKey())) {
+                        continue;
+                    }
+                    f.opt.set(ds, hi.getKey(), hi.get(), xsink);
+                    if (*xsink) {
+                        // the connection cannot be used as configured, and the datasource stays closed: the driver
+                        // closes it here, otherwise the next open or the datasource's destruction would leave it
+                        // behind; the option error is the one reported, so an error closing the connection is a
+                        // warning event
+                        ExceptionSink close_xsink;
+                        // a close that fails with std::bad_alloc has called the driver, which releases the connection
+                        // in every case (memory for the error that it raises can fail): it is not closed again below
+                        // (qore#8772)
+                        try {
+                            close(ds, &close_xsink);
+                        } catch (...) {
+                            closed = true;
+                            close_xsink.clear();
+                            throw;
+                        }
+                        closed = true;
+                        reportCloseWarnings(ds, close_xsink);
+                        return -1;
+                    }
                 }
-                f.opt.set(ds, hi.getKey(), hi.get(), xsink);
-                if (*xsink) {
-                    // the connection cannot be used as configured, and the datasource stays closed: the driver
-                    // closes it here, otherwise the next open or the datasource's destruction would leave it behind;
-                    // the option error is the one reported, so an error closing the connection is a warning event
-                    closeWithWarnings(ds);
-                    return -1;
+            } catch (const std::bad_alloc&) {
+                // the datasource stays closed also when memory cannot be allocated while the options are set (the
+                // driver raising its error, for example), so the connection is closed here too; the allocation
+                // failure is the error reported, so an error closing the connection is discarded (qore#8772)
+                if (!closed) {
+                    ExceptionSink close_xsink;
+                    close(ds, &close_xsink);
+                    close_xsink.clear();
                 }
+                throw;
             }
         }
         return rc;
@@ -304,15 +331,15 @@ struct qore_dbi_private {
     */
     DLLLOCAL int close(Datasource* ds, ExceptionSink* xsink) const;
 
-    //! closes the connection where an error closing it cannot be raised; the error is a DBI warning event
-    DLLLOCAL void closeWithWarnings(Datasource* ds) const;
-
     //! reports the errors in \a xsink, raised closing a connection, as DBI warning events on the datasource's queue
     /** used where no caller can receive an error closing the connection, or where the close only cleans up after an
         error that is already being reported; the errors are discarded if the datasource has no event queue, and
         \a xsink is empty after the call
     */
     DLLLOCAL static void reportCloseWarnings(Datasource* ds, ExceptionSink& xsink);
+
+    //! posts the errors in \a xsink as DBI warning events on the datasource's queue; see reportCloseWarnings()
+    DLLLOCAL static void reportCloseWarningsIntern(Datasource* ds, ExceptionSink& xsink);
 
     DLLLOCAL QoreValue select(Datasource* ds, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) const {
         DbiArgHelper dargs(args, (caps & DBI_CAP_HAS_NUMBER_SUPPORT), xsink);
@@ -620,34 +647,34 @@ struct qore_dbi_private {
     }
 
     DLLLOCAL QoreHashNode* getOptionHash(const Datasource* ds) const {
-        QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
 
         for (dbi_opt_map_t::const_iterator i = omap.begin(), e = omap.end(); i != e; ++i) {
-            QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+            ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
             h->setKeyValue("desc", new QoreStringNode(i->second.desc), 0);
             h->setKeyValue("type", new QoreStringNode(QoreTypeInfo::getName(i->second.typeInfo)), 0);
             h->setKeyValue("sensitive", i->second.isSensitive(), 0);
             h->setKeyValue("showable", isShowable(i->first, i->second), 0);
             h->setKeyValue("value", f.opt.get(ds, i->first), 0);
 
-            rv->setKeyValue(i->first, h, 0);
+            rv->setKeyValue(i->first, h.release(), 0);
         }
-        return rv;
+        return rv.release();
     }
 
     DLLLOCAL QoreHashNode* getOptionHash() const {
-        QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
 
         for (dbi_opt_map_t::const_iterator i = omap.begin(), e = omap.end(); i != e; ++i) {
-            QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+            ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
             h->setKeyValue("desc", new QoreStringNode(i->second.desc), 0);
             h->setKeyValue("type", new QoreStringNode(QoreTypeInfo::getName(i->second.typeInfo)), 0);
             h->setKeyValue("sensitive", i->second.isSensitive(), 0);
             h->setKeyValue("showable", isShowable(i->first, i->second), 0);
 
-            rv->setKeyValue(i->first, h, 0);
+            rv->setKeyValue(i->first, h.release(), 0);
         }
-        return rv;
+        return rv.release();
     }
 
     //! returns true if the setter of an option counts as code that chose the connection target (qore#8343)

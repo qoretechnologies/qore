@@ -1851,7 +1851,8 @@ qore_ds_option_snapshot qore_ds_private::getOptionSnapshotIntern(qore_ds_pending
 }
 
 QoreHashNode* qore_ds_private::getCurrentOptionHash(bool ensure_hash) const {
-    QoreHashNode* options = nullptr;
+    // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it (qore#8772)
+    ReferenceHolder<QoreHashNode> options(nullptr);
 
     ReferenceHolder<QoreHashNode> opts(getOptionHash(), nullptr);
     ConstHashIterator hi(*opts);
@@ -1871,14 +1872,14 @@ QoreHashNode* qore_ds_private::getCurrentOptionHash(bool ensure_hash) const {
             options = new QoreHashNode(autoTypeInfo);
         }
 
-        qore_hash_private::get(*options)->setKeyValueIntern(hi.getKey(), v.refSelf());
+        qore_hash_private::get(**options)->setKeyValueIntern(hi.getKey(), v.refSelf());
     }
 
     if (ensure_hash && !options) {
         options = new QoreHashNode(autoTypeInfo);
     }
 
-    return options;
+    return options.release();
 }
 
 QoreHashNode* qore_ds_private::getConfigHash() const {

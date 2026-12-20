@@ -71,6 +71,8 @@ DLLLOCAL void init_cppapiuser_functions(QoreNamespace& ns);
 DLLLOCAL void init_cppapiuser_callctx_functions(QoreNamespace& ns);
 //! releases the call contexts that the tests of QoreCallContext keep (qore#8158)
 DLLLOCAL void cppapiuser_callctx_module_delete();
+//! deregisters the Program cleanup callback of the external data whose callbacks fail on request (qore#8772)
+DLLLOCAL void cppapiuser_ext_data_module_delete();
 
 //! returns the module commands that the module has received, in the order received (see cppapiuser_parse_cmd())
 DLLLOCAL QoreListNode* cppapiuser_get_module_cmds();

@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires dbitest
+%requires ../../../HashAllocFailureSweep.qm
+
+%exec-class DatasourceHashAllocFailureTest
+
+#! The hashes that the DBI layer builds are freed with the members that they have when one cannot be created
+/** Each operation is run with each creation of a hash member, and each allocation of a string's or a list's storage,
+    failing in turn (dbg_fail_allocation(), debug builds; the test is skipped in a release build), until it needs no
+    more.  Each run must succeed or raise MEMORY-ALLOCATION-ERROR, and leave no hash behind (dbg_live_hash_count()),
+    nor the argument of the datasource's events.  The hashes: the options of a driver and of a datasource, the usage
+    information of a pool, and the warning event of a close that reports an error, built in a raw pointer before the
+    fix (qore#8772).  A connection whose option fails as it is opened is closed once, also when memory for the error
+    of its close cannot be allocated: it was closed again then.  The "dbitest" driver is the mock driver of
+    modules/dbi_test.
+*/
+class DatasourceHashAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the code that the swept code of each case uses, in its Program (see HashAllocFailureSweep::SweptCode)
+        const CommonSource = "# the argument of the events of a datasource: counts its objects, so that one that an
+# event kept is found
+class EventArg {
+    public {
+        static int created = 0;
+        static int destroyed = 0;
+    }
+
+    constructor() {
+        ++created;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+list<int> sub counts() {
+    return (EventArg::created, EventArg::destroyed);
+}
+";
+    }
+
+    constructor() : QUnit::Test("DatasourceHashAllocFailure", "1.0") {
+        addTestCase("driver and datasource options", \optionTest());
+        addTestCase("the usage information of a pool", \poolTest());
+        addTestCase("the warning event of a close", \warningEventTest());
+        addTestCase("the close of a connection whose option fails", \optionCloseTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes allocations fail only in a debug build");
+        }
+    }
+
+    #! sweeps the code with each kind of allocation failing in turn
+    /** @param label the label of the assertions
+        @param source the source of the code, which defines <tt>sub op()</tt>, run in a Program of its own with
+        CommonSource (see HashAllocFailureSweep::SweptCode)
+        @param globals the values that the code uses, made before the sweep
+        @param expected_err the error that the code raises when no allocation fails (see HashAllocFailureSweep::sweep())
+    */
+    private check(string label, string source, hash<auto> globals, *string expected_err) {
+        HashAllocFailureSweep::SweptCode code(CommonSource + source, globals, label);
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("%s (%s)", label, kind == HashAllocFailureSweep::HashMember ? "hash members"
+                : "storage");
+            list<int> before = code.call("counts");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code, 5000, True, False,
+                expected_err);
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash");
+            assertTrue(r.done, what + ": the code succeeds once no allocation fails");
+            # each hash has members, while not every one has storage of strings or lists to allocate
+            if (kind == HashAllocFailureSweep::HashMember) {
+                assertGt(0, r.failed, what + ": an allocation of the code failed");
+            }
+            list<int> after = code.call("counts");
+            assertEq(after[0] - before[0], after[1] - before[1], what + ": no event keeps its argument");
+        }
+    }
+
+    optionTest() {
+        check("dbi_get_driver_options()", "sub op() { *hash<auto> h = dbi_get_driver_options(driver); }",
+            {"driver": "dbitest"});
+        # the driver builds the hash of an open datasource's options
+        Datasource ds("dbitest:user/pass@db");
+        ds.open();
+        check("Datasource::getOptionHash()", "sub op() { hash<auto> h = ds.getOptionHash(); }", {"ds": ds});
+    }
+
+    poolTest() {
+        DatasourcePool p("dbitest:user/pass@db");
+        p.setWarningCallback(60000, sub (auto arg) {}, "arg");
+        check("DatasourcePool::getUsageInfo()", "sub op() { hash<auto> h = p.getUsageInfo(); }", {"p": p});
+    }
+
+    warningEventTest() {
+        {
+            # an option that fails as the connection is opened: the close fault is armed before it, and the failure
+            # of the close is posted as a warning event
+            Queue q();
+            Datasource ds("dbitest:user/pass@db{fault=close,reject=true}");
+            ds.setEventQueue(q, "arg");
+            assertThrows("DBI-TEST-OPTION-ERROR", \ds.open());
+            assertEq(1, q.size());
+            hash<auto> ev = q.get();
+            # QDBI_EVENT_WARNING
+            assertEq(1, ev.eventtype, "the close posted a warning event");
+            assertEq("DBI-TEST-CLOSE-ERROR", ev.warning);
+            assertEq("arg", ev.arg);
+        }
+        # the error of the option is expected: the sweep takes it
+        check("the warning event of a close", "sub op() {
+    Queue q();
+    Datasource ds(desc);
+    ds.setEventQueue(q, new EventArg());
+    ds.open();
+}", {"desc": "dbitest:user/pass@db{fault=close,reject=true}"}, "DBI-TEST-OPTION-ERROR");
+    }
+
+    #! the close of a connection whose option fails as it is opened, which reports an error: the driver releases the
+    #! connection, and memory for the error can fail then; the connection must be closed once in every run
+    optionCloseTest() {
+        HashAllocFailureSweep::SweptCode code("%requires dbitest
+
+# the closes of the driver less its opens
+int sub balance() {
+    hash<auto> h = Qore::DbiTest::get_call_stats();
+    return h.closes - h.opens;
+}
+
+sub op() {
+    Datasource ds(desc);
+    ds.open();
+}", {"desc": "dbitest:user/pass@db{fault=close,reject=true}"}, "close of a failed open");
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("close of a failed open (%s)", kind == HashAllocFailureSweep::HashMember
+                ? "hash members" : "storage");
+            int before = code.call("balance");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code, 5000, True, False,
+                "DBI-TEST-OPTION-ERROR");
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash");
+            assertTrue(r.done, what + ": the open fails with the option's error once no allocation fails");
+            assertGt(0, r.failed, what + ": an allocation of the open or the close failed");
+            assertEq(before, code.call("balance"), what + ": each connection opened is closed once");
+        }
+    }
+}

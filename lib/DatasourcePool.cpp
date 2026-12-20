@@ -1247,7 +1247,7 @@ void DatasourcePool::setWarningCallback(int64 warning_ms, ResolvedCallReferenceN
 
 QoreHashNode* DatasourcePool::getUsageInfo() const {
     AutoLocker al((QoreThreadLock*)this);
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     if (warning_callback) {
         h->setKeyValue("callback", warning_callback->refRefSelf(), nullptr);
         h->setKeyValue("arg", callback_arg.refSelf(), nullptr);
@@ -1256,7 +1256,7 @@ QoreHashNode* DatasourcePool::getUsageInfo() const {
     h->setKeyValue("wait_max", wait_max, nullptr);
     h->setKeyValue("stats_reqs", stats_reqs, nullptr);
     h->setKeyValue("stats_hits", stats_hits, nullptr);
-    return h;
+    return h.release();
 }
 
 void DatasourcePool::setEventQueue(Queue* q, QoreValue arg, ExceptionSink* xsink) {

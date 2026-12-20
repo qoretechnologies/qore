@@ -1229,14 +1229,14 @@ hash File::getLockInfo() [flags=RET_VALUE_ONLY] {
     if (f->getLockInfo(fl, xsink))
         return QoreValue();
 
-    QoreHashNode *h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("start", fl.l_start, xsink);
     h->setKeyValue("len", fl.l_len, xsink);
     h->setKeyValue("pid", fl.l_pid, xsink);
     h->setKeyValue("type", fl.l_type, xsink);
     h->setKeyValue("whence", fl.l_whence, xsink);
 
-    return h;
+    return h.release();
 #else
     file_lock_error("getLockInfo", xsink);
     return QoreValue();

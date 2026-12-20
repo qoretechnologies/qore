@@ -32,6 +32,7 @@
 #ifndef _QORE_QORE_SOCKET_PRIVATE_H
 #define _QORE_QORE_SOCKET_PRIVATE_H
 
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/AbstractPollState.h"
 #include "qore/QoreSocket.h"
@@ -3950,6 +3951,9 @@ public:
         CloseWakes wakes;
         std::function<void(int32_t, Http2StreamInfo*, ExceptionSink*)> old_h2_stream_complete_callback;
         int rc = 0;
+        // true if the CHANNEL_CLOSED event could not be built (std::bad_alloc): the failure is raised once the close
+        // is complete, so that the close leaves nothing to release (qore#8772)
+        bool close_event_failed = false;
         {
             CloseLockHelper cl(*this);
             old_ssl_err_str = ssl_err_str;
@@ -4006,7 +4010,12 @@ public:
                     socket_dirfd = -1;
                     socket_leaf.clear();
                 }
-                do_close_event();
+                // posted under the lock, so that it comes before the events of a connection made after this close
+                try {
+                    do_close_event();
+                } catch (const std::bad_alloc&) {
+                    close_event_failed = true;
+                }
                 // issue #3558: increment the connection sequence here. so the connection sequence is different as
                 // soon as it's closed
                 ++connection_id;
@@ -4042,6 +4051,9 @@ public:
         // the async I/O registrations of a descriptor given up while it was held (see close_and_reset_locked())
         runCloseWakes(wakes);
         runPendingCloseWakes();
+        if (close_event_failed) {
+            throw std::bad_alloc();
+        }
         return rc;
     }
 
@@ -4445,7 +4457,14 @@ public:
         {
             AutoLocker al(event_queue_m);
             if (event_queue) {
-                event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                // the queue is released also when the event cannot be allocated (std::bad_alloc): this runs when the
+                // object is destroyed, which cannot fail with an exception of C++, so the failure is raised in the
+                // sink instead (qore#8772)
+                try {
+                    event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "the event of the deletion of a socket");
+                }
 
                 old_event_queue = event_queue;
                 old_event_arg = event_arg;
@@ -5347,7 +5366,7 @@ public:
     */
     DLLLOCAL static QoreHashNode* makeAddrInfo(const struct sockaddr_storage& addr, socklen_t len,
             const std::string& socketname, const char* hostname = nullptr, int v6only = -1) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
         if (addr.ss_family == AF_INET || addr.ss_family == AF_INET6) {
             if (hostname && *hostname) {
@@ -5400,7 +5419,7 @@ public:
         h->setKeyValue("family", addr.ss_family, 0);
         h->setKeyValue("familystr", new QoreStringNode(QoreAddrInfo::getFamilyName(addr.ss_family)), 0);
 
-        return h;
+        return h.release();
     }
 
     // set backwards-compatible object members on accept
@@ -6144,14 +6163,17 @@ public:
             bool send_aborted = false, QoreObject* obj = nullptr) {
         assert(xsink);
         assert(obj);
+        // the reference to info that the caller gives is held until the callback's hash has it: memory that cannot
+        // be allocated (std::bad_alloc) before then releases it (qore#8772)
+        ReferenceHolder<QoreHashNode> info_holder(info, xsink);
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-        QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
         arg->setKeyValue("hdr", hdr ? hdr->refSelf() : nullptr, xsink);
-        arg->setKeyValue("info", info, xsink);
+        arg->setKeyValue("info", info_holder.release(), xsink);
         if (obj)
             arg->setKeyValue("obj", obj->refSelf(), xsink);
         arg->setKeyValue("send_aborted", send_aborted, xsink);
-        args->push(arg, nullptr);
+        args->push(arg.release(), nullptr);
 
         ValueHolder rv(xsink);
         return runCallback(xsink, cname, mname, rv, callback, l, *args);
@@ -6182,10 +6204,10 @@ public:
             const ResolvedCallReferenceNode& callback, QoreThreadLock* l, const AbstractQoreNode* data, bool chunked) {
         assert(xsink);
         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-        QoreHashNode* arg = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> arg(new QoreHashNode(autoTypeInfo), xsink);
         arg->setKeyValue("data", data->realCopy(), xsink);
         arg->setKeyValue("chunked", chunked, xsink);
-        args->push(arg, nullptr);
+        args->push(arg.release(), nullptr);
 
         ValueHolder rv(xsink);
         return runCallback(xsink, cname, mname, rv, callback, l, *args);
@@ -6589,9 +6611,9 @@ public:
     }
 
     DLLLOCAL QoreHashNode* getUsageInfo() const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        getUsageInfo(*h);
-        return h;
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        getUsageInfo(**h);
+        return h.release();
     }
 
     DLLLOCAL void clearStats() {
@@ -6627,7 +6649,7 @@ public:
             return;
         }
 
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
         h->setKeyValue("type", new QoreStringNode("SOCKET-OPERATION-WARNING"), 0);
         h->setKeyValue("operation", new QoreStringNode(op), 0);
@@ -6636,7 +6658,7 @@ public:
         if (warn_callback_arg)
             h->setKeyValue("arg", warn_callback_arg.refSelf(), 0);
 
-        warn_queue->pushAndTakeRef(h);
+        warn_queue->pushAndTakeRef(h.release());
     }
 
     DLLLOCAL void doThroughputWarning(bool send, int64 bytes, int64 dt, double bs) {
@@ -6649,7 +6671,7 @@ public:
             return;
         }
 
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
         h->setKeyValue("type", new QoreStringNode("SOCKET-THROUGHPUT-WARNING"), 0);
         h->setKeyValue("dir", new QoreStringNode(send ? "send" : "recv"), 0);
@@ -6660,7 +6682,7 @@ public:
         if (warn_callback_arg)
             h->setKeyValue("arg", warn_callback_arg.refSelf(), 0);
 
-        warn_queue->pushAndTakeRef(h);
+        warn_queue->pushAndTakeRef(h.release());
     }
 
     //! Records an operation duration and emits SOCKET-OPERATION-WARNING if dt >= tl_warning_us

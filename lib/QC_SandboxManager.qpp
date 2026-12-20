@@ -1296,12 +1296,12 @@ nothing SandboxManager::setTimeZonePathLimits(int max_zones, int max_bytes) [fla
 */
 hash<SandboxTimeZonePathInfo> SandboxManager::getTimeZonePathLimits() [flags=CONSTANT] {
     QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
-    QoreHashNode* rv = new QoreHashNode(hashdeclSandboxTimeZonePathInfo, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSandboxTimeZonePathInfo, xsink), xsink);
     rv->setKeyValue("max_zones", account->tz_max_zones.load(), xsink);
     rv->setKeyValue("max_bytes", account->tz_max_bytes.load(), xsink);
     rv->setKeyValue("zones", account->tz_zones.load(), xsink);
     rv->setKeyValue("bytes", account->tz_bytes.load(), xsink);
-    return rv;
+    return rv.release();
 }
 
 //! Gets the memory limit of the sandbox

@@ -135,7 +135,13 @@ struct QoreBreakpointList_t : public bkp_list_t {
 typedef void (*qore_program_cleanup_callback_t)(QoreProgram* pgm);
 
 //! Registers a callback to be called before program namespace data is cleared
-/** @param callback the callback function to register
+/** The callback is called at most once for each Program: when the Program is torn down, and also for a Program
+    whose construction failed after its private data was constructed, which is released without being returned to
+    its creator (it may have no Program ID then).  A callback must therefore not assume that the Program was ever
+    completely constructed, registered or used.  A construction that fails earlier, before the Program is registered
+    or has copied any external data, calls no callback: no module can know of the Program then.
+
+    @param callback the callback function to register
 
     @since %Qore 3.0
 */
@@ -153,7 +159,9 @@ DLLEXPORT void qore_register_program_cleanup_callback(qore_program_cleanup_callb
 DLLEXPORT void qore_deregister_program_cleanup_callback(qore_program_cleanup_callback_t callback);
 
 //! Calls the registered program cleanup callback for the given program
-/** This should be called before dereferencing a program to break potential reference cycles.
+/** This should be called before dereferencing a program to break potential reference cycles.  The callbacks run at
+    most once for each Program: a later call for the same Program does nothing.  Every registered callback is called,
+    also when one before it throws; after the last one, the first exception thrown is rethrown.
 
     @param pgm the program to clean up
 

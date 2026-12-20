@@ -97,30 +97,48 @@ const QoreEnumDecl* EnumList::find(const char* name) const {
     return i != hm.end() ? i->second : nullptr;
 }
 
-EnumList::EnumList(const EnumList& old, const QoreParseOptions& po, qore_ns_private* ns) {
-    for (auto& i : old.hm) {
-        if (!i.second->isSystem()) {
-            // a user enum is a user constant: PO_NO_INHERIT_USER_CONSTANTS also keeps it out (qore#8910)
-            // (the option wins over q_inherit_all_user_code, as it does for the constants)
-            if ((po & (PO_NO_ENUM|PO_NO_INHERIT_USER_CONSTANTS))
-                || (!q_inherit_all_user_code && !qore_enum_decl_private::get(*i.second)->isPublic())) {
-                continue;
-            }
-        } else {
-            if (po & PO_NO_ENUM) {
-                continue;
-            }
-        }
-
-        QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
-        qore_enum_decl_private* p = qore_enum_decl_private::get(*ed);
-        p->setNamespace(ns);
-        // the Program that the namespace is copied into does not export the public user enums that it inherited, as
-        // it does not export the classes that it inherited (qore#8994); the copy is the list's own
-        if (p->isUserPublic()) {
-            p->setModuleImported();
-        }
+//! Adds a new copy of an enum to the list, which owns it; the copy is released if it cannot be added (qore#8772)
+void EnumList::addCopy(QoreEnumDecl* ed) {
+    try {
         addInternal(ed);
+    } catch (...) {
+        auto* priv = qore_enum_decl_private::get(*ed);
+        priv->namespaceDeleted(priv->getNamespace());
+        priv->deref();
+        throw;
+    }
+}
+
+EnumList::EnumList(const EnumList& old, const QoreParseOptions& po, qore_ns_private* ns) {
+    // the destructor is not called if the constructor throws, so the enums added are released here (qore#8772)
+    try {
+        for (auto& i : old.hm) {
+            if (!i.second->isSystem()) {
+                // a user enum is a user constant: PO_NO_INHERIT_USER_CONSTANTS also keeps it out (qore#8910)
+                // (the option wins over q_inherit_all_user_code, as it does for the constants)
+                if ((po & (PO_NO_ENUM|PO_NO_INHERIT_USER_CONSTANTS))
+                    || (!q_inherit_all_user_code && !qore_enum_decl_private::get(*i.second)->isPublic())) {
+                    continue;
+                }
+            } else {
+                if (po & PO_NO_ENUM) {
+                    continue;
+                }
+            }
+
+            QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
+            qore_enum_decl_private* p = qore_enum_decl_private::get(*ed);
+            p->setNamespace(ns);
+            // the Program that the namespace is copied into does not export the public user enums that it
+            // inherited, as it does not export the classes that it inherited (qore#8994); the copy is the list's own
+            if (p->isUserPublic()) {
+                p->setModuleImported();
+            }
+            addCopy(ed);
+        }
+    } catch (...) {
+        deleteAll();
+        throw;
     }
 }
 
@@ -138,7 +156,7 @@ void EnumList::mergeUserPublic(const EnumList& old, qore_ns_private* ns) {
         p->setNamespace(ns);
         // the importing Program uses the enum but does not export it in turn
         p->setModuleImported();
-        addInternal(ed);
+        addCopy(ed);
     }
 }
 
@@ -155,7 +173,7 @@ int EnumList::importSystemEnums(const EnumList& source, qore_ns_private* ns, Exc
             }
             QoreEnumDecl* ed = new QoreEnumDecl(*i.second);
             qore_enum_decl_private::get(*ed)->setNamespace(ns);
-            addInternal(ed);
+            addCopy(ed);
             ++cnt;
         }
     }

@@ -1,0 +1,403 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP connection and the close of its socket when an HTTPClient is disconnected and destroyed
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../HashAllocFailureSweep.qm
+
+%exec-class HttpClientUpgradeCallbackAllocFailureTest
+
+#! The hash given to the receive callback of a WebSocket upgrade is freed when it cannot be built (qore#8772)
+/** HTTPClient::sendWithRecvCallback() with a WebSocket upgrade request gives the callback the response header, the
+    request information and the client object in a hash (qore_socket_private::runHeaderCallback()); it is run with
+    each creation of a hash member, and each allocation of a string's or a list's storage, failing in turn
+    (dbg_fail_allocation(), debug builds; the test is skipped in a release build), until it needs no more.  Each run
+    must succeed or raise MEMORY-ALLOCATION-ERROR, and no hash may keep the client object, which the hash refers to
+    (the connection creates and frees hashes in other threads, so hashes are not counted; a valgrind run checks the
+    rest).  A client with an event queue is then destroyed with its connection open in each run: its destructor
+    closes the connection, and must free the client also when an allocation fails there; the hashes and lists are
+    counted.  A plain request then gets a response whose content type has a charset and other parameters: the
+    client strips the charset and splits the rest into a list (processContentType(), which the receive callback of an
+    upgrade request does not run), and the hashes and lists are counted; the same request is then made with the poll
+    API (HTTPClient::startPollSendRecv()), whose output is built from the response.  The code runs in a Program of
+    its own that runs as AST (see HashAllocFailureSweep::SweptCode); the server's thread runs in the test's Program.
+    Before the fix, the hash was held in a raw pointer while its members were set, the request headers that the
+    client builds for the request were freed twice when a header could not be stored, the list of the content type's
+    parameters was held in a raw pointer while it was filled, and the response of a request made through the
+    connection manager was not released when its copy, a member set in it, or the output of the poll API built from
+    it could not be allocated.
+*/
+class HttpClientUpgradeCallbackAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the code that the swept code of each sweep uses, in its Program (see HashAllocFailureSweep::SweptCode)
+        const CommonSource = "# an HTTPClient that counts its objects, so that one that the hash of a callback kept is
+# found
+class CountedClient inherits HTTPClient {
+    public {
+        static int created = 0;
+        static int destroyed = 0;
+    }
+
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+        ++created;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+list<int> sub counts() {
+    return (CountedClient::created, CountedClient::destroyed);
+}
+
+# the callbacks made by upgrade()
+our int calls;
+# the callback of the upgrade request
+our code callback;
+
+sub init() {
+    calls = 0;
+    callback = sub (hash<auto> h) { ++calls; };
+}
+
+# the number of the last marker connection
+our int marker;
+
+# connects to the server and sends the given request
+sub connect_server(string request) {
+    Socket d();
+    d.connect(addr, timeout);
+    d.send(request);
+    d.close();
+}
+
+# waits until the server has handled each connection made before: a marker connection with a number of its own is
+# made, which the server reports when it has handled it, as it handles the connections in the order that they were
+# made; returns how the server's last upgrade connection ended: \"closed\" when the client closed it, otherwise the
+# error of the server's read
+string sub wait_server() {
+    int id = ++marker;
+    connect_server(sprintf(\"GET /marker/%d HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n\", id));
+    while (True) {
+        hash<auto> h = served.get();
+        if (h.id == id) {
+            return h.upgrade_end;
+        }
+    }
+}
+
+# runs one upgrade request with the given client, and returns the number of callbacks; if destroy is True, the
+# client is destroyed with its connection open (its destructor closes the connection), otherwise its connection is
+# closed with HTTPClient::disconnect()
+int sub upgrade(HTTPClient hc, bool destroy = False) {
+    calls = 0;
+    on_exit {
+        # the client's connection is closed, which ends the server's read; an allocation fails only once, so the
+        # second call succeeds
+        if (destroy) {
+            delete hc;
+        } else {
+            while (True) {
+                try {
+                    hc.disconnect();
+                    break;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != alloc_err) {
+                        rethrow;
+                    }
+                }
+            }
+        }
+    }
+    hc.sendWithRecvCallback(callback, body, method, path, upgrade_hdr, timeout, False);
+    return calls;
+}
+
+# made after each run, where no allocation fails: the server has handled the connection of the run, which the
+# client closed, when its hashes are counted
+sub teardown() {
+    string end = wait_server();
+    if (end != \"closed\" && end != \"none\") {
+        throw \"UPGRADE-CONNECTION-ERROR\", sprintf(\"the client left its connection open: the server's read \"
+            \"ended with %y\", end);
+    }
+}
+";
+
+        #! the swept code of the callback sweep: an upgrade request with a client made before the sweep
+        const CallbackSource = "our *CountedClient hc;
+
+int sub once() {
+    work.push(True);
+    CountedClient c(opts);
+    int rv = upgrade(c);
+    teardown();
+    return rv;
+}
+
+sub make_client() {
+    hc = new CountedClient(opts);
+}
+
+sub drop_client() {
+    remove hc;
+}
+
+sub setup() {
+    work.push(True);
+}
+
+sub op() {
+    upgrade(hc);
+}
+";
+
+        #! the swept code of the destruction sweep: a client with an event queue, made before each run, is destroyed
+        #! with its connection open
+        const DestructionSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    next.setEventQueue(new Queue());
+    work.push(True);
+}
+
+sub op() {
+    CountedClient c = remove next;
+    upgrade(c, True);
+}
+";
+
+        #! the swept code of the content type sweep: a plain request, whose response has a content type with
+        #! parameters, with a client made before each run, which is destroyed when the run ends
+        const ContentTypeSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    work.push(True);
+}
+
+sub op() {
+    CountedClient c = remove next;
+    c.send(NOTHING, method, \"/plain\", NOTHING, False);
+}
+";
+
+        #! the swept code of the poll sweep: the same request with the poll API, whose output is the response in the
+        #! shape of the poll API
+        const PollSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    work.push(True);
+}
+
+sub op() {
+    CountedClient c = remove next;
+    AbstractPollOperation poll_op = c.startPollSendRecv(method, \"/plain\");
+    while (*hash<SocketPollInfo> info = poll_op.continuePoll()) {
+        Socket::poll((info,), timeout);
+    }
+    poll_op.getOutput();
+}
+";
+    }
+
+    constructor() : QUnit::Test("HttpClientUpgradeCallbackAllocFailure", "1.0") {
+        addTestCase("the receive callback of a WebSocket upgrade", \upgradeCallbackTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes allocations fail only in a debug build");
+        }
+    }
+
+    private {
+        #! the server's listener
+        Socket listener();
+
+        #! gets an entry when the server has handled every connection made before a marker connection
+        Queue served();
+
+        #! gets an entry for each run of the server: it handles connections until a marker connection, and then
+        #! waits here, holding no hash, so that the hashes counted in the main thread are not changed by it
+        Queue work();
+
+        #! the server thread's end
+        Counter server_done(1);
+
+        #! how the server's last upgrade or plain connection ended: "none" (no connection), "open", "closed" (the
+        #! client closed it) or the error of the server's read
+        string upgrade_end = "none";
+    }
+
+    #! handles one connection; returns the path of a marker or stop connection, otherwise \c "upgrade"
+    /** Its local values are released when it returns, before the server reports a marker, so that the hashes counted
+        in the main thread are not those of the server; sets upgrade_end for an upgrade or plain connection
+    */
+    private string serveOne() {
+        try {
+            Socket s = listener.accept(30s);
+            hash<auto> hdr = s.readHTTPHeader(5s);
+            if (hdr.path =~ /^\/(marker|stop)/) {
+                return hdr.path;
+            }
+            upgrade_end = "open";
+            if (hdr.path == "/plain") {
+                # the content type has a charset and other parameters: the client strips the charset and splits the
+                # rest into a list
+                s.send("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n"
+                    "Content-Type: text/plain; charset=utf-8; format=flowed\r\n\r\n");
+            } else {
+                s.send("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n");
+            }
+            # until the client closes the connection; a client that closes it before it has read the response
+            # resets it, and the read fails with SOCKET-RECV-ERROR then; a connection left open ends the read with
+            # SOCKET-TIMEOUT
+            try {
+                while (True) {
+                    if (!s.recv(0, 5s).val()) {
+                        break;
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SOCKET-RECV-ERROR") {
+                    rethrow;
+                }
+            }
+            upgrade_end = "closed";
+            s.close();
+        } catch (hash<ExceptionInfo> ex) {
+            # a client whose request failed before it was sent, or a read that failed
+            if (upgrade_end == "open") {
+                upgrade_end = ex.err;
+            }
+        }
+        return "upgrade";
+    }
+
+    #! the server: it runs for the whole test, so that no thread starts or ends while hashes are counted
+    private server() {
+        on_exit server_done.dec();
+        while (True) {
+            work.get();
+            upgrade_end = "none";
+            while (True) {
+                string what = serveOne();
+                if (what =~ /^\/marker\//) {
+                    served.push({"id": what.substr(8).toInt(), "upgrade_end": upgrade_end});
+                    break;
+                } else if (what == "/stop") {
+                    return;
+                }
+            }
+        }
+    }
+
+    upgradeCallbackTest() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        string addr = "127.0.0.1:" + port;
+        background server();
+        on_exit {
+            work.push(True);
+            Socket d();
+            d.connect(addr, 5s);
+            d.send("GET /stop HTTP/1.1\r\nHost: x\r\n\r\n");
+            d.close();
+            server_done.waitForZero();
+            listener.close();
+        }
+
+        # the values that the swept code uses, made before the sweeps (see HashAllocFailureSweep::SweptCode)
+        hash<auto> globals = {
+            "served": served,
+            "work": work,
+            "addr": addr,
+            "opts": {"url": "http://" + addr},
+            "alloc_err": "MEMORY-ALLOCATION-ERROR",
+            "timeout": 5s,
+            "method": "GET",
+            "path": "/",
+            "body": "",
+            "upgrade_hdr": {
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                "Sec-WebSocket-Version": "13",
+            },
+        };
+
+        HashAllocFailureSweep::SweptCode code(CommonSource + CallbackSource, globals, "upgrade callback");
+        code.call("init");
+        assertEq(1, code.call("once"), "the callback is called once");
+        list<int> counts = code.call("counts");
+        assertEq(counts[0], counts[1], "the client is freed");
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = kind == HashAllocFailureSweep::HashMember ? "hash members" : "storage";
+            code.call("make_client");
+            # the connection of the client creates and frees hashes in other threads as well, so hashes are not
+            # counted: the hash given to the callback refers to the client, which would not be freed then
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code, 5000, False);
+            code.call("drop_client");
+            assertEq((), r.problems, what + ": every run fails cleanly");
+            assertTrue(r.done, what + ": the request succeeds once no allocation fails");
+            # each hash has members, while not every one has storage of strings or lists to allocate
+            if (kind == HashAllocFailureSweep::HashMember) {
+                assertGt(0, r.failed, what + ": an allocation of the request failed");
+            }
+            counts = code.call("counts");
+            assertEq(counts[0], counts[1], what + ": no hash keeps the client");
+        }
+
+        # a client with an event queue is destroyed with its connection open: its destructor closes the connection
+        # and posts the close event, and releases the client's data also when an allocation fails there; the client
+        # is created, and the server's run started, before each run, where no allocation fails; after each run, the
+        # code waits until the server has handled the run's connection (teardown()), and the server holds no hash or
+        # list when it waits for its next run, so the hashes and lists are counted
+        HashAllocFailureSweep::SweptCode dcode(CommonSource + DestructionSource, globals, "client destruction");
+        dcode.call("init");
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("destruction (%s)", kind == HashAllocFailureSweep::HashMember ? "hash members"
+                : "storage");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, dcode, 5000, True, True);
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash or list");
+            assertTrue(r.done, what + ": the request succeeds once no allocation fails");
+            assertGt(0, r.failed, what + ": an allocation of the request or the destruction failed");
+            counts = dcode.call("counts");
+            assertEq(counts[0], counts[1], what + ": the client is freed");
+        }
+
+        # a plain request, and the same request with the poll API: its response has a content type with parameters,
+        # which the client splits into a list; the client is created, and the server's run started, before each run,
+        # and the code waits until the server has handled the run's connection after each run (teardown()), so the
+        # hashes and lists are counted
+        foreach hash<auto> sweep in (
+                {"label": "content type", "source": ContentTypeSource},
+                {"label": "poll", "source": PollSource},
+            ) {
+            HashAllocFailureSweep::SweptCode pcode(CommonSource + sweep.source, globals, sweep.label);
+            pcode.call("init");
+            foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+                string what = sprintf("%s (%s)", sweep.label, kind == HashAllocFailureSweep::HashMember
+                    ? "hash members" : "storage");
+                hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, pcode, 5000, True,
+                    True);
+                assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash or list");
+                assertTrue(r.done, what + ": the request succeeds once no allocation fails");
+                assertGt(0, r.failed, what + ": an allocation of the request failed");
+                counts = pcode.call("counts");
+                assertEq(counts[0], counts[1], what + ": the client is freed");
+            }
+        }
+    }
+}

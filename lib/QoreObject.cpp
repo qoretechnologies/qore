@@ -417,14 +417,13 @@ QoreStringNode* QoreObject::getUniqueHash() const {
     // here; losers deref their extra string and use the winner's value.
     QoreStringNode* h = priv->unique_hash.load(std::memory_order_acquire);
     if (!h) {
-        QoreStringNode* fresh = new QoreStringNode;
-        qore_get_object_hash(*fresh, this,
+        // held while it is built, so that it is freed when memory for its value cannot be allocated (qore#8772)
+        SimpleRefHolder<QoreStringNode> fresh(new QoreStringNode);
+        qore_get_object_hash(**fresh, this,
             object_id_seq.fetch_add(1, std::memory_order_relaxed));
-        if (priv->unique_hash.compare_exchange_strong(h, fresh,
+        if (priv->unique_hash.compare_exchange_strong(h, *fresh,
                 std::memory_order_acq_rel, std::memory_order_acquire)) {
-            h = fresh;
-        } else {
-            fresh->deref();
+            h = fresh.release();
         }
     }
     h->ref();
@@ -3153,7 +3152,9 @@ QoreHashNode* qore_object_private::getRuntimeMemberHash(ExceptionSink* xsink, co
     // return all member data if called inside the class
     if (class_ctx) {
         const qore_class_private* theclass_priv = qore_class_private::get(*theclass);
-        QoreHashNode* h;
+        // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it
+        // (qore#8772)
+        ReferenceHolder<QoreHashNode> h(xsink);
         // a class context other than the object's class sees only the members that it can use: not the private members
         // of another class that it does not inherit (issue #6760), nor those that the object's class inherits through a
         // class inherited with private:internal outside its line (issue #6640)
@@ -3171,26 +3172,26 @@ QoreHashNode* qore_object_private::getRuntimeMemberHash(ExceptionSink* xsink, co
                 if (info && !theclass_priv->runtimeCheckMemberAccess(info, class_ctx)) {
                     continue;
                 }
-                // not possible for an exception to happen here
-                qore_hash_private::get(*h)->setKeyValueIntern(hi.getKey(), hi.getReferenced());
+                // only memory that cannot be allocated for the member (std::bad_alloc) can fail here
+                qore_hash_private::get(**h)->setKeyValueIntern(hi.getKey(), hi.getReferenced());
             }
         }
         const QoreHashNode* odata = getInternalData(class_ctx);
         if (odata)
             h->merge(odata, xsink);
-        return h;
+        return h.release();
     }
 
     // issue #2791: make sure the return hash has type hash<auto> so that types can be stripped if necessary
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
 
     ConstHashIterator hi(data);
     while (hi.next()) {
         if (theclass->isPrivateMember(hi.getKey()))
             continue;
 
-        // not possible for an exception to happen here
-        qore_hash_private::get(*h)->setKeyValueIntern(hi.getKey(), hi.getReferenced());
+        // only memory that cannot be allocated for the member (std::bad_alloc) can fail here
+        qore_hash_private::get(**h)->setKeyValueIntern(hi.getKey(), hi.getReferenced());
     }
 
     // code with no private access to the object's class also gets the declared members that its class has a storage
@@ -3200,12 +3201,12 @@ QoreHashNode* qore_object_private::getRuntimeMemberHash(ExceptionSink* xsink, co
         std::vector<ContextStorageMember> sm;
         getContextStorageMembers(storage_ctx, sm);
         for (auto& m : sm) {
-            // not possible for an exception to happen here
-            qore_hash_private::get(*h)->setKeyValueIntern(m.key, m.store->getKeyValue(m.key).refSelf());
+            // only memory that cannot be allocated for the member (std::bad_alloc) can fail here
+            qore_hash_private::get(**h)->setKeyValueIntern(m.key, m.store->getKeyValue(m.key).refSelf());
         }
     }
 
-    return h;
+    return h.release();
 }
 
 #ifdef DEBUG
@@ -4363,16 +4364,16 @@ QoreHashNode* qore_object_private::copyDataForCaller(ExceptionSink* xsink, bool 
     }
 
     // the public members, as code outside the class sees them
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     ConstHashIterator hi(data);
     while (hi.next()) {
         if (theclass->isPrivateMember(hi.getKey())) {
             continue;
         }
-        // not possible for an exception to happen here
-        qore_hash_private::get(*h)->setKeyValueIntern(hi.getKey(), hi.getReferenced());
+        // only memory that cannot be allocated for the member (std::bad_alloc) can fail here
+        qore_hash_private::get(**h)->setKeyValueIntern(hi.getKey(), hi.getReferenced());
     }
-    return h;
+    return h.release();
 }
 
 void qore_object_private::raiseSandboxedMemberWriteError(const char* mem, const qore_class_private* class_ctx,
@@ -5027,7 +5028,11 @@ void qore_object_private::doDeleteIntern(ExceptionSink* xsink, bool ref_taken) {
     {
         QoreAutoVarRWWriteLocker al(rml);
         assert(status != OS_DELETED);
-        assert(data);
+        // every object whose construction completed has its member hash until it is deleted; only a failed construction
+        // can be deleted without one: a copy whose members could not be copied (the source was deleted, or memory
+        // could not be allocated for them) can have none; execCopy() releases it with obliterate(), so that its
+        // destructor did not run above, and cleanup() accepts a null member hash (qore#8772)
+        assert(data || construction_failed.load(std::memory_order_acquire));
         status = OS_DELETED;
 
         // the private data is detached with the lock held: a thread that takes the lock once the object is marked
@@ -6343,14 +6348,14 @@ QoreListNode* QoreObject::getMemberList(ExceptionSink* xsink) const {
     if (non_public) {
         return priv->data->getKeys();
     }
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
     ConstHashIterator hi(priv->data);
     while (hi.next()) {
         if (!priv->theclass->isPrivateMember(hi.getKey())) {
             l->push(new QoreStringNode(hi.getKey()), nullptr);
         }
     }
-    return l;
+    return l.release();
 }
 
 QoreHashNode* qore_object_ops::getSliceImpl(QoreObject* b, const QoreListNode* value_list, ExceptionSink* xsink) {

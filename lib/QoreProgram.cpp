@@ -98,6 +98,8 @@ extern bool threads_initialized;
 #include <condition_variable>
 #include <new>
 #include <map>
+#include <optional>
+#include <exception>
 
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<ParseOptionMaps> pomaps_storage;
@@ -139,29 +141,36 @@ static QoreNeverDestroyed<QoreForkThreadLock> program_cleanup_fork_handler(progr
 
 typedef std::vector<qore_program_cleanup_callback_t> program_cleanup_callback_list_t;
 
-static program_cleanup_callback_list_t& program_cleanup_callbacks() {
-    static program_cleanup_callback_list_t* l = new program_cleanup_callback_list_t;
+//! the registered callbacks; replaced, never changed, by a registration, so that a call takes the list with a reference
+//! and needs no memory (it is made in the release of a Program whose construction failed, qore#8772)
+static std::shared_ptr<const program_cleanup_callback_list_t>& program_cleanup_callbacks() {
+    static std::shared_ptr<const program_cleanup_callback_list_t>* l
+        = new std::shared_ptr<const program_cleanup_callback_list_t>(new program_cleanup_callback_list_t);
     return *l;
 }
 
 void qore_register_program_cleanup_callback(qore_program_cleanup_callback_t callback) {
     assert(callback);
     AutoLocker al(program_cleanup_lock());
-    program_cleanup_callback_list_t& l = program_cleanup_callbacks();
+    std::shared_ptr<const program_cleanup_callback_list_t>& l = program_cleanup_callbacks();
     // registering twice would both grow the list without bound and call the module back twice per
     // Program, so repeat registrations (ex: a module loaded again) are ignored
-    if (std::find(l.begin(), l.end(), callback) == l.end()) {
-        l.push_back(callback);
+    if (std::find(l->begin(), l->end(), callback) == l->end()) {
+        std::shared_ptr<program_cleanup_callback_list_t> nl = std::make_shared<program_cleanup_callback_list_t>(*l);
+        nl->push_back(callback);
+        l = std::move(nl);
     }
 }
 
 void qore_deregister_program_cleanup_callback(qore_program_cleanup_callback_t callback) {
     assert(callback);
     AutoLocker al(program_cleanup_lock());
-    program_cleanup_callback_list_t& l = program_cleanup_callbacks();
-    program_cleanup_callback_list_t::iterator i = std::find(l.begin(), l.end(), callback);
-    if (i != l.end()) {
-        l.erase(i);
+    std::shared_ptr<const program_cleanup_callback_list_t>& l = program_cleanup_callbacks();
+    program_cleanup_callback_list_t::const_iterator i = std::find(l->begin(), l->end(), callback);
+    if (i != l->end()) {
+        std::shared_ptr<program_cleanup_callback_list_t> nl = std::make_shared<program_cleanup_callback_list_t>(*l);
+        nl->erase(nl->begin() + (i - l->begin()));
+        l = std::move(nl);
     }
 }
 
@@ -171,18 +180,26 @@ void qore_call_program_cleanup_callback(QoreProgram* pgm) {
     if (!qore_program_private::get(*pgm)->takeCleanupCallbackFlag()) {
         return;
     }
-    // copy the list and call outside the lock: a callback runs module code that must not be
+    // the list is taken with a reference and called outside the lock: a callback runs module code that must not be
     // serialized against registration, and must not be able to deadlock against it
-    program_cleanup_callback_list_t l;
+    std::shared_ptr<const program_cleanup_callback_list_t> l;
     {
         AutoLocker al(program_cleanup_lock());
-        if (program_cleanup_callbacks().empty()) {
-            return;
-        }
         l = program_cleanup_callbacks();
     }
-    for (auto& callback : l) {
-        callback(pgm);
+    // each callback is called, also when one before it throws; the first exception is rethrown afterwards
+    std::exception_ptr first;
+    for (qore_program_cleanup_callback_t callback : *l) {
+        try {
+            callback(pgm);
+        } catch (...) {
+            if (!first) {
+                first = std::current_exception();
+            }
+        }
+    }
+    if (first) {
+        std::rethrow_exception(first);
     }
 }
 
@@ -1267,108 +1284,184 @@ qore_program_private::CallerCreationRestrictions qore_program_private::takeCalle
     return getCallerCreationRestrictions();
 }
 
+#ifdef DEBUG
+namespace {
+//! the point where qore_dbg_fail_next_program_construction() makes the next construction of a Program in the thread
+//! fail, or -1
+thread_local int64 qore_dbg_fail_program_construction_point = -1;
+//! the times that the point is still to be reached before it fails
+thread_local int64 qore_dbg_fail_program_construction_count = 0;
+}
+
+//! Returns true once if qore_dbg_fail_next_program_construction() armed the current construction at \a point and the
+//! point is reached for the armed time, and disarms it then
+static bool qore_dbg_program_construction_fails_now(int64 point) {
+    if (qore_dbg_fail_program_construction_point != point || --qore_dbg_fail_program_construction_count > 0) {
+        return false;
+    }
+    qore_dbg_fail_program_construction_point = -1;
+    return true;
+}
+
+void qore_dbg_fail_next_program_construction(int64 point, int64 n) {
+    qore_dbg_fail_program_construction_point = point;
+    qore_dbg_fail_program_construction_count = n;
+}
+
+int64 qore_dbg_program_family_members(QoreProgram* pgm) {
+    qore_program_private* root = qore_program_private::get(*pgm)->tld_root.load(std::memory_order_acquire);
+    AutoLocker al(root->tld_lock);
+    return static_cast<int64>(root->tld_members.size());
+}
+#endif
+
 qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
         QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
         const CallerCreationRestrictions& cr)
         : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
             p_parse_options) {
-    // a Program created while restricted code is on the call stack, by whatever code (module or library code that
-    // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
-    // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
-    // already, as the options that it was created with
-    if (cr.lock) {
-        assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
-        locked_restrictions |= cr.restrictions;
-        po_locked = true;
-    }
-    // a Program created with no Program running is a host Program, whose code is not restricted for time zones
-    // (QoreTimeZoneManager::callerRestricted())
-    tz_host = !qore_thread_current_program_if_any();
-    // the Program takes the temporary directory of the Program whose own code creates it, so that code given a
-    // directory cannot leave it by creating a Program (qore#7656); a Program that module code creates takes none: the
-    // module keeps it for all of its callers, so the directory of the caller that happened to create it would be used
-    // for the others' files; neither does a module's own Program; before the sandbox below, as there is nothing to undo
-    // if the copy fails
-    if (!n_parse_options.hasAny(QoreParseOptions(PO_IN_MODULE))) {
-        QoreProgram* creator = qore_get_calling_program();
-        if (creator && creator == qore_thread_current_program_if_any()) {
-            qore_program_private* cp = qore_program_private::get(*creator);
-            std::lock_guard<std::mutex> lg(cp->temp_dir_lock);
-            if (cp->has_temp_dir) {
-                temp_dir = cp->temp_dir;
-                has_temp_dir = true;
+    // a Program that cannot be constructed (std::bad_alloc) leaves the registry, where it could otherwise be found
+    // after it has been freed, and releases its sandbox managers, its thread hub and what the base made, whatever
+    // fails: the destructor does not run; the base's destructor makes it leave the thread-local data family of its
+    // parent (qore#8772)
+    try {
+        // a Program created while restricted code is on the call stack, by whatever code (module or library code that
+        // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
+        // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
+        // already, as the options that it was created with
+        if (cr.lock) {
+            assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
+            locked_restrictions |= cr.restrictions;
+            po_locked = true;
+        }
+        // a Program created with no Program running is a host Program, whose code is not restricted for time zones
+        // (QoreTimeZoneManager::callerRestricted())
+        tz_host = !qore_thread_current_program_if_any();
+        // the Program takes the temporary directory of the Program whose own code creates it, so that code given a
+        // directory cannot leave it by creating a Program (qore#7656); a Program that module code creates takes none:
+        // the module keeps it for all of its callers, so the directory of the caller that happened to create it would
+        // be used for the others' files; neither does a module's own Program
+        if (!n_parse_options.hasAny(QoreParseOptions(PO_IN_MODULE))) {
+            QoreProgram* creator = qore_get_calling_program();
+            if (creator && creator == qore_thread_current_program_if_any()) {
+                qore_program_private* cp = qore_program_private::get(*creator);
+                std::lock_guard<std::mutex> lg(cp->temp_dir_lock);
+                if (cp->has_temp_dir) {
+                    temp_dir = cp->temp_dir;
+                    has_temp_dir = true;
+                }
             }
         }
-    }
-    // a Program that sandboxed code creates, or C++ code acting for it, is sandboxed (issue #5659); decided here, for
-    // every Program wherever it is created, and before the Program is registered and can be found
-    if (qore_caller_is_sandboxed()) {
-        // the Program's code is sandboxed, and can be restricted, from now on (qore#7303)
-        QoreRestrictionChangeHelper rch;
-        setSandboxedFlag();
-        // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs, also
-        // when trusted code calls it without the Program object (see creator_sandbox_manager); before the Program is
-        // registered, so that nothing has to be undone if the lookup fails (std::bad_alloc: no Program is created)
-        QoreSandboxManager* all;
-        QoreSandboxManager* policy;
-        qore_caller_sandbox_refs(all, policy);
-        ReferenceHolder<QoreSandboxManager> creator_sm(all, nullptr);
-        ReferenceHolder<QoreSandboxManager> creator_policy(policy, nullptr);
-        // code that the sandboxes of different tenants govern together belongs to no tenant, and a Program that it
-        // created would keep their composite for good: the Program is not created (the caller deletes it; qore#7009);
-        // a Program created without an exception sink (a module's) keeps the composite, which every isolation
-        // decision treats as mixed
-        if (xsink && creator_sm) {
-            std::string domain;
-            if (QoreSandboxComposition::foldIsolationDomain(*creator_sm, domain) < 0) {
-                xsink->raiseException("SANDBOX-ISOLATION-ERROR", "code that the sandboxes of more than one isolation "
-                    "domain govern together cannot create a Program");
+        // a Program that sandboxed code creates, or C++ code acting for it, is sandboxed (issue #5659); decided here,
+        // for every Program wherever it is created, and before the Program is registered and can be found
+        if (qore_caller_is_sandboxed()) {
+            // the Program's code is sandboxed, and can be restricted, from now on (qore#7303)
+            QoreRestrictionChangeHelper rch;
+            setSandboxedFlag();
+            // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs,
+            // also when trusted code calls it without the Program object (see creator_sandbox_manager); before the
+            // Program is registered
+            QoreSandboxManager* all;
+            QoreSandboxManager* policy;
+            qore_caller_sandbox_refs(all, policy);
+            ReferenceHolder<QoreSandboxManager> creator_sm(all, nullptr);
+            ReferenceHolder<QoreSandboxManager> creator_policy(policy, nullptr);
+            // code that the sandboxes of different tenants govern together belongs to no tenant, and a Program that
+            // it created would keep their composite for good: the Program is not created (the caller deletes it;
+            // qore#7009); a Program created without an exception sink (a module's) keeps the composite, which every
+            // isolation decision treats as mixed
+            if (xsink && creator_sm) {
+                std::string domain;
+                if (QoreSandboxComposition::foldIsolationDomain(*creator_sm, domain) < 0) {
+                    xsink->raiseException("SANDBOX-ISOLATION-ERROR", "code that the sandboxes of more than one "
+                        "isolation domain govern together cannot create a Program");
+                }
             }
-        }
-        // restricted code that no restricting sandbox governs that the Program could keep (a Program restricted by its
-        // flag alone): the Program is restricted for good (qore#7737)
-        if ((!creator_sm || creator_sm->trustsUncontrolledApis()) && qore_caller_has_restricted_code()) {
-            restricted_marked.store(true, std::memory_order_release);
-        }
-        if (creator_sm || creator_policy) {
-            try {
+            // restricted code that no restricting sandbox governs that the Program could keep (a Program restricted
+            // by its flag alone): the Program is restricted for good (qore#7737)
+            if ((!creator_sm || creator_sm->trustsUncontrolledApis()) && qore_caller_has_restricted_code()) {
+                restricted_marked.store(true, std::memory_order_release);
+            }
+            if (creator_sm || creator_policy) {
+                // a manager that was attached before a failure is released below
                 addCreatorSandbox(*creator_sm, *creator_policy);
-            } catch (...) {
-                // a manager that was attached before the failure is released: the destructor does not run
-                releaseSandboxManagers(nullptr);
-                throw;
             }
         }
-    }
-    // the namespaces refer to the Program (qore_root_ns_private::pgm, which the declarations in them read): they hold a
-    // dependency reference, so that the Program stays allocated until del() has destroyed them, also when its last
-    // reference is released without clearing it (QoreProgram::deref() without an exception sink; qore#8902)
-    assert(RootNS);
-    depRef();
-    registerProgram();
-    // the Program's ID is known now
-    thread_hub = new ProgramThreadHub(programId);
-    // every member of this object now exists, so the Program can serve as a runtime context; until
-    // this point code reached from the base constructor can see the Program but must not switch
-    // into it
-    constructed = true;
-    // the parent's external data is copied here rather than from setParent(), so that a module's
-    // copy hook runs against a complete Program, as AbstractQoreProgramExternalData::copy()
-    // documents; a failure is reported in xsink, and the caller deletes the Program (issue #6786)
-    if (cr.failed && xsink) {
-        // the caller deletes the Program, which is not used: no data of the parent is copied to it
-        ext_parent = nullptr;
-        xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so no "
-            "Program can be created for it");
-    }
-    copyExternalData(xsink);
-    // a Program that code that is not trusted creates has no host: none of its defines was set by one (its parse
-    // option defines included); the library modules that it loads have their own platform defines; code that a
-    // trusted (governed) sandbox governs is the host (qore#7737)
-    if (qore_caller_is_restricted_or_untrusted()) {
-        for (const auto& i : dmap) {
-            source_defines.insert(i.first);
+        // the namespaces refer to the Program (qore_root_ns_private::pgm, which the declarations in them read): they
+        // hold a dependency reference, so that the Program stays allocated until del() has destroyed them, also when
+        // its last reference is released without clearing it (QoreProgram::deref() without an exception sink;
+        // qore#8902); if the construction throws below, releaseFailedConstructionData() deletes the namespaces
+        // without releasing that reference, which is dropped with the private data that the failed construction
+        // frees; no one else holds it
+        assert(RootNS);
+        depRef();
+        registerProgram();
+        // the Program's ID is known now
+        thread_hub = new ProgramThreadHub(programId);
+        // every member of this object now exists, so the Program can serve as a runtime context; until
+        // this point code reached from the base constructor can see the Program but must not switch
+        // into it
+        constructed = true;
+#ifdef DEBUG
+        // a test fails the construction here, after the base and the registration (qore#8772)
+        if (qore_dbg_program_construction_fails_now(QDBG_PCF_REGISTERED)) {
+            throw std::bad_alloc();
         }
+#endif
+        // the parent's external data is copied here rather than from setParent(), so that a module's
+        // copy hook runs against a complete Program, as AbstractQoreProgramExternalData::copy()
+        // documents; a failure is reported in xsink, and the caller deletes the Program (issue #6786)
+        if (cr.failed && xsink) {
+            // the caller deletes the Program, which is not used: no data of the parent is copied to it
+            ext_parent = nullptr;
+            xsink->raiseException("PROGRAM-ERROR", "the restrictions of the calling code could not be resolved, so "
+                "no Program can be created for it");
+        }
+        copyExternalData(xsink);
+#ifdef DEBUG
+        // a test fails the construction here, after the modules' copy() and init() of the external data (qore#8772)
+        if (qore_dbg_program_construction_fails_now(QDBG_PCF_EXTERNAL_DATA_COPIED)) {
+            throw std::bad_alloc();
+        }
+#endif
+        // a Program that code that is not trusted creates has no host: none of its defines was set by one (its parse
+        // option defines included); the library modules that it loads have their own platform defines; code that a
+        // trusted (governed) sandbox governs is the host (qore#7737)
+        if (qore_caller_is_restricted_or_untrusted()) {
+            for (const auto& i : dmap) {
+#ifdef DEBUG
+                // a test fails the construction here, as the record of a define can (qore#8772)
+                if (qore_dbg_program_construction_fails_now(QDBG_PCF_SOURCE_DEFINE)) {
+                    throw std::bad_alloc();
+                }
+#endif
+                source_defines.insert(i.first);
+            }
+        }
+    } catch (...) {
+        // the order of the teardown of a Program (waitForTerminationAndClear(), del()): the registered cleanup
+        // callbacks, then the external data that the Program copied from its parent, which the modules release from a
+        // complete Program (still registered, with its thread hub and its sandbox), then what the derived class made,
+        // then what the base made; nothing here throws, and the base's destructor makes the Program leave the
+        // thread-local data family of its parent afterwards (qore#8772)
+        try {
+            qore_call_program_cleanup_callback(pgm);
+        } catch (...) {
+            // a module's error, which is not the caller's
+        }
+        releaseFailedConstructionExternalData();
+        unregisterFailedProgram();
+        if (thread_hub) {
+            thread_hub->deref();
+            thread_hub = nullptr;
+        }
+        try {
+            releaseSandboxManagers(&failed_construction_xsink);
+        } catch (...) {
+            // the managers are taken from their slots before they are released
+        }
+        releaseFailedConstructionData();
+        throw;
     }
 }
 
@@ -1649,6 +1742,15 @@ bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xs
     // A library's code serves the calling Program, including on its background threads.
     QoreProgram* caller = qore_get_calling_program();
     return caller && qore_program_private::get(*caller)->writeOutput(fd, data, len, xsink);
+}
+
+void qore_program_private::unregisterFailedProgram() {
+    QoreAutoRWWriteLocker al(&qore_program_private::lck_programMap);
+    qore_program_set.erase(pgm);
+    programid_to_program_map_t::iterator pi = programid_to_program_map.find(programId);
+    if (pi != programid_to_program_map.end() && pi->second == pgm) {
+        programid_to_program_map.erase(pi);
+    }
 }
 
 qore_program_private::~qore_program_private() {
@@ -2642,13 +2744,13 @@ int qore_program_private_base::applyModulePathDirective(bool prepend, std::strin
 
 QoreHashNode* qore_program_private::runTimeGetAllDefines() {
     AutoLocker al(plock);
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     for (auto& i : dmap) {
         ph->setKeyValueIntern(i.first.c_str(), i.second.refSelf());
     }
-    return h;
+    return h.release();
 }
 
 void qore_program_private::doThreadInit(ExceptionSink* xsink) {
@@ -2858,23 +2960,35 @@ void qore_program_private_base::newProgram() {
     {
         // the copies are made before the Program's private data are complete (issue #6419)
         QoreTypeOwnerProgramCopyScope copy_scope;
-        RootNS = qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm);
+        qore_root_ns_private::copy(*staticSystemNamespace, pwo.parse_options, pgm, RootNS);
     }
 
     QoreNS = RootNS->rootGetQoreNamespace();
     assert(QoreNS);
 
     // setup initial defines
-    // add platform defines
-    dmap["QoreVersionString"] = new QoreStringNode(qore_version_string);
+    // add platform defines; a string is held until it is stored, as the entry for it can fail to be created
+    // (std::bad_alloc; qore#8772): since C++17, the right side of an assignment is evaluated first
+    auto add_string_define = [this] (const char* name, const char* str) {
+        ValueHolder v(new QoreStringNode(str), nullptr);
+#ifdef DEBUG
+        // a test fails the creation of the entry here (qore#8772)
+        if (qore_dbg_program_construction_fails_now(QDBG_PCF_DEFINE_ENTRY)) {
+            throw std::bad_alloc();
+        }
+#endif
+        QoreValue& entry = dmap[name];
+        entry = v.release();
+    };
+    add_string_define("QoreVersionString", qore_version_string);
     dmap["QoreVersionMajor"] = qore_version_major;
     dmap["QoreVersionMinor"] = qore_version_minor;
     dmap["QoreVersionSub"] = qore_version_sub;
     dmap["QoreVersionPatch"] = qore_version_patch;
     dmap["QoreVersionBuild"] = qore_build_number;
     dmap["QoreVersionBits"] = qore_target_bits;
-    dmap["QorePlatformCPU"] = new QoreStringNode(TARGET_ARCH);
-    dmap["QorePlatformOS"] = new QoreStringNode(TARGET_OS);
+    add_string_define("QorePlatformCPU", TARGET_ARCH);
+    add_string_define("QorePlatformOS", TARGET_OS);
 
 #ifdef _Q_WINDOWS
     dmap["Windows"] = true;
@@ -2922,7 +3036,10 @@ void qore_program_private_base::newProgram() {
             continue;
         }
 
-        dmap[cli.getName()] = v.refSelf();
+        // held until it is stored, as above
+        ValueHolder ref(v.refSelf(), nullptr);
+        QoreValue& entry = dmap[cli.getName()];
+        entry = ref.release();
     }
 
 #ifdef DEBUG
@@ -3032,7 +3149,7 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
         rah_xsink.clear();
         // setup derived namespaces; the copies are made before the Program's private data are complete (issue #6419)
         QoreTypeOwnerProgramCopyScope copy_scope;
-        RootNS = qore_root_ns_private::copy(*p_pgm->priv->RootNS, n_parse_options, pgm);
+        qore_root_ns_private::copy(*p_pgm->priv->RootNS, n_parse_options, pgm, RootNS);
     }
     QoreNS = RootNS->rootGetQoreNamespace();
 
@@ -3071,7 +3188,17 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
 
     // copy program defines to child program, with the record of those that the parent's host did not set
     for (auto& i : p_pgm->priv->dmap) {
-        dmap[i.first] = i.second.refSelf();
+        // the reference is held until it is stored, as the entry for it can fail to be created (std::bad_alloc;
+        // qore#8772): since C++17, the right side of an assignment is evaluated first
+        ValueHolder ref(i.second.refSelf(), nullptr);
+#ifdef DEBUG
+        // a test fails the creation of the entry here (qore#8772)
+        if (qore_dbg_program_construction_fails_now(QDBG_PCF_DEFINE_ENTRY)) {
+            throw std::bad_alloc();
+        }
+#endif
+        QoreValue& entry = dmap[i.first];
+        entry = ref.release();
     }
     source_defines = p_pgm->priv->source_defines;
 
@@ -3170,10 +3297,27 @@ int qore_program_private_base::copyExternalData(ExceptionSink* xsink) {
             break;
         }
         if (copy) {
-            // the Program is registered already, so other threads can look up its external data
-            AutoLocker al(plock);
-            std::lock_guard<std::mutex> rl(threadContainerLock());
-            extmap.insert(extmap_t::value_type(i.first, copy));
+            try {
+#ifdef DEBUG
+                // a test fails the store of the copy here, as its allocation can (qore#8772)
+                if (qore_dbg_program_construction_fails_now(QDBG_PCF_EXTERNAL_DATA_STORE)) {
+                    throw std::bad_alloc();
+                }
+#endif
+                // the Program is registered already, so other threads can look up its external data
+                AutoLocker al(plock);
+                std::lock_guard<std::mutex> rl(threadContainerLock());
+                extmap.insert(extmap_t::value_type(i.first, copy));
+            } catch (...) {
+                // the copy that could not be stored is released, in the sink made with the Program, as a sink of its
+                // own needs memory; the constructor releases the others (qore#8772)
+                try {
+                    qore_ext_data_deref(copy, &failed_construction_xsink);
+                } catch (...) {
+                }
+                failed_construction_xsink.clear();
+                throw;
+            }
         }
     }
     if (!copy_xsink) {
@@ -3193,9 +3337,10 @@ int qore_program_private_base::copyExternalData(ExceptionSink* xsink) {
     extmap_t copies;
     {
         AutoLocker al(plock);
-        copies = extmap;
-        // fork() waits for the change (see recordLock())
+        // fork() waits for the change (see recordLock()); moved, as a copy needs memory and could fail with the
+        // copies still in the Program
         std::lock_guard<std::mutex> rl(threadContainerLock());
+        copies = std::move(extmap);
         extmap.clear();
     }
     for (auto& i : copies) {
@@ -5738,12 +5883,12 @@ QoreHashNode* qore_program_private::getSourceIndicesIntern(name_section_sline_st
 
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(subType), xsink);
     for (auto& it : *statementIndex) {
-        QoreHashNode* h2 = new QoreHashNode(bigIntTypeInfo);
-        qore_hash_private* ph2 = qore_hash_private::get(*h2);
+        ReferenceHolder<QoreHashNode> h2(new QoreHashNode(bigIntTypeInfo), xsink);
+        qore_hash_private* ph2 = qore_hash_private::get(**h2);
         for (auto& it2 : it.second->sectionMap) {
             ph2->setKeyValueIntern(it2.first, it2.second);
         }
-        rv->setKeyValue(it.first, h2, xsink);
+        rv->setKeyValue(it.first, h2.release(), xsink);
         // no possibility for an exception
         assert(!*xsink);
     }
@@ -6829,15 +6974,28 @@ QoreProgram::QoreProgram(const QoreParseOptions& po) : priv(new qore_program_pri
 QoreProgram::QoreProgram(int64 po) : QoreProgram(QoreParseOptions(po)) {
 }
 
+//! Creates the private data of a child Program with the given exec class settings
+/** The name of the exec class is copied before the Program is constructed and registered, and is then moved into it,
+    which cannot fail: a failure of the copy (std::bad_alloc) after the registration would leave the Program in the
+    registry with nothing to free it (qore#8772)
+*/
+static qore_program_private* qore_new_child_program_private(QoreProgram* pgm, const QoreParseOptions& po,
+        QoreProgram* p_pgm, const QoreParseOptions* parent_po, ExceptionSink* xsink, bool ec, const char* ecn) {
+    std::string name;
+    if (ecn) {
+        name = ecn;
+    }
+    qore_program_private* priv = new qore_program_private(pgm, po, p_pgm, parent_po, xsink);
+    priv->exec_class = ec;
+    priv->exec_class_name.swap(name);
+    return priv;
+}
+
 QoreProgram::QoreProgram(QoreProgram* pgm, const QoreParseOptions& po, bool ec, const char* ecn,
         const QoreParseOptions* parent_po, ExceptionSink* xsink)
-        : priv(new qore_program_private(this, po, pgm, parent_po, xsink)) {
+        : priv(qore_new_child_program_private(this, po, pgm, parent_po, xsink, ec, ecn)) {
     printd(QPP_DBG_LVL, "QoreProgram::QoreProgram(), this: %p, pgm: %p, priv: %p, pgmid: " QLLD "\n", this, pgm, priv,
         (int64)priv->getProgramId());
-    priv->exec_class = ec;
-    if (ecn) {
-        priv->exec_class_name = ecn;
-    }
 }
 
 #ifdef DEBUG
@@ -7550,6 +7708,78 @@ void qore_program_private_base::joinThreadDataFamily(QoreProgram* p_pgm) {
         }
     }
     tld_root.store(member ? root : pgm->priv, std::memory_order_release);
+}
+
+void qore_program_private_base::releaseFailedConstructionExternalData() noexcept {
+    // taken as copyExternalData() takes it when a copy fails; moved, as an allocation here would fail the release
+    extmap_t copies;
+    {
+        AutoLocker al(plock);
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        copies = std::move(extmap);
+        extmap.clear();
+    }
+    for (auto& i : copies) {
+        try {
+            qore_ext_data_deref(i.second, &failed_construction_xsink);
+        } catch (...) {
+            // a module's error that cannot be raised for lack of memory: the others are released all the same
+        }
+    }
+    failed_construction_xsink.clear();
+}
+
+void qore_program_private_base::releaseFailedConstructionData() noexcept {
+    // the exceptions that the releases raise are not the caller's, whose construction failed; each step is made
+    // whether the steps before it failed or not
+    ExceptionSink& xsink = failed_construction_xsink;
+    for (auto& i : dmap) {
+        try {
+            i.second.discard(&xsink);
+        } catch (...) {
+        }
+    }
+    dmap.clear();
+    if (RootNS) {
+        // the process-information variables and the other global variables, then the constants, as in del(); the
+        // registered cleanup callbacks are not called here: a failure of the derived class has called them already,
+        // and a failure of this base happens before the Program is registered or has copied external data, so that no
+        // module can know of it, and while only this base of its private data is constructed (qore#8772)
+        if (!ns_vars) {
+            ns_vars = true;
+            try {
+                qore_root_ns_private::clearData(*RootNS, &xsink);
+            } catch (...) {
+            }
+        }
+        if (!ns_const) {
+            ns_const = true;
+            // without the list of del(), which needs memory; no code of the Program has run that the destructors
+            // of the values could reach through a constant
+            try {
+                qore_root_ns_private::releaseConstants(*RootNS, &xsink);
+            } catch (...) {
+            }
+        }
+        {
+            // the declarations that survive the namespaces keep the declarations whose types they name (see del());
+            // the batch needs memory: without it, the namespaces are deleted as a copy of a namespace tree that fails
+            // deletes them, and each declaration is decided when its last reference is released
+            std::optional<QoreTypeOwnerBatch> type_owner_batch;
+            try {
+                type_owner_batch.emplace(*qore_root_ns_private::get(*RootNS));
+            } catch (...) {
+            }
+            try {
+                qore_root_ns_private::get(*RootNS)->deleteData(&xsink);
+            } catch (...) {
+            }
+            delete RootNS;
+            RootNS = nullptr;
+        }
+        QoreNS = nullptr;
+    }
+    xsink.clear();
 }
 
 void qore_program_private_base::leaveThreadDataFamily() {

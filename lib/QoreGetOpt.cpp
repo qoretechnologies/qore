@@ -290,7 +290,7 @@ int QoreGetOpt::processShortArg(const char* arg, QoreListNode* l, class QoreHash
 }
 
 QoreHashNode* QoreGetOpt::parse(QoreListNode* l, bool modify, ExceptionSink* xsink, bool leading_only) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
     for (unsigned i = 0; i < l->size(); ++i) {
         //printf("QoreGetOpt::parse() %d/%d\n", i, l->size());
@@ -314,7 +314,7 @@ QoreHashNode* QoreGetOpt::parse(QoreListNode* l, bool modify, ExceptionSink* xsi
             if (arg[1] == '-') {
                 if (!arg[2])
                     break;
-                processLongArg(arg + 2, l, h, i, modify);
+                processLongArg(arg + 2, l, *h, i, modify);
                 if (modify) {
                     //printd(5, "parse() opt=%s size=%d\n", arg, l->size());
                     qore_list_private::get(*l)->spliceSingle(i--).discard(xsink);
@@ -324,7 +324,7 @@ QoreHashNode* QoreGetOpt::parse(QoreListNode* l, bool modify, ExceptionSink* xsi
             }
             int len = strlen(arg);
             for (int j = 1; j < len; j++)
-                if (processShortArg(arg, l, h, i, j, modify))
+                if (processShortArg(arg, l, *h, i, j, modify))
                     break;
             if (modify) {
                 qore_list_private::get(*l)->spliceSingle(i--).discard(xsink);
@@ -332,7 +332,7 @@ QoreHashNode* QoreGetOpt::parse(QoreListNode* l, bool modify, ExceptionSink* xsi
         }
     }
     //printd(5, "QoreGetOpt::parse() returning h=%p (size %d)\n", h, h->size());
-    return h;
+    return h.release();
 }
 
 // returns the name of the value of an option of the given type in a usage text (qore#1664)

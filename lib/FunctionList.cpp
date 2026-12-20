@@ -203,12 +203,13 @@ QoreFunction* FunctionList::find(const char* name, bool runtime) const {
 }
 
 QoreListNode* FunctionList::getList() {
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
 
-    for (fl_map_t::iterator i = begin(), e = end(); i != e; ++i)
+    for (fl_map_t::iterator i = begin(), e = end(); i != e; ++i) {
         l->push(new QoreStringNode(i->first), nullptr);
+    }
 
-    return l;
+    return l.release();
 }
 
 int FunctionList::parseInit() {

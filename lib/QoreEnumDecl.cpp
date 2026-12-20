@@ -169,22 +169,47 @@ qore_enum_decl_private::qore_enum_decl_private(const QoreProgramLocation* loc, c
 qore_enum_decl_private::qore_enum_decl_private(const qore_enum_decl_private& old, QoreEnumDecl* ed)
         : loc(old.loc), name(old.name), path(old.getPath()), ed(ed),
           from_module(old.from_module), orig(old.orig), decl_seq(old.decl_seq), baseTypeInfo(old.baseTypeInfo),
-          typeInfo(new QoreEnumTypeInfo(ed, name.c_str(), path.c_str(), instance_serial)),
-          orNothingTypeInfo(new QoreEnumOrNothingTypeInfo(ed, name.c_str(), path.c_str(),
-              instance_serial)),
           pub(old.pub), sys(old.sys),
           // a copy is never a builtin type owner (isTypeOwnerSystem()); kept as its source's (qore#7533)
           not_module_decl(old.not_module_decl), mod_imported(old.mod_imported),
           // the values of a copy are those of its source
           parse_init_done(old.parse_init_done), pwo(old.pwo) {
-    setParseLocation(old.loc);
-    // Copy members - must ref the value since constructor takes ownership
-    for (auto* member : old.members) {
-        // a copy of a member is the same member: it keeps the identity
-        QoreEnumMember* new_member = new QoreEnumMember(member->getName(), member->getValue().refSelf(), ed,
-            member->getIdentity());
-        members.push_back(new_member);
-        member_map[new_member->getName()] = new_member;
+    // the destructor does not run if the constructor throws, so what it has made is freed here (qore#8772)
+    try {
+        setParseLocation(old.loc);
+        typeInfo = new QoreEnumTypeInfo(ed, name.c_str(), path.c_str(), instance_serial);
+        orNothingTypeInfo = new QoreEnumOrNothingTypeInfo(ed, name.c_str(), path.c_str(), instance_serial);
+        // Copy members - must ref the value since constructor takes ownership
+        for (auto* member : old.members) {
+            QoreValue val = member->getValue().refSelf();
+            QoreEnumMember* new_member;
+            try {
+                // a copy of a member is the same member: it keeps the identity
+                new_member = new QoreEnumMember(member->getName(), val, ed, member->getIdentity());
+            } catch (...) {
+                // the member owns the value only once it has been made
+                val.discard(nullptr);
+                throw;
+            }
+            try {
+                members.push_back(new_member);
+            } catch (...) {
+                delete new_member;
+                throw;
+            }
+            member_map[new_member->getName()] = new_member;
+        }
+    } catch (...) {
+        member_map.clear();
+        for (auto* member : members) {
+            delete member;
+        }
+        members.clear();
+        delete orNothingTypeInfo;
+        orNothingTypeInfo = nullptr;
+        delete typeInfo;
+        typeInfo = nullptr;
+        throw;
     }
     // last, as nothing is thrown from here on: the copy keeps a binary module's original, which its module can free
     // before the copy (qore#7533), and an original that a binary module added to a Program at run time, which is

@@ -40,7 +40,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // returns true if the text has a digit followed by a '/' or by the end of the text: the text after a ':' is then taken
@@ -333,33 +335,32 @@ public:
 
     // destructive
     DLLLOCAL QoreHashNode* getHash() {
-        QoreHashNode* h = new QoreHashNode(hashdeclUrlInfo, nullptr);
-        qore_hash_private* ph = qore_hash_private::get(*h);
+        // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it with
+        // the members that it has (qore#8772)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclUrlInfo, nullptr), nullptr);
+        qore_hash_private* ph = qore_hash_private::get(**h);
+        // each value is taken from the URL before it is stored: the hash releases a value whose member cannot be
+        // created, which must not be left in the URL too, which releases its values when it is destroyed (qore#8772)
         if (protocol) {
-            ph->setKeyValueIntern("protocol", protocol);
-            protocol = nullptr;
+            ph->setKeyValueIntern("protocol", std::exchange(protocol, nullptr));
         }
         if (path) {
-            ph->setKeyValueIntern("path", path);
-            path = nullptr;
+            ph->setKeyValueIntern("path", std::exchange(path, nullptr));
         }
         if (username) {
-            ph->setKeyValueIntern("username", username);
-            username = nullptr;
+            ph->setKeyValueIntern("username", std::exchange(username, nullptr));
         }
         if (password) {
-            ph->setKeyValueIntern("password", password);
-            password = nullptr;
+            ph->setKeyValueIntern("password", std::exchange(password, nullptr));
         }
         if (host) {
-            ph->setKeyValueIntern("host", host);
-            host = nullptr;
+            ph->setKeyValueIntern("host", std::exchange(host, nullptr));
         }
         if (port) {
             ph->setKeyValueIntern("port", port);
         }
 
-        return h;
+        return h.release();
     }
 
 private:
@@ -1385,47 +1386,80 @@ QoreURL::QoreURL() : priv(new qore_url_private) {
 }
 
 QoreURL::QoreURL(const char* url) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString* url) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url);
+    holder.release();
 }
 
 QoreURL::QoreURL(const char* url, bool keep_brackets) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, keep_brackets ? QURL_KEEP_BRACKETS : 0);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString* url, bool keep_brackets) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, keep_brackets);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString* url, bool keep_brackets, ExceptionSink* xsink) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, keep_brackets ? QURL_KEEP_BRACKETS : 0);
+    holder.release();
 }
 
 QoreURL::QoreURL(const char* url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(const std::string& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(ExceptionSink* xsink, const char* url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(ExceptionSink* xsink, const QoreString& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(ExceptionSink* xsink, const std::string& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, options);
+    holder.release();
 }
 
 QoreURL::~QoreURL() {

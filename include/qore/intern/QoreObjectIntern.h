@@ -2176,6 +2176,9 @@ public:
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
     //! Consume the failed construction's reference, including the usual cycle check.
+    /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
+        construction did not make; a copy whose members could not be copied can have no member hash (qore#8772)
+    */
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
         // Another owner of self can perform the eventual deletion, including an explicit delete.
         construction_failed.store(true, std::memory_order_release);

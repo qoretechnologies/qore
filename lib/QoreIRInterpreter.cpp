@@ -11194,12 +11194,12 @@ static QoreListNode* qore_ir_build_call_args(const void* ctx) {
     if (call->operands.size() <= first) {
         return nullptr;
     }
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
     for (size_t i = first; i < call->operands.size(); ++i) {
         QoreValue arg = getIRValue(call_args.values, call->operands[i]);
         l->push(arg.needsRef() ? arg.refSelf() : arg, nullptr);
     }
-    return l;
+    return l.release();
 }
 
 static QORE_INTERN_NOINLINE bool qore_ir_call_target_check_slow(const QoreIRFunction& func,

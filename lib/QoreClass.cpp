@@ -15206,6 +15206,26 @@ void qore_class_private::execBaseClassCopy(LexicalSemanticPolicy policy, QoreObj
     if (copyMethod) copyMethod->priv->evalBaseClassCopy(policy, self, old, rc, xsink);
 }
 
+#ifdef DEBUG
+namespace {
+//! armed by qore_dbg_delete_next_copy_source() for the next copy in the thread (qore#8772)
+thread_local bool qore_dbg_delete_copy_source = false;
+}
+
+void qore_dbg_delete_next_copy_source() {
+    qore_dbg_delete_copy_source = true;
+}
+
+bool qore_dbg_copy_source_deleted_now() {
+    if (!qore_dbg_delete_copy_source) {
+        return false;
+    }
+    qore_dbg_delete_copy_source = false;
+    return true;
+}
+
+#endif
+
 QoreObject* qore_class_private::execCopy(QoreObject* old, ExceptionSink* xsink) const {
     return execCopyImpl<false>({}, old, xsink);
 }
@@ -15260,7 +15280,30 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     // code an object of its own with the state of an object that its sandbox did not create (qore#7033); the copy is
     // not shared with any other code yet
     self_priv->setCopyProvenance(*old_priv);
-    if (self_priv->copyData(xsink, *old_priv)) {
+#ifdef DEBUG
+    // a test deletes the source here, as another thread can after the check above (qore#8772)
+    if (qore_dbg_copy_source_deleted_now()) {
+        ExceptionSink del_xsink;
+        old->doDelete(&del_xsink);
+        xsink->assimilate(del_xsink);
+    }
+#endif
+    // a copy whose data cannot be copied (the source was deleted, or memory for the copy cannot be allocated:
+    // std::bad_alloc) has no members: it is invalidated without its destructor, which would use them, as an object
+    // whose constructor fails is (qore#8772)
+    int copy_rc;
+    try {
+        copy_rc = self_priv->copyData(xsink, *old_priv);
+    } catch (...) {
+        // the holder gives up the reference first: obliterate() consumes it, and the deletion that it runs can throw
+        // (std::bad_alloc when the deletion is deferred) after the reference count has reached 0
+        self.release();
+        self_priv->obliterate(xsink);
+        throw;
+    }
+    if (copy_rc) {
+        self.release();
+        self_priv->obliterate(xsink);
         return nullptr;
     }
 
@@ -19385,9 +19428,9 @@ void UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
     // there can only be max 1 param
     assert(signature.numParams() <= 1);
 
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(old->refSelf(), nullptr);
-    ceh.setArgs(args);
+    ceh.setArgs(args.release());
 
     UserVariantExecHelper uveh(this, &ceh, xsink);
     if (!uveh) {

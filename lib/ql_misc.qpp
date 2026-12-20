@@ -135,7 +135,7 @@ static QoreStringNode* q_module_context_path_for_caller(const char* path) {
 
 // the hardening options of the compilation of the library, from the macros that the compiler defined for it
 static QoreHashNode* qore_get_library_hardening_info() {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 #if defined(__SSP_EXPLICIT__)
     int64 ssp = 4;
 #elif defined(__SSP_ALL__)
@@ -166,7 +166,7 @@ static QoreHashNode* qore_get_library_hardening_info() {
     h->setKeyValue("fortify_source", fortify, nullptr);
     h->setKeyValue("cet", cet, nullptr);
     h->setKeyValue("glibcxx_assertions", glibcxx_assertions, nullptr);
-    return h;
+    return h.release();
 }
 
 static const QoreFunction* get_builtin_func(const QoreStringNode* str, ExceptionSink* xsink) {
@@ -4746,18 +4746,18 @@ list<hash<auto>> l = get_qore_option_list();
     @see get_qore_option_hash()
 */
 list<hash<auto>> get_qore_option_list() [flags=CONSTANT] {
-    QoreListNode* l = new QoreListNode(autoHashTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoHashTypeInfo), xsink);
 
     for (unsigned j = 0; j < qore_option_list_size; ++j) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        qore_hash_private* hh = qore_hash_private::get(*h);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_hash_private* hh = qore_hash_private::get(**h);
         hh->setKeyValueIntern("option", new QoreStringNode(qore_option_list[j].option));
         hh->setKeyValueIntern("constant", new QoreStringNode(qore_option_list[j].constant));
         hh->setKeyValueIntern("type", new QoreStringNode(tlist[qore_option_list[j].type]));
         hh->setKeyValueIntern("value", qore_option_runtime_value(qore_option_list[j]));
-        l->push(h, xsink);
+        l->push(h.release(), xsink);
     }
-    return l;
+    return l.release();
 }
 
 //! Returns a hash of hashes giving information about %Qore library options for the current build
@@ -4779,18 +4779,18 @@ hash<string, hash<auto>> h = get_qore_option_hash();
     @since %Qore 0.8.4
 */
 hash<string, hash<auto>> get_qore_option_hash() [flags=CONSTANT] {
-    QoreHashNode* rv = new QoreHashNode(autoHashTypeInfo);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoHashTypeInfo), xsink);
 
     for (unsigned j = 0; j < qore_option_list_size; ++j) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
         h->setKeyValue("option", new QoreStringNode(qore_option_list[j].option), xsink);
         h->setKeyValue("constant", new QoreStringNode(qore_option_list[j].constant), xsink);
         h->setKeyValue("type", new QoreStringNode(tlist[qore_option_list[j].type]), xsink);
         h->setKeyValue("value", qore_option_runtime_value(qore_option_list[j]), xsink);
 
-        rv->setKeyValue(qore_option_list[j].constant, h, 0);
+        rv->setKeyValue(qore_option_list[j].constant, h.release(), 0);
     }
-    return rv;
+    return rv.release();
 }
 
 //! Returns a hash of library build and version info
@@ -4850,7 +4850,7 @@ hash<auto> h = get_qore_library_info();
     code of the module after its declaration has the options of the module's own %Program
 */
 hash<auto> get_qore_library_info() [flags=CONSTANT;dom=EXTERNAL_INFO] {
-   QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+   ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
 
    h->setKeyValue("PlatformOS", new QoreStringNode(qore_target_os), xsink);
    h->setKeyValue("PlatformCPU", new QoreStringNode(qore_target_arch), xsink);
@@ -4880,7 +4880,7 @@ hash<auto> get_qore_library_info() [flags=CONSTANT;dom=EXTERNAL_INFO] {
    h->setKeyValue("TlsDescriptors", (bool)QORE_LIB_TLS_DESCRIPTORS, xsink);
    h->setKeyValue("Hardening", qore_get_library_hardening_info(), xsink);
 
-   return h;
+   return h.release();
 }
 
 //! returns the current @ref parse_options "parse options" for the current @ref Qore::Program "Program" object

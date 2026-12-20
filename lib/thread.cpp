@@ -4242,19 +4242,27 @@ QoreHashNode* ThreadProgramData::getThreadDataRef(qore_program_private* root, bo
     if (!create) {
         return nullptr;
     }
+    // created before the thread is registered with the root, and held until the map has it: memory that cannot be
+    // allocated (std::bad_alloc) for the hash or for the map's node then leaves neither the hash nor a registration
+    // without data (qore#8772)
+    ReferenceHolder<QoreHashNode> holder(new QoreHashNode(autoTypeInfo), nullptr);
     // the root is valid: the calling thread runs code of a Program of the family, which keeps the root valid
     if (root->registerThreadData(this)) {
         final = true;
         return nullptr;
     }
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    {
+    QoreHashNode* h = *holder;
+    try {
         // fork() waits for the change (see qore_program_private_base::recordLock()); the root's stripe lock is not
         // held here
         std::lock_guard<std::mutex> rl(qore_program_private_base::recordLock(this));
         QORE_DBG_RECORD_CHANGE(QPRS_THREAD_DATA, root);
         tld_map.insert(i, tld_map_t::value_type(root, h));
+    } catch (...) {
+        root->unregisterThreadData(this);
+        throw;
     }
+    holder.release();
     if (ref) {
         h->ref();
     }
@@ -4265,9 +4273,12 @@ QoreHashNode* ThreadProgramData::getOrphanThreadDataRef(bool ref) {
     AutoLocker al(pslock);
     tld_map_t::iterator i = tld_map.find(nullptr);
     if (i == tld_map.end()) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        // held until the map has it: memory that cannot be allocated for the map's node (std::bad_alloc) frees it
+        // (qore#8772)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         std::lock_guard<std::mutex> rl(qore_program_private_base::recordLock(this));
-        i = tld_map.insert(tld_map_t::value_type(nullptr, h)).first;
+        i = tld_map.insert(tld_map_t::value_type(nullptr, *h)).first;
+        h.release();
     }
     if (ref) {
         i->second->ref();

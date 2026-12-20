@@ -314,7 +314,7 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
 
     // An active receive reported its own TLS readiness above. A new receive subscribed
     // to input when it started. Adding POLLIN here would wake a read that needs POLLOUT.
-    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, poll_events);
+    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, poll_events), xsink);
 
     // Set poll_timeout_ms so the controller wakes us for heartbeat and/or
     // idle-timeout, and at the close deadline, even if no socket events arrive.
@@ -360,7 +360,7 @@ QoreHashNode* WebSocketClientPollOperationPriv::continuePoll(ExceptionSink* xsin
         }
     }
 
-    return poll_info;
+    return poll_info.release();
 }
 
 bool WebSocketClientPollOperationPriv::setWsStateValue(WsState s, const char* site) {
