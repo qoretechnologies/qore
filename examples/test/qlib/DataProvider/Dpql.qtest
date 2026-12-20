@@ -154,6 +154,7 @@ public class DpqlTest inherits QUnit::Test {
         addTestCase("serialization is a fixed point over the expressions of the DPQL tests",
             \serializationFixedPointTests());
         addTestCase("a list literal operand is one operand", \listLiteralOperandTests());
+        addTestCase("list and hash literals are read as they look", \structuredLiteralReadingTests());
         addTestCase("exists: parsing and precedence", \existsParseTests());
         addTestCase("exists: operands that are not accepted", \existsNegativeTests());
         addTestCase("exists: evaluation", \existsEvalTests());
@@ -9344,6 +9345,88 @@ public class DpqlTest inherits QUnit::Test {
         assertGt(10, members);
     }
 
+    #! List and hash literals are read as they look, and those that would be read as something else are errors
+    /** A ':' between a key and its value, an entry between braces without '=' and two values without a ',' between
+        them would silently be read as other values (qore#9596); the diagnostics are checked in
+        plainWordDiagnosticsTests()
+    */
+    structuredLiteralReadingTests() {
+        # a hash with '=' is a hash, and compares equal to the same hash
+        {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('@customer == {id=1, name="Ada"}');
+            assertEq({"id": 1, "name": "Ada"}, exp.args[1]);
+            assertTrue(AbstractDataProvider::evalGenericExpression({"customer": {"id": 1, "name": "Ada"}}, exp));
+            assertFalse(AbstractDataProvider::evalGenericExpression({"customer": {"id": 2, "name": "Ada"}}, exp));
+        }
+        hash<string, auto> cases = {
+            # nested hashes and lists
+            '@c == {a={b=1}, c=(1, 2)}': {"a": {"b": 1}, "c": (1, 2)},
+            '@c == ({a=1}, {b=2})': ({"a": 1}, {"b": 2}),
+            # a ':' in quotes is text, in a key and in a value
+            '@c == {"a:b"=1}': {"a:b": 1},
+            '@c == {a="x: y"}': {"a": "x: y"},
+            '@c == ("id: 1", "name: Ada")': ("id: 1", "name: Ada"),
+            # a ':' in a value without a space is text, such as a time or an address
+            '@c == (10:30, 11:00)': ("10:30", "11:00"),
+            '@c == {url=http://example.com:8080/x}': {"url": "http://example.com:8080/x"},
+            # a date with a time after a space is one value
+            '@c == {a=2026-01-02 10:30:00}': {"a": 2026-01-02T10:30:00},
+            '@c == (2026-01-02 10:30:00, 2026-01-03)': (2026-01-02T10:30:00, 2026-01-03),
+            # spaces around values and a comma at the end
+            '@c == { a = 1 , b = "x y" , }': {"a": 1, "b": "x y"},
+            '@c == {}': {},
+            # a placeholder is one value
+            '@c == {a=$hexdata<0a1b>}': {"a": <0a1b>},
+            # the text after %STR= is taken as it is
+            '@c == (%STR=a: b c)': "a: b c",
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(i.key);
+            assertTrue(r.success, i.key);
+            assertEq((), r.diagnostics, i.key);
+            assertEq(i.value, r.expression.args[1], i.key);
+        }
+        # the values of 'in' and the arguments of a function
+        {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('@c in ({id=1}, {id=2})');
+            assertEq(({"id": 1}, {"id": 2}), (exp.args[1], exp.args[2]));
+            assertTrue(AbstractDataProvider::evalGenericExpression({"c": {"id": 2}}, exp));
+            assertFalse(AbstractDataProvider::evalGenericExpression({"c": {"id": 3}}, exp));
+            exp = DataProvider::parseDpqlExpression('coalesce(@c, {a=1}) == {a=1}');
+            assertTrue(AbstractDataProvider::evalGenericExpression({"c": NOTHING}, exp));
+            assertFalse(AbstractDataProvider::evalGenericExpression({"c": {"a": 2}}, exp));
+        }
+        # a ':' between a key and its value is an error wherever the literal is, never another value
+        foreach string dpql in ('@c == {id: 1, name: "Ada"}', '@c != {id: 1}', '@c in ({id: 1}, 2)',
+                '@c == (id: 1, name: "Ada")', 'coalesce(@c, {a: 1}) == 1', '@c == {a={b: 1}}', '@c == ({a: 1},)',
+                '@c not in ({a: 1}, 2)') {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(dpql);
+            assertFalse(r.success, dpql);
+            assertEq(("DPQL-E014",), (map $1.code, r.diagnostics), dpql);
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), dpql);
+        }
+        # two values without a ',' between them are an error, never one or two values
+        foreach string dpql in ('@c == (a "b", c)', '@c == (a (1, 2), c)', '@c == {a=x "y"}', '@c == ("a" b, c)',
+                '@c in (1 2, 3)', '@c == {a=1 2}') {
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(dpql);
+            assertFalse(r.success, dpql);
+            assertEq(1, r.diagnostics.size(), dpql);
+            assertEq((), (select r.diagnostics, $1.message =~ /Internal parser error/), dpql);
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), dpql);
+        }
+        # the serializer writes literals that are read back as they are
+        foreach auto v in ({"a:b": "x: y", "c d": (1, "e f", {"g": "10:30"})}, ("a: 1", "b c", {"x y": 1})) {
+            hash<DataProviderExpression> exp = <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "c"}, v),
+            };
+            string dpql = DataProvider::serializeDpqlExpression(exp);
+            hash<DpqlParseResult> r = DataProvider::parseDpqlExpressionWithInfo(dpql);
+            assertTrue(r.success, dpql);
+            assertEq(v, r.expression.args[1], dpql);
+        }
+    }
+
     listLiteralOperandTests() {
         hash<DataProviderFieldReference> a = <DataProviderFieldReference>{"field": "a"};
         hash<DataProviderFieldReference> b = <DataProviderFieldReference>{"field": "b"};
@@ -9775,6 +9858,14 @@ public class DpqlTest inherits QUnit::Test {
         const string NextLine = "A field name can't go on to the next line: add the closing '\"' before the line ends.";
         const string InParens = "Something follows a complete value here: separate the values with ',', or close the "
             "'(' with ')'.";
+        const string InBraces = "Something follows a complete value here: separate the values with ',', or close the "
+            "'{' with '}'.";
+        const string ColonSeparator = "Use '=' between a key and its value, such as {id=1, name=\"Ada\"}: a ':' "
+            "doesn't separate them.";
+        const string ColonKey = "Put a key that has a ':' in quotes, such as {\"a:b\"=1}, and use '=' between a key "
+            "and its value.";
+        const string HashEntryNeedsEq = "This entry has no '=': write each key and its value as key=value, such as "
+            "{a=1, b=2}.";
         list<list<auto>> cases = (
             ("$", (("DPQL-E030", 1, 1, 1, 2, LoneTemplate),)),
             ("$ ", (("DPQL-E031", 1, 1, 1, 2, LoneTemplate),)),
@@ -9891,6 +9982,34 @@ public class DpqlTest inherits QUnit::Test {
             ("map @a, @b,", (("DPQL-E001", 1, 1, 1, 4, "Something is missing at the end: a value after ','."),)),
             ("lower(@a @b)", (("DPQL-E001", 1, 10, 1, 12, InParens),)),
             ("@a in (1 2)", (("DPQL-E001", 1, 10, 1, 11, InParens),)),
+            # a list or hash literal that would be read as something other than it looks is an error (qore#9596)
+            ("@c == {id: 1, name: \"Ada\"}", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
+            ("@c == {id:1}", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
+            ("@c == {\"id\": 1}", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == {id=1, name: \"Ada\"}", (("DPQL-E014", 1, 18, 1, 19, ColonSeparator),)),
+            ("@c == {a={b: 1}}", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == {a=(1, {b: 1})}", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
+            ("@c == {a=b: 1}", (("DPQL-E014", 1, 11, 1, 12, ColonSeparator),)),
+            ("@c in ({id: 1}, 2)", (("DPQL-E014", 1, 11, 1, 12, ColonSeparator),)),
+            ("@c == (id: 1, name: \"Ada\")", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
+            ("@c == (\"id\": 1, 2)", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == (name:\"Ada\", 1)", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("coalesce(@c, {a: 1})", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
+            ("@c == {\n  id: 1}", (("DPQL-E014", 2, 5, 2, 6, ColonSeparator),)),
+            ("@c == {a:b=1}", (("DPQL-E014", 1, 9, 1, 10, ColonKey),)),
+            # a ':' between a key and its value is reported before the other issues of the literal
+            ("@c == {a b=1, c: 2}", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
+            ("@c == (1 2, {a, b: 1})", (("DPQL-E014", 1, 18, 1, 19, ColonSeparator),)),
+            ("@c == {a, b=1}", (("DPQL-E013", 1, 8, 1, 9, HashEntryNeedsEq),)),
+            ("@c == {a}", (("DPQL-E013", 1, 8, 1, 9, HashEntryNeedsEq),)),
+            ("@c == {a=1, b c}", (("DPQL-E013", 1, 13, 1, 16, HashEntryNeedsEq),)),
+            ("@c == {,}", (("DPQL-E013", 1, 7, 1, 10,
+                "These key-value pairs can't be read: write them between braces, such as {a=1, b=2}."),)),
+            ("@c in (1 2, 3)", (("DPQL-E001", 1, 10, 1, 11, InParens),)),
+            ("@c == ((1) (2), 3)", (("DPQL-E001", 1, 12, 1, 15, InParens),)),
+            ("@c == {a=1 2}", (("DPQL-E001", 1, 12, 1, 13, InBraces),)),
+            ("@c == {a=(1) (2)}", (("DPQL-E001", 1, 14, 1, 17, InBraces),)),
+            ("@c == {a b=1}", (("DPQL-E001", 1, 10, 1, 11, InBraces),)),
             ("(@a @b)", (("DPQL-E001", 1, 5, 1, 7,
                 "Something follows a complete value here: join them with an operator, or close the '(' with ')'."),)),
             ("@a == (1, 2", (("DPQL-E001", 1, 9, 1, 10, "A ',' here separates the values of a list: close the list "

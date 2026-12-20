@@ -1162,7 +1162,13 @@ pipeline.append(new QoreFilterRecordsProcessor({
       its range
     - Binary: <tt>&lt;deadbeef&gt;</tt>
     - Lists: <tt>(one, two, 3)</tt>
-    - Hashes: <tt>{a=1, b=two}</tt>
+    - Hashes: <tt>{a=1, b=two}</tt>; a key and its value are separated by <tt>=</tt>, never <tt>:</tt>
+      (<tt>{id: 1}</tt> is refused with \c DPQL-E014, which says to use <tt>=</tt>), and a key with a <tt>:</tt> is
+      written in quotes: <tt>{&quot;a:b&quot;=1}</tt>
+    - In a list or a hash, a key or a value with a space is written in quotes
+      (<tt>(&quot;New York&quot;, Paris)</tt>), but for a date with a time after a space; two values without a
+      <tt>,</tt> between them (<tt>(1 2)</tt>) are refused with \c DPQL-E001, and an entry between braces without
+      <tt>=</tt> (<tt>{a, b=1}</tt>) with \c DPQL-E013
     - Unquoted identifiers are treated as strings: \c \@domain \c == \c example
     - Numbers: \c 123, <tt>45.67</tt>, \c -10
     - Booleans: \c true, \c false
@@ -2302,6 +2308,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_24 DataProvider v3.24
+    - DPQL refuses a list or hash literal that would be read as something other than it looks: a <tt>:</tt> between a
+      key and its value, such as <tt>{id: 1, name: &quot;Ada&quot;}</tt>, which was read as a list of texts, is
+      \c DPQL-E014, which says to use <tt>=</tt>; an entry between braces without <tt>=</tt> and two values without a
+      <tt>,</tt> between them are also errors, in lists and hashes of any depth, after \c in and in the arguments of
+      a function (see @ref dataprovider_dpql "DPQL")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9596">issue 9596</a>)
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
       @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change
