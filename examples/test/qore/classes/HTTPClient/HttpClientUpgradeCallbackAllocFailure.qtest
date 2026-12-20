@@ -23,13 +23,18 @@
     counted.  A plain request then gets a response whose content type has a charset and other parameters: the
     client strips the charset and splits the rest into a list (processContentType(), which the receive callback of an
     upgrade request does not run), and the hashes and lists are counted; the same request is then made with the poll
-    API (HTTPClient::startPollSendRecv()), whose output is built from the response.  The code runs in a Program of
-    its own that runs as AST (see HashAllocFailureSweep::SweptCode); the server's thread runs in the test's Program.
-    Before the fix, the hash was held in a raw pointer while its members were set, the request headers that the
-    client builds for the request were freed twice when a header could not be stored, the list of the content type's
-    parameters was held in a raw pointer while it was filled, and the response of a request made through the
-    connection manager was not released when its copy, a member set in it, or the output of the poll API built from
-    it could not be allocated.
+    API (HTTPClient::startPollSendRecv()), whose output is built from the response, also with a client whose
+    connection is open when the request is started, so that the request is submitted at once, and with a client that
+    has an event queue, which gets the send event of the request.  The code runs in a Program of its own that runs as
+    AST (see HashAllocFailureSweep::SweptCode); the server's thread runs in the test's Program.  Before the fix, the
+    hash was held in a raw pointer while its members were set, the request headers that the client builds for the
+    request were freed twice when a header could not be stored, the list of the content type's parameters was held
+    in a raw pointer while it was filled, the response of a request made through the connection manager was not
+    released when its copy, a member set in it, or the output of the poll API built from it could not be allocated,
+    the reference to the connection that HTTPClient::startPollSendRecv() takes was not released when the submit of
+    the request failed with an allocation failure (the connection and its hashes were left; only a connection that
+    is open when the request is started submits it at once), and the completion action of the request was not
+    released when its send event could not be built.
 */
 class HttpClientUpgradeCallbackAllocFailureTest inherits QUnit::Test {
     public {
@@ -188,16 +193,9 @@ sub op() {
 }
 ";
 
-        #! the swept code of the poll sweep: the same request with the poll API, whose output is the response in the
-        #! shape of the poll API
-        const PollSource = "our *CountedClient next;
-
-sub setup() {
-    next = new CountedClient(opts);
-    work.push(True);
-}
-
-sub op() {
+        #! the op() of the poll sweeps: the request with the poll API, whose output is the response in the shape of
+        #! the poll API
+        const PollOp = "sub op() {
     CountedClient c = remove next;
     AbstractPollOperation poll_op = c.startPollSendRecv(method, \"/plain\");
     while (*hash<SocketPollInfo> info = poll_op.continuePoll()) {
@@ -206,6 +204,38 @@ sub op() {
     poll_op.getOutput();
 }
 ";
+
+        #! the swept code of the poll sweep: the same request with the poll API
+        const PollSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    work.push(True);
+}
+" + PollOp;
+
+        #! the swept code of the poll sweep with a connected client: its connection is open when the request is
+        #! started, so the request is submitted at once
+        const PollConnectedSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    work.push(True);
+    next.connect();
+}
+" + PollOp;
+
+        #! the swept code of the poll sweep with a connected client that has an event queue, which gets the send event
+        #! of the request
+        const PollEventsSource = "our *CountedClient next;
+
+sub setup() {
+    next = new CountedClient(opts);
+    next.setEventQueue(new Queue());
+    work.push(True);
+    next.connect();
+}
+" + PollOp;
     }
 
     constructor() : QUnit::Test("HttpClientUpgradeCallbackAllocFailure", "1.0") {
@@ -377,13 +407,15 @@ sub op() {
             assertEq(counts[0], counts[1], what + ": the client is freed");
         }
 
-        # a plain request, and the same request with the poll API: its response has a content type with parameters,
-        # which the client splits into a list; the client is created, and the server's run started, before each run,
-        # and the code waits until the server has handled the run's connection after each run (teardown()), so the
-        # hashes and lists are counted
+        # a plain request, and the same request with the poll API (with a new client, a connected one, and a connected
+        # one with an event queue): its response has a content type with parameters, which the client splits into a
+        # list; the client is created, and the server's run started, before each run, and the code waits until the
+        # server has handled the run's connection after each run (teardown()), so the hashes and lists are counted
         foreach hash<auto> sweep in (
                 {"label": "content type", "source": ContentTypeSource},
                 {"label": "poll", "source": PollSource},
+                {"label": "poll with a connected client", "source": PollConnectedSource},
+                {"label": "poll with a connected client and events", "source": PollEventsSource},
             ) {
             HashAllocFailureSweep::SweptCode pcode(CommonSource + sweep.source, globals, sweep.label);
             pcode.call("init");
