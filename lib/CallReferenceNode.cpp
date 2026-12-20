@@ -4382,6 +4382,7 @@ qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCal
         const std::type_info* type;
         qore_call_ref_reg_kind_e kind;
     };
+    static_assert(std::is_trivially_destructible_v<kind_entry>, "no destructor runs at exit");
     static const kind_entry kinds[] = {
         // bound to no object
         {&typeid(FunctionCallReferenceNode), QCRK_UNBOUND},
