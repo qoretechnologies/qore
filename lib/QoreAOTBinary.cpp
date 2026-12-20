@@ -4840,7 +4840,8 @@ bool qore_aot_encoded_metadata_length(const uint8_t* data, size_t avail, size_t&
         return false;
     }
     uint16_t version = read_u16_le(data + 4);
-    if (version == 0 || version > QORE_AOT_BINARY_VERSION) {
+    // the layout read here is that of the supported versions; an older image has another header (qore#8615)
+    if (version < QORE_AOT_BINARY_MIN_VERSION || version > QORE_AOT_BINARY_VERSION) {
         return false;
     }
 
@@ -4993,8 +4994,10 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
     // Make a mutable copy so we can fill in section count
     QoreAOTBinaryHeader header = in_header;
     header.section_count = static_cast<uint32_t>(sections.size());
+    // the features of the second word that the serializers needed (qore#8615)
+    header.feature_flags2 |= feature_flags2;
 
-    // Fixed header size (60 bytes)
+    // Fixed header size (68 bytes)
     uint32_t header_size = QORE_AOT_HEADER_SIZE;
     uint32_t section_dir_size = static_cast<uint32_t>(sections.size() * sizeof(QoreAOTSectionHeader));
     uint32_t string_pool_size = strings.size();
@@ -5004,7 +5007,7 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
     output.clear();
     output.reserve(total);
 
-    // Write header (60 bytes, single flat format)
+    // Write header (68 bytes, single flat format)
     auto writeU8LE = [&](uint8_t v) {
         output.push_back(v);
     };
@@ -5062,6 +5065,8 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
     writeU64LE(header.source_hash);
     // Bytes 52-59: feature_flags
     writeU64LE(header.feature_flags);
+    // Bytes 60-67: feature_flags2 (QORE_AOT_FEATURE_WORD2_VERSION)
+    writeU64LE(header.feature_flags2);
 
     // Write section directory
     for (auto& sec : sections) {
@@ -5082,6 +5087,37 @@ bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::ve
     // the checksum of the metadata follows it (qore#6451)
     qore_aot_seal_metadata(output);
     return true;
+}
+
+bool qore_aot_check_features(const QoreAOTBinaryHeader& header, const char* label, std::string& error,
+        uint64_t supported, uint64_t supported2) {
+    uint64_t unsupported = header.feature_flags & ~supported;
+    uint64_t unsupported2 = header.feature_flags2 & ~supported2;
+    if (!unsupported && !unsupported2) {
+        return true;
+    }
+
+    auto hex = [](uint64_t v) -> std::string {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "0x%016llx", static_cast<unsigned long long>(v));
+        return buf;
+    };
+
+    error = "AOT binary '";
+    error += label ? label : "<unknown>";
+    error += "' requires unsupported feature flags ";
+    if (unsupported) {
+        error += hex(unsupported);
+        if (unsupported2) {
+            error += " and ";
+        }
+    }
+    if (unsupported2) {
+        error += "of the second feature word " + hex(unsupported2);
+    }
+    error += " (runtime supports " + hex(supported) + ", second word " + hex(supported2)
+        + "); update Qore or rebuild the AOT binary with a compatible qcc";
+    return false;
 }
 
 // ---- QoreAOTBinaryReader ----
@@ -5121,51 +5157,19 @@ bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::st
     input_data = in_data;
     input_size = in_size;
 
-    // Fixed header size (60 bytes)
+    // Fixed header size (68 bytes)
     const uint32_t header_size = QORE_AOT_HEADER_SIZE;
 
-    // Check full header fits
-    if (in_size < header_size) {
-        error = "binary too small for header (" + std::to_string(in_size) + " < " + std::to_string(header_size) + ")";
+    // the magic and the version are checked before the size of the rest of the header, which depends on the version:
+    // an image of an older version is refused as such, also one shorter than the header of this version (qore#8615)
+    if (in_size < QORE_AOT_HEADER_VERSION_PREFIX_SIZE) {
+        error = "binary too small for header (" + std::to_string(in_size) + " < "
+            + std::to_string(QORE_AOT_HEADER_VERSION_PREFIX_SIZE) + ")";
         return false;
     }
-
-    // Read header (60 bytes, single flat format)
     const uint8_t* ptr = data;
     header.magic = readU32(ptr);
     header.version = readU16(ptr);
-    header.flags = readU16(ptr);
-    header.parse_options_lo = readI64(ptr);
-    header.section_count = readU32(ptr);
-    header.label_offset = readU32(ptr);
-    header.label_length = readU32(ptr);
-    header.max_opcode_id = readU16(ptr);
-    header.qore_version_major = readU8(ptr);
-    header.qore_version_minor = readU8(ptr);
-    header.qore_version_patch = readU16(ptr);
-    header.compression = readU8(ptr);
-    header.reserved = readU8(ptr);
-    header.parse_options_hi = readI64(ptr);
-
-    // Read new v1 fields: source_hash (8) and feature_flags (8)
-    uint64_t source_hash = 0;
-    uint64_t feature_flags = 0;
-    {
-        uint64_t temp = 0;
-        for (int i = 0; i < 8; ++i) {
-            temp |= static_cast<uint64_t>(ptr[i]) << (i * 8);
-        }
-        source_hash = temp;
-        ptr += 8;
-        temp = 0;
-        for (int i = 0; i < 8; ++i) {
-            temp |= static_cast<uint64_t>(ptr[i]) << (i * 8);
-        }
-        feature_flags = temp;
-        ptr += 8;
-    }
-    header.source_hash = source_hash;
-    header.feature_flags = feature_flags;
 
     // Validate magic
     if (header.magic != QORE_AOT_BINARY_MAGIC) {
@@ -5183,6 +5187,40 @@ bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::st
                   : "; please update your Qore installation");
         return false;
     }
+
+    // Check full header fits
+    if (in_size < header_size) {
+        error = "binary too small for header (" + std::to_string(in_size) + " < " + std::to_string(header_size) + ")";
+        return false;
+    }
+
+    // Read the rest of the header (68 bytes, single flat format)
+    header.flags = readU16(ptr);
+    header.parse_options_lo = readI64(ptr);
+    header.section_count = readU32(ptr);
+    header.label_offset = readU32(ptr);
+    header.label_length = readU32(ptr);
+    header.max_opcode_id = readU16(ptr);
+    header.qore_version_major = readU8(ptr);
+    header.qore_version_minor = readU8(ptr);
+    header.qore_version_patch = readU16(ptr);
+    header.compression = readU8(ptr);
+    header.reserved = readU8(ptr);
+    header.parse_options_hi = readI64(ptr);
+
+    // source_hash (8), feature_flags (8) and feature_flags2 (8, QORE_AOT_FEATURE_WORD2_VERSION)
+    auto read_u64 = [&ptr]() -> uint64_t {
+        uint64_t temp = 0;
+        for (int i = 0; i < 8; ++i) {
+            temp |= static_cast<uint64_t>(ptr[i]) << (i * 8);
+        }
+        ptr += 8;
+        return temp;
+    };
+    header.source_hash = read_u64();
+    header.feature_flags = read_u64();
+    header.feature_flags2 = read_u64();
+    assert(ptr == data + header_size);
 
     // the metadata is checked against its checksum before anything else is read from it (qore#6451)
     if (header.version >= QORE_AOT_METADATA_CHECKSUM_VERSION) {
@@ -8891,7 +8929,7 @@ static bool aotResolveBCAListForSerialization(const QoreClass* qc, const UserCon
         if (!aotBCANeedsParseResolution(bca)) {
             continue;
         }
-        if (bca->parseInit(priv->scl, qc->getName())) {
+        if (bca->parseInit(*qc)) {
             if (error) {
                 *error = "cannot resolve base-constructor arguments for class '";
                 *error += qc->getName();
@@ -10142,6 +10180,11 @@ bool serializeSymbolIndex(QoreAOTBinaryWriter& writer, qore_ns_private* root_ns,
     context.emplace_back("aot_binary_version", std::to_string(QORE_AOT_BINARY_VERSION));
     context.emplace_back("symbol_index_version", std::to_string(QORE_AOT_SYMBOL_INDEX_VERSION));
     context.emplace_back("feature_flags", aotHashHex(writer.feature_flags));
+    // the second word only when a bit of it is set: its bits keep their meaning apart from the version, as those of
+    // the first word do, and an image without one keeps the context of before (qore#8615)
+    if (writer.feature_flags2) {
+        context.emplace_back("feature_flags2", aotHashHex(writer.feature_flags2));
+    }
     context.emplace_back("max_opcode_id", std::to_string(QORE_IR_MAX_OPCODE));
     // compiled with debugging (qcc -g; qore#7676): a change of the choice changes the compile and declaration contracts
     context.emplace_back("debugging", QORE_ENV_IS_SET("QORE_AOT_DEBUGGING") ? "1" : "0");
@@ -11357,6 +11400,8 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains (i64) follow the parse options (v33)
     //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED; v55, qore#7899)
+    //   bit  6 = the variant reads the implicit arguments of its own call (QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS,
+    //            qore#8601)
     //   bit 15 = format marker: "bits 2+ are meaningful" (new-format qmod)
     //
     // Bits 0 and 2 together let the reader separate two distinct
@@ -11415,6 +11460,16 @@ static bool writeVariantSignature(QoreAOTBinaryWriter& writer, const AbstractQor
         if (v->getFlags() & QCF_DEPRECATED) {
             flags |= QORE_AOT_SIG_FLAG_DEPRECATED;
         }
+    }
+    // bit 6: the variant reads the implicit arguments of its own call, which only the parse of its source notes
+    // (qore#8601)
+    if (uvb && uvb->readsImplicitArgs()
+#ifdef DEBUG
+            // test hook: an image written before the bit
+            && !QORE_ENV_IS_SET("QORE_AOT_DBG_OMIT_READS_IMPLICIT_ARGS")
+#endif
+            ) {
+        flags |= QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS;
     }
     writer.writeU16(flags);
 
@@ -12191,6 +12246,7 @@ static bool aotRecordAggregateDeclarationDigest(QoreAOTBinaryWriter& writer, con
     digest_writer.omit_source_locations = true;
     digest_writer.const_reverse_map = writer.const_reverse_map;
     digest_writer.feature_flags = writer.feature_flags;
+    digest_writer.feature_flags2 = writer.feature_flags2;
     digest_writer.emit_parse_constant_values = writer.emit_parse_constant_values;
     digest_writer.current_blob_const_fqns = writer.current_blob_const_fqns;
     digest_writer.available_const_ref_fqns = writer.available_const_ref_fqns;
@@ -13919,6 +13975,15 @@ void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosure
     if (variant->isSynchronized()) {
         closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
     }
+    // the closure reads the implicit arguments of its own call, which only the parse of its source notes (qore#8613)
+    if (variant->readsImplicitArgs()
+#ifdef DEBUG
+            // test hook: an image written before the bit
+            && !QORE_ENV_IS_SET("QORE_AOT_DBG_OMIT_READS_IMPLICIT_ARGS")
+#endif
+            ) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS;
+    }
     int64 code_flags = variant->getFlags();
     const QoreStringNode* dep_msg = nullptr;
     if (code_flags & QCF_DEPRECATED) {
@@ -14820,6 +14885,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     // expressions such as `hdr + ("Content-Type": content_type)`.
     if (auto* plus = dynamic_cast<const QorePlusOperatorNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::PLUS));
+        // the timeout flags of the operator (qore#9000)
+        writer.writeU8(qore_aot_timeout_flags(*plus));
         return write_inline_expr(plus->getLeft()) && write_inline_expr(plus->getRight());
     }
 
@@ -14854,6 +14921,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     }
     if (auto* minus = dynamic_cast<const QoreMinusOperatorNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::MINUS));
+        // the timeout flags of the operator (qore#9000)
+        writer.writeU8(qore_aot_timeout_flags(*minus));
         return write_inline_expr(minus->getLeft()) && write_inline_expr(minus->getRight());
     }
     if (auto* unary_minus = dynamic_cast<const QoreUnaryMinusOperatorNode*>(node)) {
@@ -17460,26 +17529,7 @@ bool qore_aot_write_ir_catch_tables(QoreAOTBinaryWriter& writer, const QoreIRFun
 // cross-blob base-class / member-type lookups (via pgm->findClass)
 // will succeed in subsequent phase-2 runs regardless of load order.
 static bool checkAOTFeatureCompatibility(const QoreAOTBinaryReader& reader, std::string& error) {
-    uint64_t unsupported = reader.getHeader().feature_flags & ~QORE_AOT_SUPPORTED_FEATURES;
-    if (!unsupported) {
-        return true;
-    }
-
-    char unsupported_buf[32];
-    snprintf(unsupported_buf, sizeof(unsupported_buf), "0x%016llx",
-        static_cast<unsigned long long>(unsupported));
-    char supported_buf[32];
-    snprintf(supported_buf, sizeof(supported_buf), "0x%016llx",
-        static_cast<unsigned long long>(QORE_AOT_SUPPORTED_FEATURES));
-
-    error = "AOT binary '";
-    error += reader.getLabel() ? reader.getLabel() : "<unknown>";
-    error += "' requires unsupported feature flags ";
-    error += unsupported_buf;
-    error += " (runtime supports ";
-    error += supported_buf;
-    error += "); update Qore or rebuild the AOT binary with a compatible qcc";
-    return false;
+    return qore_aot_check_features(reader.getHeader(), reader.getLabel(), error);
 }
 
 static bool ensurePluginSectionBytes(const uint8_t* ptr, const uint8_t* end, size_t needed,
@@ -21541,6 +21591,7 @@ static bool readAndSetupVariantSignature(
     //   bit  3 = callable type-parameter declarations follow parse options
     //   bit  4 = the declared functional domains follow the parse options
     //   bit  5 = the variant is declared deprecated (QCF_DEPRECATED, returned in deprecated)
+    //   bit  6 = the variant reads the implicit arguments of its own call (qore#8601)
     //   bit 15 = new-format marker — bits 2+ are meaningful
     //
     // Pre-marker qmods used bit 0 as the OR of both concepts, and
@@ -21554,6 +21605,11 @@ static bool readAndSetupVariantSignature(
     bool has_callable_type_params = reader.getHeader().version >= 10 && (sig_flags & 0x0008);
     deprecated = new_format && reader.getHeader().version >= QORE_AOT_DEPRECATED_VARIANT_VERSION
         && (sig_flags & QORE_AOT_SIG_FLAG_DEPRECATED) != 0;
+    // the variant reads the implicit arguments of its own call, as the parse of its source notes (qore#8601); an image
+    // written without the bit gives a variant without the mark
+    if (new_format && (sig_flags & QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS)) {
+        uvb->setReadsImplicitArgs();
+    }
     if (new_format) {
         // bit 2 tells us precisely whether the signature had `...`;
         // bit 0 - bit 2 is the QCF_USES_EXTRA_ARGS flag alone.
@@ -22794,14 +22850,18 @@ void QoreAOTBinaryDeserializer::commitClassPrepareOf(uint32_t i) {
     // from AbstractDataProviderType; calling the Type overload at runtime
     // raises RUNTIME-OVERLOAD-ERROR because the ilist only sees the derived
     // variant. Runs in topo order — parent hm is populated first.
-    // Special methods (constructor/destructor/copy) are skipped by
-    // initializeHierarchy; mirror that via checkSpecial().
+    // Special methods (constructor/destructor/copy and the gates) are skipped by
+    // initializeHierarchy (checkSpecial()), and are skipped here too: a gate
+    // method calls its own variant only, so that a private:internal gate is
+    // not replaced by the gate of a parent class when the runtime calls it
+    // from outside the class, as with the source (qore#9375)
     if (priv->scl) {
         // the access of the ancestors is computed once for the lists of the methods (qore#7410)
         AncestorAccessCache ancestor_access;
         for (auto& mi : priv->hm) {
             const char* mn = mi.second->getName();
-            if (strcmp(mn, "constructor") && strcmp(mn, "destructor") && strcmp(mn, "copy")) {
+            if (strcmp(mn, "constructor") && strcmp(mn, "destructor") && strcmp(mn, "copy")
+                    && strcmp(mn, "methodGate") && strcmp(mn, "memberGate") && strcmp(mn, "memberNotification")) {
                 priv->parseAddAncestors(mi.second, &ancestor_access);
             }
         }

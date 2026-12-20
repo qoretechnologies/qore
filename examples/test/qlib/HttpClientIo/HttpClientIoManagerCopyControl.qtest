@@ -1,0 +1,149 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+
+%exec-class HttpClientIoManagerCopyControlTest
+
+#! Tests that HttpClientConnectionManager::copyWithTlsOptions() and copyForOtherOrigin() enforce the
+#! borrower's sandbox network policy and refuse managers bound by getBindingProof() (Option C S2)
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+class HttpClientIoManagerCopyControlTest inherits QUnit::Test {
+    private {
+        const BorrowerCode = "%modern
+hash<auto> sub test_copy_policy(object mgr, string allowed_url, string denied_url) {
+    hash<auto> rv;
+    rv.lent_allowed = mgr.request(allowed_url, \"GET\", \"/\").status_code;
+    try {
+        mgr.request(denied_url, \"GET\", \"/\");
+        rv.lent_denied = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.lent_denied = ex.err;
+    }
+
+    object c1 = mgr.copyWithTlsOptions({});
+    rv.c1 = c1;
+    rv.copy_tls_allowed = c1.request(allowed_url, \"GET\", \"/\").status_code;
+    try {
+        c1.request(denied_url, \"GET\", \"/\");
+        rv.copy_tls_denied = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_tls_denied = ex.err;
+    }
+
+    object c2 = mgr.copyForOtherOrigin({});
+    rv.c2 = c2;
+    rv.copy_other_allowed = c2.request(allowed_url, \"GET\", \"/\").status_code;
+    try {
+        c2.request(denied_url, \"GET\", \"/\");
+        rv.copy_other_denied = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_other_denied = ex.err;
+    }
+    return rv;
+}
+
+hash<auto> sub test_bound_manager_copy(object conn) {
+    object client = conn.getAsync(False);
+    object mgr = client.getConnectionManager();
+    hash<auto> rv;
+    try {
+        object c1 = mgr.copyWithTlsOptions({});
+        c1.closeAll();
+        rv.copy_tls = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_tls = ex.err + \": \" + ex.desc;
+    }
+    try {
+        object c2 = mgr.copyForOtherOrigin({});
+        c2.closeAll();
+        rv.copy_other = \"ALLOWED\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.copy_other = ex.err + \": \" + ex.desc;
+    }
+    return rv;
+}
+";
+    }
+
+    constructor() : QUnit::Test("HttpClientIoManagerCopyControlTest", "1.0", \ARGV) {
+        addTestCase("copyWithTlsOptions and copyForOtherOrigin enforce borrower sandbox network policy",
+            \copyEnforcesSandboxNetworkPolicyTest());
+        addTestCase("copyIntern refuses a manager bound by getBindingProof()",
+            \boundManagerCopyRefusedTest());
+        set_return_value(main());
+    }
+
+    copyEnforcesSandboxNetworkPolicyTest() {
+        # Real listener on 127.0.0.1:0 (allowed port) and another on 127.0.0.1:0 (denied port)
+        Logger logger("s2-test", LoggerLevel::getLevelFatal());
+        HttpServer srv_allowed(<HttpServerOptionInfo>{"logger": logger});
+        srv_allowed.setDefaultHandler("ok", new OkHandler());
+        int allowed_port = srv_allowed.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit srv_allowed.stop();
+
+        HttpServer srv_denied(<HttpServerOptionInfo>{"logger": logger});
+        srv_denied.setDefaultHandler("ok", new OkHandler());
+        int denied_port = srv_denied.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit srv_denied.stop();
+
+        string allowed_url = sprintf("http://127.0.0.1:%d", allowed_port);
+        string denied_url = sprintf("http://127.0.0.1:%d", denied_port);
+
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(allowed_port, QSEC_NET_TCP);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-copy-policy");
+
+        hash<auto> r = p.callFunction("test_copy_policy", mgr, allowed_url, denied_url);
+        on_exit {
+            if (r.c1) {
+                r.c1.closeAll();
+            }
+            if (r.c2) {
+                r.c2.closeAll();
+            }
+        }
+        assertEq(200, r.lent_allowed, "lent manager reaches allowed listener");
+        assertEq("NETWORK-ACCESS-DENIED", r.lent_denied, "lent manager refused on denied port");
+        assertEq(200, r.copy_tls_allowed, "copyWithTlsOptions reaches allowed listener");
+        assertEq("NETWORK-ACCESS-DENIED", r.copy_tls_denied, "copyWithTlsOptions refused on denied port");
+        assertEq(200, r.copy_other_allowed, "copyForOtherOrigin reaches allowed listener");
+        assertEq("NETWORK-ACCESS-DENIED", r.copy_other_denied, "copyForOtherOrigin refused on denied port");
+    }
+
+    boundManagerCopyRefusedTest() {
+        RestConnection conn("bound-conn", "bound test", "http://127.0.0.1:1", {"monitor": False});
+
+        # A PO_NO_NETWORK borrower gets a target-bound manager (getBindingProof() is active)
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | PO_NO_NETWORK);
+        p.parse(BorrowerCode, "borrower-bound-copy");
+
+        hash<auto> r = p.callFunction("test_bound_manager_copy", conn);
+        assertRegex("^PERMISSION-DENIED:.*cannot be copied by the code that it was lent to", r.copy_tls,
+            "copyWithTlsOptions refused on manager bound by getBindingProof()");
+        assertRegex("^PERMISSION-DENIED:.*cannot be copied by the code that it was lent to", r.copy_other,
+            "copyForOtherOrigin refused on manager bound by getBindingProof()");
+    }
+}

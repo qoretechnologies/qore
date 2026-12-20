@@ -72,7 +72,7 @@ public class SendCloudWatchReturnUpdatedDataProvider inherits SendCloudWatchData
             return_list = fetchAllCursorPages("returns", "returns", params);
         } catch (hash<ExceptionInfo> ex) {
             LoggerWrapper::error(sprintf("SendCloudWatchReturnUpdated: error fetching returns: %s: %s", ex.err,
-                ex.desc));
+                log_get_masked_exception_desc(ex)));
             return ();
         }
         # client-side filter: returns with updated_at > since (or created_at if updated_at absent)

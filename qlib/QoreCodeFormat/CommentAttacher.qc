@@ -30,6 +30,9 @@ public const ACK_Line = 0;
 public const ACK_Block = 1;
 public const ACK_DocLine = 2;
 public const ACK_DocBlock = 3;
+#! A parse directive inside a declaration or a block (@c %ifdef, @c %endif, ...), which the formatter emits in source
+#! order with the comments, at column 0
+public const ACK_Directive = 4;
 
 #! Comment association with a node
 public hashdecl CommentInfo {

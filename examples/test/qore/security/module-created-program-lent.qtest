@@ -1,0 +1,80 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-platform: macos - the sandbox policy and lent Program records that follow the thread across Program switches
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class ModuleCreatedProgramLentTest
+
+#! The objects, closures and destructors of a Program that module code created run for the caller that uses them (qore#8703)
+/** A module that creates a %Program with its own code keeps it for all of its callers; the %Program is not module
+    code (it does not inherit the module's mark, qore#7067), so the calls into it made no record of the caller.  A call
+    of a method of its objects, of its closures, the destructor of its objects, and the same for a %Program that its
+    code created, made by code that may not read external information, with a sandbox, ran as the host's code and
+    read it.  Each such call is now a lent Program call, as a call with Program::callFunction() is (qore#7678): the
+    code of the %Program answers as the caller would.  The controls are the host's own calls, which are not restricted,
+    the module's own code, and the calls after the restricted ones.  The checks are in
+    module-created-program-lent/module-created-program-lent-worker.q, which is run in each execution mode.
+*/
+class ModuleCreatedProgramLentTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "module-created-program-lent" + DirSep
+            + "module-created-program-lent-worker.q";
+        string prefix;
+        # the temporary directories of the two restricted callers of the worker
+        FsUtil::TmpDir tmp("qore-8703-lent-");
+    }
+
+    constructor() : QUnit::Test("ModuleCreatedProgramLentTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        mkdir(tmp.path + DirSep + "tenant-1");
+        mkdir(tmp.path + DirSep + "tenant-2");
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the cases of the worker, in the order it runs them
+    private static list<string> cases() {
+        return (
+            "unrestricted-method", "unrestricted-closure", "unrestricted-nested", "unrestricted-returned-closure",
+            "unrestricted-returned-object", "unrestricted-drop", "unrestricted-direct", "unrestricted-control",
+            "restricted-direct-control", "restricted-method", "restricted-closure", "restricted-nested",
+            "restricted-returned-closure", "restricted-returned-object", "restricted-returned-nested",
+            "restricted-drop", "restricted-control",
+            "one-caller-who", "other-caller-who", "two-callers-relay", "two-callers-relay-reversed",
+            "same-caller-relay", "unrestricted-reparse", "restricted-reparse-refused", "restricted-throwing",
+            "after-method", "after-closure", "after-nested", "after-drop",
+        );
+    }
+
+    #! the expected output of the worker
+    private static string expected() {
+        return (map $1 + "=ok\n", cases()).join("");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # the worker's own code runs with the execution mode, and the Programs that it creates with its argument
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode + " " + quote(tmp.path)), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered "
+            + quote(tmp.path)), ExecModeHarness::IRTierName);
+    }
+}

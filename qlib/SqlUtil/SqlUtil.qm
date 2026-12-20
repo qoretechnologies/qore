@@ -36,8 +36,8 @@
 # a table holds its column, index, constraint and trigger descriptions with "@=" so that
 # dereferencing a table does not scan them; see AbstractTable's members for the invariant
 %allow-opaque-references
-# the registry of the datasources that the host lends (sqlutil_lend_datasource()) holds the datasources and the Programs
-# with weak references, so that it keeps neither alive
+# the record of the datasources that the host lends (sqlutil_lend_datasource(), which no longer has an effect) holds the
+# datasources and the Programs with weak references, so that it keeps neither alive
 %allow-weak-references
 
 # require type definitions everywhere
@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.16.0";
+    version = "3.18.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,9 +158,13 @@ module SqlUtil {
     The objects of %SqlUtil (tables and databases) can be serialized (@ref Qore::Serializable "Serializable"); their
     datasource is serialized by a serializer registered with
     @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", whose data can hold credentials
-    and whatever the host adds, so that code restricted from external information or database access and sandboxed
-    code cannot serialize an object of its own while one is registered (\c PERMISSION-DENIED, also on a datasource that
-    the code opened itself, see @ref sandbox_ambient_host_data), while an object that another %Program's code created
+    and whatever the host adds, so that code restricted from external information or database access, code that a
+    restricting sandbox governs, tenants and code that a sandbox at the enforcement level
+    @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs cannot serialize an object of its own while one
+    is registered (\c PERMISSION-DENIED, also on a datasource that the code opened itself, see
+    @ref sandbox_ambient_host_data); trusted code that only sandboxes that allow uncontrolled APIs govern at the
+    enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" serializes with it as code with no sandbox does
+    (see @ref sqlutil_sandbox_connection_host_secrets), and an object that another %Program's code created
     and lent it is serialized with it, or by the default serializer, which keeps no credentials of the datasource in
     the serialized data: it keeps the masked configuration of the datasource (see @ref datasource_mask_options), which
     identifies it by its driver, database, character encoding, host, port and option names, with the password removed
@@ -174,13 +178,16 @@ module SqlUtil {
     - for data with no credentials, a credential resolver registered with
       @ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()", which gets
       the masked configuration and gives the full one from the configured source; only for code that may receive the
-      host's secrets (\c PERMISSION-DENIED for code restricted from external information and for sandboxed code, see
+      host's secrets and for trusted code that only sandboxes that allow uncontrolled APIs govern at the enforcement
+      level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (\c PERMISSION-DENIED for code restricted from external
+      information, for code that a restricting sandbox governs, for tenants and for code that a sandbox at the
+      enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs, see
       @ref sandbox_ambient_host_data)
     - a deserializer registered with @ref SqlUtil::sqlutil_register_ds_deserializer()
       "sqlutil_register_ds_deserializer()", which gets the string of the serializer; for data with no credentials, it
       gets @ref SqlUtil::SqlUtilNoCredentials "SqlUtilNoCredentials" (an empty string), never masked credentials,
-      which would make it log in with them; only for code that may receive the host's secrets, as the datasource that
-      it gives holds them (\c PERMISSION-DENIED for code restricted from external information and for sandboxed code)
+      which would make it log in with them; only for the code that the credential resolver is called for, as the
+      datasource that it gives holds the host's credentials (\c PERMISSION-DENIED for the same code)
     - the configuration with its credentials that the default serializer of an earlier version kept, which is still
       restored; the object is serialized again without the credentials
     - otherwise \c DATASOURCE-DESERIALIZATION-ERROR is raised, naming the masked datasource whose credentials are
@@ -221,6 +228,87 @@ module SqlUtil {
     the source's native type under its driver key. Reading a table after inserting rows preserves the declared
     start. PostgreSQL recognizes the owned sequence that supplies a serial default. A default referencing an
     independent sequence keeps its expression. See @ref SqlUtil::AbstractDatabase::getSequence() "getSequence()".
+
+    @section sqlutil_sandbox_table_names Table Names and Table Objects in Restricted Code and Code Without Database Access
+
+    A table in a sub-select (\c in_select, also in the \c "in_select"
+    @ref DataProvider::DataProviderExpression "data provider expression"), a join, a set operation, a member of a
+    recursive query or the source of an insert-select or a create-as-select is written in SQL that runs on the
+    connection of the table that generates it.  Code that has no access of its own to the application's data:
+    - code that is restricted or acts for restricted code: code that a restricting sandbox governs
+      (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), also trusted code that such code
+      calls and the methods of a table or data provider that the host lent it
+    - code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox
+    - code of a tenant (a sandbox with an @ref sandbox_isolation_domains "isolation domain"), also when its sandbox
+      allows uncontrolled APIs, and code that mixes the code of several tenants (since %SqlUtil 3.12.0): the rules
+      below that name restricted code apply to it as well
+
+    Lending an object of the library lends its connection (see @ref sqlutil_sandbox_connection_owner), so such code
+    that is not restricted from database access reaches the tables of the connection of a table that it holds, as it
+    could with the connection itself.  For such code:
+    - a table name gives the table itself, for a name that the database resolves to the table
+      (@ref SqlUtil::AbstractTable::isOwnTableName() "AbstractTable::isOwnTableName()"); any other name gives a table of
+      the connection of the table, resolved without the application's table resolver, which such code does not get
+      either (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()"); for code restricted from
+      database access, only on the connection of a table that it owns (see
+      @ref SqlUtil::sqlutil_caller_owns_object_connection() "sqlutil_caller_owns_object_connection()"), and any other
+      name raises \c TABLE-ACCESS-DENIED
+      (@ref SqlUtil::AbstractTable::getSubtableFromString() "AbstractTable::getSubtableFromString()")
+    - a table object is used if it is the table itself, a table object of the table's connection that the code was
+      given (one that was not created for such code, by its sandbox or by other code that served it, of a class that
+      restricted code did not declare), or, for restricted code that is not restricted from database access, a table
+      object of the table's connection that its sandbox created or of a class that restricted code did not declare;
+      any other table object raises \c TABLE-ACCESS-DENIED
+      (@ref SqlUtil::AbstractTable::getSubtableFromObject() "AbstractTable::getSubtableFromObject()"): a class that
+      restricted code declares writes SQL of its own into the query; the same rules apply to the table that a
+      partition exchange moves the data of a partition into
+      (@ref SqlUtil::AbstractTable::exchangePartition() "AbstractTable::exchangePartition()")
+    - @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" gives a new table object that is created
+      for such code, never one of the cache; @ref SqlUtil::TableCache::get() "TableCache::get()" returns nothing for
+      it and @ref SqlUtil::TableCache::put() "TableCache::put()" returns the table given without caching it: the cache
+      and the resolver are shared by the whole process; and a description of the foreign constraints of a table with a
+      table cache (@ref SqlUtil::AbstractTable::getForeignConstraints() "AbstractTable::getForeignConstraints()") adds
+      to the cache a table object of another table only as a table name would give it; otherwise it raises
+      \c TABLE-ACCESS-DENIED.  This does not apply to a table that the code created with a datasource that it gave,
+      with which it reaches every table of the connection by its name: a template table
+      (the @ref SqlUtil::Table "Table" constructor with a description,
+      @ref SqlUtil::AbstractDatabase::makeTable() "AbstractDatabase::makeTable()"), a table of
+      @ref SqlUtil::Tables "Tables" from a method that takes a datasource
+      (@ref SqlUtil::Tables::get() "Tables::get()", @ref SqlUtil::Tables::getIfExists() "Tables::getIfExists()",
+      @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
+      (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
+      the cache gets for them
+
+    A table, database, mapper, bulk operation or schema object gives its connection
+    (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()") to the code that holds it, and runs the SQL
+    that this code gives (@ref SqlUtil::AbstractTable::tryExec() "AbstractTable::tryExec()",
+    @ref SqlUtil::AbstractTable::tryExecArgs() "tryExecArgs()" and
+    @ref SqlUtil::AbstractTable::tryExecRaw() "tryExecRaw()", and those of
+    @ref SqlUtil::AbstractDatabase "AbstractDatabase") and gives it a statement of the connection
+    (@ref SqlUtil::AbstractTable::getStatement() "AbstractTable::getStatement()",
+    @ref SqlUtil::AbstractTable::getStatementNoExec() "getStatementNoExec()",
+    @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" and their variants, and
+    @ref TableMapper::AbstractSqlStatementOutboundMapper::getStatement()
+    "AbstractSqlStatementOutboundMapper::getStatement()"), also through the @ref SqlUtil::Table "Table" and
+    @ref SqlUtil::Database "Database" wrappers, whether the code created the object or the host lent it to it.  Code
+    restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") gets the connection, the SQL text
+    methods and the statements only of an object that it created (\c PERMISSION-DENIED, see
+    @ref SqlUtil::sqlutil_check_database_restricted_access() "sqlutil_check_database_restricted_access()"), also
+    without a sandbox; the library's own code that acts for its caller is not refused.  An object that the library
+    creates on the connection of another object for the calling code (a table of a database object, a template table
+    of it or a table of its schema alignment, a target table that the table cache of a table gets, a table of a
+    detached partition, the database object of a reversed schema object) belongs to the owner of that object from its
+    creation, and a mapper, iterator or bulk operation of a table decides with the table's owner (see
+    @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()"), so that
+    such code gets no connection from them either.  What any code does with a connection is decided by its own policy:
+    SQL text by the sandbox's policy of SQL text (see @ref sqlutil_sandbox_sql_text and
+    @ref sqlutil_sandbox_raw_sql_policy).  A class that such code declares gets nothing more (see
+    @ref sqlutil_sandbox_subclasses).
+
+    Code that only a trusted (governed) sandbox governs (one that allows uncontrolled APIs, which a host attaches to
+    trusted code to interrupt it and limit its resources), and code that other @ref parse_options "parse options"
+    restrict, such as \c PO_NO_THREAD_CONTROL or \c PO_NO_PROCESS_CONTROL, resolves names as other code does; code
+    that any sandbox governs still does not get the application's table resolver.
 
     @section sqlutil_sandbox_table_names Table Names and Table Objects in Restricted Code and Code Without Database Access
 
@@ -394,6 +482,19 @@ module SqlUtil {
     datasource give it the connection.  The exception is decided by the code that runs, not by restricted code that
     calls it, so a closure that trusted code at the level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" created gives
     the connection also when a tenant calls it, a known limit of the exception (see @ref sandbox_lent_connections).
+    The same rule, for code that no restricting sandbox governs (a sandbox that governs it allows uncontrolled APIs,
+    see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), decides which code gets the
+    datasource that the host's deserializer gives
+    (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()"), the credentials that the
+    host's credential resolver gives
+    (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()") and the data
+    that the host's serializer gives for an object of its own
+    (@ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()"), so that trusted code that only
+    sandboxes that allow uncontrolled APIs govern at the enforcement level
+    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" gets them as code with no sandbox does, while tenants, code that a
+    sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs and restricted
+    code get \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy
+    capability (since %SqlUtil 3.17.0, qore#9385).
 
     The process-wide callbacks that the library calls with the datasources of every caller or that choose them (the
     table resolver, the datasource serializer, deserializer and credential resolver, and the table and datasource
@@ -826,6 +927,45 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
+    @section sqlutilv3_18_0 SqlUtil v3.18.0
+    - the register of the datasources that the host lends with
+      @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" is keyed by the engine's identity of the
+      datasource (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method
+      that a subclass can declare, so that one datasource can neither replace nor return the lend of another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    - removed \c AbstractSqlUtilBase::setDatasourceOwner(): code that is lent a table or database object now gets its
+      datasource, statements, description objects and SQL text methods instead of \c PERMISSION-DENIED unless it is
+      restricted from database access (\c PO_NO_DATABASE); the sandbox's SQL policy
+      (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") still applies
+      (see @ref sandbox_lent_ownership); @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and
+      @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" no longer change what a borrower gets
+      and are kept for compatibility until they are removed
+    - borrowers of a lent @ref SqlUtil::AbstractTable "AbstractTable" or @ref SqlUtil::Table "Table" (including code
+      restricted from database access with \c PO_NO_DATABASE) can now call \c getRowIterator*(), \c getStatement*(),
+      @ref SqlUtil::AbstractTable::describe() "describe()", and the sibling description getters (\c getPrimaryKey(),
+      \c findUniqueConstraint(), \c matchAnyUnique(), \c getIndexes(), \c getForeignConstraints(), \c getConstraints(),
+      \c getTriggers(), \c getUniqueConstraintIterator()); direct datasource extraction (\c getDatasource()) and raw SQL
+      execution (\c tryExec*()) remain restricted for \c PO_NO_DATABASE callers
+      (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>)
+    - @ref SqlUtil::AbstractTable::getAddCheckConstraintSql() "AbstractTable::getAddCheckConstraintSql()" only gives
+      the SQL, as the other \c get*Sql() methods do: it no longer creates and commits the check constraint in the
+      database when the table is in the database, and adds the constraint to the table object only with the
+      @ref sql_callback_executed "sql_callback_executed" option
+
+    @section sqlutilv3_17_0 SqlUtil v3.17.0
+    - code that a registered datasource serializer refuses for an object of its own is code restricted from external
+      information or database access, restricted code, tenants and code at tenant isolation (\c PERMISSION-DENIED;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
+    - the datasource that a registered datasource deserializer gives, the credentials that a registered credential
+      resolver gives and the data of a registered datasource serializer are given to trusted code that only sandboxes
+      that allow uncontrolled APIs govern at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", as
+      to code with no sandbox: trusted code of a host's %Program that a sandbox governs for its limits and interrupts
+      got \c PERMISSION-DENIED when it restored the host's own serialized table, also with
+      @ref Qore::Serializable::deserializeTrusted() "Serializable::deserializeTrusted()"; tenants, code that a sandbox
+      at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs and code that a
+      restricting sandbox governs are still refused (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
+
     @section sqlutilv3_16_0 SqlUtil v3.16.0
     - a registered datasource serializer refuses code restricted from external information or database access and
       sandboxed code (\c PERMISSION-DENIED) only for an object that the calling code created itself; an object that
@@ -886,7 +1026,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - code restricted from external information (\c PO_NO_EXTERNAL_INFO), with or without a sandbox, and code of a
       sandbox at the enforcement level of tenant isolation get no connection, SQL text or \c "tablecode" callback
       through an object on the host's datasource that they were lent (\c PERMISSION-DENIED; see
-      @ref sqlutil_sandbox_connection_host_secrets;
+      @ref sqlutil_sandbox_connection_owner;
       <a href="https://github.com/qoretechnologies/qore/issues/9322">issue 9322</a>)
     - SQL text that a tenant gives through the library follows the owner rule of the connection: added
       @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()",
@@ -938,7 +1078,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref SqlUtil::AbstractSqlUtilBase::usesDatasource() "AbstractSqlUtilBase::usesDatasource()",
       @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()",
       @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()",
-      @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "AbstractSqlUtilBase::setDatasourceOwner()" and
+      \c AbstractSqlUtilBase::setDatasourceOwner() and
       @ref SqlUtil::sqlutil_check_database_restricted_access() "sqlutil_check_database_restricted_access()" (see
       @ref sqlutil_sandbox_table_names;
       <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
@@ -963,7 +1103,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       (<a href="https://github.com/qoretechnologies/qore/issues/9364">issue 9364</a>)
     - the target columns of a foreign constraint are description copies when the target table has another connection
       or owner, and a table that shares description objects with another table keeps its owner and its connection:
-      @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and
+      \c setDatasourceOwner() and
       @ref SqlUtil::AbstractTable::setDatasource() "AbstractTable::setDatasource()" raise \c PERMISSION-DENIED for a
       table of the same connection and owner in a table cache that recorded a foreign constraint between them, and for
       a table and its \c copy() made while the table had an index or a foreign constraint, or a key that recorded a
@@ -9704,9 +9844,12 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         - The datasource that the callback gives holds the host's credentials, as the credentials that a credential
           resolver gives do: data is restored with it only for code that may receive the host's secrets (see
           @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
-          @ref sandbox_ambient_host_data); code restricted from external information and sandboxed code get
-          \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy capability
-          (since %SqlUtil 3.14.0)
+          @ref sandbox_ambient_host_data) and for trusted code that only sandboxes that allow uncontrolled APIs govern
+          at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (see
+          @ref sqlutil_sandbox_connection_host_secrets); code restricted from external information, code that a
+          restricting sandbox governs, tenants and code that a sandbox at the enforcement level
+          @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs get \c PERMISSION-DENIED, unless the host
+          grants them with a policy barrier or a system-policy capability (since %SqlUtil 3.14.0)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
         sandbox governs it and the callback records the provenance of a sandbox or runs the code of a sandboxed
@@ -9737,11 +9880,15 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         to the code that serializes the object: for an object that the code created itself (also on a datasource that
         it opened itself), it is called only for code that may receive the host's secrets (see
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
-        @ref sandbox_ambient_host_data) and that is not restricted from database access; code restricted from external
-        information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object of
-        their own while a serializer is registered (since %SqlUtil 3.14.0).  An object that the code of another
-        %Program created and lent to the calling code (a table of the host, for example) is serialized with it for
-        every caller, as the borrower may have everything that the object holds (since %SqlUtil 3.16.0)
+        @ref sandbox_ambient_host_data) or that is trusted code that only sandboxes that allow uncontrolled APIs govern
+        at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (see
+        @ref sqlutil_sandbox_connection_host_secrets), and that is not restricted from database access; code restricted
+        from external information or database access, code that a restricting sandbox governs, tenants and code that a
+        sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs get
+        \c PERMISSION-DENIED when they serialize an object of their own while a serializer is registered (since
+        %SqlUtil 3.14.0).  An object that the code of another %Program created and lent to the calling code (a table of
+        the host, for example) is serialized with it for every caller, as the borrower may have everything that the
+        object holds (since %SqlUtil 3.16.0)
 
         @param new_ds_do the callback, or @ref nothing to remove it
 
@@ -9832,9 +9979,13 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
         The credentials that the resolver gives are the host's secrets: data is restored with them only for code that
         may receive the host's secrets (see @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
-        "SandboxManager::callerMayReceiveHostSecrets()" and @ref sandbox_ambient_host_data); code restricted from
-        external information and sandboxed code get \c PERMISSION-DENIED, unless the host grants them with a policy
-        barrier or a system-policy capability (qore#6844)
+        "SandboxManager::callerMayReceiveHostSecrets()" and @ref sandbox_ambient_host_data) and for trusted code that
+        only sandboxes that allow uncontrolled APIs govern at the enforcement level
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (see @ref sqlutil_sandbox_connection_host_secrets); code
+        restricted from external information, code that a restricting sandbox governs, tenants and code that a sandbox
+        at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs get
+        \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy capability
+        (qore#6844, qore#9385)
 
         @warning the datasource that the resolver returns is the choice of the code that registered it, also when
         sandboxed code restores the data (see @ref sandbox_raw_datasources): the resolver must be authoritative for
@@ -9954,7 +10105,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # data with no credentials: the credential resolver gives them, also when a deserializer is registered
             check_caller_database();
             # the credentials that the host's resolver gives are the host's secrets (qore#6844)
-            if (!SandboxManager::callerMayReceiveHostSecrets()) {
+            if (!sqlutil_caller_may_get_host_datasource()) {
                 throw "PERMISSION-DENIED", sprintf("the credentials of datasource %s that the host's credential "
                     "resolver gives are not available to the calling code; deserialize the data with a datasource "
                     "that the host provides", mask_datasource(dsh.ds_masked, SqlUtilMaskOptions));
@@ -9972,7 +10123,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             sqlutil_check_connection_callback_code(deserializer, "datasource deserializer");
             # the datasource that the host's deserializer gives holds the host's credentials, as the credentials that
             # the host's resolver gives do (qore#9385)
-            if (!SandboxManager::callerMayReceiveHostSecrets()) {
+            if (!sqlutil_caller_may_get_host_datasource()) {
                 throw "PERMISSION-DENIED", sprintf("the datasource of type %s that the host's datasource deserializer "
                     "gives is not available to the calling code; deserialize the data with a datasource that the host "
                     "provides", DataProvider::AbstractDataProvider::getErrorName(type));
@@ -10020,12 +10171,13 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # the serializer gets the datasource: never if its code is restricted (qore#9385)
             sqlutil_check_connection_callback_code(serializer, "datasource serializer");
             # the host's serializer applies to every object of the process and can write what the host adds (its
-            # credentials, for example) in the data that the caller gets: code that may not receive the host's secrets
-            # or that is restricted from database access does not serialize an object of its own with it, also on a
-            # datasource that it opened itself; an object that other code created and lent it (a table of the host,
-            # for example) is serialized for it, as everything that the object holds is the borrower's (qore#9385).
-            # An object whose owner or caller is unknown is the caller's own (fails closed)
-            if ((SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets())
+            # credentials, for example) in the data that the caller gets: code that may not get the host's datasource
+            # (sqlutil_caller_may_get_host_datasource()) or that is restricted from database access does not serialize
+            # an object of its own with it, also on a datasource that it opened itself; an object that other code
+            # created and lent it (a table of the host, for example) is serialized for it, as everything that the
+            # object holds is the borrower's (qore#9385).  An object whose owner or caller is unknown is the caller's
+            # own (fails closed)
+            if ((SandboxManager::isCallerRestricted(DOM_DATABASE) || !sqlutil_caller_may_get_host_datasource())
                 && !sqlutil_object_lent_to_caller(creator)) {
                 throw "PERMISSION-DENIED", sprintf("the data that the host's datasource serializer gives for a "
                     "datasource of type %s is not available to the calling code: the serializer that the host "
@@ -10341,10 +10493,10 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
     #! Refuses code restricted from database access the connection of an object that it did not create (for the library)
     /** The methods of the library that give the connection of an object to their callers (such as
-        @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()") call
-        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" themselves, which refuses
-        restricted code and code of a tenant, and then call this function, which refuses the code that is restricted
-        from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") also when no sandbox governs it, as the
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()") give it to the
+        code that holds the object, whether it created the object or the host lent it to it, and call this function,
+        which refuses the code that is restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE")
+        the connection of an object that it did not create, also when no sandbox governs it, as the
         policy of the table names and table objects does (see @ref sqlutil_sandbox_table_names).  The library code
         that acts for such code gets the connection.  The values of the call are passed as the arguments, because the
         decision is about the code that called the method that calls this function, not about the method.  The
@@ -10377,80 +10529,70 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     }
 
     #! Returns @ref True if the calling code owns the given connection (for the library)
-    /** The calling code owns a connection if it is not restricted from database access
-        (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") and its sandbox created the datasource
-        (@ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"): a datasource
-        that it opened itself, one that it created from a connection or a datasource name that the host provided for
-        it, or one that the host transferred to it
-        (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()" or
-        @ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), or if the host
-        lent the datasource to the %Program of the calling code with sqlutil_lend_datasource() (the code itself, not
-        trusted code that acts for it), or (once qore#9173 provides it) if the host marked the datasource, of any class
-        of @ref Qore::SQL::AbstractDatasource "AbstractDatasource", as the tenant's.  Trusted code (code that no
-        sandbox governs, or that only sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"
-        govern, to which @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"
-        gives every object) owns every connection only if it may take the connection of an object that it does not
-        own (see @ref sqlutil_sandbox_connection_host_secrets): code restricted from external information
-        (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") and code of a tenant own only the connections that the
-        host lent them (qore#9322).  It is the one test of
-        the library for the owner of a connection, with the owner of the object (see
-        sqlutil_caller_owns_object_connection()): the methods that give the connection of an object or run SQL that
-        the caller gives on it (see sqlutil_connection_owner()),
+    /** The calling code owns a known connection unless it is restricted from database access
+        (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): an object of the library that the calling code holds, whether it
+        created it or the host lent it to it, gives it the object's connection and everything that the connection
+        holds (see @ref sqlutil_sandbox_connection_owner).  What still decides is the functional domain of the calling
+        code, and the sandbox's own policy of SQL text
+        (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), which the methods of the
+        library and the core check apart from this function.  It is the one test of the library for the owner of a
+        connection, with the owner of the object (see sqlutil_caller_owns_object_connection()): the methods that give
+        the connection of an object or run SQL that the caller gives on it (see sqlutil_connection_owner()),
         @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"
-        and the policy of the table names (see @ref sqlutil_sandbox_table_names) use it.  It reveals only whether the
-        calling code's sandbox created the datasource or the host lent it to the code.  The function is for the
-        classes of the library: an application does not call it
+        and the policy of the table names (see @ref sqlutil_sandbox_table_names) use it.  A call that knows no
+        connection is decided as one by code that does not own it (fails closed).  The function is for the classes of
+        the library: an application does not call it
 
         @param ds the datasource, if known
 
-        @return @ref True if \a ds is given, the calling code is not restricted from database access, and its sandbox
-        created \a ds (or it is trusted code that may take the connection of an object that it does not own, see
-        @ref sqlutil_sandbox_connection_host_secrets) or the host lent \a ds to its %Program
+        @return @ref True if \a ds is given and the calling code is not restricted from database access
 
         @see @ref sqlutil_sandbox_connection_owner
 
         @since %SqlUtil 3.12.0
     */
     public bool sub sqlutil_caller_owns_connection(*Qore::SQL::AbstractDatasource ds) {
-        # code that is restricted from database access uses no connection that it was lent
-        return ds && !SandboxManager::isCallerRestricted(DOM_DATABASE)
-            && (sqlutil_caller_sandbox_owns_datasource(ds) || sqlutil_datasource_lent_to_caller(ds)
-                || sqlutil_datasource_marked_for_caller(ds));
+        # code that is restricted from database access uses no connection that it did not create; a call that knows no
+        # connection fails closed
+        return ds && !SandboxManager::isCallerRestricted(DOM_DATABASE);
     }
 
-    # returns True if the calling code's sandbox created the datasource.  SandboxManager::isObjectOwnedByCaller()
-    # compares the creator of the object only where the owner rules apply (SandboxManager::isTenantIsolated(): a
-    # sandbox at the enforcement level of tenant isolation governs the code); it gives trusted code (code that no
-    # sandbox governs, or that only sandboxes at the level QSEL_CODE_SAFETY govern) every object, so such code owns the
-    # datasource only if it may take the connection of an object that it does not own
-    # (sqlutil_caller_may_take_unowned_connection(); qore#9322)
-    bool sub sqlutil_caller_sandbox_owns_datasource(Qore::SQL::AbstractDatasource ds) {
-        if (!SandboxManager::isObjectOwnedByCaller(ds)) {
-            return False;
-        }
-        return SandboxManager::isTenantIsolated() || sqlutil_caller_may_take_unowned_connection();
-    }
-
-    # returns True if the calling code may take the connection of an object that it does not own, and so the host's
-    # credentials that the datasource holds: the one rule of the library for it (qore#9224, qore#9322), which the owner
-    # test of a connection (sqlutil_caller_sandbox_owns_datasource()) and the use of the connection by code that does
-    # not own it (AbstractSqlUtilBase::callerMayUseConnection(), also for SQL text and the "tablecode" callback) decide
-    # with.  The code may take it if it is not the code of a tenant (also not code that a trusted build hides the
-    # tenant's sandbox from, or that mixes the code of several tenants: fails closed) and:
+    # returns True if the calling code may use the connection of an object without the connection of the object being
+    # known to the decision (AbstractSqlUtilBase::callerMayUseConnection() for a call without a datasource): the rule
+    # of the library for code that does not own the connection (qore#9224, qore#9322).  The code may use it if it is
+    # not the code of a tenant (also not code that a trusted build hides the tenant's sandbox from, or that mixes the
+    # code of several tenants: fails closed) and:
     # - it may receive the host's secrets (SandboxManager::callerMayReceiveHostSecrets(): neither sandboxed nor
-    #   restricted from external information), the rule of SandboxManager::checkSecretAccess() for code that does not
-    #   own an object
+    #   restricted from external information)
     # - or it is trusted code that only sandboxes at the level QSEL_CODE_SAFETY govern (no owner rules apply to it,
     #   SandboxManager::isTenantIsolated(), so it owns every object as code without a sandbox does) and is not
     #   restricted from external information (SandboxManager::callerMayReadExternalInfo())
-    # Code restricted from external information (PO_NO_EXTERNAL_INFO, PO_LOCKDOWN) is refused the connection whether
-    # or not a sandbox governs it, and so is code of a sandbox at the level of tenant isolation that did not create
-    # the datasource, also one that restricts nothing (qore#9322)
+    # Code restricted from external information (PO_NO_EXTERNAL_INFO, PO_LOCKDOWN) does not pass it whether or not a
+    # sandbox governs it, and neither does code of a sandbox at the level of tenant isolation, also one that restricts
+    # nothing (qore#9322)
     bool sub sqlutil_caller_may_take_unowned_connection() {
         if (sqlutil_caller_is_tenant() || !SandboxManager::callerMayReadExternalInfo()) {
             return False;
         }
         return SandboxManager::callerMayReceiveHostSecrets() || !SandboxManager::isTenantIsolated();
+    }
+
+    # returns True if the calling code may get a datasource, or the credentials of one, that a callback of the host
+    # gives or reads (the host's datasource serializer, deserializer and credential resolver), which hold the host's
+    # credentials (qore#9385):
+    # - code that may receive the host's secrets (SandboxManager::callerMayReceiveHostSecrets(), also where the host
+    #   grants it with a policy barrier or a system-policy capability)
+    # - or trusted code that may take the connection of an object that it does not own
+    #   (sqlutil_caller_may_take_unowned_connection()) and that no sandbox restricts (SandboxManager::isRestricted():
+    #   a sandbox that refuses uncontrolled APIs, at any level, fails closed): code that only sandboxes that allow
+    #   uncontrolled APIs govern at the level QSEL_CODE_SAFETY, which a host attaches to its own trusted Programs and
+    #   which can reach everything that this rule protects in Java or Python; such a Program restores the host's own
+    #   tables with the host's deserializer, as code with no sandbox does
+    # Code restricted from external information (PO_NO_EXTERNAL_INFO, PO_LOCKDOWN), tenants and code that a sandbox
+    # at the level QSEL_TENANT_ISOLATION governs, also one that restricts nothing, get nothing unless the host grants it
+    bool sub sqlutil_caller_may_get_host_datasource() {
+        return SandboxManager::callerMayReceiveHostSecrets()
+            || (!SandboxManager::isRestricted() && sqlutil_caller_may_take_unowned_connection());
     }
 
     #! Refuses a process-wide registration of a callback that the library hands connections to, to code that may not take the connection of an object that it does not own (for the library)
@@ -10547,15 +10689,11 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         the tables that the caller may use, so the library takes it from code of a tenant (the code of a %Program that
         a sandbox with an isolation domain governs, see @ref Qore::SandboxManager::getCallerProgramIsolationDomain()
         "SandboxManager::getCallerProgramIsolationDomain()"; not host code that a tenant calls) only where the tenant
-        may use the connection itself (see sqlutil_caller_owns_object_connection()): through an object that it
-        created, which it could create only on a datasource, a datasource pool or a connection that it was given or
-        that it owns, through an object that the host made its own
-        (@ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()"), or on a connection that it
-        owns (its sandbox created the datasource, the host transferred it to it, or the host lent it to its %Program
-        with sqlutil_lend_datasource()).  Through an object
-        that it was only lent it gives none, as such an object gives it no connection either.  The code of a %Program
-        that the sandboxes of several tenants govern, whose domain is not known, is decided as the code of a tenant
-        (fails closed).  Other code may give SQL text unless a sandbox restricts it
+        may use the connection itself (see sqlutil_caller_owns_object_connection()): on the known connection of an
+        object that it holds, whether it created the object or the host lent it to it, unless it is restricted from
+        database access, in which case only through an object that it created.  The code of a %Program that the
+        sandboxes of several tenants govern, whose domain is not known, is decided as the code of a tenant (fails
+        closed).  Other code may give SQL text unless a sandbox restricts it
         (@ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as before (qore#6578).  Code
         whose sandbox refuses SQL text (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()",
         read with @ref Qore::SandboxManager::isCallerRawSqlAllowed() "SandboxManager::isCallerRawSqlAllowed()") gives
@@ -10564,8 +10702,8 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         This is the rule of the library's SQL text paths that take SQL text from the code that the library acts for
         (the DbDataProvider module, see sqlutil_check_caller_sql()); the methods of SqlUtil objects that run SQL that
         the caller gives or that give the connection (\c tryExec*(), \c getDatasource(), \c getStatement*()) decide
-        the same owner rule (sqlutil_caller_owns_object_connection()) in the method itself, with the frame of their
-        caller, so that the code of the library that calls them for its caller is not refused (see
+        the rule of database access (sqlutil_check_database_restricted_access()) in the method itself, with the frame
+        of their caller, so that the code of the library that calls them for its caller is not refused (see
         @ref sqlutil_sandbox_connection_owner), and refuse SQL text to code whose sandbox refuses it with this
         function, through sqlutil_check_caller_sql_text().  It reveals only whether
         the calling code may give SQL text on the connection.
@@ -11376,7 +11514,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         # returns True if the datasource is lent to the Program, which exists
         static bool isLent(Qore::SQL::AbstractDatasource ds, int pgm) {
-            string key = ds.uniqueHash();
+            string key = get_object_unique_hash(ds);
             # the strong references that the registry takes while it is locked, released after it is unlocked (see
             # SqlUtilLentDatasource::prune())
             list<auto> keep = ();
@@ -11385,7 +11523,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         # lends the datasource to the Program
         static lend(Qore::SQL::AbstractDatasource ds, Program pgm) {
-            string key = ds.uniqueHash();
+            string key = get_object_unique_hash(ds);
             # released after the registry is unlocked (see isLent())
             list<auto> keep = ();
             lendIntern(key, ds, pgm, \keep);
@@ -11393,7 +11531,7 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
 
         # returns the datasource from the Program, or from all Programs
         static bool giveBack(Qore::SQL::AbstractDatasource ds, *Program pgm) {
-            string key = ds.uniqueHash();
+            string key = get_object_unique_hash(ds);
             # released after the registry is unlocked (see isLent())
             list<auto> keep = ();
             return giveBackIntern(key, pgm, \keep);
@@ -11493,72 +11631,55 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
-    #! Lends a datasource of the host to the code of a %Program, which then owns its connection (for the host)
-    /** The host lends a datasource to sandboxed code (a tenant, or restricted code) in one of three ways (see
-        @ref sqlutil_sandbox_connection_provisioning):
-        - it transfers a datasource that it created to the code of a %Program
-          (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()"), whose
-          sandbox then owns it for good
-        - it transfers a datasource that it created while it served that code
-          (@ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), which the
-          code's sandbox then owns for good
-        - it lends a datasource with this function, for the code of the given %Program, until it returns it with
-          sqlutil_return_datasource()
+    #! Records a datasource of the host as lent to a %Program (for the host); it no longer has an effect
+    /** Since %SqlUtil 3.14.0 the lend changes nothing that the code of the %Program, or any other code, gets: every
+        code that holds an object of @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil, @ref Schema or
+        @ref DbDataProvider "DbDataProvider" on a known connection, whether it created the object or the host lent it
+        to it, gets the connection unless it is restricted from database access (see sqlutil_caller_owns_connection()
+        and @ref sqlutil_sandbox_connection_owner).  The function still checks that its caller is the host's code and
+        records the lend, which nothing reads; it is kept for compatibility until it is removed.  A host gives a tenant
+        a connection of its own as described in @ref sqlutil_sandbox_connection_provisioning.
 
-        In each case the code of that %Program owns the datasource's connection (see sqlutil_caller_owns_connection()):
-        every object of @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil, @ref Schema and
-        @ref DbDataProvider "DbDataProvider" on the datasource, also one that the host created, gives it the
-        connection, runs the SQL that it gives and resolves the names of the other tables of the connection for it.
-        Other code that the host lends such objects to (another tenant, other restricted code) and trusted code that
-        acts for it get neither.
+        The record holds neither the %Program nor the datasource with a strong reference, so it keeps neither alive.
 
-        The lend lasts until the host returns it, or until the %Program or the datasource is deleted: the function holds
-        neither with a strong reference, so it keeps neither alive, and a lend to a deleted %Program ends with it.  The
-        return takes back only the host's objects on the datasource (see sqlutil_return_datasource()).
-
-        @param ds the datasource to lend
-        @param pgm the %Program of the code that the datasource is lent to
+        @param ds the datasource to record as lent
+        @param pgm the %Program of the code that the datasource is recorded as lent to
 
         @throw PERMISSION-DENIED the calling code is governed by a sandbox, is restricted or acts for restricted code,
         or is restricted from database access
 
-        @par Example:
-        @code{.py}
-Datasource ds("pgsql:user/pass@db");
-sqlutil_lend_datasource(ds, tenant_pgm);
-on_exit sqlutil_return_datasource(ds);
-# the tenant uses the connection of the objects that the host creates on the datasource for it
-tenant_pgm.callFunction("run", new Table(ds, "orders"));
-        @endcode
-
         @see @ref sqlutil_sandbox_connection_owner
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.12.0; since %SqlUtil 3.14.0 it has no effect on what any code gets
+
+        @deprecated since %SqlUtil 3.14.0 the lend has no effect; the function is kept for compatibility and will be
+        removed
     */
     public nothing sub sqlutil_lend_datasource(Qore::SQL::AbstractDatasource ds, Program pgm) {
         sqlutil_check_lending_caller("sqlutil_lend_datasource");
         SqlUtilLentDatasources::lend(ds, pgm);
     }
 
-    #! Returns a datasource that the host lent with sqlutil_lend_datasource() (for the host)
-    /** After the return, the host's objects on the datasource give the code of the %Program nothing again, as for a
-        datasource that the host only passed to it.  The return does not take back what the code obtained during the
-        lend: the objects that it created on the datasource are its own, and it keeps the datasource object that
-        it was given or that it took with \c getDatasource() from an object of the host, with which it runs any SQL;
-        a host that must be able to take a connection back lends the code only objects on it during the lend, never
-        the datasource, and closes the connection when it returns it (see
-        @ref sqlutil_sandbox_connection_provisioning)
+    #! Removes the record of a lent datasource (for the host); it no longer has an effect
+    /** Since %SqlUtil 3.14.0 neither the lend nor the return changes what the code of the %Program gets: the host's
+        objects on the datasource that the code holds give it the connection before and after the return, unless it is
+        restricted from database access (see sqlutil_lend_datasource()).  The function still checks that its caller is
+        the host's code and removes the record; it is kept for compatibility until it is removed.  A host that must be
+        able to take a connection back closes it (see @ref sqlutil_sandbox_connection_provisioning)
 
         @param ds the datasource
         @param pgm the %Program to return it from; if not given, it is returned from every %Program
 
-        @return @ref True if the datasource was lent to the %Program (or, without \a pgm, to any %Program that
-        exists)
+        @return @ref True if the datasource was recorded as lent to the %Program (or, without \a pgm, to any %Program
+        that exists)
 
         @throw PERMISSION-DENIED the calling code is governed by a sandbox, is restricted or acts for restricted code,
         or is restricted from database access
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.12.0; since %SqlUtil 3.14.0 it has no effect on what any code gets
+
+        @deprecated since %SqlUtil 3.14.0 the return has no effect; the function is kept for compatibility and will be
+        removed
     */
     public bool sub sqlutil_return_datasource(Qore::SQL::AbstractDatasource ds, *Program pgm) {
         sqlutil_check_lending_caller("sqlutil_return_datasource");
@@ -11567,13 +11688,13 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
 
     #! Returns @ref True if the calling code owns an object or its connection (for the library)
     /** The calling code owns the connection of an object if it owns the object (its Program is the object's owner, see
-        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()"), as
-        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" decides for the methods
-        that give the connection, or if it owns the object's datasource (see sqlutil_caller_owns_connection()).
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()"), or if
+        it owns the object's datasource (see sqlutil_caller_owns_connection(): every code that is not restricted from
+        database access owns a known connection).
         @ref SqlUtil::AbstractSqlUtilBase::callerMayUseConnection() "AbstractSqlUtilBase::callerMayUseConnection()"
         and the policy of the table names (see @ref sqlutil_sandbox_table_names) use it, so that the code that gets
-        an object's connection also runs SQL on it and gets the other tables of the connection by name, and no other
-        code (qore#8977).  The function is for the classes of the library: an application does not call it
+        an object's connection also runs SQL on it and gets the other tables of the connection by name.  The function
+        is for the classes of the library: an application does not call it
 
         @param owner the ID of the Program of the owner of the object, if known
         @param ds the datasource of the object, if known
@@ -11589,26 +11710,21 @@ tenant_pgm.callFunction("run", new Table(ds, "orders"));
     }
 
     #! Returns the owner of an object's connection for the calling code (for the library)
-    /** The connection of an object belongs to the owner of its datasource: code whose sandbox created the datasource
-        (a datasource that the code opened itself, also from a connection or a datasource name that the host provided
-        for it) owns the connection of every object that is created on that datasource, also of an object that other
-        code created; the connection of an object on another datasource belongs to the object's owner (see
-        @ref sqlutil_sandbox_connection_owner).  The methods of the library that give the connection of an object, or
-        run SQL that the caller gives on it, pass the owner that this function returns to
-        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()".  It reveals only whether
-        the calling code's sandbox created the datasource (see
-        @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()").  The function
-        is for the classes of the library: an application does not call it
+    /** The connection of an object belongs to the code that holds the object unless that code is restricted from
+        database access (see sqlutil_caller_owns_connection()); for code restricted from database access, it belongs
+        to the object's owner (see @ref sqlutil_sandbox_connection_owner).  The methods of the library that give the
+        connection of an object, or run SQL that the caller gives on it, pass the owner that this function returns to
+        sqlutil_check_database_restricted_access().  The function is for the classes of the library: an application
+        does not call it
 
         @param owner the ID of the Program whose code owns the object (see
         @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "AbstractSqlUtilBase::getDatasourceOwner()"), if known
         @param ds the datasource of the object, if known
 
         @return the ID of the Program of the calling code (see
-        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()") if its sandbox created
-        \a ds (or it is trusted code that may take the connection of an object that it does not own, see
-        @ref sqlutil_sandbox_connection_host_secrets) or the host lent \a ds to its %Program (see
-        sqlutil_caller_owns_connection()), otherwise \a owner
+        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()") if \a ds is given and
+        the calling code is not restricted from database access (see sqlutil_caller_owns_connection()), otherwise
+        \a owner
 
         @since %SqlUtil 3.12.0
     */
@@ -12359,9 +12475,9 @@ int num = l.size();
             @return a list of SQL strings that can be used to drop all the foreign constraints on a particular table
 
             @throw OPTION-ERROR invalid or unsupported option passed
-            @throw PERMISSION-DENIED with the \c sql_callback_executed option, the calling code is restricted, a tenant
-            or may not access a database and may not use the connection of a cached table whose foreign constraint the
-            option removes from the cache (qore#8947); checked before any SQL is built or any callback runs
+            @throw PERMISSION-DENIED with the \c sql_callback_executed option, the calling code is restricted from
+            database access and may not use the connection of a cached table whose foreign constraint the option removes
+            from the cache (qore#8947); checked before any SQL is built or any callback runs
         */
         *list<auto> getDropAllForeignConstraintsOnTableSql(string name, *hash<auto> opt) {
             if (!h{name})
@@ -12500,9 +12616,9 @@ tables.tableRenamed(old, newv);
 
             @return @ref True "True" if the table was renamed internally, @ref False "False" if not
 
-            @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-            change one of the cached tables that the rename changes: the table and the target tables of its foreign
-            constraints (since %SqlUtil 3.11.0)
+            @throw PERMISSION-DENIED the calling code is restricted from database access and may not change one of the
+            cached tables that the rename changes: the table and the target tables of its foreign constraints (since
+            %SqlUtil 3.11.0)
         */
         bool tableRenamed(string old_name, string new_name, string old_sql_name) {
             if (!h{old_name} || h{new_name})
@@ -12538,16 +12654,15 @@ tables.tableRenamed(old, newv);
 
         #! Refuses the rename of a cached table unless the calling code may change what it changes (for the library)
         /** A rename of a cached table changes the table object and the target tables of its foreign constraints in
-            the cache without the database; a cache can hold tables that the calling code was only lent, which other
-            code shares, so the calling code must be able to change them (qore#8947; see
+            the cache without the database; a cache can hold tables that other code shares, so the calling code must be
+            able to change them: code restricted from database access changes only tables that it owns (qore#8947; see
             @ref SqlUtil::AbstractTable::getRenameSql() "AbstractTable::getRenameSql()").  The library calls it before
             it renames a table in the database or in the object, so that nothing is changed when the rename is refused
 
             @param name the name of the cached table to rename; nothing is checked if the cache has no such table
 
-            @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-            use the connection of one of the tables that the rename changes (the table and the target tables of its
-            foreign constraints)
+            @throw PERMISSION-DENIED the calling code is restricted from database access and may not use the connection
+            of one of the tables that the rename changes (the table and the target tables of its foreign constraints)
 
             @since %SqlUtil 3.11.0
         */
@@ -12579,7 +12694,7 @@ tables.tableRenamed(old, newv);
 
         # refuses the change of a cached table object without the database unless the code that the library acts for
         # may use the table's connection itself (qore#8947; see AbstractTable::getRenameSql()): a cache can hold
-        # tables that the calling code was only lent, which other code shares
+        # tables that other code shares, and code restricted from database access changes only a table that it owns
         private:internal static checkCallerMayChange(AbstractTable t, string meth) {
             if (!t.callerMayUseConnection()) {
                 throw "PERMISSION-DENIED", sprintf("Tables::%s(): the calling code is restricted, a tenant or may not "

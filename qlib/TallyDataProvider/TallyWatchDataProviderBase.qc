@@ -177,7 +177,8 @@ public class TallyWatchDataProviderBase inherits TallyDataProviderBase,
             }
             commitCheckpoint(records.size() ? records.last().id : last_submission_id, delivered);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", getEventName(), ex.err, ex.desc));
+            LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", getEventName(), ex.err,
+                log_get_masked_exception_desc(ex)));
         }
     }
 

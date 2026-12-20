@@ -831,6 +831,9 @@ public:
     }
 
     DLLLOCAL void clearConstants(ConstantReleaseList& l);
+    //! Releases the values of the constants and of the properties that clearConstants() clears, at once and without
+    //! allocating, for a Program whose construction fails, whose code has not run (qore#8772)
+    DLLLOCAL void releaseConstants(ExceptionSink* xsink);
     //! Appends references to the values of the constants that clearConstants() would clear, leaving them (qore#8590)
     DLLLOCAL void collectConstantValues(std::vector<QoreValue>& l) const;
     DLLLOCAL void clearData(ExceptionSink* xsink);
@@ -3443,12 +3446,19 @@ public:
         return runtime_variants.size();
     }
 
-    DLLLOCAL RootQoreNamespace* copy(const QoreParseOptions& po, QoreProgram* pgm) {
+    //! Copies the namespace tree for the given Program into \a rv
+    /** \a rv is set as soon as the copy is complete, before the parent hashdecls of the copy are resolved, so that a
+        failure of the resolution leaves the copy to the caller, which releases it as it releases its namespace tree
+        (qore_program_private_base::releaseFailedConstructionData()); a failure of the copy itself leaves \a rv
+        unchanged and frees what the copy made (qore#8772)
+    */
+    DLLLOCAL void copy(const QoreParseOptions& po, QoreProgram* pgm, RootQoreNamespace*& rv) {
         RuntimeNamespaceReadLocker rnl(*this);
-        RootQoreNamespace* rv = new RootQoreNamespace(nullptr);
-        qore_root_ns_private* rpriv = new qore_root_ns_private(*this, po, pgm, rv);
-        rv->priv = rv->rpriv = rpriv;
-        rpriv->rns = rv;
+        std::unique_ptr<RootQoreNamespace> rv_holder(new RootQoreNamespace(nullptr));
+        qore_root_ns_private* rpriv = new qore_root_ns_private(*this, po, pgm, rv_holder.get());
+        rv_holder->priv = rv_holder->rpriv = rpriv;
+        rpriv->rns = rv_holder.get();
+        rv = rv_holder.release();
         // Resolve cross-namespace parent hashdecl pointers now that the tree is complete.
         //
         // NOTE: Classes don't need this resolution because cross-namespace parent classes
@@ -3459,7 +3469,6 @@ public:
         // we need to update the child's parent pointer to reference the copy in the new
         // tree, not the original in the source tree (which may be destroyed).
         rpriv->resolveExternalParentHashDeclsRecursive(rpriv);
-        return rv;
     }
 
     DLLLOCAL void rebuildAllIndexes() {
@@ -3587,9 +3596,9 @@ public:
 
     DLLLOCAL QoreHashNode* getGlobalVars() const {
         RuntimeNamespaceReadLocker rnl(*this);
-        QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
-        qore_ns_private::getGlobalVars(*rv);
-        return rv;
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_ns_private::getGlobalVars(**rv);
+        return rv.release();
     }
 
     //! returns the thread_local variables of the Program with their namespace-qualified names (qore#2685)
@@ -3808,8 +3817,10 @@ public:
         return rns.rpriv->runtimeFindCreateNamespacePath(nspath, pub, user);
     }
 
-    DLLLOCAL static RootQoreNamespace* copy(const RootQoreNamespace& rns, const QoreParseOptions& po, QoreProgram* pgm) {
-        return rns.rpriv->copy(po, pgm);
+    //! Copies the namespace tree of \a rns into \a rv; see the non-static copy()
+    DLLLOCAL static void copy(const RootQoreNamespace& rns, const QoreParseOptions& po, QoreProgram* pgm,
+            RootQoreNamespace*& rv) {
+        rns.rpriv->copy(po, pgm, rv);
     }
 
     DLLLOCAL static int addPendingVariant(qore_ns_private& nsp, const char* name, AbstractQoreFunctionVariant* v) {
@@ -4745,6 +4756,12 @@ public:
 
     DLLLOCAL static void clearConstants(RootQoreNamespace& ns, ConstantReleaseList& l) {
         ns.priv->clearConstants(l);
+        ns.rpriv->cnmap.clear();
+    }
+
+    //! Releases the constants of the namespace tree at once, without allocating; see qore_ns_private::releaseConstants()
+    DLLLOCAL static void releaseConstants(RootQoreNamespace& ns, ExceptionSink* xsink) {
+        ns.priv->releaseConstants(xsink);
         ns.rpriv->cnmap.clear();
     }
 

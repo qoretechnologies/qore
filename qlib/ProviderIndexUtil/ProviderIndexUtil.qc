@@ -310,8 +310,23 @@ public enum ProviderIndexDiagnosticReason {
     #! \c Error: a published index cannot be read
     IndexReadFailed = "index-read-failed",
 
-    #! \c Error: a module that the index names cannot be loaded
+    #! \c Error: a data provider module cannot be loaded
     ModuleLoadFailed = "module-load-failed",
+
+    #! \c Error: the request type for action options cannot be determined
+    RequestTypeFailed = "request-type-failed",
+
+    #! \c Error: the options of an action cannot be determined
+    ActionOptionsFailed = "action-options-failed",
+
+    #! \c Error: a framework action cannot be registered
+    ActionRegistrationFailed = "action-registration-failed",
+
+    #! \c Error: the output type of an action cannot be resolved
+    ActionOutputFailed = "action-output-failed",
+
+    #! \c Error: app or action metadata cannot be cached or restored
+    CatalogMetadataFailed = "catalog-metadata-failed",
 
     #! \c Error: the info of an app cannot be read from the index
     AppMetadataUnreadable = "app-metadata-unreadable",
@@ -751,7 +766,37 @@ public const DiagnosticReasons = {
     "module-load-failed": {
         "reason": ProviderIndexDiagnosticReason::ModuleLoadFailed,
         "severity": ProviderIndexDiagnosticSeverity::Error,
-        "text": "a module that the index names cannot be loaded",
+        "text": "a data provider module cannot be loaded",
+        "host": False,
+    },
+    "catalog-metadata-failed": {
+        "reason": ProviderIndexDiagnosticReason::CatalogMetadataFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "app or action metadata cannot be cached or restored",
+        "host": False,
+    },
+    "action-output-failed": {
+        "reason": ProviderIndexDiagnosticReason::ActionOutputFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the output type of an action cannot be resolved",
+        "host": False,
+    },
+    "action-registration-failed": {
+        "reason": ProviderIndexDiagnosticReason::ActionRegistrationFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "a framework action cannot be registered",
+        "host": False,
+    },
+    "action-options-failed": {
+        "reason": ProviderIndexDiagnosticReason::ActionOptionsFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the options of an action cannot be determined",
+        "host": False,
+    },
+    "request-type-failed": {
+        "reason": ProviderIndexDiagnosticReason::RequestTypeFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the request type for action options cannot be determined",
         "host": False,
     },
     "app-metadata-unreadable": {
@@ -1826,6 +1871,50 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
     static *list<hash<auto>> tryGetActionMetadataForApp(string app) {
         *hash<string, hash<auto>> actions = getAppActions(app);
         return actions ? actions.values() : NOTHING;
+    }
+
+    #! Returns registered actions in the form of the actions of the index
+    /** This is the form that @ref tryGetActionMetadataForApp() gives an indexed action in: option types are
+        described by plain data, the data provider info is a \c DataProvider::IndexedDataProviderInfo hash, and
+        dynamic callbacks and output types are left out, so the result can be serialized, for example with JSON or
+        YAML, also when no index is used.  As when the index is created, dynamic type and default value callbacks
+        are not run (see \c DataProvider::DataProviderStaticMetadataHelper).
+
+        The result has the content of @ref tryGetActionMetadataForApp() for the same actions with two differences
+        of form: a member that a type description does not have is left out, where the index gives it with no
+        value, and the \c unique_key of a type description is the key of the type in this process, where the index
+        gives a key of its own type table that does not depend on the process.
+
+        @param actions registered actions as \c DataProvider::DataProviderActionInfo hashes, for example from
+        \c DataProvider::DataProviderActionCatalog::getActions()
+
+        @return the actions as \c DataProvider::DataProviderIndexedActionInfo hashes, in the order given
+
+        @par Example:
+        @code{.py}
+list<hash<auto>> actions = ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions("Csv"));
+        @endcode
+
+        @throw PERMISSION-DENIED the calling code is restricted from loading modules or from reflection, which the
+        conversion uses
+
+        @since ProviderIndexUtil 1.6
+    */
+    static list<hash<auto>> getIndexedActionInfo(*list<hash<auto>> actions) {
+        if (SandboxManager::isCallerRestricted(DOM_MODULE | DOM_REFLECTION)) {
+            throw "PERMISSION-DENIED", "the calling code may not convert actions to their indexed form, as it is "
+                "restricted from loading modules or from reflection";
+        }
+        if (!actions) {
+            return ();
+        }
+        hash<MetadataDeserializeContext> ctx = createMetadataDeserializeContext();
+        # the result is static metadata, as in the index: dynamic type and default value callbacks must not run
+        # (DataProvider::DataProviderStaticMetadataHelper, which cannot be required here: see
+        # createMetadataDeserializeContext())
+        object static_metadata = Class::forName("DataProvider::DataProviderStaticMetadataHelper").newObject();
+        on_exit delete static_metadata;
+        return map getIndexedAction($1, ctx), actions;
     }
 
     #! Returns the actions of the given app that declare an alternative to its scheme connection
@@ -6531,6 +6620,16 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
             *string action) {
         try {
             if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
+                # The catalog retains an output callback's owner as a module context. Resolve it only during
+                # inspection, as ProviderIndex does for failuremap. A path alone never establishes an identity.
+                if (reason == ProviderIndexDiagnosticReason::ActionOutputFailed && module.val()) {
+                    foreach hash<auto> mod in (get_module_hash().values()) {
+                        if (module == mod.path || module == mod.filename) {
+                            module = mod.name;
+                            break;
+                        }
+                    }
+                }
                 scope.report(reason, module, app, action);
             }
         } catch (hash<ExceptionInfo> ex) {

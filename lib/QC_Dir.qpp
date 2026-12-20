@@ -338,14 +338,14 @@ ReferenceHolder<QoreListNode> qore_qd_private::list(ExceptionSink *xsink, int st
                 continue;
             }
 
-            QoreHashNode* h = stat_to_hash(buf, hashdeclDirStatInfo);
-            qore_hash_private::get(*h)->setKeyValueIntern("name", new QoreStringNode(de->d_name, enc));
+            ReferenceHolder<QoreHashNode> h(stat_to_hash(buf, hashdeclDirStatInfo), xsink);
+            qore_hash_private::get(**h)->setKeyValueIntern("name", new QoreStringNode(de->d_name, enc));
 #ifdef HAVE_LSTAT
             if (*lpath) {
-                qore_hash_private::get(*h)->setKeyValueIntern("link", lpath.release());
+                qore_hash_private::get(**h)->setKeyValueIntern("link", lpath.release());
             }
 #endif
-            lst->push(h, xsink);
+            lst->push(h.release(), xsink);
             continue;
         }
 

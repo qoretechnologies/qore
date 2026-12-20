@@ -24,15 +24,15 @@
 
 %modern
 
-%requires Logger
+%requires Logger >= 1.3
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
-%requires HttpUtil
+%requires HttpUtil >= 1.1
 %requires Mime
 %requires Util
 
 module HttpClientIo {
-    version = "1.3";
+    version = "1.5";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -315,6 +315,34 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_5 Version 1.5
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the register of the creator proofs, the grants of a proof and the check of a connection manager's own cookie jar
+      know an object by the engine's identity (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by
+      a \c uniqueHash() method that the class of the object can declare, so that no object of another class can pass
+      for a proof (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    - the \c proof argument of \c HttpClientConnectionManager::addCookieHeaders() was removed: code that is lent a
+      manager now gets its cookies and copies of its cookie jar and its proxy authenticator
+      (@ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()",
+      @ref HttpClientIo::HttpClientConnectionManager::getProxyAuthenticator() "getProxyAuthenticator()", and the
+      authenticators of the origins from
+      @ref HttpClientIo::HttpClientConnectionManager::getAuthenticator() "getAuthenticator()" and
+      @ref HttpClientIo::HttpClientConnectionManager::getRequestAuthenticator() "getRequestAuthenticator()"; added
+      @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar() "getCallerCookieJar()" and the copy
+      constructor of @ref HttpClientIo::CookieJar "CookieJar"), while its shared cookie jar, proxy authentication,
+      pooled connections, leases and streams keep their owner checks (see @ref sandbox_lent_ownership); requires
+      HttpUtil 1.1
+
+    @subsection httpclientio_v1_4 Version 1.4
+    - a request is sent again without using up its \c max_request_retries after the server ended the pooled
+      connection that it took at most @ref HttpClientIo::MaxRecycledResends "MaxRecycledResends" times; past that,
+      and when a connection that still takes requests refuses it (\c REFUSED_STREAM, \c H3_REQUEST_REJECTED), an
+      attempt counts as any other, so that the attempts of a request are bounded whatever the server does, and a
+      request that the server may have processed is never sent again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9143">issue 9143</a>)
+
     @subsection httpclientio_v1_3 Version 1.3
     - a caller's \c :method, \c :path, \c :scheme or \c :authority pseudo-header is never sent over HTTP/2: the
       client's own are always sent, as over HTTP/3, and a \c :method header no longer counts as the method of a request
@@ -367,6 +395,18 @@ if (state == HttpClientConnectionState::Draining) {
 public namespace HttpClientIo {
     #! Default maximum connections per host (0 = unlimited)
     public const DefaultMaxConnectionsPerHost = 0;
+
+    #! The number of times a request is sent again without using up its retries after the server ended its pooled connection
+    /** An attempt that failed only because the server ended the pooled connection that it took (a GOAWAY, a closed
+        connection) does not use up the \c max_request_retries option of the connection manager; past this number of
+        such resends of one request, they count as any other, so that the attempts of a request are bounded whatever
+        the server does (qore#9143).  Only a connection that carried a request before the attempt took it can have
+        been recycled by the server: the end of a new connection counts, also when the request waited until it was
+        ready and then took it from the pool (as @ref HttpClientIo::HttpClientConnectionManager::requestAsync() does)
+
+        @since HttpClientIo 1.4
+    */
+    public const MaxRecycledResends = 8;
 
     #! Default maximum streams per connection (0 = unlimited; the server's SETTINGS_MAX_CONCURRENT_STREAMS is
     #! enforced at the C++ Socket level regardless of this value)
@@ -635,6 +675,11 @@ public namespace HttpClientIo {
 
         #! True once the request was sent again after its HTTP/3 connection closed or failed to read
         bool h3_close_retried = False;
+
+        #! The number of times the request was sent again after the server ended the established pooled connection
+        #! of an attempt, which are not counted in @ref retries, up to @ref HttpClientIo::MaxRecycledResends
+        #! (qore#9143)
+        int recycled = 0;
     }
 
     #! Unified connection info for HTTP client connections

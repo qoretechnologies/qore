@@ -35,6 +35,28 @@
 #include "QC_LoggerAppenderWithLayout.h"
 #include "QC_LoggerEvent.h"
 
+namespace {
+//! The arguments of a call of a method of an object of the logger in qore_logger_eval_for() (qore#8245)
+struct EvalMethodArgs {
+    QoreObject* obj;
+    //! the method found for the class of \a obj, which can be missing (qore_logger_eval_method() raises
+    //! LOGGER-ERROR then), unless \a by_name is set
+    const QoreMethod* meth;
+    //! the name of the method
+    const char* name;
+    const QoreListNode* args;
+    //! set to call the method \a name of the object (a filter's eval()) instead of \a meth
+    bool by_name = false;
+};
+
+QoreValue eval_method(void* arg, ExceptionSink* xsink) {
+    EvalMethodArgs* a = static_cast<EvalMethodArgs*>(arg);
+    return a->by_name
+        ? a->obj->evalMethod(a->name, a->args, xsink)
+        : qore_logger_eval_method(a->obj, a->meth, a->name, a->args, xsink);
+}
+}
+
 QoreLoggerAppender::QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self) : self(self) {
     setupMethods();
     setDirect(xsink);
@@ -360,7 +382,7 @@ bool QoreLoggerAppender::pushEvent(ExceptionSink* xsink, int64 type, QoreValue p
         }
     }
 
-    processEvent(type, params, xsink);
+    dispatchEvent(type, params, xsink);
     return true;
 }
 
@@ -400,7 +422,7 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         }
     }
 
-    processEvent(type, params, xsink);
+    dispatchEvent(type, params, xsink);
     return true;
 }
 
@@ -422,6 +444,31 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(event->objectRefSelf(), xsink);
 
+    // an appender that the caller cannot change (shared with restricted code, or registered, for code of an
+    // isolation domain) runs the code of its filters, its serialization and its event processing in update scopes
+    // for the objects that the code changes (qore_logger_eval_for()); the event's message, whose parameters run code
+    // that the caller gave (LoggerEventParameter), is rendered first, here, in the caller's context, so that no scope
+    // runs code of the caller (qore#8245).  The message of a shared appender is rendered first for every caller, so
+    // that it is rendered in the same place whoever logs.  The message is rendered also for an event that a filter
+    // then denies
+    if (qore_object_is_shared(self) || !qore_logger_caller_may_change(self)) {
+        ReferenceHolder<QoreLoggerEvent> rev(xsink);
+        QoreLoggerEvent* re = e;
+        if (!re) {
+            rev = event->tryGetReferencedPrivateData<QoreLoggerEvent>(CID_LOGGEREVENT, xsink);
+            if (*xsink) {
+                return false;
+            }
+            re = *rev;
+        }
+        if (re) {
+            SimpleRefHolder<QoreStringNode> msg(re->getMessage(xsink));
+            if (*xsink) {
+                return false;
+            }
+        }
+    }
+
     {
         QoreAutoRWReadLocker arl(lock);
         if (!active) {
@@ -434,7 +481,9 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
             QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
             while (i.next()) {
                 QoreObject* filter = const_cast<QoreObject*>(i.getValue().get<QoreObject>());
-                ValueHolder v(filter->evalMethod("eval", *args, xsink), xsink);
+                // a filter of the logger that keeps state in its members (ex: a counter) keeps it for every caller
+                EvalMethodArgs ea{filter, nullptr, "eval", *args, true};
+                ValueHolder v(qore_logger_eval_for(filter, eval_method, &ea, xsink), xsink);
                 if (*xsink) {
                     return false;
                 }
@@ -470,7 +519,9 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
     }
     if (!al) {
         QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
-        v = qore_logger_eval_method(self, serializeImplMeth, "serializeImpl", *args, xsink);
+        // the appender's own serialization, which can keep state in its members, as its event processing can
+        EvalMethodArgs ea{self, serializeImplMeth, "serializeImpl", *args};
+        v = qore_logger_eval_for(self, eval_method, &ea, xsink);
     }
     if (*xsink || !v) {
         return false;
@@ -482,12 +533,118 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         args->push(EVENT_LOG, xsink);
         args->push(v.release(), xsink);
         QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
-        v = qore_logger_eval_method(self, pushEventMeth, "pushEvent", *args, xsink);
+        // the appender's own pushEvent(), which keeps state in its members as its event processing can
+        EvalMethodArgs ea{self, pushEventMeth, "pushEvent", *args};
+        v = qore_logger_eval_for(self, eval_method, &ea, xsink);
         if (*xsink || !v) {
             return false;
         }
         return v->getAsBool();
     }
+}
+
+namespace {
+//! The code that qore_logger_eval_for() runs in an update scope (qore#8245)
+struct LoggerEvalArgs {
+    q_logger_eval_t f;
+    void* arg;
+    //! set when the update runs: the scope was opened
+    bool ran = false;
+};
+
+QoreValue logger_eval_in_scope(QoreObject* /* obj */, void* arg, ExceptionSink* xsink) {
+    LoggerEvalArgs* a = static_cast<LoggerEvalArgs*>(arg);
+    a->ran = true;
+    return a->f(a->arg, xsink);
+}
+
+//! The arguments of the event processing of an appender (qore#8245)
+struct ProcessEventArgs {
+    QoreLoggerAppender* appender;
+    int type;
+    QoreValue params;
+};
+
+QoreValue process_event(void* arg, ExceptionSink* xsink) {
+    ProcessEventArgs* a = static_cast<ProcessEventArgs*>(arg);
+    a->appender->processEvent(a->type, a->params, xsink);
+    return QoreValue();
+}
+
+}
+
+bool qore_logger_caller_may_change(const QoreObject* obj) {
+    // as a shared object (restricted code) and as a registered one (code of an isolation domain, qore#8245); a caller
+    // that may change the object (trusted code, or code of a Program whose restrictions do not cover the object, such
+    // as code with restricting parse options and no sandbox) needs no update scope: the object's code changes its
+    // members with the caller's own rights, as it did before the object was shared, and an update scope, which runs
+    // the code as the object's Program, would give it no right that it does not have
+    ExceptionSink check_xsink;
+    if (!qore_check_shared_object_change(obj, "process an event of", &check_xsink)
+            && !qore_check_registered_object_change(obj, QRCK_DATA, nullptr, 0, "process an event of",
+                &check_xsink)) {
+        return true;
+    }
+    check_xsink.clear();
+    return false;
+}
+
+QoreValue qore_logger_eval_for(QoreObject* obj, q_logger_eval_t f, void* arg, ExceptionSink* xsink) {
+    // the object's state is read when its code runs, not when the event was posted: a logger can be published
+    // between post() and the processing of the event (ex: by another thread), and the object's code then needs the
+    // scope that the frozen object requires (review nit)
+    if (obj && !qore_logger_caller_may_change(obj)) {
+        LoggerEvalArgs args{f, arg};
+        ExceptionSink scope_xsink;
+        ValueHolder rv(qore_update_shared_object(obj, logger_eval_in_scope, &args, &scope_xsink), xsink);
+        if (args.ran) {
+            xsink->assimilate(scope_xsink);
+            return rv.release();
+        }
+        // the scope was not opened (no update ran): the scope is refused with SHARED-OBJECT-ERROR (the object is
+        // not shared but only registered, which code of an isolation domain cannot change (qore#8934); the object's
+        // Program is restricted, or the object has none and the calling code cannot share objects; or the calling
+        // code is code that restricted code called in another update scope, as when restricted code logs again from
+        // code that the logging of an event ran), the object's Program is being deleted, or there was no memory for
+        // it.  The refusal is not an error of the logging code, so it is not raised: the code runs without the scope,
+        // as it did before the object was shared or registered, with the checks of the calling code, which refuse a
+        // change of the object (the appenders that check their caller refuse the event with SHARED-OBJECT-ERROR, or
+        // with SANDBOX-REGISTRATION-ERROR for code of an isolation domain, see dispatchEvent()); it fails closed
+        printd(5, "qore_logger_eval_for() obj: %p (%s): no update scope, running with the caller's checks\n", obj,
+            obj->getClassName());
+        scope_xsink.clear();
+    }
+    return f(arg, xsink);
+}
+
+int qore_logger_check_change(const QoreObject* self, QoreRegisteredChangeKind kind, const QoreValue* values,
+        size_t count, const char* what, ExceptionSink* xsink) {
+    if (qore_check_shared_object_update(self, what, xsink)) {
+        return -1;
+    }
+    return qore_check_registered_object_change(self, kind, values, count, what, xsink);
+}
+
+int qore_logger_check_appender_change(const QoreObject* self, const char* what, ExceptionSink* xsink) {
+    return qore_logger_check_change(self, QRCK_DATA, nullptr, 0, what, xsink);
+}
+
+//! Processes an event that the appender accepted in post() or that its own code pushed, synchronously
+/** An appender of a logger that every Program of the process shares (ex: the async I/O logger, qore#8245) is shared:
+    restricted code that logs through the logger then cannot change it.  The appender's own code processes the event,
+    and may keep state in its members (ex: a buffer of events), so for a caller that cannot change the appender it
+    runs in an update scope for the appender: its code, in the appender's Program, changes the appender's members as
+    for any caller.  The scope runs no code of the caller: post() renders the event's message, whose parameters run
+    the caller's code, in the caller's context before the event gets here, and code in a restricted Program that the
+    appender's code calls still acts for restricted code.  If no scope can be opened (the appender's Program is
+    restricted, or the calling code is code that restricted code called in another update scope), the event is
+    processed as before, as for any shared object.  Only the events that reach the appender through post() (and its
+    own pushEvent()) are processed so: a call of the public processEvent() method is a change of the appender by its
+    caller (see QC_LoggerAppender.qpp)
+*/
+void QoreLoggerAppender::dispatchEvent(int type, const QoreValue params, ExceptionSink* xsink) {
+    ProcessEventArgs args{this, type, params};
+    qore_logger_eval_for(self, process_event, &args, xsink).discard(xsink);
 }
 
 //! Processes the event to the physical target

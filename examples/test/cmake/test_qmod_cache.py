@@ -1090,8 +1090,67 @@ class KeyTest(unittest.TestCase):
         changed(lambda: missing.write_text("now"), missing.unlink)
         dir_times = restore_times(d)
         changed(lambda: (d / "new.jar").write_text("4"), lambda: ((d / "new.jar").unlink(), dir_times()))
+        # same-tick directory addition where the directory's stat_signature stays identical
+        # (coarse kernel mtime ticks; freeze only d's signature so the test is also independent
+        # of tmpfs directory st_size growth)
+        orig_stat_signature = qc.stat_signature
+        frozen_dir_sig = recorder.stats[str(d)]
+        recorded_dir_names = sorted(os.listdir(d))
+        try:
+            qc.stat_signature = lambda p: frozen_dir_sig if p == str(d) else orig_stat_signature(p)
+            (d / "new.jar").write_text("4")
+            self.assertEqual(frozen_dir_sig, qc.stat_signature(str(d)))
+            self.assertNotEqual(recorded_dir_names, sorted(os.listdir(d)))
+            with self.assertRaises(qc.CacheError):
+                recorder.unchanged()
+        finally:
+            qc.stat_signature = orig_stat_signature
+            if (d / "new.jar").exists():
+                (d / "new.jar").unlink()
+            dir_times()
+        recorder.unchanged()
         # (a link made again is a change, even with the same target)
         changed(lambda: retarget(other.name))
+
+    def test_compile_dependency_dir_changed_between_reads_same_spelling(self):
+        """A directory reached twice under the same spelling after an ancestor symlink switches
+        to a new realpath with an unchanged stat_signature must be rejected during key computation
+        instead of overwriting the first listing and accepting a mixed digest"""
+        old_root = self.dir / "old"
+        new_root = self.dir / "new"
+        (old_root / "dep").mkdir(parents=True)
+        current = self.dir / "current"
+        current.symlink_to(old_root.name)
+        dep = current / "dep"
+        dep_str = str(dep)
+        alias = self.dir / "z"
+        alias.symlink_to(dep_str)
+
+        recorder = qc.ContentRecorder()
+        first_real = os.path.realpath(dep_str)
+        first_names = sorted(os.listdir(dep_str))
+        first_rec = recorder.record(dep_str)
+        self.assertEqual(["DIR", qc.digest_items([])], first_rec)
+        frozen_sig = recorder.stats[dep_str]
+
+        # Rename old -> new, retarget current -> new, add new.jar, and freeze only dep_str's
+        # stat_signature so the test is independent of tmpfs directory st_size growth.
+        old_root.rename(new_root)
+        current.unlink()
+        current.symlink_to(new_root.name)
+        (dep / "new.jar").write_text("4")
+
+        orig_stat_signature = qc.stat_signature
+        try:
+            qc.stat_signature = lambda p: frozen_sig if p == dep_str else orig_stat_signature(p)
+            # Assert all three premises before the second read:
+            self.assertEqual(frozen_sig, qc.stat_signature(dep_str))
+            self.assertNotEqual(first_real, os.path.realpath(dep_str))
+            self.assertNotEqual(first_names, sorted(os.listdir(dep_str)))
+            with self.assertRaises(qc.CacheError):
+                recorder.record(str(alias))
+        finally:
+            qc.stat_signature = orig_stat_signature
 
     def test_relative_content_path(self):
         """A relative compile dependency, which a generator expression can give, is keyed by the file in the source

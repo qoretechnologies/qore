@@ -6066,11 +6066,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_static_var_by_path_for_call_aot(QoreA
         class_path, var_name, xsink, true);
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772)
 extern "C" DLLEXPORT uint64_t qore_rt_new_object(const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
-        const QoreListNode* args, ExceptionSink* xsink) {
+        const QoreListNode* args, ExceptionSink* xsink) try {
     RuntimeConfig& rc = rc_get_current_ref();
     return toBits(qore_class_private::execConstructor(*qc, rc, variant, args, xsink));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Constant loading helper ---
 
@@ -16500,9 +16501,9 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // CEH semantics where the CEH frame captures current_pgm BEFORE any pgm switch.
     // Fast helpers capture caller_pgm before their ProgramThreadCountContextHelper
     // call; every call site passes it (it is a required parameter), and the frame records it as it is: the frame's
-    // Program is the Program of the call site, which SandboxManager::checkSecretAccess() reads to tell library code
-    // from restricted code, so it must never be the callee's (qore#7863).  A call with no Program records nullptr,
-    // which that check refuses.
+    // Program is the Program of the call site, which the checks that find the calling code on the call stack read to
+    // tell library code from restricted code, so it must never be the callee's (qore#7863).  A call with no Program
+    // records nullptr, which is not library code.
     assert(caller_pgm);
     const QoreProgramLocation* parse_loc = uvb->getUserSignature()->getParseLocation();
     const QoreProgramLocation* call_loc = take_runtime_call_location();
@@ -23193,10 +23194,12 @@ QoreValue qore_rt_apply_lvalue_compound(LValueHelper& lvh,
     QoreValue res;
     switch (compound_op) {
         case LVCompoundOp::AddAssign:
-            res = doPlusEqualsOnLValue(lvh, rhs_holder, xsink);
+        case LVCompoundOp::AddAssignTimeout:
+            res = doPlusEqualsOnLValue(lvh, rhs_holder, xsink, compound_op == LVCompoundOp::AddAssignTimeout);
             break;
         case LVCompoundOp::SubAssign:
-            res = doMinusEqualsOnLValue(lvh, rhs, xsink);
+        case LVCompoundOp::SubAssignTimeout:
+            res = doMinusEqualsOnLValue(lvh, rhs, xsink, compound_op == LVCompoundOp::SubAssignTimeout);
             break;
         default: {
             qore_type_t vtype = lvh.getType();
@@ -23338,7 +23341,8 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
         }
         // the values that += adds to a container are checked with a probe before it is changed
         std::optional<QoreReferenceBindProbe> probe;
-        if (compound_op == LVCompoundOp::AddAssign && qore_plus_equals_may_bind(lvh, *rhs_holder))
+        if ((compound_op == LVCompoundOp::AddAssign || compound_op == LVCompoundOp::AddAssignTimeout)
+                && qore_plus_equals_may_bind(lvh, *rhs_holder))
                 [[unlikely]] {
             if (qore_container_store_probe(lvh, *rhs_holder, true, nullptr, probe)) {
                 continue;
@@ -23577,7 +23581,7 @@ extern "C" DLLEXPORT QORE_INTERN_NOINLINE uint64_t qore_rt_lv_path_int_list_comp
 static uint64_t qore_rt_self_member_compound_impl(const char* member_name, int32_t compound_op,
         ValueHolder& rhs_holder, ExceptionSink* xsink) {
     if (*xsink || compound_op < static_cast<int32_t>(LVCompoundOp::AddAssign)
-            || compound_op > static_cast<int32_t>(LVCompoundOp::ShrAssign)) {
+            || compound_op > static_cast<int32_t>(LVCompoundOp::SubAssignTimeout)) {
         return toBits(QoreValue());
     }
     // the member is resolved again if the store is made again (qore#7391)
@@ -23775,7 +23779,7 @@ QoreValue executeLVHashKeySliceRemove(LValueHelper& lvh, qore_type_t ct,
         // access checks + multi-class internal data + scan tracking).
         ReferenceHolder<QoreListNode> key_list(new QoreListNode(autoTypeInfo), xsink);
         if (for_each_key([&](const QoreValue& key_val) -> bool {
-            qore_list_private::pushCanonical(**key_list, key_val.refSelf(), xsink);
+            qore_list_private::pushCanonicalRaising(**key_list, key_val.refSelf(), xsink);
             if (*xsink) {
                 return true;
             }
@@ -23892,7 +23896,9 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                             && !QoreTypeInfo::matchCommonType(vtype, p.getTypeInfo())) {
                         vcommon = false;
                     }
-                    qore_list_private::pushCanonical(**v, p, nullptr);
+                    if (qore_list_private::pushCanonicalRaising(**v, p, xsink)) {
+                        return true;
+                    }
                 }
                 ++iter_i;
                 return false;
@@ -23917,8 +23923,7 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                 if (!holder) {
                     holder = new QoreListNode(autoTypeInfo);
                 }
-                qore_list_private::pushCanonical(**holder, ve, xsink);
-                if (*xsink) {
+                if (qore_list_private::pushCanonicalRaising(**holder, ve, xsink) || *xsink) {
                     return QoreValue();
                 }
             }
@@ -24048,7 +24053,7 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
 // Shared helper for ListRangeSlice terminal step: removes/deletes a contiguous
 // effective range from a list/string/binary lvalue, matching
 // QoreSquareBracketsRangeOperatorNode + LValueRemoveHelper semantics.
-QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
+static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_t ct,
         const LVPathStep& last_step, LVUnaryOp unary_op,
         ExceptionSink* xsink) {
     // a list or a hash that the lvalue holds through a weak reference is changed itself (qore#7306)
@@ -24108,18 +24113,23 @@ QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
             return QoreValue();
         }
         assert(weak_list || l->reference_count() == 1);
+        assert(start >= 0 && stop >= start);
         size_t orig_size = l->size();
         // the list of a weak reference is shared with its owners
-        ReferenceHolder<QoreListNode> nl(qore_list_private::get(*l)->extract(start, stop - start + 1), xsink);
+        size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
+        size_t count = (diff == std::numeric_limits<size_t>::max()) ? std::numeric_limits<size_t>::max() : (diff + 1);
+        size_t pad = 0;
         if (stop >= static_cast<int64>(orig_size)) {
-            // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
-            // type of the list, as in the AST interpreter (LValueRemoveHelper::doRemove(); qore#6434)
-            qore_list_private::get(**nl)->resize(nl->size() + stop - orig_size + 1);
-            qore_list_private::get(**nl)->setOrNothingElementType();
+            size_t extra_diff = static_cast<size_t>(stop) - orig_size;
+            if (extra_diff >= qore_list_private::MaxListEntries) {
+                qore_throw_bad_alloc();
+            }
+            pad = extra_diff + 1;
         }
-        if (reverse) {
-            nl = nl->reverse();
-        }
+        // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
+        ReferenceHolder<QoreListNode> nl(
+            qore_list_private::get(*l)->extractRange(static_cast<size_t>(start), count, pad, reverse),
+            xsink);
         // the objects removed, as in the AST interpreter (LValueRemoveHelper::doRemove()): the value stays referenced
         // by the caller until the helper is destroyed (qore#7373)
         lvh.removedValue(QoreValue(*nl));
@@ -24173,6 +24183,14 @@ QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
     }
 
     return QoreValue();
+}
+
+QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
+        const LVPathStep& last_step, LVUnaryOp unary_op,
+        ExceptionSink* xsink) {
+    try {
+        return executeLVListRangeSliceRemoveImpl(lvh, ct, last_step, unary_op, xsink);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(QoreValue())
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
@@ -24816,7 +24834,7 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
         lvh.changedScannedValue(*rhs_holder);
         // the list takes the reference held for the value, as the AST interpreter hands the value over
         if (push) {
-            qore_list_private::pushCanonical(*l, rhs_holder.release(), xsink);
+            qore_list_private::pushCanonicalRaising(*l, rhs_holder.release(), xsink);
         } else {
             qore_list_private::insertCanonical(*l, rhs_holder.release(), xsink);
         }
@@ -27815,9 +27833,10 @@ static const QoreClass* qore_rt_resolve_new_object_class(const QoreClass* qc,
     return mapped;
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772)
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb(const QoreClass* qc,
         const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* object_type_info,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     if (!qc) {
         xsink->raiseException("AOT-ERROR", "null class pointer in new object call");
         return toBits(QoreValue());
@@ -27834,7 +27853,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb(const QoreClass* qc,
     // the list is the call's own, which gives its values to the constructor (tmp_args)
     return toBits(qore_class_private::execConstructor(*qc, rc, variant,
         nargs > 0 ? *arg_list : nullptr, xsink, object_type_info, true));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx, const char* class_path,
         const char* variant_sig, const QoreTypeInfo* object_type_info, uint64_t* args, int nargs,
@@ -27859,10 +27878,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx,
     return qore_rt_new_object_nb(qc, variant, object_type_info, args, nargs, xsink);
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772); the
+// arguments are given to the list before the constructor runs
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         const QoreTypeInfo* object_type_info, uint64_t* args, uint64_t** arg_cleanups, int nargs,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     if (!qc) {
         xsink->raiseException("AOT-ERROR", "null class pointer in new object call");
         clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
@@ -27881,7 +27902,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
     // the list is the call's own, which gives its values to the constructor (tmp_args)
     return toBits(qore_class_private::execConstructor(*qc, rc, variant,
         nargs > 0 ? *arg_list : nullptr, xsink, object_type_info, true));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb_consume_args(QoreAOTContext* ctx, const char* class_path,
         const char* variant_sig, const QoreTypeInfo* object_type_info, uint64_t* args,
@@ -30810,7 +30831,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_compound_get_aot(
             || !member_name || !*member_name
             || value_param < 0 || value_param >= nargs
             || compound_op < static_cast<int32_t>(LVCompoundOp::AddAssign)
-            || compound_op > static_cast<int32_t>(LVCompoundOp::ShrAssign)) {
+            || compound_op > static_cast<int32_t>(LVCompoundOp::SubAssignTimeout)) {
         return qore_rt_dot_eval_object_method_direct_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }

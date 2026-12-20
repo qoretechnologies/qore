@@ -29,13 +29,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires json
 
 module DropboxRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Dropbox REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -112,6 +112,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section dropboxrestclientrelnotes Release Notes
+
+    @subsection dropboxrestclientv1_1 DropboxRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection dropboxrestclientv1_0 DropboxRestClient v1.0
     - initial release
@@ -583,10 +587,14 @@ public class DropboxRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultUrl, NOTHING, name), attributes, options) {
     }
 
     #! Creates the DropboxRestConnection object
@@ -600,18 +608,14 @@ public class DropboxRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns config with the correct URL
-    /** Dropbox is a single-tenant SaaS API reached at one fixed host, so a URL is neither required from the user
-        nor useful to vary; anything else would produce requests that cannot be signed or served
+    /** The default host is used for a placeholder URL.
 
         @param config the configuration supplied by the caller
 
         @return the configuration with the Dropbox URL applied
     */
     private static hash<auto> getConfig(hash<auto> config) {
-        if (!config.url || config.url != DefaultUrl) {
-            config.url = DefaultUrl;
-        }
-        return config;
+        return RestConnection::endpointConfig(config, DefaultUrl);
     }
 
     #! Returns \c "dropbox"
@@ -686,12 +690,12 @@ public class DropboxRestConnection inherits RestClient::RestConnection {
 
     #! Returns a @ref DropboxRestClient object
     private DropboxRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DropboxRestClient(getConnectionOptions(rtopts), !connect);
+        return new DropboxRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DropboxRestClientIo(getConnectionOptions(rtopts));
+        return new DropboxRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

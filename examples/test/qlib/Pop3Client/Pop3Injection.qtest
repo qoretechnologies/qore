@@ -186,7 +186,8 @@ class Pop3InjectionTest inherits QUnit::Test {
             });
             assertThrows("POP3-CONFIG-ERROR", "POP3 user name \"user\\\\x0d\\\\x0aDELE 1\" contains a line break",
                 sub () { Pop3Client pop3(server.getUrl(), {"username": "user\r\nDELE 1", "password": "password"}); });
-            assertThrows("POP3-URL-ERROR", "POP3 password contains a line break", sub () {
+            # the user information of a URL is checked when it is decoded (qore#9290)
+            assertThrows("POP3-URL-ERROR", "^invalid URL password: it has a control character", sub () {
                 Pop3Client pop3(sprintf("pop3://user:pass\nDELE 1@127.0.0.1:%d", server.getPort()));
             });
             # a ^A character would end a field of the XOAUTH2 message

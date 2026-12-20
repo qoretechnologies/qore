@@ -64,6 +64,8 @@ public class ElevenLabsAudioIsolationDataProvider inherits ElevenLabsDataProvide
         @param request_options the request options; will be processed by validateRequestOptions()
 
         @return the response to the request
+
+        @throw PART-ERROR a field name contains a NUL, CR or LF character
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         hash<auto> resp = doMultipartPost("v1/audio-isolation/convert", req);

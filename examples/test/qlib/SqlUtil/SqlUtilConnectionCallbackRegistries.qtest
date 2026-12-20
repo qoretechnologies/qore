@@ -301,6 +301,17 @@ string sub restore(binary data) {
         return "error: " + ex.err;
     }
 }
+
+# restores a table from serialized data with all of its state, as trusted code does in its own code: the password of
+# the datasource of the table, or the error
+string sub restore_trusted(binary data) {
+    try {
+        AbstractTable t = Serializable::deserializeTrusted(data);
+        return t.getDatasource().getPassword() ?? "";
+    } catch (hash<ExceptionInfo> ex) {
+        return "error: " + ex.err;
+    }
+}
 ';
 
         #! the registries of the callbacks that the library calls with connections
@@ -392,6 +403,8 @@ string sub restore(binary data) {
             "receive the host's secrets, and for a lent object to its borrower", \hostSerializerCallerTest());
         addTestCase("the datasource of the host's deserializer is given only to code that may receive the host's "
             "secrets", \hostDeserializerCallerTest());
+        addTestCase("the credentials of the host's credential resolver are given to trusted code at code safety, not "
+            "to a tenant", \hostCredentialResolverCallerTest());
         set_return_value(main());
     }
 
@@ -925,33 +938,69 @@ string sub restore(binary data) {
                     sprintf("%s: restored data that sets %y, the host's serializer", guest, keys craft));
             }
         }
-        Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "ser-code-safety");
-        sqlutil_lend_datasource(ds, cs);
-        assertEq("error: PERMISSION-DENIED", cs.callFunction("serialize_own", ds, HostPassword),
-            "trusted sandbox at code safety: a table of its own");
+        # a restricting sandbox at the level of code safety, which the rule of the connection of an object that the code
+        # does not own lets take one: the core refuses it the non-public state of the trusted class first when it or a
+        # call of the host that it calls serializes with AbstractTable::serialize() (the classes of the library have
+        # non-public members)
+        Program rcs = sandboxed(manager(False, QSEL_CODE_SAFETY), "ser-restricting-code-safety");
+        sqlutil_lend_datasource(ds, rcs);
+        assertEq("error: SERIALIZATION-ERROR", rcs.callFunction("serialize_own", ds, HostPassword),
+            "restricting sandbox at code safety: a table of its own");
+        code plain = binary sub (AbstractTable t) {
+            return t.serialize();
+        };
+        assertEq("error: SERIALIZATION-ERROR", rcs.callFunction("serialize_with", plain, pub),
+            "restricting sandbox at code safety: a call of the host that it calls");
+        # a call of the host that serializes the host's table with Serializable::serializeTrusted(), which the core lets
+        # serialize the library's classes: the library's SandboxManager::isRestricted() check refuses the data of the
+        # host's serializer to the restricting sandbox (sqlutil_caller_may_get_host_datasource(); qore#9385)
+        code trusted = binary sub (AbstractTable t) {
+            return Serializable::serializeTrusted(t);
+        };
+        assertEq("error: PERMISSION-DENIED", rcs.callFunction("serialize_with", trusted, pub),
+            "restricting sandbox at code safety: a call of the host's serializeTrusted()");
+        # a tenant at the level of code safety, which its sandbox trusts: the code of a tenant gets nothing of the host,
+        # whatever the level (sqlutil_caller_is_tenant())
+        Program tcs = sandboxed(manager(True, QSEL_CODE_SAFETY, "tenant-cs-9385"), "ser-tenant-code-safety");
+        sqlutil_lend_datasource(ds, tcs);
+        assertEq("error: PERMISSION-DENIED", tcs.callFunction("serialize_own", ds, HostPassword),
+            "tenant at code safety: a table of its own");
         assertEq((), calls, "the host's serializer was not called for restricted code");
 
-        # the host grants it with a system-policy capability: only the host's frames inside it count
+        # the host grants it with a system-policy capability: only the host's frames inside it count; a trusted sandbox
+        # at the level of tenant isolation is refused without it (fail closed)
+        Program ti = guests."trusted sandbox at tenant isolation";
         code cap = SandboxManager::createSystemPolicyCall(binary sub (AbstractTable t) {
             return t.serialize();
         });
-        assertEq("serialized", cs.callFunction("serialize_with", cap, pub), "a capability of the host");
+        assertEq("serialized", ti.callFunction("serialize_with", cap, pub), "a capability of the host");
         assertEq((HostPassword,), calls, "the host's serializer: called in the host's capability");
+        calls = ();
+        # also for a tenant, which the library's rule of the connection of an object that the code does not own refuses
+        # also inside the capability (its tenant check sees the tenant's sandbox): only the host's grant
+        # (SandboxManager::callerMayReceiveHostSecrets()) gives it; a restricting sandbox cannot be used here, as the
+        # core refuses it the trusted class also inside the capability
+        Program tcap = sandboxed(manager(True, QSEL_CODE_SAFETY, "tenant-cs-cap-9385"), "ser-tenant-capability");
+        assertEq("serialized", tcap.callFunction("serialize_with", cap, pub), "tenant: a capability of the host");
+        assertEq((HostPassword,), calls, "the host's serializer: called in the host's capability for a tenant");
         calls = ();
 
         # code that may receive the host's secrets serializes with it as before: trusted code with no sandbox, also
         # restricted only from other domains, a table of its own on the host's datasource (code restricted from a
         # domain gets no non-public state of the host's table that it is lent: see DefaultLentExpected), and the host
+        # (trusted code that only a sandbox that allows uncontrolled APIs governs at the level of code safety too, as
+        # code with no sandbox: qore#9385)
         foreach hash<auto> i in ({
                 "unrestricted": unsandboxed(0, "ser-unrestricted"),
                 "PO_NO_NETWORK": unsandboxed(PO_NO_NETWORK, "ser-no-network"),
+                "trusted sandbox at code safety": sandboxed(manager(True, QSEL_CODE_SAFETY), "ser-code-safety"),
             }.pairIterator()) {
             sqlutil_lend_datasource(ds, i.value);
             assertEq("serialized and the secret", i.value.callFunction("serialize_own", ds, HostPassword), i.key);
         }
         assertNeq(-1, index(sprintf("%n", Serializable::deserializeToData(pub.serialize())), HostPassword),
             "the host: the serializer's data holds the secret");
-        assertEq((HostPassword, HostPassword, HostPassword), calls,
+        assertEq((HostPassword, HostPassword, HostPassword, HostPassword), calls,
             "the host's serializer: called for each caller that may");
     }
 
@@ -987,30 +1036,131 @@ string sub restore(binary data) {
         foreach hash<auto> i in (restrictedGuests().pairIterator()) {
             assertEq(expected{i.key}, i.value.callFunction("restore", data), i.key);
         }
-        # trusted code that a sandbox at the level of code safety governs may take the connection of an object that it
-        # does not own, but it may not receive the host's secrets: the rule of the credential resolver applies
-        Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "deser-code-safety");
-        assertEq("error: PERMISSION-DENIED", cs.callFunction("restore", data), "trusted sandbox at code safety");
+        # a tenant at the level of code safety, which its sandbox trusts: the code of a tenant gets nothing of the host,
+        # whatever the level (sqlutil_caller_is_tenant())
+        Program tcs = sandboxed(manager(True, QSEL_CODE_SAFETY, "tenant-cs-9385"), "deser-tenant-code-safety");
+        assertEq("error: PERMISSION-DENIED", tcs.callFunction("restore", data), "tenant at code safety");
         assertEq((), configs, "the host's deserializer was not called for restricted code");
 
-        # the host grants it with a system-policy capability: only the host's frames inside it count
+        # the host grants it with a system-policy capability: only the host's frames inside it count; a trusted sandbox
+        # at the level of tenant isolation is refused without it (fail closed)
+        Program ti = sandboxed(manager(True), "deser-tenant-isolation");
         code cap = SandboxManager::createSystemPolicyCall(AbstractTable sub (binary d) {
             return Serializable::deserialize(d);
         });
-        assertEq("restored", cs.callFunction("restore_with", cap, data), "a capability of the host");
+        assertEq("restored", ti.callFunction("restore_with", cap, data), "a capability of the host");
         assertEq(("host",), configs, "the host's deserializer: called in the host's capability");
         configs = ();
+        # also for a tenant, which the library's rule of the connection of an object that the code does not own refuses
+        # also inside the capability (its tenant check sees the tenant's sandbox): only the host's grant
+        # (SandboxManager::callerMayReceiveHostSecrets()) gives it; a restricting sandbox cannot be used here, as the
+        # core refuses it the trusted class also inside the capability
+        Program tcap = sandboxed(manager(True, QSEL_CODE_SAFETY, "tenant-cs-cap-9385"), "deser-tenant-capability");
+        assertEq("restored", tcap.callFunction("restore_with", cap, data), "tenant: a capability of the host");
+        assertEq(("host",), configs, "the host's deserializer: called in the host's capability for a tenant");
+        configs = ();
+        # a restricting sandbox at the level of code safety, which the rule of the connection of an object that the code
+        # does not own lets take one: the core refuses it the restored class first when it or a call of the host that it
+        # calls restores with Serializable::deserialize() (the classes of the library have non-public members)
+        Program rcs = sandboxed(manager(False, QSEL_CODE_SAFETY), "deser-restricting-code-safety");
+        assertEq("error: DESERIALIZATION-ERROR", rcs.callFunction("restore", data),
+            "restricting sandbox at code safety");
+        code plain = AbstractTable sub (binary d) {
+            return Serializable::deserialize(d);
+        };
+        assertEq("error: DESERIALIZATION-ERROR", rcs.callFunction("restore_with", plain, data),
+            "restricting sandbox at code safety: a call of the host that it calls");
+        # a call of the host that restores with Serializable::deserializeTrusted(), which the core lets restore the
+        # library's classes: the library's SandboxManager::isRestricted() check refuses the host's datasource to the
+        # restricting sandbox, which may take the connection of an object that it does not own at this level
+        # (sqlutil_caller_may_get_host_datasource(); qore#9385)
+        code trusted = AbstractTable sub (binary d) {
+            return Serializable::deserializeTrusted(d);
+        };
+        assertEq("error: PERMISSION-DENIED", rcs.callFunction("restore_with", trusted, data),
+            "restricting sandbox at code safety: a call of the host's deserializeTrusted()");
+        assertEq((), configs, "the host's deserializer was not called for the restricting sandbox");
 
         # code that may receive the host's secrets restores the data as before: trusted code with no sandbox, also
-        # restricted only from other domains, and the host
+        # restricted only from other domains, and the host; trusted code that only a sandbox that allows uncontrolled
+        # APIs governs at the level of code safety (a host's own Program with a sandbox for its interrupts and limits)
+        # also restores it, as code with no sandbox does, which can reach every secret in Java or Python (qore#9385)
+        Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "deser-code-safety");
         foreach hash<auto> i in ({
                 "unrestricted": unsandboxed(0, "deser-unrestricted"),
                 "PO_NO_NETWORK": unsandboxed(PO_NO_NETWORK, "deser-no-network"),
+                "trusted sandbox at code safety": cs,
             }.pairIterator()) {
             assertEq(HostPassword, i.value.callFunction("restore", data), i.key);
         }
         AbstractTable restored = Serializable::deserialize(data);
         assertTrue(restored.usesDatasource(ds), "the host: the deserializer's datasource");
-        assertEq(("host", "host", "host"), configs, "the host's deserializer: called for each caller that may");
+        assertEq(("host", "host", "host", "host"), configs, "the host's deserializer: called for each caller that may");
+        configs = ();
+
+        # the host's own Program at the level of code safety calls the host's code that restores the host's table, as a
+        # host does when its trusted code loads a table of the host's on a cache miss
+        # (Serializable::deserializeTrusted() and Serializable::deserialize()): the host's deserializer gives the host's
+        # datasource (qore#9385)
+        foreach hash<auto> i in ({
+                "deserializeTrusted": AbstractTable sub (binary d) { return Serializable::deserializeTrusted(d); },
+                "deserialize": AbstractTable sub (binary d) { return Serializable::deserialize(d); },
+            }.pairIterator()) {
+            assertEq("restored", cs.callFunction("restore_with", i.value, data),
+                "trusted sandbox at code safety: the host's " + i.key);
+        }
+        assertEq(("host", "host"), configs, "the host's deserializer: called for the host's code");
+        configs = ();
+
+        # the governed Program's own code restores the host's table with Serializable::deserializeTrusted(), the path
+        # of qore#9385: the trusted sandbox at code safety gets the host's datasource, while a trusted sandbox at the
+        # level of tenant isolation does not (fail closed)
+        assertEq(HostPassword, cs.callFunction("restore_trusted", data), "trusted sandbox at code safety: its own "
+            "deserializeTrusted()");
+        assertEq("error: PERMISSION-DENIED", ti.callFunction("restore_trusted", data),
+            "trusted sandbox at tenant isolation: its own deserializeTrusted()");
+        assertEq(("host",), configs, "the host's deserializer: called for its own deserializeTrusted() at code safety");
+    }
+
+    #! the credentials that the host's credential resolver gives are the host's secrets: they are given to trusted code
+    #! that only a sandbox that allows uncontrolled APIs governs at the level of code safety, as to code with no
+    #! sandbox, and refused to a tenant, also at that level (qore#9385)
+    hostCredentialResolverCallerTest() {
+        if (!backends.sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        on_exit clear();
+        # data of the default serializer, which keeps no credentials
+        binary data = (new Table(backends.sqlite, "pub_t")).getTable().serialize();
+        list<string> types = ();
+        sqlutil_register_ds_credential_resolver(string sub (string type, hash<auto> masked) {
+            push types, type;
+            return sprintf("sqlite3:x/%s@%s", HostPassword, sqlite_path);
+        });
+
+        # a tenant at the level of code safety, which its sandbox trusts: refused, and the resolver is not called
+        Program tcs = sandboxed(manager(True, QSEL_CODE_SAFETY, "tenant-cs-9385"), "cred-tenant-code-safety");
+        assertEq("error: PERMISSION-DENIED", tcs.callFunction("restore", data), "tenant at code safety");
+        assertEq((), types, "the host's credential resolver was not called for a tenant");
+
+        # a restricting sandbox at the level of code safety: the core refuses it the restored class first, and a call of
+        # the host that restores with Serializable::deserializeTrusted(), which the core lets restore it, gets no
+        # credentials of the host's resolver from the library's SandboxManager::isRestricted() check
+        # (sqlutil_caller_may_get_host_datasource())
+        Program rcs = sandboxed(manager(False, QSEL_CODE_SAFETY), "cred-restricting-code-safety");
+        assertEq("error: DESERIALIZATION-ERROR", rcs.callFunction("restore", data),
+            "restricting sandbox at code safety");
+        code trusted = AbstractTable sub (binary d) {
+            return Serializable::deserializeTrusted(d);
+        };
+        assertEq("error: PERMISSION-DENIED", rcs.callFunction("restore_with", trusted, data),
+            "restricting sandbox at code safety: a call of the host's deserializeTrusted()");
+        assertEq((), types, "the host's credential resolver was not called for the restricting sandbox");
+
+        # trusted code that only a sandbox that allows uncontrolled APIs governs at the level of code safety restores
+        # the data with the credentials of the host's resolver, as code with no sandbox does
+        Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "cred-code-safety");
+        assertEq(HostPassword, cs.callFunction("restore", data), "trusted sandbox at code safety");
+        assertEq(("Datasource",), types, "the host's credential resolver: called for trusted code at code safety");
     }
 }

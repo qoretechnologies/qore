@@ -807,7 +807,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "desc": getDescription(),
             "type": getType().getInfo(),
             # a field in a type graph description has no unique key, so the description is always the same
-            "unique_key": tgraph ? "" : self.uniqueHash(),
+            "unique_key": tgraph ? "" : get_object_unique_hash(self),
             "attr": attr,
         };
     }
@@ -836,15 +836,15 @@ public class AbstractDataField inherits Qore::Serializable {
             "element_allowed_values": element_allowed_values,
             "element_allowed_values_creatable": element_allowed_values_creatable ?? False,
             # a field in a type graph description has no unique key, so the description is always the same
-            "unique_key": tgraph ? "" : self.uniqueHash(),
+            "unique_key": tgraph ? "" : get_object_unique_hash(self),
             "attr": attr,
         };
     }
 
     #! Returns only static presentation metadata without resolving dynamic type, default, or example callbacks
     /** Catalog extraction must be deterministic and connection-free. Unlike @ref getLocalInfo(), this method does
-        not call @ref getType(), @ref getDefaultValue(), @ref getExampleValue(), or the inherited
-        \c uniqueHash() method.
+        not call @ref getType(), @ref getDefaultValue() or @ref getExampleValue(), nor any other method that a subclass
+        can declare.
 
         @return static name, descriptive fields, declared allowed-value metadata, and the description in plain words
         of the values that the field's validation pattern accepts if its \c validation_regex_desc attribute has one

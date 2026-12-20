@@ -36,7 +36,7 @@
 %requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 2.7
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 %requires reflection
 
 module RestHandler {
@@ -486,6 +486,9 @@ Content-Length: 16
 /** @page resthandler_relnotes RestHandler Release Notes
 
     @section rh_1_8 RestHandler v1.8
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
     - a handler no longer sets its logger in its schema validator, which can be shared or published and immutable:
       the validator logs into it in the handler's view of it (see
       @ref RestHandler::RestHandler::runInValidatorView() "RestHandler::runInValidatorView()";
@@ -1391,8 +1394,8 @@ public namespace RestHandler {
                 }
                 if (rh.isLogDebugEnabled()) {
                     string desc = !cx.debug
-                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                        : get_exception_string(ex);
+                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        : log_get_masked_exception_string(ex);
                     rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
                 }
                 rethrow;
@@ -1432,14 +1435,15 @@ public namespace RestHandler {
                     try {
                         rsh.streamError(ex);
                     } catch (hash<ExceptionInfo> ex1) {
-                        rh.logError("cannot register error %s: %s with stream handler: %s: %s", ex.err, ex.desc,
-                            ex1.err, ex1.desc);
+                        rh.logError("cannot register error %s: %s with stream handler: %s: %s", ex.err,
+                            log_get_masked_exception_desc(ex),
+                            ex1.err, log_get_masked_exception_desc(ex1));
                     }
                 }
                 if (rh.isLogDebugEnabled()) {
                     string desc = !cx.debug
-                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                        : get_exception_string(ex);
+                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        : log_get_masked_exception_string(ex);
                     rh.logDebug("REST DBG: class %y: stream method %y: %s", name(), sn, rh.maskData(desc));
                 }
                 rethrow;
@@ -1501,8 +1505,8 @@ public namespace RestHandler {
                 }
                 if (rh.isLogDebugEnabled()) {
                     string desc = !cx.debug
-                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                        : get_exception_string(ex);
+                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                        : log_get_masked_exception_string(ex);
                     rh.logDebug("REST DBG: class %y: method %y: %s", name(), mn, rh.maskData(desc));
                 }
                 rethrow;
@@ -2150,8 +2154,8 @@ public namespace RestHandler {
                 rv = dispatchRequest(listener, s, cl, mn, path, rcx, args);
             } catch (hash<ExceptionInfo> ex) {
                 string desc = !cx.debug
-                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                    : get_exception_string(ex);
+                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                    : log_get_masked_exception_string(ex);
 
                 logError("RestHandler: %s", maskData(desc));
                 # a chunked request body read when the method is called that has an unsupported content encoding, is

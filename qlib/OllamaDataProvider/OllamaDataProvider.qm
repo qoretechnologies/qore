@@ -28,11 +28,12 @@
 %requires(reexport) DataProvider
 %requires(reexport) OllamaRestClient
 %requires RestClientIo
+%requires Logger >= 1.3
 
 module OllamaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Ollama local-first LLM runtimes";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -149,6 +150,11 @@ module OllamaDataProvider {
     - @ref OllamaDataProvider::OllamaListModelsDataProvider "OllamaListModelsDataProvider" — <tt>/api/tags</tt>
 
     @section OllamaDataProviderRelnotes Release Notes
+
+    @subsection OllamaDataProviderv1_1 OllamaDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection OllamaDataProviderv1_0 OllamaDataProvider v1.0
     - initial release

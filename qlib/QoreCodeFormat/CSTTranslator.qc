@@ -137,7 +137,8 @@ public class CSTTranslator {
             case "throw_statement":
                 return translateThrowStmt(node);
             case "rethrow_statement":
-                return {"nodetype": ANT_Statement, "kind": ASK_Rethrow, "loc": node.loc};
+                # a rethrow can give a new error, description and argument, as a throw does
+                return translateThrowStmt(node) + {"kind": ASK_Rethrow};
             case "break_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Break, "loc": node.loc};
             case "continue_statement":
@@ -160,6 +161,8 @@ public class CSTTranslator {
             case "assert_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Assert, "loc": node.loc};
             case "debug_statement":
+            # @discard(expr); is kept as written, as @debug(...); is
+            case "discard_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Debug, "loc": node.loc};
             case "context_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Context, "loc": node.loc};
@@ -465,39 +468,31 @@ public class CSTTranslator {
         int endLine = rightNode.loc.start_line;
         int endCol = rightNode.loc.start_column;
 
-        # Extract the text between left end and right start
-        string between = "";
-        if (opLine == endLine && opLine < sourceLines.size()) {
-            string line = sourceLines[opLine];
-            if (opCol < line.size() && endCol <= line.size()) {
-                between = trim(source_substr(line, opCol, endCol));
-            }
-        } else if (opLine < sourceLines.size()) {
-            # Multi-line: first check left line after left end
-            string line = sourceLines[opLine];
-            if (opCol < line.size()) {
-                between = trim(source_substr(line, opCol));
-                # Strip inline comment (# ...) that may follow the operator
-                *list<string> m = (between =~ x/^([^#]+)/);
-                if (exists m) {
-                    between = trim(m[0]);
-                }
-            }
-            # If not found on left line, check right node's line before right start
-            # (operator-leading style: operator is at start of continuation line)
-            if (between == "" && endLine < sourceLines.size()) {
-                string rightLine = sourceLines[endLine];
-                if (endCol <= rightLine.size()) {
-                    between = trim(source_substr(rightLine, 0, endCol));
-                }
-            }
-        }
-
+        # The text between the end of the left operand and the start of the right one
+        string between = getCodeBetween(opLine, opCol, endLine, endCol);
         if (between != "") {
             return between;
         }
         throw "CST-TRANSLATOR-ERROR", sprintf("cannot extract binary operator from source at %s "
             "(left end: %d:%d, right start: %d:%d)", formatLoc(node.loc), opLine, opCol, endLine, endCol);
+    }
+
+    #! Returns the code between two 0-based source positions, which can be on different lines, without its comments
+    /** Comments can come before or after an operator on any of the lines; an operator never contains '#'
+    */
+    private string getCodeBetween(int startLine, int startCol, int endLine, int endCol) {
+        string between = "";
+        for (int ln = startLine; ln <= endLine && ln < sourceLines.size(); ++ln) {
+            string line = sourceLines[ln];
+            int from = ln == startLine ? startCol : 0;
+            int to = ln == endLine ? endCol : line.size();
+            if (from < to && from < line.size()) {
+                between += source_substr(line, from, to) + "\n";
+            }
+        }
+        # block comments, then line comments
+        between = regex_subst(between, "/\\*.*?\\*/", " ", RE_Global | RE_DotAll);
+        return trim(regex_subst(between, "#[^\\n]*", "", RE_Global));
     }
 
     #! Translate an expression CST node to old AST format
@@ -587,13 +582,13 @@ public class CSTTranslator {
             case "regex":
                 return translateRegex(node);
             case "regex_literal":
-                return translateRegexLiteral(node);
+                return markBraceRegex(node, translateRegexLiteral(node));
             case "regex_subst":
-                return translateRegexSubst(node);
+                return markBraceRegex(node, translateRegexSubst(node));
             case "regex_trans":
-                return translateRegexTrans(node);
+                return markBraceRegex(node, translateRegexTrans(node));
             case "regex_extract":
-                return translateRegexExtract(node);
+                return markBraceRegex(node, translateRegexExtract(node));
             case "string_concatenation":
                 return translateStringConcat(node);
             case "new_expression":
@@ -955,6 +950,39 @@ public class CSTTranslator {
         if (exists mods) {
             result.modifiers = mods;
         }
+        # the parameters of a copy method are children of the method (its grammar has no parameter list)
+        list<hash<auto>> params = ();
+        *hash<auto> lastParamLoc;
+        foreach hash<auto> child in (node.children ?? ()) {
+            if (child.type == "parameter") {
+                lastParamLoc = child.loc;
+                *hash<auto> param = translateParameter(child);
+                if (exists param) {
+                    params += param;
+                }
+            }
+        }
+        {
+            # the varargs marker is an anonymous token after the last parameter, before the body
+            *hash<auto> varargs = getVarargs(lastParamLoc, node.loc, body ? body.loc.start_line : node.loc.end_line,
+                body ? body.loc.start_column : node.loc.end_column);
+            if (varargs) {
+                params += varargs;
+            }
+        }
+        if (params) {
+            result.params = {
+                "nodetype": ANT_Expression,
+                "kind": AEK_List,
+                "elements": params,
+                "loc": {
+                    "start_line": params[0].loc.start_line,
+                    "start_column": params[0].loc.start_column,
+                    "end_line": params[-1].loc.end_line,
+                    "end_column": params[-1].loc.end_column,
+                },
+            };
+        }
         if (exists body) {
             result.body = translateNode(body);
         }
@@ -1156,9 +1184,17 @@ public class CSTTranslator {
             if (exists typeNode) {
                 result.typeName = {"name": extractText(typeNode)};
             }
-            # Only a name with an optional value is formatted; a declarator with constructor arguments or a
-            # member path is emitted as written
-            if (!exists nameNode || declarator.children.size() != (exists valueNode ? 2 : 1)) {
+            # A name with an optional value or with constructor arguments is formatted; a declarator with a member
+            # path is emitted as written
+            *hash<auto> argList = findType(declarator, "argument_list");
+            if (exists nameNode && exists argList && declarator.children.size() == 2) {
+                result.ctorArgs = translateArgumentList(argList);
+                # the call's location: from the name to the end of the arguments
+                result.ctorLoc = nameNode.loc + {
+                    "end_line": argList.loc.end_line,
+                    "end_column": argList.loc.end_column,
+                };
+            } else if (!exists nameNode || declarator.children.size() != (exists valueNode ? 2 : 1)) {
                 result.verbatim = True;
             } else if (exists valueNode) {
                 result.assignOp = extractBinaryOp(declarator, nameNode, valueNode);
@@ -1205,6 +1241,12 @@ public class CSTTranslator {
             }
             if (exists mDefault) {
                 m."init" = translateExpression(mDefault);
+            }
+            # a member with constructor arguments (T x(); T x(args)) has a default value of its own
+            *hash<auto> argList = findType(member, "argument_list");
+            if (exists argList && exists mName) {
+                m.ctorArgs = translateArgumentList(argList);
+                m.ctorLoc = mName.loc + {"end_line": argList.loc.end_line, "end_column": argList.loc.end_column};
             }
             members += m;
         }
@@ -1309,6 +1351,7 @@ public class CSTTranslator {
             attrs += {
                 "key": exists aName ? getIdentName(aName) : "",
                 "value": exists aValue ? translateExpression(aValue) : NOTHING,
+                "loc": attr.loc,
             };
         }
 
@@ -1473,15 +1516,14 @@ public class CSTTranslator {
         *hash<auto> typeNode = findField(node, "type");
         *hash<auto> varNode = findField(node, "variable");
         *hash<auto> bodyNode = findField(node, "body");
-        # Source expression: the child with no field attribute.
-        # getNodesInfo() returns only named children: type(field), variable(field), expr(no field), body(field)
-        # The source expression is the only child without a field assignment.
-        *hash<auto> sourceNode;
-        if (exists node.children) {
-            foreach hash<auto> child in (node.children) {
-                if (!exists child.field) {
-                    sourceNode = child;
-                    break;
+        # Source expressions: the children with no field attribute; the parentheses of a foreach statement hold one
+        # or more comma-separated expressions
+        list<hash<auto>> sources = ();
+        foreach hash<auto> child in (node.children ?? ()) {
+            if (!exists child.field) {
+                *hash<auto> expr = translateExpression(child);
+                if (exists expr) {
+                    sources += expr;
                 }
             }
         }
@@ -1497,8 +1539,22 @@ public class CSTTranslator {
             "value": valueExpr,
             "loc": node.loc,
         };
-        if (exists sourceNode) {
-            result.source = translateExpression(sourceNode);
+        if (sources.size() == 1) {
+            result.source = sources[0];
+        } else if (sources) {
+            # several expressions are the elements of a list, whose parentheses are those of the statement
+            result.source = {
+                "nodetype": ANT_Expression,
+                "kind": AEK_List,
+                "elements": sources,
+                "foreachList": True,
+                "loc": {
+                    "start_line": sources[0].loc.start_line,
+                    "start_column": sources[0].loc.start_column,
+                    "end_line": sources[-1].loc.end_line,
+                    "end_column": sources[-1].loc.end_column,
+                },
+            };
         }
         if (exists bodyNode) {
             result.statement = translateNode(bodyNode);
@@ -1571,6 +1627,15 @@ public class CSTTranslator {
             };
             if (exists caseExpr) {
                 caseNode.caseExpr = caseExpr;
+            }
+            # case =~ /re/: and case !~ /re/: (which inverts the match) have their operator as an anonymous token
+            # between the case keyword and the regex
+            if (exists caseValue) {
+                *string regexOp = (getCodeBetween(sc.loc.start_line, sc.loc.start_column, caseValue.loc.start_line,
+                    caseValue.loc.start_column) =~ x/^case\s*([=!]~)$/)[0];
+                if (regexOp) {
+                    caseNode.regexOp = regexOp;
+                }
             }
             if (caseStmts.size() > 0) {
                 caseNode.statements = {
@@ -1856,17 +1921,10 @@ public class CSTTranslator {
         if (exists opNode) {
             op = exists opNode.text ? opNode.text : extractText(opNode);
         } else if (exists operandNode) {
-            # operator is anonymous token — extract from source between node start and operand start
-            int opLine = node.loc.start_line;
-            int opCol = node.loc.start_column;
-            int endLine = operandNode.loc.start_line;
-            int endCol = operandNode.loc.start_column;
-            if (opLine == endLine && opLine < sourceLines.size()) {
-                string line = sourceLines[opLine];
-                if (opCol < line.size() && endCol <= line.size()) {
-                    op = trim(source_substr(line, opCol, endCol));
-                }
-            }
+            # operator is anonymous token — extract from source between node start and operand start, which can be on a
+            # later line
+            op = getCodeBetween(node.loc.start_line, node.loc.start_column, operandNode.loc.start_line,
+                operandNode.loc.start_column);
         }
 
         string opName = mapUnaryOp(op);
@@ -1892,16 +1950,8 @@ public class CSTTranslator {
             op = exists opNode.text ? opNode.text : extractText(opNode);
         } else if (exists operandNode) {
             # operator is anonymous token — extract from source between operand end and node end
-            int opLine = operandNode.loc.end_line;
-            int opCol = operandNode.loc.end_column;
-            int endLine = node.loc.end_line;
-            int endCol = node.loc.end_column;
-            if (opLine == endLine && opLine < sourceLines.size()) {
-                string line = sourceLines[opLine];
-                if (opCol < line.size() && endCol <= line.size()) {
-                    op = trim(source_substr(line, opCol, endCol));
-                }
-            }
+            op = getCodeBetween(operandNode.loc.end_line, operandNode.loc.end_column, node.loc.end_line,
+                node.loc.end_column);
         }
 
         string opName;
@@ -2166,22 +2216,30 @@ public class CSTTranslator {
         # Distinguish cast<Type>(expr) from <Type>expr (hashdecl hash init)
         # Check if source starts with "cast" or "<"
         bool isHashdeclHash = False;
+        # hash<Type>{...}: the typed hash form that names the hash type
+        bool hashPrefix = False;
         int startLine = node.loc.start_line;
         int startCol = node.loc.start_column;
         if (startLine < sourceLines.size()) {
             string line = sourceLines[startLine];
             if (startCol < line.size()) {
                 isHashdeclHash = line[startCol] == "<";
+                if (!isHashdeclHash && source_substr(line, startCol, startCol + 4) == "hash") {
+                    isHashdeclHash = hashPrefix = True;
+                }
             }
         }
 
         if (isHashdeclHash) {
-            # <Type>{...} hashdecl hash init
+            # <Type>{...} or hash<Type>{...} hashdecl hash init
             hash<auto> result = {
                 "nodetype": ANT_Expression,
                 "kind": AEK_HashdeclHash,
                 "loc": node.loc,
             };
+            if (hashPrefix) {
+                result.hashPrefix = True;
+            }
             if (exists typeNode) {
                 result."hashdecl" = {"name": extractText(typeNode)};
             }
@@ -2411,6 +2469,14 @@ public class CSTTranslator {
         return result;
     }
 
+    #! Marks a regex in a brace form (ex: @c m{...}i), which is emitted as written
+    private hash<auto> markBraceRegex(hash<auto> node, hash<auto> regex) {
+        if (extractText(node) =~ /^(m|s|x|tr)\{/) {
+            regex.verbatim = True;
+        }
+        return regex;
+    }
+
     private hash<auto> translateRegex(hash<auto> node) {
         # regex node wraps a child: regex_literal, regex_subst, regex_trans, regex_extract
         if (exists node.children && node.children.size() > 0) {
@@ -2454,6 +2520,8 @@ public class CSTTranslator {
             "dotAll": (flags =~ /s/) ? True : False,
             "multiline": (flags =~ /m/) ? True : False,
             "global": (flags =~ /g/) ? True : False,
+            "unicode": (flags =~ /u/) ? True : False,
+            "ungreedy": (flags =~ /U/) ? True : False,
             "extractRegex": isExtract,
             "loc": node.loc,
         };
@@ -2483,6 +2551,8 @@ public class CSTTranslator {
                 "dotAll": (flags =~ /s/) ? True : False,
                 "multiline": (flags =~ /m/) ? True : False,
                 "global": (flags =~ /g/) ? True : False,
+                "unicode": (flags =~ /u/) ? True : False,
+                "ungreedy": (flags =~ /U/) ? True : False,
                 "loc": node.loc,
             };
         }
@@ -2856,12 +2926,39 @@ public class CSTTranslator {
                 params += translated;
             }
         }
+        # the varargs marker is an anonymous token after the last parameter
+        *hash<auto> varargs = getVarargs(paramNodes ? paramNodes[-1].loc : NOTHING, node.loc, node.loc.end_line,
+            node.loc.end_column);
+        if (varargs) {
+            params += varargs;
+        }
 
         return {
             "nodetype": ANT_Expression,
             "kind": AEK_List,
             "elements": params,
             "loc": node.loc,
+        };
+    }
+
+    #! Returns a name expression for the varargs marker \c ... of a parameter list, if the code after its last
+    #! parameter (or after its start, if it has none) and before the given end has one
+    /** @param lastParam the location of the last parameter, if any
+        @param list the location of the parameter list (or of the declaration that has the parameters)
+        @param endLine the line of the end of the parameters
+        @param endCol the column of the end of the parameters
+    */
+    private *hash<auto> getVarargs(*hash<auto> lastParam, hash<auto> list, int endLine, int endCol) {
+        int startLine = lastParam ? lastParam.end_line : list.start_line;
+        int startCol = lastParam ? lastParam.end_column : list.start_column;
+        if (getCodeBetween(startLine, startCol, endLine, endCol) !~ /\.\.\./) {
+            return;
+        }
+        return {
+            "nodetype": ANT_Expression,
+            "kind": AEK_Name,
+            "name": {"name": "..."},
+            "loc": {"start_line": endLine, "start_column": endCol, "end_line": endLine, "end_column": endCol},
         };
     }
 
@@ -2984,6 +3081,71 @@ public class CSTTranslator {
         return result;
     }
 
+    #! Translates a declaration whose name has a member path or subscripts before its value
+    /** lib/parser.ypp accepts a member path and subscripts after a declared name: <tt>hash<auto> h.a = v</tt>,
+        <tt>hash<auto> h{k} = v</tt>, <tt>list<auto> l[i] = v</tt>.  The declaration with its path is kept as written,
+        up to the assignment operator; a path that is not on the line of the value is kept as written with its value
+
+        @param declarator the variable_declarator node
+        @param nameNode its name
+        @param valueNode its value
+        @param declLoc the location of the declaration up to the end of the name
+        @param wholeLoc the location of the declaration with its value
+        @param modifiers the modifiers of the declaration
+
+        @return the translated declaration, or nothing if the name has no path
+    */
+    private *hash<auto> translateDeclaredPath(hash<auto> declarator, hash<auto> nameNode, hash<auto> valueNode,
+            hash<auto> declLoc, hash<auto> wholeLoc, *string modifiers) {
+        # the last child before the value: the last part of the path after the name
+        *hash<auto> lastPathNode;
+        foreach hash<auto> child in (declarator.children) {
+            if (child.field != "value" && child.field != "name") {
+                lastPathNode = child;
+            }
+        }
+        if (!exists lastPathNode) {
+            return;
+        }
+        hash<auto> result;
+        int pathLine = lastPathNode.loc.end_line;
+        if (pathLine == valueNode.loc.start_line && pathLine < sourceLines.size()) {
+            # the closing bracket of the last part is an anonymous token between it and the operator
+            string gap = source_substr(sourceLines[pathLine], lastPathNode.loc.end_column,
+                valueNode.loc.start_column);
+            *list<*string> m = gap =~ x/^(\s*[\]})])?\s*=\s*$/;
+            if (exists m) {
+                result = {
+                    "nodetype": ANT_Expression,
+                    "kind": AEK_Assignment,
+                    "left": {
+                        "nodetype": ANT_Expression,
+                        "kind": AEK_Decl,
+                        "loc": declLoc + {
+                            "end_line": pathLine,
+                            "end_column": lastPathNode.loc.end_column + (m[0] ?? "").size(),
+                        },
+                    },
+                    "right": translateExpression(valueNode),
+                    "loc": wholeLoc,
+                };
+                if (exists modifiers) {
+                    result.left.modifiers = modifiers;
+                }
+                return result;
+            }
+        }
+        result = {
+            "nodetype": ANT_Expression,
+            "kind": AEK_Decl,
+            "loc": wholeLoc,
+        };
+        if (exists modifiers) {
+            result.modifiers = modifiers;
+        }
+        return result;
+    }
+
     private hash<auto> translateVarDeclarator(hash<auto> node) {
         *hash<auto> nameNode = findField(node, "name");
         *hash<auto> valueNode = findField(node, "value");
@@ -2991,6 +3153,12 @@ public class CSTTranslator {
         if (exists valueNode) {
             # AEK_Decl loc must cover only the name, not the "= value" part
             hash<auto> declLoc = exists nameNode ? nameNode.loc : node.loc;
+            if (exists nameNode) {
+                *hash<auto> pathExpr = translateDeclaredPath(node, nameNode, valueNode, nameNode.loc, node.loc);
+                if (exists pathExpr) {
+                    return pathExpr;
+                }
+            }
             hash<auto> declExpr = {
                 "nodetype": ANT_Expression,
                 "kind": AEK_Decl,
@@ -3080,6 +3248,13 @@ public class CSTTranslator {
                 if (isConst) {
                     declExpr.modifiers = "const";
                 }
+                if (exists nameNode) {
+                    *hash<auto> pathExpr = translateDeclaredPath(declarator, nameNode, valueNode, declLoc, node.loc,
+                        isConst ? "const" : NOTHING);
+                    if (exists pathExpr) {
+                        return pathExpr;
+                    }
+                }
 
                 # Extract operator between name and value from source text
                 # to detect compound assignments (+=, -=, etc.)
@@ -3125,6 +3300,27 @@ public class CSTTranslator {
                     "op": mapCompoundAssignOp(op),
                     "left": declExpr,
                     "right": translateExpression(valueNode),
+                    "loc": node.loc,
+                };
+            }
+            # an object declared with constructor arguments (Type name(args)) is formatted as a call whose target is
+            # the declaration
+            *hash<auto> argList = findType(declarator, "argument_list");
+            if (exists argList && exists nameNode && !isConst && declarator.children.size() == 2) {
+                hash<auto> declLoc = nameNode.loc;
+                if (exists typeNode) {
+                    declLoc.start_line = typeNode.loc.start_line;
+                    declLoc.start_column = typeNode.loc.start_column;
+                }
+                return {
+                    "nodetype": ANT_Expression,
+                    "kind": AEK_Call,
+                    "target": {
+                        "nodetype": ANT_Expression,
+                        "kind": AEK_Decl,
+                        "loc": declLoc,
+                    },
+                    "args": translateArgumentList(argList),
                     "loc": node.loc,
                 };
             }

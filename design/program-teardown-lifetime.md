@@ -113,6 +113,27 @@ after `ptid` is set (under `plock`; it must not wait).  `dbg_hold_program_teardo
 `dbg_wait_program_teardown_held()` and `dbg_continue_program_teardown()` use it to enter a Program from another
 thread exactly between steps 2 and 3 (`examples/test/qore/classes/Program/program-teardown-entry.qtest`).
 
+## The namespaces keep the Program allocated
+
+The `QoreProgram` object is freed with its last dependency reference (`qore_program_private::depDeref()`).  Its root
+namespace points to it (`qore_root_ns_private::pgm`), and every declaration in the namespace tree finds its Program
+through it (`TypedHashDecl::getProgram()`, `getProgramDepRef()`, `QoreEnumDecl::getProgram()`,
+`QoreNamespace::getProgram()`).  The namespaces are destroyed only by `qore_program_private::del()`, when the Program
+is cleared.  So the namespace tree holds a dependency reference of its own: the constructor takes it once `RootNS`
+exists, and `del()` releases it right after it has deleted `RootNS` (qore#8902).  A caller of `del()` always holds
+another dependency reference there (a reference to the Program, which keeps its own dependency reference, or that
+dependency reference itself while `clear()` runs), so this release never frees the Program in the middle of `del()`.
+`~qore_program_private()` asserts that `RootNS` is gone.
+
+`QoreProgram::deref()` without an exception sink releases the last reference without clearing the Program: it runs
+none of the Program's code (it is called with locks held and from threads that must not wait for the Program's
+threads, such as the release of a temporary reference) and so cannot raise an exception.  Such a Program keeps its
+namespaces, and they keep it allocated: it is never destroyed, as a Program whose code (user variants, classes) holds
+dependency references is not.  Without the namespaces' reference, a Program with no such code (nothing parsed, only
+declarations, or parsed in a thread that has ended, whose record of the Program held the last dependency reference, see
+`ThreadProgramData::saveProgram()`) would be freed while its namespaces still point to it.
+`examples/test/qore/classes/Program/program-deref-no-sink.qtest` runs the embedding test that checks this.
+
 ## Code of a class called from another Program
 
 A Program that inherits a public class runs the class's code in the Program that defines it (its source Program,
@@ -246,7 +267,8 @@ options), but not the function-local statics LLVM creates during its first compi
 
 `examples/test/ir/BgCompileTeardownDetach.qtest` tests it with the debug build's holds of the compile thread
 (`dbg_hold_bg_compile()` at the start of the lowering, at the start of the LLVM phase, at its end, before the result
-is installed, or in `finishBgCompileWork()` before it releases the work (`"finish"`), with
+is installed, in `finishBgCompileWork()` before it clears the compile in progress (`"finish"`), or after it
+(`"done"`), with
 `dbg_wait_bg_compile_held()`, `dbg_continue_bg_compile()` and `dbg_wait_bg_compile_teardown_waiting()`) and the count
 of discarded compiles (`dbg_get_bg_compile_discarded_count()`).
 A hold belongs to the Program that armed it (`QoreJIT::dbg_bg_hold_pgm`).  The teardown of that Program
@@ -262,6 +284,17 @@ calls it to end its holds whatever happened.  All of this state is protected by 
 taken with it.  `examples/test/ir/BgCompileHoldTeardown.qtest` tests it.
 `examples/test/ir/jit-code-release/BgCompileIdleDetached.qtest` holds a detached compile at `"finish"` and checks with
 `dbg_bg_compile_idle()` (the predicate of `waitForBgCompileQueue()`) that the compiler is not idle there (qore#7831).
+
+The compiler is idle (`waitForBgCompileQueue()`, `dbg_wait_bg_compile_idle()`) only once the compile thread has
+released the compile lock after the last work item: a claimed item stays in `bg_active_work` until the thread's
+`ActiveWorkRelease` guard, declared before the lock in the thread loop, calls `releaseBgActiveWork()` after the lock
+is released, so a thread that waited for the idle compiler finds the compile lock free.  The compile thread cleared
+the count in `finishBgCompileWork()` while it still held the lock until the end of its loop iteration, and a
+synchronous recompile that does not wait for the lock (`dbg_jit_recompile_native_code()`, `attemptJITRecompilation()`)
+then installed no native code (`make_native()` of `qore/functions/call-local-alloc-failure` failed so under load;
+qore#8653).  `examples/test/ir/jit-code-release/BgCompileIdleLockFree.qtest` holds the compile at `"done"`, where the
+thread holds the lock and the work is counted, and checks that the compiler is not idle there and that the function is
+compiled to native code once the wait for the idle compiler returns.
 
 ## Caches that outlive their objects
 

@@ -254,8 +254,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # the user name and password that the subtype logs in with: those in the URL, else those of the options that
         # the subtype is given
         *hash<auto> ropts = getRealOptions();
-        list<auto> users = (urlh.username ?? ropts.username,);
-        list<auto> passwords = (urlh.password ?? ropts.password,);
+        list<auto> users = (decode_url_userinfo(urlh.username, False, "FTP-URL-ERROR") ?? ropts.username,);
+        list<auto> passwords = (decode_url_userinfo(urlh.password, True, "FTP-URL-ERROR") ?? ropts.password,);
         foreach string key in (("username", "password")) {
             auto v = constructor_options{key};
             if (exists v && v !== "" && !isSubtypeTargetValue(v, key == "username" ? users : passwords)) {
@@ -299,6 +299,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         hash<UrlInfo> u;
         try {
             u = parse_url(cast<string>(v));
+            if (exists u.password) {
+                u.password = decode_url_userinfo(u.password, True, "FTP-URL-ERROR");
+            }
+            if (exists u.username) {
+                u.username = decode_url_userinfo(u.username, False, "FTP-URL-ERROR");
+            }
         } catch (hash<ExceptionInfo> ex) {
             throwSubtypeTargetError(subtype, "url");
         }
@@ -407,7 +413,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string url = self.url;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password,
+            url = sprintf("%s://%s:%s@%s", urlh.protocol, encode_url(opts.username, True), encode_url(opts.password, True),
                 format_url_host(urlh.host));
             if (urlh.port) {
                 url += sprintf(":%d", urlh.port);
@@ -455,8 +461,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             rtpath += rtopts.path_add;
         }
 
-        *string username = urlh.username;
-        *string password = urlh.password;
+        *string username = decode_url_userinfo(urlh.username, False, "FTP-URL-ERROR");
+        *string password = decode_url_userinfo(urlh.password, True, "FTP-URL-ERROR");
         if (opts.username.val() && opts.password.val() && (!username.val() || !password.val())) {
             username = opts.username;
             password = opts.password;
@@ -501,7 +507,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
             AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
-            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
+            authority = sprintf("%s:%s@%s", encode_url(opts.username, True), encode_url(opts.password, True), host);
         } else if (urlh.username.val() && urlh.password.val()) {
             AbstractConnection::checkFileLocationUserInfo(name, urlh.username, urlh.password);
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);

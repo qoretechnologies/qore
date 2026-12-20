@@ -31,7 +31,7 @@
 %modern
 
 module Mime {
-    version = "1.9";
+    version = "1.10";
     desc = "Mime module providing MIME-related definitions";
     author = "David Nichols";
     url = "http://qore.org";
@@ -108,6 +108,15 @@ printf("%y: header word b: %y\n", mime_decode_header(mime_encode_header_word_b(s
 */
 /** @page mimereleasenotes Release Notes
 
+
+    @section mime_1_10 v1.10
+    - every method of @ref Mime::MultiPartFormDataMessage "MultiPartFormDataMessage" that adds a part raises
+      \c PART-ERROR for a part name, filename or content type with a NUL, CR or LF character, which would end the
+      part header line; a filename was only escaped, and
+      @ref Mime::MultiPartFormDataMessage::addRepeatedPart() "addRepeatedPart()" with a hash did not check the name
+      (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+    - a part that @ref Mime::MultiPartFormDataMessage "MultiPartFormDataMessage" refuses does not take its name, so
+      that a part with the same name can still be added
 
     @section mime_1_9 v1.9
     - @ref Mime::MultiPartFormDataMessage::parseMessageParts() "parseMessageParts()" reads text or binary form
@@ -3199,6 +3208,7 @@ hash: (2 members)
         splicePart(data mime_data, string name, *hash<auto> hdr) {
             checkPartName(name);
             splicePartIntern(mime_data, getPartHeader(name, NOTHING, NOTHING, hdr));
+            parts{name} = True;
         }
 
         #! adds a message part to the start of the list
@@ -3209,22 +3219,24 @@ hash: (2 members)
             @param hdr an optional hash of headers for the part
 
             @throw MULTIPART-FORMDATA-ERROR the name parameter is empty or conflicts with an existing part name; empty filename or content_type arguments
-            @throw PART-ERROR the name contains a NUL, CR or LF character
+            @throw PART-ERROR the name, filename or content type contains a NUL, CR or LF character
          */
         splicePart(data mime_data, string name, string filename, string content_type, *hash<auto> hdr) {
             checkPartName(name);
             splicePartIntern(mime_data, getPartHeader(name, filename, content_type, hdr));
+            parts{name} = True;
         }
 
         #! adds a message part to the start of the list
         /** @param h the information for this part
 
             @throw MULTIPART-FORMDATA-ERROR the name parameter is empty or conflicts with an existing part name; empty filename or content_type arguments
-            @throw PART-ERROR the name contains a NUL, CR or LF character
+            @throw PART-ERROR the name, filename or content type contains a NUL, CR or LF character
          */
         splicePart(hash<FormDataMessageInfo> h) {
             checkPartName(h.name);
             splicePartIntern(h.body, getPartHeader(h.name, h.filename, h.hdr."Content-Type" ?? h.hdr."content-type", h.hdr - ("Content-Type", "content-type")));
+            parts{h.name} = True;
         }
 
         #! adds a message part to the end of the list
@@ -3238,6 +3250,7 @@ hash: (2 members)
         addPart(data mime_data, string name, *hash<auto> hdr) {
             checkPartName(name);
             addPartIntern(mime_data, getPartHeader(name, NOTHING, NOTHING, hdr));
+            parts{name} = True;
         }
 
         #! adds a message part to the end of the list
@@ -3248,11 +3261,12 @@ hash: (2 members)
             @param hdr an optional hash of headers for the part
 
             @throw MULTIPART-FORMDATA-ERROR the name parameter is empty or conflicts with an existing part name; empty filename or content_type arguments
-            @throw PART-ERROR the name contains a NUL, CR or LF character
+            @throw PART-ERROR the name, filename or content type contains a NUL, CR or LF character
          */
         addPart(data mime_data, string name, string filename, string content_type, *hash<auto> hdr) {
             checkPartName(name);
             addPartIntern(mime_data, getPartHeader(name, filename, content_type, hdr));
+            parts{name} = True;
         }
 
         #! adds a message part to the end of the list, allowing the part name to be repeated
@@ -3280,14 +3294,14 @@ hash: (2 members)
             }
             # the name is part of the Content-Disposition header line and a key
             check_line_text(name, "MIME form-data part name", "PART-ERROR");
-            parts{name} = True;
             addPartIntern(mime_data, getPartHeader(name, NOTHING, NOTHING, hdr));
+            parts{name} = True;
         }
 
         #! Adds a named file or field while allowing repeated form names
         /** @param h the part body, name, optional filename, and headers
             @throw MULTIPART-FORMDATA-ERROR the part name is empty, or a filename has no content type
-            @throw PART-ERROR the name contains a NUL, CR or LF character
+            @throw PART-ERROR the name, filename or content type contains a NUL, CR or LF character
             @note Use MultiPartMessage::parseBody() to retain all parts when decoding repeated names.
             @since %Mime 1.9
         */
@@ -3295,21 +3309,23 @@ hash: (2 members)
             if (h.name.empty()) {
                 throw "MULTIPART-FORMDATA-ERROR", "missing name of the part";
             }
+            # the name is checked by getPartHeader()
             hash<auto> hdr = getPartHeader(h.name, h.filename, h.hdr."Content-Type" ?? h.hdr."content-type",
                 h.hdr - ("Content-Type", "content-type"));
-            parts{h.name} = True;
             addPartIntern(h.body, hdr);
+            parts{h.name} = True;
         }
 
         #! adds a message part to the end of the list
         /** @param h the information for this part
 
             @throw MULTIPART-FORMDATA-ERROR the name parameter is empty or conflicts with an existing part name; empty filename or content_type arguments
-            @throw PART-ERROR the name contains a NUL, CR or LF character
+            @throw PART-ERROR the name, filename or content type contains a NUL, CR or LF character
          */
         addPart(hash<FormDataMessageInfo> h) {
             checkPartName(h.name);
             addPartIntern(h.body, getPartHeader(h.name, h.filename, h.hdr."Content-Type" ?? h.hdr."content-type", h.hdr - ("Content-Type", "content-type")));
+            parts{h.name} = True;
         }
 
         #! returns a hash of the message
@@ -3425,7 +3441,10 @@ hash: (2 members)
             return MultiPartFormDataMessage::makeMessage(parts).serialize();
         }
 
-        #! check for unique part names and adds the part to the unique name hash
+        #! checks that the part name is valid and unique
+        /** the name is added to the unique name hash only after the part is added, so that a part that is
+            refused does not take its name
+        */
         private checkPartName(string name) {
             if (name.empty())
                 throw "MULTIPART-FORMDATA-ERROR", "missing second argument giving the name of the part";
@@ -3433,11 +3452,23 @@ hash: (2 members)
             check_line_text(name, "MIME form-data part name", "PART-ERROR");
             if (parts{name})
                 throw "MULTIPART-FORMDATA-ERROR", sprintf("part %y given twice", name);
-            parts{name} = True;
         }
 
         #! builds the header for the part
+        /** The name and filename are written as escaped quoted-strings, so a double quote or backslash in them
+            cannot end the parameter; a NUL, CR or LF character, which would end the header line, is refused (as
+            in the content type and the other part headers, which are checked when the part is added)
+
+            @throw PART-ERROR the name or filename contains a NUL, CR or LF character
+            @throw MULTIPART-FORMDATA-ERROR a filename is given without a content type
+        */
         private hash getPartHeader(string name, *string filename, *string content_type, *hash<auto> hdr) {
+            # the values of the Content-Disposition header are checked here, for every method that adds a part
+            # (qore#9094)
+            check_line_text(name, "MIME form-data part name", "PART-ERROR");
+            if (exists filename) {
+                check_line_text(filename, "MIME form-data part filename", "PART-ERROR");
+            }
             # make Content-Disposition part header
             string cd = sprintf("%s; name=%y", MPT_FORM_DATA, name);
             if (filename.val()) {

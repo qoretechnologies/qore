@@ -574,7 +574,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 "spop": self,
                 # the operation raises its own timeout errors first; a negative value means no timeout
                 "to": getDeadlineUs() ? getDeadlineWaitMs() + PollTimeoutMs : -1,
-                "owner": "httpclient-request:" + self.uniqueHash(),
+                "owner": "httpclient-request:" + get_object_unique_hash(self),
                 "has_on_complete": True,
             });
         }
@@ -704,7 +704,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     #! Returns the redirect follower, creating it with the first request if necessary
     private HttpRedirectFollower getFollower() {
         if (!rf) {
-            auth = mgr.getRequestAuthenticator(url, opts.credentials);
+            auth = HttpClientIoSocketAccess::getRequestAuthenticator(mgr, url, opts.credentials);
             auth_state = mgr.newRequestState(<HttpClientRequestOptions>{
                 "cookie_jar": opts.cookie_jar,
                 "cookies": opts.cookies,
@@ -780,8 +780,26 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                             auth, \auth_state, !opts.keep_stream), opts.body_streaming, rf.getBody(), io_notifier);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "HTTPCLIENT-NOT-READY") {
-                            # the connection reported itself ready and refused the request; retry the acquisition
-                            remove stream;
+                            # the connection reported itself ready and refused the request, which was not sent; retry
+                            # the acquisition
+                            *HttpClientStreamHandle refused = remove stream;
+                            # a connection that ended (it is draining after a GOAWAY, or closed) refused it: the
+                            # connection manager decides whether the request is sent again, as for the other requests
+                            # that were not sent, which bounds these attempts (qore#9143); before, they were not
+                            # counted at all
+                            if (refused && ex.arg.connection_ended) {
+                                hash<ExceptionInfo> unsent = <ExceptionInfo>{
+                                    "err": ex.arg.err ?? ex.err,
+                                    "desc": ex.arg.desc ?? ex.desc,
+                                    "arg": {"request_sent": False},
+                                };
+                                if (!mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend)) {
+                                    throw unsent.err, unsent.desc, unsent.arg;
+                                }
+                                # the connection had connected: its end is not a failed connection attempt, which
+                                # the next step would count
+                                remove tracked;
+                            }
                             conn_notifier = new EventNotifier();
                             conn_notifier.notify();
                             self_signaled = True;

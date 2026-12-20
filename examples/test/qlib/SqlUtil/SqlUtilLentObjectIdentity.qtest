@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the register of the datasources that the host lends with sqlutil_lend_datasource() is keyed by the engine's identity
+# of the datasource (get_object_unique_hash()), not by a uniqueHash() method that a subclass of the datasource can
+# declare (qore#9539): a datasource that returns the identity of another from its uniqueHash() method neither
+# replaces nor returns the other's lend
+#
+# The "dbitest" mock driver needs no server.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires dbitest
+
+%exec-class SqlUtilLentObjectIdentityTest
+
+#! a datasource that claims the identity of another datasource with its uniqueHash() method
+class ClaimingDatasource inherits Datasource {
+    public {
+        #! the number of calls of uniqueHash()
+        static int calls = 0;
+    }
+
+    private {
+        string claimed;
+    }
+
+    constructor(string connstr, string claimed) : Datasource(connstr) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        ++ClaimingDatasource::calls;
+        return claimed;
+    }
+}
+
+class SqlUtilLentObjectIdentityTest inherits QUnit::Test {
+    public {
+        const ConnStr = "dbitest:u/p@db";
+    }
+
+    constructor() : Test("SqlUtilLentObjectIdentityTest", "1.0") {
+        addTestCase("a datasource that claims the identity of a lent one", \claimTest());
+        set_return_value(main());
+    }
+
+    claimTest() {
+        Program p1(PO_NEW_STYLE);
+        Program p2(PO_NEW_STYLE);
+        Datasource ds(ConnStr);
+        ClaimingDatasource::calls = 0;
+        ClaimingDatasource claiming(ConnStr, get_object_unique_hash(ds));
+        sqlutil_lend_datasource(ds, p1);
+        # the other datasource is lent apart: it does not replace the first one's lend
+        sqlutil_lend_datasource(claiming, p2);
+        # returning the other datasource from the first one's Program returns nothing
+        assertFalse(sqlutil_return_datasource(claiming, p1), "the other datasource was not lent to the first Program");
+        # the first datasource is still lent to its Program, and the other one to its own
+        assertTrue(sqlutil_return_datasource(ds, p1), "the first datasource is still lent to its Program");
+        assertTrue(sqlutil_return_datasource(claiming, p2), "the other datasource is lent to its own Program");
+        assertEq(0, ClaimingDatasource::calls, "the datasource's uniqueHash() is not called");
+    }
+}

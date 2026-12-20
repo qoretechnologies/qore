@@ -39,6 +39,29 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 
+// a change of a pool that every Program shares, such as the worker pool of the queue of a published logger, which the
+// publication freezes (qore#8245): refused to restricted code; a pool that a process-wide registration accepted is
+// checked as any registered object's data change is (code under an isolation domain is refused)
+static int tp_check_change(const QoreObject* self, const char* shared_what, const char* registered_what,
+        ExceptionSink* xsink) {
+    if (qore_check_shared_object_change(self, shared_what, xsink)) {
+        return -1;
+    }
+    return qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, registered_what, xsink);
+}
+
+// a submission of work to a pool that every Program shares: refused to restricted code as tp_check_change() refuses a
+// change, except in an update scope of the pool's own Program that no restricted code was entered in, such as a logger
+// appender of the host that hands a tenant's event to a pool of its own (qore#8245); the task runs under the sandbox
+// that it captures.  The registered-object check applies the same exemption to the shared-object rule that it applies
+// first (the pool of a published logger is shared and registered); the registration rule itself is unchanged
+static int tp_check_submit(const QoreObject* self, ExceptionSink* xsink) {
+    if (qore_check_shared_object_submit(self, "submit a task to the threads of", xsink)) {
+        return -1;
+    }
+    return qore_check_registered_object_submit(self, "submit a task to", xsink);
+}
+
 static void tpt_start_thread(ExceptionSink* xsink, ThreadPoolThread* tpt) {
    tpt->worker(xsink);
 }
@@ -640,6 +663,13 @@ WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 q
     The failures of the retries are not reported again until a worker has been started.  Tasks that still wait when
     the pool stops are canceled as other queued tasks are.
 
+    @par Pools of Published Loggers
+    The publication of a logger (@ref Qore::set_async_io_logger() "set_async_io_logger()") shares every pool that the
+    logger reaches, such as the worker pool of an appender queue: restricted code can then neither submit tasks to the
+    pool nor stop it, and code that a sandbox with an isolation domain governs cannot change it either (see
+    @ref sandbox_published_objects).  Give the logger's queue a pool of its own rather than one that is also lent to
+    restricted code for its own tasks.
+
     @since %Qore 0.8.8
  */
 qclass ThreadPool [dom=THREAD_CLASS; arg=ThreadPool* tp; ns=Qore::Thread];
@@ -761,6 +791,11 @@ tp.stop();
     @throw THREADPOOL-ERROR called from a task of the same pool: stopping the pool waits for all of its workers,
     including the one that runs the calling task, so it would never return; a task can stop its pool from another
     thread (for example with the @ref background "background" operator)
+    @throw SHARED-OBJECT-ERROR the pool is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"; the publication of a logger shares the pools that it reaches), and the calling
+        code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method
 
     @note the pool is also stopped when its object is destroyed; see @ref Qore::Thread::ThreadPool::destructor() "the destructor"
     for a pool that a task of its own releases
@@ -768,6 +803,9 @@ tp.stop();
     @see ThreadPool::stopWait()
  */
 ThreadPool::stop() {
+    if (tp_check_change(self, "stop the threads", "stop the threads of", xsink)) {
+        return QoreValue();
+    }
     if (tp->isOwnWorker()) {
         xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::stop() cannot be called from a task of the same pool: "
             "it waits for all of the pool's workers, including the one that runs the calling task; stop the pool from "
@@ -792,10 +830,18 @@ tp.stopWait();
     @throw THREADPOOL-ERROR called from a task of the same pool: stopping the pool waits for all of its workers,
     including the one that runs the calling task, so it would never return; a task can stop its pool from another
     thread (for example with the @ref background "background" operator)
+    @throw SHARED-OBJECT-ERROR the pool is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"; the publication of a logger shares the pools that it reaches), and the calling
+        code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method
 
     @see ThreadPool::stop()
  */
 ThreadPool::stopWait() {
+    if (tp_check_change(self, "stop the threads", "stop the threads of", xsink)) {
+        return QoreValue();
+    }
     if (tp->isOwnWorker()) {
         xsink->raiseException("THREADPOOL-ERROR", "ThreadPool::stopWait() cannot be called from a task of the same "
             "pool: it waits for all of the pool's workers, including the one that runs the calling task; stop the pool "
@@ -837,8 +883,24 @@ tp.submit(task: sub () { call_function(arg); });
     @throw PERMISSION-DENIED \a task or \a cancel_callback was authored by code that may not use the thread classes
     (@ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES"), also through other code (see
     @ref sandbox_thread_callables; since %Qore 3.0)
+
+    @throw SHARED-OBJECT-ERROR the pool is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"; the publication of a logger shares the pools that it reaches), and the calling
+        code is restricted; except for the code of an update scope that the pool's own Program opened (see
+        @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), such as an appender of
+        a published logger that hands an event that restricted code logged to a pool of its own, as long as no
+        restricted code was entered in the scope, even if it has returned since; the logger opens a scope for each
+        phase of an event, and restricted code that ran in the scope of an earlier phase (a layout that called a
+        restricted event's \c getMessage()) does not end a later one.  The task runs under the sandbox context that it
+        captures when it is submitted
+        (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method
  */
 ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NAMED_ARGS] {
+    if (tp_check_submit(self, xsink)) {
+        return QoreValue();
+    }
     // the tasks run on the pool's threads: code that may not control threads cannot have its code run there, also
     // through a pool that its host lends it or module code that it gives the code to (qore#7056)
     if (qore_check_thread_callable(task, QDOM_THREAD_CLASS, "ThreadPool::submit()", xsink)
@@ -909,6 +971,11 @@ tp.submit(sub () { queued.dec(); doWork(); });
     or \a cancel_callback was authored by code that may not use the thread classes
     (@ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES"), also through other code (see
     @ref sandbox_thread_callables)
+    @throw SHARED-OBJECT-ERROR the pool is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"; the publication of a logger shares the pools that it reaches), and the calling
+        code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method
 
     @note
     - the method can be called from any thread at any time, also while tasks are being submitted; a task that the
@@ -924,6 +991,9 @@ tp.submit(sub () { queued.dec(); doWork(); });
     @since %Qore 3.0
  */
 nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
+    if (tp_check_change(self, "set the task cancel callback", "set the task cancel callback of", xsink)) {
+        return QoreValue();
+    }
     // the callback runs in the pool's thread: code that may not control threads cannot have its code run there
     if (cancel_callback && qore_check_thread_callable(cancel_callback, QDOM_THREAD_CLASS,
             "ThreadPool::setTaskCancelCallback()", xsink)) {
@@ -992,6 +1062,11 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
     or \a error_callback was authored by code that may not use the thread classes
     (@ref Qore::PO_NO_THREAD_CLASSES "PO_NO_THREAD_CLASSES"), also through other code (see
     @ref sandbox_thread_callables)
+    @throw SHARED-OBJECT-ERROR the pool is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"; the publication of a logger shares the pools that it reaches), and the calling
+        code is restricted
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the pool (the publication of a logger
+        does), and code that a sandbox with an isolation domain governs calls the method
 
     @note
     - the method can be called from any thread at any time, also while tasks run; a task that raises an exception
@@ -1003,6 +1078,9 @@ tp.submit(sub () { req.run(); }, NOTHING, req);
     @since %Qore 3.0
  */
 nothing ThreadPool::setTaskErrorCallback(*code error_callback) {
+    if (tp_check_change(self, "set the task error callback", "set the task error callback of", xsink)) {
+        return QoreValue();
+    }
     // the callback runs in the pool's threads: code that may not control threads cannot have its code run there
     if (error_callback && qore_check_thread_callable(error_callback, QDOM_THREAD_CLASS,
             "ThreadPool::setTaskErrorCallback()", xsink)) {

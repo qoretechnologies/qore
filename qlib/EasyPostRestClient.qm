@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module EasyPostRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling EasyPost REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -87,6 +87,10 @@ printf("Addresses: %Y\n", result.body);
     @endcode
 
     @section easypostrestclientrelnotes Release Notes
+
+    @subsection easypostrestclientv1_1 EasyPostRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection easypostrestclientv1_0 EasyPostRestClient v1.0
     - initial release
@@ -285,10 +289,14 @@ public class EasyPostRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, name), attributes, options) {
     }
 
     #! creates the EasyPostRestConnection object
@@ -317,9 +325,7 @@ public class EasyPostRestConnection inherits RestClient::RestConnection {
     /** Constructs the connection URL (EasyPost has only one API endpoint)
     */
     private static hash<auto> getConfig(hash<auto> config) {
-        return config + {
-            "url": DefaultConnectionUrl,
-        };
+        return RestConnection::endpointConfig(config, DefaultConnectionUrl);
     }
 
     #! returns \c "easypostrest"
@@ -368,11 +374,15 @@ public class EasyPostRestConnection inherits RestClient::RestConnection {
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         # update the URL immediately if necessary
-        if (update_options && url != DefaultConnectionUrl) {
+        if (!update_options) {
+            return;
+        }
+        string selected_url = RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, getName());
+        if (url != selected_url) {
             # NOTE: do not update the URL or real URL values here, or the external update will fail, because it will
             # believe that no changes are necessary
             doUpdateOptions(self, {
-                "url": DefaultConnectionUrl,
+                "url": selected_url,
             });
         }
     }
@@ -384,14 +394,14 @@ public class EasyPostRestConnection inherits RestClient::RestConnection {
         @return a @ref EasyPostRestClient object
     */
     private EasyPostRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new EasyPostRestClient(getConnectionOptions(rtopts), !connect);
+        return new EasyPostRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since EasyPostRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new EasyPostRestClientIo(getConnectionOptions(rtopts));
+        return new EasyPostRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

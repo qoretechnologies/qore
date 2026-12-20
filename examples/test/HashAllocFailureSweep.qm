@@ -1,0 +1,317 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file HashAllocFailureSweep.qm runs code with each of its allocations failing in turn and counts the hashes it leaves
+
+/*  HashAllocFailureSweep.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module HashAllocFailureSweep {
+    version = "1.0";
+    desc    = "runs code with each of its allocations failing in turn and counts the hashes it leaves";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+/** Runs code with each of its allocations failing in turn (dbg_fail_allocation(), debug builds of the library only),
+    from the first one on, until it needs no more, and counts the hashes that exist in the process before and after
+    each run (dbg_live_hash_count()): a hash that the library builds and cannot finish must be freed with the members
+    that it has, so each run must either succeed or fail with @c MEMORY-ALLOCATION-ERROR, and leave no hash behind
+    (qoretechnologies/qore#8772).
+
+    The code that is swept is the source of a Program of its own (SweptCode), which runs its code as AST whatever the
+    execution mode of the test: the allocation is armed, the code is run, the allocation is disarmed and the exception
+    raised is examined in that Program, so that a sweep exercises the library's code and the same code in every
+    execution mode.  Native (JIT or AOT) code cannot raise every allocation failure as @c MEMORY-ALLOCATION-ERROR (the
+    values that it makes for literals, for example, cannot fail with it), and a closure keeps the execution mode of the
+    Program that made it, also when another Program calls it.  The test's own code (the setup that SweptCode::call()
+    runs, the counts) runs in the test's execution mode, where no allocation fails.
+
+    The functions exist only in a debug build of the library, whose programs define @c QoreDebug; a test that uses
+    this module skips its cases unless @ref Qore::Option::HAVE_LIBRARY_DEBUGGING is set, and the module raises
+    @c HASH-ALLOC-FAILURE-SWEEP-ERROR in a release build.  The process must run no other thread that creates or frees
+    hashes while a sweep runs, as the count is the process's.  The hashes and objects of the code's synchronous I/O
+    operations, which the async I/O controller can release on a callback worker after a call has returned (the result
+    Queue of a synchronous Socket call, for example), are released before each count: the count waits until the
+    controller is done with them (dbg_async_io_wait_sync_releases()).
+
+    @par Example:
+    @code{.py}
+%requires ../../HashAllocFailureSweep.qm
+
+HashAllocFailureSweep::SweptCode code("sub op() { hash<StatInfo> h = hstat(dir); }", {"dir": "/"});
+hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(HashAllocFailureSweep::HashMember, code);
+assertEq((), r.problems);
+assertGt(0, r.failed);
+    @endcode
+*/
+public namespace HashAllocFailureSweep {
+#! dbg_fail_allocation() fails the given creation of a hash member
+public const HashMember = -1;
+
+#! dbg_fail_allocation() fails the given allocation of a string's or a list's storage
+public const Storage = 0;
+
+#! the runs of a sweep that succeed in a row after which the code needs no more allocations
+/** A run can succeed although an allocation failed in it, when the code handles the failure itself; the allocations
+    that follow it are still made in the runs with the next counts, so a sweep ends only after this many runs in a
+    row have succeeded
+*/
+public const SuccessesToEnd = 20;
+
+#! the runs in a row that must leave hashes for a count to be reported as a leak
+public const LeakRuns = 3;
+
+#! the result of sweep()
+public hashdecl SweepResult {
+    #! the runs that failed with @c MEMORY-ALLOCATION-ERROR
+    int failed = 0;
+
+    #! True if the code succeeded @ref SuccessesToEnd times in a row (it needs no more allocations)
+    bool done = False;
+
+    #! the calls of the code, including the first one, made without a failure, and the runs repeated
+    int calls = 0;
+
+    #! the problems found: a run that raised another exception, or that left hashes (or lists) behind
+    list<string> problems = ();
+}
+
+# the code of a SweptCode's Program that runs the code with an allocation failing (see SweptCode)
+const HarnessSource = "
+*list<string> sub hash_alloc_sweep_run(int kind, int n, *string expected_err, bool setup, bool teardown) {
+    # made without a failure
+    if (setup) {
+        call_function(\"setup\");
+    }
+    # made without a failure, after the code
+    on_exit if (teardown) {
+        call_function(\"teardown\");
+    }
+    # the failure is disarmed in the try block too, so that an allocation after the code cannot fail outside of it
+    try {
+        dbg_fail_allocation(n, kind);
+        if (expected_err) {
+            hash_alloc_sweep_call_expecting(expected_err);
+        } else {
+            op();
+        }
+        dbg_fail_allocation(0, kind);
+    } catch (hash<ExceptionInfo> ex) {
+        dbg_fail_allocation(0, kind);
+        # MEMORY-ALLOCATION-ERROR if it is in the exception's chain
+        *hash<ExceptionInfo> e = ex;
+        while (e) {
+            if (e.err == \"MEMORY-ALLOCATION-ERROR\") {
+                return (e.err, sprintf(\"%s\", e.desc));
+            }
+            e = e.next;
+        }
+        return (sprintf(\"%s\", ex.err), sprintf(\"%s\", ex.desc));
+    }
+    return NOTHING;
+}
+
+# the catch block that takes the expected error is entered while the allocation can still be armed (when the code
+# raised the error before it reached the allocation), so the exception's information can fail there, which raises
+# MEMORY-ALLOCATION-ERROR to hash_alloc_sweep_run()
+sub hash_alloc_sweep_call_expecting(string expected_err) {
+    try {
+        op();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != expected_err) {
+            rethrow;
+        }
+    }
+}
+";
+
+#! the code that sweep() runs: a Program of its own that runs its code as AST
+/** The source must define <tt>sub op()</tt>, the code that is swept, which must release everything that it creates,
+    as it is called many times; it can define <tt>sub setup()</tt>, which is called without a failure before each
+    call of @p op and prepares what the code needs that is not tested (a Program, for example): its hashes are
+    counted, so @p op must release what it prepared; and it can define <tt>sub teardown()</tt>, which is called
+    without a failure after each call of @p op, before the hashes are counted, and waits until what the code started
+    (another thread's handling of a connection, for example) has ended.  The source can define other functions,
+    classes and global variables; the Program is parsed with @c %%modern and the parse options of a Program created
+    with @ref Qore::PO_NEW_STYLE "PO_NEW_STYLE".
+
+    The values that the code uses are made before the sweep and given to the Program as global variables.  An
+    allocation fails in the code's thread only: the allocations of the threads that the code starts are not swept.
+*/
+public class SweptCode {
+    private:internal {
+        Program p;
+        bool has_setup;
+        bool has_teardown;
+    }
+
+    #! parses the source in a new Program that runs its code as AST
+    /** @param source the source of the code, which defines <tt>sub op()</tt>, and can define <tt>sub setup()</tt>
+        and <tt>sub teardown()</tt>
+        @param globals global variables of the Program, set before the code is run: each key is the name of a variable
+        of type @c auto that is declared for the source, and its value is the variable's value
+        @param label the label of the source
+
+        @throw HASH-ALLOC-FAILURE-SWEEP-ERROR in a release build of the library
+    */
+    constructor(string source, *hash<auto> globals, string label = "swept-code") {
+%ifdef QoreDebug
+        p = new Program(PO_NEW_STYLE);
+        p.setExecMode(EM_AST);
+        # the global variables are declared on one line: the source starts on the third line of the Program's code
+        string decl = "%modern\n";
+        foreach string name in (keys globals) {
+            decl += sprintf("our auto %s; ", name);
+        }
+        p.parse(decl + "\n" + source + "\n" + HarnessSource, label);
+        foreach string name in (keys globals) {
+            p.setGlobalVarValue(name, globals{name});
+        }
+        has_setup = p.existsFunction("setup");
+        has_teardown = p.existsFunction("teardown");
+%else
+        throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", "dbg_fail_allocation() exists only in a debug build of the library";
+%endif
+    }
+
+    #! calls a function of the source without a failure, and returns its value
+    auto call(string function_name, ...) {
+        return p.callFunctionArgs(function_name, argv);
+    }
+
+    #! runs the code once with the given allocation failing (0: none); returns the error and the description of the
+    #! exception raised: MEMORY-ALLOCATION-ERROR if it is in the exception's chain
+    *list<string> run(int kind, int n, *string expected_err) {
+        return p.callFunction("hash_alloc_sweep_run", kind, n, expected_err, has_setup, has_teardown);
+    }
+}
+
+#! Runs the code with each of its allocations of the given kind failing in turn, and counts the hashes left
+/** @param kind @ref HashMember or @ref Storage
+    @param code the code to run (see SweptCode)
+    @param max the largest count to fail
+    @param count_hashes False if hashes are not counted: for code whose hashes other threads also create and free
+    meanwhile (as the connection of an HTTP client), whose count is not that of the code; the caller then checks that
+    the objects that the code's hashes refer to are freed
+    @param count_lists if True, the lists in the process are counted with the hashes (when @p count_hashes is True)
+    @param expected_err the error of an exception that the code raises when no allocation fails, which a run that
+    raises it counts as a success: the code then needs no catch block
+
+    The code is called once without a failure first, so that what an API creates the first time that it is called
+    (a cache) is not counted.  A run that leaves hashes is run again, up to @ref LeakRuns times in all: a leak happens
+    again, something created once, or freed by another thread meanwhile, does not.
+*/
+public hash<SweepResult> sub sweep(int kind, SweptCode code, int max = 5000, bool count_hashes = True,
+        bool count_lists = False, *string expected_err) {
+    hash<SweepResult> rv();
+    *list<string> first = code.run(kind, 0, expected_err);
+    if (first) {
+        throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", sprintf("the code fails without an allocation failure: %s: %s",
+            first[0], first[1]);
+    }
+    ++rv.calls;
+    int successes = 0;
+    for (int n = 1; n <= max; ++n) {
+        hash<auto> r = measure(kind, n, code, count_hashes, count_lists, expected_err);
+        ++rv.calls;
+        # hashes that another thread (a server thread of the test, for example) frees or creates meanwhile can change
+        # the count of one run; a leak happens again in each run
+        for (int i = 0; r.leaked > 0 && i < LeakRuns - 1; ++i) {
+            r = measure(kind, n, code, count_hashes, count_lists, expected_err);
+            ++rv.calls;
+        }
+        if (r.err) {
+            successes = 0;
+            if (r.err == "MEMORY-ALLOCATION-ERROR") {
+                ++rv.failed;
+            } else {
+                rv.problems += sprintf("count %d: %s: %s", n, r.err, r.desc);
+            }
+        } else if (++successes == SuccessesToEnd) {
+            rv.done = True;
+        }
+        if (r.leaked > 0) {
+            rv.problems += sprintf("count %d: %d %s left (%s)", n, r.leaked, count_lists
+                ? (r.leaked == 1 ? "hash or list" : "hashes or lists")
+                : (r.leaked == 1 ? "hash" : "hashes"), r.err ?? "succeeded");
+        }
+        if (rv.done) {
+            break;
+        }
+    }
+    return rv;
+}
+
+#! Waits until the async I/O controller is done with the synchronous operations of the calling thread
+/** The references that the controller drops for a synchronous operation after its caller's wait has ended (the
+    result Queue's object of a synchronous Socket call, after the push of the result) are released by a callback
+    worker after the call has returned, so the hashes and objects that they keep can still exist then; they are not
+    the code's, and are released before the hashes are counted (dbg_async_io_wait_sync_releases(), qore#8772)
+*/
+public sub settleIo() {
+%ifdef QoreDebug
+    dbg_async_io_wait_sync_releases();
+%else
+    throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", "dbg_async_io_wait_sync_releases() exists only in a debug build of the "
+        "library";
+%endif
+}
+
+#! Returns the number of hashes in the process
+public int sub liveHashes() {
+%ifdef QoreDebug
+    return dbg_live_hash_count();
+%else
+    throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", "dbg_live_hash_count() exists only in a debug build of the library";
+%endif
+}
+
+#! Returns the number of lists in the process
+public int sub liveLists() {
+%ifdef QoreDebug
+    return dbg_live_list_count();
+%else
+    throw "HASH-ALLOC-FAILURE-SWEEP-ERROR", "dbg_live_list_count() exists only in a debug build of the library";
+%endif
+}
+
+# runs the code once with the given allocation failing, and returns its error and the hashes (and lists) it left
+# the synchronous I/O operations of the code are settled before each count (see settleIo())
+hash<auto> sub measure(int kind, int n, SweptCode code, bool count_hashes, bool count_lists, *string expected_err) {
+    if (count_hashes) {
+        settleIo();
+    }
+    int before = count_hashes ? liveHashes() + (count_lists ? liveLists() : 0) : 0;
+    # the result is returned in a list, which exists when the hashes are counted; it is counted in both counts when
+    # lists are counted
+    *list<string> ex = code.run(kind, n, expected_err);
+    if (count_hashes) {
+        settleIo();
+    }
+    int after = count_hashes ? liveHashes() + (count_lists ? liveLists() : 0) : 0;
+    if (count_lists && ex) {
+        --after;
+    }
+    return {"err": ex[0], "desc": ex[1], "leaked": after - before};
+}
+}

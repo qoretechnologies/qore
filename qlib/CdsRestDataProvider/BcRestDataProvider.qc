@@ -28,7 +28,7 @@ public namespace CdsRestDataProvider {
 public class BcRestDataProvider inherits CdsRestDataProviderBase {
     public {
         #! Business Central-specific constructor options
-        const ConstructorOptions = BaseConstructorOptions + {
+        const ConstructorOptions = BcBaseConstructorOptions + {
             "api": <DataProviderOptionInfo>{
                 "display_name": "API version",
                 "short_desc": "Sets the API version to use",
@@ -96,7 +96,7 @@ public class BcRestDataProvider inherits CdsRestDataProviderBase {
             # for {"cdsrestclient_options": {...}}, and adding a string option would then raise RUNTIME-TYPE-ERROR
             # instead of the real configuration error
             *hash<auto!> opts = options;
-            map opts{$1.key} = ENV{$1.value}, EnvOptions.pairIterator(),
+            map opts{$1.key} = ENV{$1.value}, BcEnvOptions.pairIterator(),
                 exists ENV{$1.value} && !exists opts{$1.key};
             options = opts;
         }

@@ -396,11 +396,25 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
             ("http://a b/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
             ("http://a%zzb/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
             ("http://a<b>/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid host"),
+            # invalid characters in authority userinfo (qore#9082)
+            ("http://a.example\\@b.example/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("//a.example\\@b.example/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("http://user:s3cr3t\\@b.example/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("http://a.example\\x:y@b.example/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("http://a.example\t@b.example/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
+            ("http://a.example\x7f@b.example/x", "HTTP-CLIENT-REDIRECT-ERROR", "has an invalid authority"),
         );
         foreach list<auto> c in (cases) {
             HttpRedirectFollower rf("http://a", "/start", "POST", {"Authorization": "x"}, "body");
             *hash<auto> hdr = exists c[0] ? {"location": c[0]} : {};
-            assertThrows(c[1], c[2], \rf.follow(), (302, NOTHING, hdr), sprintf("%y", c[0]));
+            try {
+                rf.follow(302, NOTHING, hdr);
+                fail(sprintf("%y: expected exception %s", c[0], c[1]));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(c[1], ex.err, sprintf("%y: error code", c[0]));
+                assertRegex(c[2], ex.desc, sprintf("%y: error desc", c[0]));
+                assertEq(-1, ex.desc.find("s3cr3t"), sprintf("%y: password masked in error", c[0]));
+            }
             # a failed redirect does not change the next request
             assertEq("http://a/start", rf.getRequestUrl());
             assertEq("POST", rf.getMethod());

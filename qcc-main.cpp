@@ -2273,7 +2273,7 @@ static std::string aot_metadata_key(const QoreAOTBinaryReader& reader, size_t si
     const char* label = reader.getLabel();
     return std::string(label ? label : "") + "|" + std::to_string(hdr.source_hash)
         + "|" + std::to_string(hdr.flags) + "|" + std::to_string(hdr.feature_flags)
-        + "|" + std::to_string(size);
+        + "|" + std::to_string(hdr.feature_flags2) + "|" + std::to_string(size);
 }
 
 static bool add_aot_metadata_blob(std::vector<AOTDumpMetadataBlob>& blobs,
@@ -2512,6 +2512,16 @@ static void print_module_commands(const std::vector<AOTModuleCommand>& commands)
     printf("    module commands:\n");
     for (const AOTModuleCommand& command : commands) {
         printf("      %%module-cmd(%s) %s\n", command.module.c_str(), command.command.c_str());
+    }
+}
+
+//! prints the second word of required features (qore#8615); no feature of it has a name yet
+static void print_aot_feature_flags2(uint64_t flags) {
+    printf("    features (second word): 0x%016llx\n", static_cast<unsigned long long>(flags));
+    uint64_t unsupported = flags & ~QORE_AOT_SUPPORTED_FEATURES2;
+    if (unsupported) {
+        printf("    unsupported features of the second word in this runtime: 0x%016llx\n",
+            static_cast<unsigned long long>(unsupported));
     }
 }
 
@@ -2961,8 +2971,13 @@ static bool dump_skip_expr_payload(const QoreAOTBinaryReader& reader,
             return dump_skip_string_ref(reader, p, end);
 
         case AOTExprKind::PLUS:
-        case AOTExprKind::SQUARE_BRACKET:
         case AOTExprKind::MINUS:
+            // the timeout flags of the operator (qore#9000), then the operands
+            return dump_skip_bytes(p, end, 1)
+                && dump_skip_inline_expr(reader, p, end, summary, func_name, child_ctx)
+                && dump_skip_inline_expr(reader, p, end, summary, func_name, child_ctx);
+
+        case AOTExprKind::SQUARE_BRACKET:
         case AOTExprKind::MULTIPLY:
         case AOTExprKind::DIVIDE:
         case AOTExprKind::MODULO:
@@ -4449,6 +4464,7 @@ static void dump_aot_metadata_blob(const AOTDumpMetadataBlob& blob, size_t index
     printf("    max opcode: %u (runtime %u)%s\n", hdr.max_opcode_id,
         QORE_IR_MAX_OPCODE, hdr.max_opcode_id <= QORE_IR_MAX_OPCODE ? "" : " MISMATCH");
     print_aot_feature_flags(hdr.feature_flags);
+    print_aot_feature_flags2(hdr.feature_flags2);
 
     std::vector<std::string> deps;
     if (readDependencies(blob.bytes.data(), static_cast<uint32_t>(blob.bytes.size()), deps, error)) {

@@ -28,14 +28,14 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires OpenAiRestClient
 %requires QoreLlmTypes
 
 module GroqRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Groq REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -131,6 +131,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section GroqRestClientRelnotes Release Notes
+
+    @subsection groqrestclientv1_3 GroqRestClient v1.3
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection groqrestclientv1_2 GroqRestClient v1.2
     - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
@@ -373,12 +377,12 @@ public class GroqRestConnection inherits RestClient::RestConnection {
 
     #! Returns a sync REST client object
     private GroqRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GroqRestClient(getConnectionOptions(rtopts), !connect);
+        return new GroqRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable REST client object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GroqRestClientIo(getConnectionOptions(rtopts));
+        return new GroqRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

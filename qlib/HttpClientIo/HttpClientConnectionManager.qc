@@ -1435,7 +1435,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             Mutex al = HttpClientDeferredLog::lock(manager_id_lock);
             on_exit HttpClientDeferredLog::unlock(al);
             owner_id = sprintf("HttpClientConnectionManager:%d:%s",
-                ++next_manager_id, self.uniqueHash());
+                ++next_manager_id, get_object_unique_hash(self));
         }
 
         # Parse proxy URL if provided
@@ -1536,7 +1536,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             cleanupIdleConnectionsIntern();
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "cleanupIdleConnections error: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1722,9 +1722,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the new connection manager
 
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager, which has
-        secrets (proxy credentials, the client key), or this manager is bound to the target of its client for the
-        calling code; or the calling code may not create a connection manager (see
+        @throw PERMISSION-DENIED this manager is bound to the target of its client for the calling code; or the calling
+        code may not create a connection manager (see
         @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
         @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
 
@@ -1765,9 +1764,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Returns a new connection manager with other TLS options; see copyWithTlsOptions() and copyForOtherOrigin()
     private:internal HttpClientConnectionManager copyIntern(hash<auto> tls_opts, bool other_origin) {
-        # the copy has the secrets of the manager for other servers: restricted code that does not own the manager
-        # cannot copy it, also through library code that acts for it
-        checkStateCaller("copy");
         # a manager that is bound to the target of its client for the calling code creates connections only to that
         # target, which a copy for other servers would not be
         if (getBindingProof()) {
@@ -1826,11 +1822,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     }
 
     #! Returns the cookie jar (NOTHING if cookies are disabled)
-    /** @return the CookieJar instance, or NOTHING if \c enable_cookies is False
+    /** The jar's cookies are sent with the requests of every caller of the manager: code that a sandbox restricts and
+        that does not own the manager gets a copy of the jar, so that it reads the cookies but cannot change the jar
+        that the manager uses (see @ref storeResponseCookies(), which refuses such code)
+
+        @param proof the proof of the client that the host's connection created for the calling code, which gets the
+        manager's own jar when the manager is the host's (see HttpClientCreatorProof)
+
+        @return the CookieJar instance (for code that a sandbox restricts and that does not own the manager, a copy of
+        it), or NOTHING if \c enable_cookies is False
     */
     *CookieJar getCookieJar(*HttpClientCreatorProof proof) {
-        checkStateCaller("take the cookie jar of", proof);
-        return cookie_jar;
+        if (!cookie_jar || isStateCaller(proof)) {
+            return cookie_jar;
+        }
+        return cookie_jar.copy();
     }
 
     #! Leases an exclusive connection for a persistent (connection-scoped) session
@@ -1984,6 +1990,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     private:internal checkStateCaller(string what = "change the state of the connections of",
                                       *HttpClientCreatorProof proof) {
+        if (!isStateCaller(proof)) {
+            throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts cannot %s a connection manager that it does "
+                "not own", what);
+        }
+    }
+
+    #! Returns @ref True if the calling code may change the state that the callers of the manager share (qore#7828)
+    /** @return @ref True if the calling code is not restricted by a sandbox, owns the manager, or gives the proof of
+        the manager's owner; see checkStateCaller()
+    */
+    private:internal bool isStateCaller(*HttpClientCreatorProof proof) {
         bool restricted;
         try {
             restricted = SandboxManager::isRestricted();
@@ -1991,26 +2008,24 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             restricted = True;
         }
         if (!restricted) {
-            return;
+            return True;
         }
         # the proof that the host's connection or client holds is given by the module code that creates and watches the
         # client for the code that the connection is lent to; that code cannot take it, and a proof is the host's only
         # if its owner is the manager's (qore#7262)
         if (proof && exists owner_pgm_id && HttpClientCreatorProof::genuine(proof)
             && proof.getOwnerProgramId() == owner_pgm_id) {
-            return;
+            return True;
         }
         *int caller = SandboxManager::getCallerProgramId();
-        if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
-            throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts cannot %s a connection manager that it does "
-                "not own", what);
-        }
+        return exists caller && exists owner_pgm_id && caller == owner_pgm_id;
     }
 
     #! Raises an exception if the cookie jar is the manager's own and the calling code is restricted and does not own the manager
     /** A client that shares the cookie jar of its manager (see
-        @ref RestClientIo::RestClientIo::getCookieJar() "RestClientIo::getCookieJar()") asks before it gives the jar to
-        its caller; a jar of another kind is not checked
+        @ref RestClientIo::RestClientIo::storeClientCookies() "RestClientIo::storeClientCookies()") asks before its
+        caller stores cookies in the jar, which the requests of every caller of the manager send; a jar of another kind
+        is not checked
 
         @param jar the cookie jar
 
@@ -2021,26 +2036,35 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     checkCookieJar(*CookieJar jar) {
         if (isOwnJar(jar)) {
-            checkStateCaller("take the cookie jar of");
+            checkStateCaller("store cookies in the jar of");
         }
+    }
+
+    #! Returns a cookie jar of a client for the calling code: a copy of it for a non-owner if it is the manager's own
+    /** A client that shares the cookie jar of its manager (see
+        @ref RestClientIo::RestClientIo::getCookieJar() "RestClientIo::getCookieJar()") gives its caller the jar that
+        this method returns: the cookies of the manager's jar are sent with the requests of every caller of the
+        manager, so code that a sandbox restricts and that does not own the manager reads them in a copy and cannot
+        change the jar (as checkCookieJar() refuses it to store cookies in it); a jar of another kind is returned as
+        it is
+
+        @param jar the cookie jar
+
+        @return \a jar, or a copy of it if it is the manager's own jar and the calling code is restricted by a sandbox
+        and does not own the manager
+
+        @since HttpClientIo 1.3
+    */
+    *CookieJar getCallerCookieJar(*CookieJar jar) {
+        if (!isOwnJar(jar) || isStateCaller()) {
+            return jar;
+        }
+        return jar.copy();
     }
 
     #! Returns @ref True if the cookie jar is the manager's own, which holds the cookies of the host (qore#7837)
     private:internal bool isOwnJar(*CookieJar jar) {
-        return jar && cookie_jar && jar.uniqueHash() == cookie_jar.uniqueHash();
-    }
-
-    #! Raises an exception if restricted code that does not own the manager uses its secrets for a request (qore#7837)
-    /** The cookies of the manager's jar and the credentials of its proxy are sent for the requests of every caller; the
-        headers that prepareRequestHeaders() returns give them to the code that calls it, so code that a sandbox
-        restricts and that does not own the manager is refused when the request uses them
-
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
-    */
-    private:internal checkRequestSecretCaller(hash<auto> auth_state) {
-        if (proxy_auth || ((auth_state.cookies ?? True) && isOwnJar(auth_state.cookie_jar ?? cookie_jar))) {
-            checkStateCaller("use the cookies and the proxy credentials of");
-        }
+        return jar && cookie_jar && get_object_unique_hash(jar) == get_object_unique_hash(cookie_jar);
     }
 
     #! Raises an exception if restricted code that does not own the manager asks for a pooled connection (qore#7813)
@@ -2247,6 +2271,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         stream.setIoTimeout(opts.io_timeout);
         if (from_pool) {
             stream.markConnectionReused();
+            # a pooled connection that is ready has shown that its protocol works (qore#9143)
+            if (conn.isReady()) {
+                stream.markConnectionReady();
+            }
+            # a connection that served requests can be recycled by the server; one that only connected (the
+            # connection that a poll operation connects before it takes a stream from the pool) cannot (qore#9143)
+            if (conn.hasCarriedRequest()) {
+                stream.markConnectionServed();
+            }
         }
         # the first request submitted on a connection tells the code waiting for the first connection (qore#7274)
         if (first_connection_callback) {
@@ -2390,6 +2423,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         after the end of the body, as it does after a \c 101 response with which the body was complete or could not
         be completed.  The requests that return the response instead of the
         stream (@ref request(), @ref requestAsync(), @ref openStream()) close the connection after a \c 101 response.
+        @throw HTTPCLIENT-STATE-ERROR the connection that the request took ended before the request was submitted on it
+        (it is draining after a GOAWAY, or closed) and the request has no resend left (\c max_request_retries is 0, or
+        its retries and the @ref HttpClientIo::MaxRecycledResends uncounted resends are used up); the request was not
+        sent (\c request_sent is @ref False in the argument).  A timeout of the request raises \c HTTPCLIENT-TIMEOUT
+        instead (qore#9143)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
@@ -2485,6 +2523,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         HttpClientInFlightCalls in_flight_call = in_flight.enter();
         on_exit in_flight_call.leave();
         int retries = 0;
+        # the attempts sent again after a recycled pooled connection, which do not count (qore#9143)
+        int recycled_retries = 0;
         int max_retries = opts.max_request_retries;
         bool timeout_retried = False;
         bool h3_close_retried = False;
@@ -2553,7 +2593,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                                     "%s", ex.err));
                             } catch (hash<ExceptionInfo> ex1) {
                                 log(LoggerLevel::DEBUG, "closing the connection of a failed connection_ready "
-                                    "callback: %s: %s", ex1.err, ex1.desc);
+                                    "callback: %s: %s", ex1.err, log_get_masked_exception_desc(ex1));
                             }
                         }
                         rethrow;
@@ -2583,7 +2623,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     # an error that would be retried if the request had time left is the timeout of the request:
                     # the time of the request ended it, also when the attempt's own connect timeout ended the wait
                     # for the connection at the same time (qore#7475)
-                    if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried)) {
+                    if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried, False, False,
+                            recycled_retries)) {
                         throwExpiredAttemptTimeout(url, stream, request_limit ?? 0,
                             withRetriedError(ex, attempt_history));
                     }
@@ -2599,13 +2640,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 # connection, but if the fresh connection ALSO fails the server
                 # is truly down — burning MaxRequestRetries × connect_timeout
                 # turns a single dead-server failure into a 45s+ hang.
+                # an attempt that failed only because the server ended an established pooled connection does
+                # not use up the retries, up to MaxRecycledResends times (qore#9143; see isUncountedResend())
+                bool recycled = isUncountedResend(stream, ex, recycled_retries);
                 if (isHttp3ConnectionCloseError(ex.err)) {
-                    if (!h3_close_retried && retries < max_retries
+                    if ((recycled || (!h3_close_retried && retries < max_retries))
                             && canRetryRequest(method, stream, ex)) {
-                        h3_close_retried = True;
-                        ++retries;
-                        log(LoggerLevel::DEBUG, "streaming %s, retrying once on fresh connection (%d/%d)",
-                            ex.err, retries, max_retries);
+                        if (recycled) {
+                            ++recycled_retries;
+                        } else {
+                            h3_close_retried = True;
+                            ++retries;
+                        }
+                        log(LoggerLevel::DEBUG, "streaming %s, retrying%s on a fresh connection (%d/%d)",
+                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
+                            max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
                         # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -2620,11 +2669,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     rethrow;
                 }
-                if ((isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) && retries < max_retries
-                        && canRetryRequest(method, stream, ex)) {
-                    ++retries;
-                    log(LoggerLevel::DEBUG, "streaming connection error %s, retrying (%d/%d)",
-                        ex.err, retries, max_retries);
+                if ((isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
+                        && (recycled || retries < max_retries) && canRetryRequest(method, stream, ex)) {
+                    if (recycled) {
+                        ++recycled_retries;
+                    } else {
+                        ++retries;
+                    }
+                    log(LoggerLevel::DEBUG, "streaming connection error %s, retrying%s (%d/%d)",
+                        ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                        max_retries);
                     evictDeadConnections(url);
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -2697,6 +2751,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         \c last_attempt_error (qore#9114)
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
 
+        @throw HTTPCLIENT-STATE-ERROR the connection that the request took ended before the request was submitted on it
+        (it is draining after a GOAWAY, or closed) and the request has no resend left (\c max_request_retries is 0, or
+        its retries and the @ref HttpClientIo::MaxRecycledResends uncounted resends are used up); the request was not
+        sent (\c request_sent is @ref False in the argument).  A timeout of the request raises \c HTTPCLIENT-TIMEOUT
+        instead (qore#9143)
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
     */
@@ -2712,6 +2771,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         headers = addDefaultHeaders(addCookieHeadersIntern(url, path, headers));
 
         int retries = 0;
+        # the attempts sent again after a recycled pooled connection, which do not count (qore#9143)
+        int recycled_retries = 0;
         int max_retries = opts.max_request_retries;
         bool h3_close_retried = False;
         # the connection error of the last attempt that was retried, which decides how a timeout of the request is
@@ -2771,7 +2832,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     # an error of the attempt that would be retried if the request had time left (also a connection
                     # error of the acquisition, and a connection at capacity) is the timeout of the request (qore#7475)
-                    if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried, True)) {
+                    if (wouldRetryAttempt(method, stream, ex, retries, max_retries, h3_close_retried, True, False,
+                            recycled_retries)) {
                         throwExpiredAttemptTimeout(url, stream, opts.request_timeout,
                             withRetriedError(ex, attempt_history));
                     }
@@ -2782,13 +2844,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     rethrow;
                 }
+                # an attempt that failed only because the server ended an established pooled connection does
+                # not use up the retries, up to MaxRecycledResends times (qore#9143; see isUncountedResend())
+                bool recycled = isUncountedResend(stream, ex, recycled_retries);
                 if (isHttp3ConnectionCloseError(ex.err)) {
-                    if (!h3_close_retried && retries < max_retries
+                    if ((recycled || (!h3_close_retried && retries < max_retries))
                             && canRetryRequest(method, stream, ex)) {
-                        h3_close_retried = True;
-                        ++retries;
-                        log(LoggerLevel::DEBUG, "async %s, retrying once on fresh connection (%d/%d)",
-                            ex.err, retries, max_retries);
+                        if (recycled) {
+                            ++recycled_retries;
+                        } else {
+                            h3_close_retried = True;
+                            ++retries;
+                        }
+                        log(LoggerLevel::DEBUG, "async %s, retrying%s on a fresh connection (%d/%d)",
+                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
+                            max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
                         # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -2804,11 +2874,16 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     rethrow;
                 }
                 if ((isCapacityError(ex.err) || isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
-                        && retries < max_retries && canRetryRequest(method, stream, ex)) {
-                    ++retries;
+                        && (recycled || retries < max_retries) && canRetryRequest(method, stream, ex)) {
+                    if (recycled) {
+                        ++recycled_retries;
+                    } else {
+                        ++retries;
+                    }
                     if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
-                        log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying (%d/%d)",
-                            ex.err, retries, max_retries);
+                        log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
+                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                            max_retries);
                         evictDeadConnections(url);
                         # h2c failure on plain HTTP → fall back to h1 for this host
                         handleProtocolFallback(url, ex.err, ex.arg, stream);
@@ -2860,6 +2935,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         and any other error that ends a request that was sent again gives the error of the attempt that was sent
         again in its description and as \c last_attempt_error (qore#9114)
 
+        @note the returned future is rejected with \c HTTPCLIENT-STATE-ERROR when the connection that the request took
+        ended before the request was submitted on it (it is draining after a GOAWAY, or closed) and the request has no
+        resend left (\c max_request_retries is 0, or its retries and the @ref HttpClientIo::MaxRecycledResends
+        uncounted resends are used up); the request was not sent (\c request_sent is @ref False in the argument).  A
+        timeout of the request rejects it with \c HTTPCLIENT-TIMEOUT instead (qore#9143)
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid or missing a host
         @throw HTTPCLIENT-PROXY-ERROR if the URL addresses a UNIX domain socket and a proxy is configured
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body
@@ -2942,6 +3022,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument has
         \c last_attempt_error (qore#9114)
         @throw HTTPCLIENT-REQUEST-ERROR if the request fails due to a protocol or transport error
+        @throw HTTPCLIENT-STATE-ERROR the connection that the request took ended before the request was submitted on it
+        (it is draining after a GOAWAY, or closed) and the request has no resend left (\c max_request_retries is 0, or
+        its retries and the @ref HttpClientIo::MaxRecycledResends uncounted resends are used up); the request was not
+        sent (\c request_sent is @ref False in the argument).  A timeout of the request raises \c HTTPCLIENT-TIMEOUT
+        instead (qore#9143)
         @throw HTTPCLIENT-URL-ERROR if the URL is invalid or missing a host, or if it addresses a UNIX domain
         socket with TLS or with a forced HTTP/2 or HTTP/3 protocol
         @throw HTTP-CLIENT-UNKNOWN-PROTOCOL if the URL has a scheme other than \c http or \c https
@@ -3002,7 +3087,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
         HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers,
             options.max_redirects);
-        *HttpAuthenticator auth = getRequestAuthenticator(url, options.credentials);
+        *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
         # the body of a redirect that is followed is discarded, and not limited, as by the poll operation
         *code discarded = exists options.max_response_body_size
@@ -3084,7 +3169,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             path = "/" + path;
         }
         HttpRedirectFollower rf = newRedirectFollower(url, path, o.method, headers, o.body, o.sensitive_headers);
-        *HttpAuthenticator auth = getRequestAuthenticator(url, o.credentials);
+        *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, o.credentials);
         hash<auto> auth_state = newRequestState(<HttpClientRequestOptions>{
             "cookie_jar": o.cookie_jar,
             "cookies": o.cookies,
@@ -3199,18 +3284,28 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     #! Returns the authenticator for credentials for the origin of a URL
     /** Authenticators are kept for each origin and user name, so that a Digest challenge answered for one request
         authenticates the following requests to the origin without another challenge; see
-        @ref HttpUtil::HttpAuthenticator "HttpAuthenticator"
+        @ref HttpUtil::HttpAuthenticator "HttpAuthenticator".  The authenticator that the manager keeps answers the
+        challenges of the requests of every caller of the manager: code that a sandbox restricts and that does not own
+        the manager gets a copy of it, so that it cannot change the challenge state that the manager uses for the
+        requests of other callers, as for getProxyAuthenticator(); the requests that the module makes for such code use
+        the manager's own
 
         @param url the URL; only the scheme, host, and port are used
         @param credentials the credentials
 
-        @return the authenticator
+        @return the authenticator (for code that a sandbox restricts and that does not own the manager, a copy of it)
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
 
         @since HttpClientIo 1.0
     */
     HttpAuthenticator getAuthenticator(string url, hash<HttpClientCredentials> credentials) {
+        HttpAuthenticator auth = getAuthenticatorIntern(url, credentials);
+        return isStateCaller() ? auth : auth.copy();
+    }
+
+    #! The body of getAuthenticator(): returns the authenticator that the manager keeps, for its own requests
+    private:internal HttpAuthenticator getAuthenticatorIntern(string url, hash<HttpClientCredentials> credentials) {
         string key = HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url)) + "\n"
             + credentials.username;
         Mutex al = HttpClientDeferredLog::lock(auth_lock);
@@ -3223,14 +3318,21 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Returns the authenticator for the credentials in the proxy URL, if any
-    /** @since HttpClientIo 1.0
-    */
-    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7830):
-        the authenticator gives the credentials of the proxy
+    /** The authenticator answers the proxy challenges of the requests of every caller of the manager: code that a
+        sandbox restricts and that does not own the manager gets a copy of it, so that it reads the credentials but
+        cannot change the challenge state that the manager uses (see processProxyConnectFailure(), which refuses such
+        code)
+
+        @return the authenticator (for code that a sandbox restricts and that does not own the manager, a copy of it),
+        or NOTHING if the proxy URL has no credentials
+
+        @since HttpClientIo 1.0
     */
     *HttpAuthenticator getProxyAuthenticator() {
-        checkStateCaller("take the proxy credentials of");
-        return proxy_auth;
+        if (!proxy_auth || isStateCaller()) {
+            return proxy_auth;
+        }
+        return proxy_auth.copy();
     }
 
     #! Processes the error of a connection that failed because the proxy refused the \c CONNECT request
@@ -3325,19 +3427,49 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Returns the authenticator for a request: for the given credentials, else for the user information in the URL
-    /** @param url the URL of the request
+    /** Code that a sandbox restricts and that does not own the manager gets a copy of the authenticator that the
+        manager keeps, as from getAuthenticator(); the requests that the module makes for such code use the manager's
+        own (see HttpClientIoSocketAccess::getRequestAuthenticator())
+
+        @param url the URL of the request
         @param credentials the credentials of the request, if any
 
-        @return the authenticator, or @ref nothing if the request has no credentials
+        @return the authenticator (for code that a sandbox restricts and that does not own the manager, a copy of it),
+        or @ref nothing if the request has no credentials
 
         @since HttpClientIo 1.0
     */
     *HttpAuthenticator getRequestAuthenticator(string url, *hash<HttpClientCredentials> credentials) {
+        *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, credentials);
+        return (!auth || isStateCaller()) ? auth : auth.copy();
+    }
+
+    #! Returns the authenticator that the manager keeps for a request, for the code of this module (qore#7837)
+    /** Reserved for the code of this module, which acts for the request that it makes (see
+        HttpClientIoSocketAccess::getRequestAuthenticator())
+
+        @param access the token of the module
+        @param url the URL of the request
+        @param credentials the credentials of the request, if any
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since HttpClientIo 1.3
+    */
+    final *HttpAuthenticator getRequestAuthenticatorFor(object access, string url,
+            *hash<HttpClientCredentials> credentials) {
+        HttpClientIoSocketAccess::check(access);
+        return getRequestAuthenticatorIntern(url, credentials);
+    }
+
+    #! The body of getRequestAuthenticator(): returns the authenticator that the manager keeps
+    private:internal *HttpAuthenticator getRequestAuthenticatorIntern(string url,
+            *hash<HttpClientCredentials> credentials) {
         if (!credentials) {
             credentials = getUrlCredentials(url);
         }
         if (credentials) {
-            return getAuthenticator(url, credentials);
+            return getAuthenticatorIntern(url, credentials);
         }
     }
 
@@ -3358,7 +3490,6 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     */
     hash<auto> prepareRequestHeaders(HttpRedirectFollower rf, *HttpAuthenticator auth,
             reference<hash<auto>> auth_state, bool decoded = True) {
-        checkRequestSecretCaller(auth_state);
         return prepareRequestHeadersIntern(rf, auth, \auth_state, decoded);
     }
 
@@ -3377,7 +3508,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         return prepareRequestHeadersIntern(rf, auth, \auth_state, decoded);
     }
 
-    #! The body of prepareRequestHeaders(), for the callers that were checked
+    #! The body of prepareRequestHeaders()
     private:internal hash<auto> prepareRequestHeadersIntern(HttpRedirectFollower rf, *HttpAuthenticator auth,
             reference<hash<auto>> auth_state, bool decoded = True) {
         string origin = rf.getOrigin();
@@ -3532,15 +3663,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
         @since HttpClientIo 1.0
     */
-    hash<auto> addCookieHeaders(string url, string path, *hash<auto> headers, *CookieJar jar,
-            *HttpClientCreatorProof proof) {
-        if (isOwnJar(jar ?? cookie_jar)) {
-            checkStateCaller("take the cookies of", proof);
-        }
+    hash<auto> addCookieHeaders(string url, string path, *hash<auto> headers, *CookieJar jar) {
         return addCookieHeadersIntern(url, path, headers, jar);
     }
 
-    #! The body of addCookieHeaders(), for the callers that were checked
+    #! The body of addCookieHeaders()
     private:internal hash<auto> addCookieHeadersIntern(string url, string path, *hash<auto> headers, *CookieJar jar) {
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Cookie header would throw
@@ -3740,7 +3867,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                     # an error of the attempt that resendRequest() would send the request again for if it had time
                     # left is the timeout of the request (qore#7475)
                     if (wouldRetryAttempt(method, stream, ex, resend.retries, opts.max_request_retries,
-                            resend.h3_close_retried, True, True)) {
+                            resend.h3_close_retried, True, True, resend.recycled)) {
                         throwExpiredAttemptTimeout(url, stream, request_limit ?? 0,
                             withRetriedError(ex, attempt_history));
                     }
@@ -3772,7 +3899,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                         HttpClientConnection timed_out_conn = HttpClientIoSocketAccess::connectionOf(stream);
                         log(LoggerLevel::DEBUG, "request timed out on pooled %s connection %d (%s), "
                             "evicting stale connection and retrying within the remaining %s (%d/%d)",
-                            timed_out_conn.getProtocol(), timed_out_conn.getConnectionId(), ex.desc,
+                            timed_out_conn.getProtocol(), timed_out_conn.getConnectionId(),
+                                log_get_masked_exception_desc(ex),
                             request_deadline
                                 ? sprintf("%d ms", (request_deadline - clock_get_monotonic_us()) / 1000)
                                 : "time (no deadline)",
@@ -4062,7 +4190,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             controller.cancelByOwner(owner: owner_id);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
 
         # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next;
@@ -4153,7 +4281,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                     conn.close();
                 } catch (hash<ExceptionInfo> ex) {
                     log(LoggerLevel::DEBUG, "closeAll: close error for %s: %s: %s",
-                        key, ex.err, ex.desc);
+                        key, ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -4248,12 +4376,18 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetAttemptFailedHook(*code<nothing(hash<ExceptionInfo>, *int)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control; restricted Programs load
         # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
         SandboxManager::checkProcessWideRegistrationOf("set the attempt-failed hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the attempt-failed hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_attempt_failed_hook = hook;
     }
 
@@ -4265,10 +4399,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         microseconds; none if none) in the calling thread before the deadline is checked, or @ref nothing to remove it
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetBeforeAcquireHook(*code<nothing(string, *int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-acquire hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the before-acquire hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_before_acquire_hook = hook;
     }
 
@@ -4279,6 +4419,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     static dbgSetCreationClaimedHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the creation-claimed hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the creation-claimed hook of HTTP client connection managers from "
+                "a context with restricted process control";
+        }
         dbg_creation_claimed_hook = hook;
     }
 
@@ -4298,10 +4442,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         exception of the hook ends the request with that error, and the request leaves the queue)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetSingleCreationHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the single-creation hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the single-creation hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_single_creation_hook = hook;
     }
 
@@ -4315,10 +4465,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         wait
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetSingleSlotWaitMs(*int ms) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the bound of the wait for a place of the limit of "
             "connections per host of HTTP client connection managers", ms);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the single-slot wait bound of HTTP client connection managers from "
+                "a context with restricted process control";
+        }
         dbg_single_slot_wait_ms = ms;
     }
 
@@ -4352,10 +4508,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         barrier)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetAsyncRaceStepHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the async race step hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the async race step hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_async_race_step_hook = hook;
     }
     #! @endcond
@@ -4365,20 +4527,27 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     /** The same rules as the retries of the request loops: a connection error, or an error of a request that was not
         sent on a pooled connection, while retries are left and the request can be retried; an HTTP/3 close error only
         once; with \a capacity, also a connection at capacity (submitRequestAsync(), request()); with \a refused, also
-        a request that the server refused without processing it (request(), see resendRequest())
+        a request that the server refused without processing it (request(), see resendRequest()); \a recycled_count
+        is the number of resends of the request that were not counted (see isUncountedResend())
 
         A timeout (\c HTTPCLIENT-TIMEOUT) is never such an error: the loops handle it themselves.
     */
     private bool wouldRetryAttempt(string method, *HttpClientStreamHandle stream, hash<ExceptionInfo> ex,
-            int retries, int max_retries, bool h3_close_retried, bool capacity = False, bool refused = False) {
-        if (ex.err == "HTTPCLIENT-TIMEOUT" || retries >= max_retries) {
+            int retries, int max_retries, bool h3_close_retried, bool capacity = False, bool refused = False,
+            int recycled_count = 0) {
+        if (ex.err == "HTTPCLIENT-TIMEOUT" || max_retries <= 0) {
+            return False;
+        }
+        # a recycled pooled connection does not use up the retries, up to MaxRecycledResends times (qore#9143)
+        bool recycled = isUncountedResend(stream, ex, recycled_count);
+        if (!recycled && retries >= max_retries) {
             return False;
         }
         if (refused && isRefusedRequestErrorStatic(ex.err)) {
             return True;
         }
         if (isHttp3ConnectionCloseError(ex.err)) {
-            return !h3_close_retried && canRetryRequest(method, stream, ex);
+            return (recycled || !h3_close_retried) && canRetryRequest(method, stream, ex);
         }
         return (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)
             || (capacity && isCapacityError(ex.err))) && canRetryRequest(method, stream, ex);
@@ -4420,7 +4589,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             dbg_attempt_failed_hook(ex, request_deadline);
         } catch (hash<ExceptionInfo> hex) {
-            log(LoggerLevel::ERROR, "the attempt-failed test hook raised an exception: %s", get_exception_string(hex));
+            log(LoggerLevel::ERROR, "the attempt-failed test hook raised an exception: %s",
+                log_get_masked_exception_string(hex));
         }
     }
 
@@ -4429,7 +4599,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             dbg_before_acquire_hook(url, deadline);
         } catch (hash<ExceptionInfo> hex) {
-            log(LoggerLevel::ERROR, "the before-acquire test hook raised an exception: %s", get_exception_string(hex));
+            log(LoggerLevel::ERROR, "the before-acquire test hook raised an exception: %s",
+                log_get_masked_exception_string(hex));
         }
     }
 
@@ -4439,7 +4610,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             dbg_creation_claimed_hook(key);
         } catch (hash<ExceptionInfo> hex) {
             log(LoggerLevel::ERROR, "the creation-claimed test hook raised an exception: %s",
-                get_exception_string(hex));
+                log_get_masked_exception_string(hex));
         }
     }
 
@@ -4642,7 +4813,7 @@ printf("%d connection(s) migrated\n", migrated);
                     rethrow;
                 }
                 log(LoggerLevel::ERROR, "migration failed for connection %d to %s: %s: %s",
-                    item.conn.getConnectionId(), item.key, ex.err, ex.desc);
+                    item.conn.getConnectionId(), item.key, ex.err, log_get_masked_exception_desc(ex));
                 # a connection that cannot be migrated is drained, so new requests get a new connection
                 try {
                     item.conn.setDraining();
@@ -5836,7 +6007,7 @@ printf("%d connection(s) migrated\n", migrated);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
                     "TCP_USER_TIMEOUT could not be applied: %s: %s",
-                    ex.err, ex.desc);
+                    ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -6239,7 +6410,8 @@ printf("%d connection(s) migrated\n", migrated);
             h3conn.setManagerContext(self, key);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2", key, ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2", key, ex.err,
+                log_get_masked_exception_desc(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             # H3 not available — just return H2
@@ -6495,7 +6667,7 @@ printf("%d connection(s) migrated\n", migrated);
             heEndBackgroundRace(key, claim);
             in_flight.dec();
             log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s could not go on in the background: %s: %s", key,
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -6544,7 +6716,7 @@ printf("%d connection(s) migrated\n", migrated);
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "background race safety timer not armed at the end of the process: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
             return;
         }
         bool stale;
@@ -6695,7 +6867,7 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             heCloseLegs(h3conn, h2conn, h1conn);
             log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s that went on in the background failed: %s: %s",
-                key, ex.err, ex.desc);
+                key, ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -7686,7 +7858,7 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG,
                 "happy eyeballs (async): H3 creation failed (%s: %s), using H2",
-                key, ex.err, ex.desc);
+                key, ex.err, log_get_masked_exception_desc(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             {
@@ -7890,7 +8062,7 @@ printf("%d connection(s) migrated\n", migrated);
             defer_thread_cancel(\heWatchAsyncRaceIntern(), race);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s", race.key,
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
             defer_thread_cancel(\heFailAsyncRace(), race, heAsyncRaceError(race.key, ex));
         }
     }
@@ -7942,7 +8114,7 @@ printf("%d connection(s) migrated\n", migrated);
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "async race safety timer not armed at the end of the process: %s: %s", ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
             return;
         }
         bool stale;
@@ -8082,7 +8254,8 @@ printf("%d connection(s) migrated\n", migrated);
             try {
                 controller.cancelTimer(safety_timer);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
         # a race that ended (won, failed, abandoned or closed) has nothing left to step
@@ -8116,7 +8289,7 @@ printf("%d connection(s) migrated\n", migrated);
             # the step, also a cancellation of its thread, ends it here (idempotent)
             defer_thread_cancel(\abandonAsyncRaceLocked(), key, heAsyncRaceError(key, ex));
             log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s ended with %s: %s", key, ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
             return False;
         }
     }
@@ -8234,7 +8407,7 @@ printf("%d connection(s) migrated\n", migrated);
                 controller.cancelTimer(race.stagger_timer_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             remove race.stagger_timer_id;
         }
@@ -8249,7 +8422,7 @@ printf("%d connection(s) migrated\n", migrated);
                 controller.cancelTimer(race.race_recheck_timer_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             remove race.race_recheck_timer_id;
         }
@@ -8469,7 +8642,7 @@ printf("%d connection(s) migrated\n", migrated);
     private reportHandOutCleanupError(HttpClientConnection conn, hash<ExceptionInfo> ex, string what) {
         try {
             log(LoggerLevel::ERROR, "%s failed; connection %d is used: %s: %s", what, conn.getConnectionId(), ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
         } catch (hash<ExceptionInfo> lex) {
             if (HttpClientHandOutStopErrors{lex.err}) {
                 releaseUnhandedReservation(conn);
@@ -8683,7 +8856,8 @@ printf("%d connection(s) migrated\n", migrated);
             try {
                 controller.cancelTimer(safety_timer);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -8816,7 +8990,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         if (result.ex) {
             log(LoggerLevel::ERROR, "connection %d error: %s: %s",
-                conn.getConnectionId(), result.ex.err, result.ex.desc);
+                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
             recordH3FamilyFailure(key, conn, result.ex.err);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
@@ -8833,7 +9007,7 @@ printf("%d connection(s) migrated\n", migrated);
                 conn.close();
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
-                    conn.getConnectionId(), ex.err, ex.desc);
+                    conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
             }
             removeConnectionFromPool(key, conn);
             return;
@@ -8885,7 +9059,7 @@ printf("%d connection(s) migrated\n", migrated);
             op.continueReading();
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
-                conn.getConnectionId(), ex.err, ex.desc);
+                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
             recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err, ex.desc));
             try { conn.close(); } catch () {}
             removeConnectionFromPool(key, conn);
@@ -8928,7 +9102,10 @@ printf("%d connection(s) migrated\n", migrated);
           or the transport proves that it was not processed
         - if its connection failed or was at capacity, and it was not submitted, or its method is idempotent
 
-        All of them are bounded by the \c max_request_retries option.  A request that is pinned to a persistent
+        All of them are bounded by the \c max_request_retries option, except that an attempt that failed only because
+        the server ended the pooled connection that the attempt took does not use it up, up to
+        @ref HttpClientIo::MaxRecycledResends times for the request (see @ref isUncountedResend()).  A request that is
+        pinned to a persistent
         session is never sent again, and a timeout (\c HTTPCLIENT-TIMEOUT) is never a reason to send a request again
         here: the deadline of a poll operation is the caller's, and @ref request() handles the timeout of an attempt
         on a reused connection itself.
@@ -8956,34 +9133,40 @@ printf("%d connection(s) migrated\n", migrated);
             return False;
         }
         int max_retries = opts.max_request_retries;
-        if (state.retries >= max_retries) {
+        # an attempt that failed only because the server ended an established pooled connection does not use up the
+        # retries, up to MaxRecycledResends times (qore#9143; see isUncountedResend())
+        bool recycled = isUncountedResend(stream, ex, state.recycled);
+        if (!recycled && state.retries >= max_retries) {
             return False;
         }
+        string counted = recycled ? " (a recycled pooled connection, not counted)" : "";
         if (isRefusedRequestErrorStatic(ex.err)) {
-            ++state.retries;
-            log(LoggerLevel::DEBUG, "the server did not process the request (%s); sending it again (%d/%d)",
-                ex.err, state.retries, max_retries);
+            countResend(\state, recycled);
+            log(LoggerLevel::DEBUG, "the server did not process the request (%s); sending it again%s (%d/%d)",
+                ex.err, counted, state.retries, max_retries);
             evictDeadConnections(url);
             return True;
         }
         # HTTP3-CONNECTION-CLOSED / HTTP3-READ-ERROR are retried once only — see acquireAndStartStreaming for the
         # rationale
         if (isHttp3ConnectionCloseError(ex.err)) {
-            if (state.h3_close_retried || !canRetryRequest(method, stream, ex)) {
+            if ((state.h3_close_retried && !recycled) || !canRetryRequest(method, stream, ex)) {
                 return False;
             }
-            state.h3_close_retried = True;
-            ++state.retries;
-            log(LoggerLevel::DEBUG, "%s; sending the request again once on a fresh connection (%d/%d)", ex.err,
-                state.retries, max_retries);
+            if (!recycled) {
+                state.h3_close_retried = True;
+            }
+            countResend(\state, recycled);
+            log(LoggerLevel::DEBUG, "%s; sending the request again%s on a fresh connection (%d/%d)", ex.err,
+                recycled ? counted : " once", state.retries, max_retries);
             evictDeadConnections(url);
             return True;
         }
         if ((isCapacityError(ex.err) || isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream))
                 && canRetryRequest(method, stream, ex)) {
-            ++state.retries;
+            countResend(\state, recycled);
             if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
-                log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying (%d/%d)", ex.err,
+                log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)", ex.err, counted,
                     state.retries, max_retries);
                 evictDeadConnections(url);
                 # h2c failure on plain HTTP → fall back to h1 for this host
@@ -8994,6 +9177,63 @@ printf("%d connection(s) migrated\n", migrated);
             return True;
         }
         return False;
+    }
+
+    #! Counts an attempt that is sent again: in the retries, or for a recycled pooled connection, apart (qore#9143)
+    private static countResend(reference<hash<HttpClientResendInfo>> state, bool recycled) {
+        if (recycled) {
+            ++state.recycled;
+        } else {
+            ++state.retries;
+        }
+    }
+
+    #! Returns @ref True if a failed attempt is sent again without using up the retries (qore#9143)
+    /** That is, if the attempt failed only because the server ended the pooled connection that it took (see
+        @ref isRecycledConnectionFailure()), the \c max_request_retries option is not 0, and the request was not sent
+        again so @ref HttpClientIo::MaxRecycledResends times already.  Past that bound, such an attempt counts as any
+        other, so that the attempts of a request are bounded whatever the server does.
+
+        @param stream the stream of the failed attempt, if one was acquired
+        @param ex the error of the attempt
+        @param recycled_count the number of times the request was already sent again without counting
+    */
+    private bool isUncountedResend(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex, int recycled_count) {
+        return opts.max_request_retries > 0 && recycled_count < MaxRecycledResends
+            && isRecycledConnectionFailure(stream, ex);
+    }
+
+    #! Returns @ref True if an attempt failed only because the server ended a pooled connection that was established
+    /** The attempt took a connection from the pool that was ready (it had connected and answered with its protocol)
+        and that carried a request before (see @ref HttpClientStreamHandle::wasConnectionServed(); a connection that
+        only connected, as the one that @ref HttpClientRequestPollOperation connects before it takes a stream for its
+        request, was not recycled by the server),
+        the connection no longer takes requests (it is draining after a GOAWAY, it is closed, or its I/O failed), and
+        the attempt failed with an error that sends a request again (a connection error, a refused or unsent request,
+        the end of an HTTP/3 connection), not with a timeout or a capacity limit.  A server ends such a connection at
+        any time (a GOAWAY after a number of requests, an HTTP/3 session that it closes), and a client that shares the
+        pool with others can take it a moment before: that the server recycled it says nothing about the request or
+        the server.  Such an attempt is sent again without using up the \c max_request_retries option (nor the single
+        resend after the end of an HTTP/3 connection), up to a bound (see @ref isUncountedResend()).
+
+        A request that the server refused on a connection that still takes requests (a stream reset with
+        REFUSED_STREAM or H3_REQUEST_REJECTED, which a server sends for a request that it does not process now) is not
+        such a failure: the server, not the end of the connection, refused it, and it counts as any other.
+
+        @param stream the stream of the failed attempt, if one was acquired
+        @param ex the error of the attempt
+    */
+    private bool isRecycledConnectionFailure(*HttpClientStreamHandle stream, hash<ExceptionInfo> ex) {
+        return stream && stream.wasConnectionServed() && stream.wasConnectionReady()
+            && ex.err != "HTTPCLIENT-TIMEOUT" && !isCapacityError(ex.err)
+            && (isRefusedRequestErrorStatic(ex.err) || isConnectionError(ex.err)
+                || isHttp3ConnectionCloseError(ex.err) || isUnsentRequestErrorStatic(ex))
+            && connectionEnded(HttpClientIoSocketAccess::connectionOf(stream));
+    }
+
+    #! Returns @ref True if the connection takes no more requests: it is draining or closed, or its I/O failed
+    private static bool connectionEnded(HttpClientConnection conn) {
+        return conn.getConnectionState() != HttpClientConnectionState::Ready || conn.getPollOperation().hasError();
     }
 
     #! Returns @ref True for the errors of a request that the server refused without processing it
@@ -9378,10 +9618,23 @@ printf("%d connection(s) migrated\n", migrated);
         @ref HttpClientConnection::waitForReady()); the argument of another
         error can have any type (ex: the \c errno of a request refused before
         it was sent), and it is then not used
+        @param stream the stream of the failed attempt, if any
+
+        @note A connection that was ready when the request took it from the pool, or an error that says that the
+        request was not sent (\c request_sent set to @ref False in its argument, as when the connection ended after it
+        was found ready), shows that the protocol works: a server ends working connections to recycle them (an
+        HTTP/2 or HTTP/3 \c GOAWAY, the close of a QUIC session; nginx does so after 1000 requests by default), and
+        the request is sent again on a new connection of the same protocol, which is not changed (qore#9143)
     */
     private handleProtocolFallback(string url, string err, auto err_arg, *HttpClientStreamHandle stream) {
         # Skip during shutdown — see evictDeadConnections() for rationale.
         if (shutdown) {
+            return;
+        }
+        # the recycle of a working connection is not a failure of its protocol (qore#9143)
+        if ((stream && stream.wasConnectionReady())
+                || (err_arg.typeCode() == NT_HASH && err_arg.request_sent === False)) {
+            log(LoggerLevel::DEBUG, "%s: the connection worked; the protocol is kept", err);
             return;
         }
         hash<UrlInfo> url_info = parseRequestUrl(url);

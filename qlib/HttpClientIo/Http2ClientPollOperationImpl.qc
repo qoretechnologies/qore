@@ -223,7 +223,8 @@ public class Http2ClientPollOperation inherits Http2ClientPollOperationBase, Htt
         } catch (hash<ExceptionInfo> ex) {
             # a failed RST_STREAM means the peer keeps streaming into a stream nobody is
             # reading, so this is a resource leak worth surfacing, not diagnostic noise
-            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err, ex.desc);
+            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err,
+                log_get_masked_exception_desc(ex));
         }
         log(LoggerLevel::DEBUG, "cancelled request: stream_id=%d", stream_id);
     }

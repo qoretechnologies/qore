@@ -33,6 +33,8 @@
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 
+#include <utility>
+
 int ThrowStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
     ValueEvalOptimizedRefHolder a(args, xsink);
     if (*xsink)
@@ -74,9 +76,10 @@ int ThrowStatement::parseInitImpl(QoreParseContext& parse_context) {
         default: {
             //printd(5, "ThrowStatement::parseInitImpl() v: %p '%s' e: %d\n", args, get_type_name(args),
             //  args->needs_eval());
-            QoreListNode* l = qore_list_private::newList(args.needsEval());
-            l->push(args, nullptr);
-            args = l;
+            // the list takes the value from args: it releases it if its storage cannot be allocated (qore#8772)
+            ReferenceHolder<QoreListNode> l(qore_list_private::newList(args.needsEval()), nullptr);
+            l->push(std::exchange(args, QoreValue()), nullptr);
+            args = l.release();
             break;
         }
     }

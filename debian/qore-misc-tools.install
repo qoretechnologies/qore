@@ -4,6 +4,7 @@ usr/bin/qfmt
 usr/bin/qget
 usr/bin/qklist
 usr/bin/qls
+usr/bin/qore-setup-editors
 usr/bin/qore-asyncapi-gen
 usr/bin/qore-data-provider-i18n
 usr/bin/qore-i18n
@@ -22,6 +23,7 @@ usr/share/man/man1/qfmt.1*
 usr/share/man/man1/qget.1*
 usr/share/man/man1/qklist.1*
 usr/share/man/man1/qls.1*
+usr/share/man/man1/qore-setup-editors.1*
 usr/share/man/man1/qore-asyncapi-gen.1*
 usr/share/man/man1/qore-data-provider-i18n.1*
 usr/share/man/man1/qore-i18n.1*
@@ -34,3 +36,4 @@ usr/share/man/man1/saprest.1*
 usr/share/man/man1/schema-reverse.1*
 usr/share/man/man1/sfrest.1*
 usr/share/man/man1/sqlutil.1*
+usr/share/qore/editors/

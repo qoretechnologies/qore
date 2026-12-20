@@ -26,7 +26,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires(reexport) AwsRestClient >= 1.5
@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.3.1";
+    version = "1.4.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,10 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_4_0 BedrockRestClient v1.4.0
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection bedrockrestclient_v1_3 BedrockRestClient v1.3
     - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
@@ -819,7 +823,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         AbstractRestClient runtime = cast<AbstractRestClient>(getAsync());
         # for restricted code that was lent the connection, from its creator's file and location options (qore#7499)
         AbstractRestClient control = new AwsRestClient::AwsRestClientIo(
-            BedrockRestConnection::getControlPlaneOptions(getLentTargetSource().getConnectionOptions(),
+            BedrockRestConnection::getControlPlaneOptions(
+                cast<RestClient::AbstractRestConnection>(getLentTargetSource()).getClientCreationOptions(),
                 runtime.getUrl()));
         try {
             hash<RestClient::RestResponseInfo> response = control.restGet("/foundation-models");
@@ -838,7 +843,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
 
     #! Returns a runtime client with native event-stream support
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new BedrockRestClientIo(getConnectionOptions(rtopts));
+        return new BedrockRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Keeps the derived endpoint synchronized with connection option updates

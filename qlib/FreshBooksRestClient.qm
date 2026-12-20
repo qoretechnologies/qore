@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module FreshBooksRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling FreshBooks REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -90,6 +90,10 @@ printf("User: %s %s\n", result.body.response.first_name, result.body.response.la
     @endcode
 
     @section freshbooksrestclientrelnotes Release Notes
+
+    @subsection freshbooksrestclientv1_1 FreshBooksRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection freshbooksrestclientv1_0 FreshBooksRestClient v1.0
     - initial release
@@ -358,10 +362,14 @@ public class FreshBooksRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = FreshBooksRestClientBase::DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, name), attributes, options) {
     }
 
     #! creates the FreshBooksRestConnection object
@@ -382,7 +390,8 @@ public class FreshBooksRestConnection inherits RestClient::RestConnection {
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
-    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
+    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(RestConnection::endpointConfig(config,
+        DefaultConnectionUrl), attr) {
     }
 
     #! returns \c "freshbooks"
@@ -437,9 +446,13 @@ public class FreshBooksRestConnection inherits RestClient::RestConnection {
     #! Sets the update options code for the connection
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
-        if (update_options && url != DefaultConnectionUrl) {
+        if (!update_options) {
+            return;
+        }
+        string selected_url = RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, getName());
+        if (url != selected_url) {
             doUpdateOptions(self, {
-                "url": DefaultConnectionUrl,
+                "url": selected_url,
             });
         }
     }
@@ -451,14 +464,14 @@ public class FreshBooksRestConnection inherits RestClient::RestConnection {
         @return a @ref FreshBooksRestClient object
     */
     private FreshBooksRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FreshBooksRestClient(getConnectionOptions(rtopts), !connect);
+        return new FreshBooksRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since FreshBooksRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FreshBooksRestClientIo(getConnectionOptions(rtopts));
+        return new FreshBooksRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

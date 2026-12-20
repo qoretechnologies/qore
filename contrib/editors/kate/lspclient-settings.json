@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "qore": {
+      "command": ["qls"],
+      "highlightingModeRegex": "^Qore$",
+      "filetypes": [
+        "*.q", "*.qm", "*.qr", "*.qtest", "*.qc", "*.ql",
+        "*.qsd", "*.qfd", "*.qwf", "*.qjob", "*.qclass",
+        "*.qconst", "*.qconn", "*.qsm", "*.qstep", "*.qmc"
+      ],
+      "rootIndicationFileNames": [".git", "CMakeLists.txt", "qlib"]
+    }
+  }
+}

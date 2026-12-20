@@ -396,7 +396,9 @@ class DebugBuiltinSources {
     - it is in a \c try block whose \c catch block handles \c NO-FUNCTION or skips the test case (not a direct call)
     - it is in a method or function of the file whose every use in the file is under a guard (a default value of a
       parameter is in the method or function), or in a method of a QUnit test that runs after a \c setUp() that
-      skips the test case so (not the constructor, \c globalSetUp() or \c globalTearDown())
+      skips the test case so (not the constructor, \c globalSetUp() or \c globalTearDown()), or after a
+      \c globalSetUp() that skips so, which stops every test case with its \c setUp() and \c tearDown() (not the
+      constructor or \c globalTearDown())
     - it is in a class of the file whose every object is created under a guard
     - it is in the value of a constant or a variable whose every read is under a guard
     - it is in source code in a string (strings next to each other are one) whose own code guards it, or that is
@@ -701,6 +703,8 @@ class DebugBuiltinFile {
         hash<string, bool> guarded_defs = {};
         #! the classes whose setUp() skips without debugging (True) or not (False), by the offset of their block
         hash<string, bool> setup_guarded = {};
+        #! the classes whose globalSetUp() skips without debugging (True) or not (False), by the offset of their block
+        hash<string, bool> global_setup_guarded = {};
         #! the classes whose every object is created under a guard (True) or not (False), once checked
         hash<string, bool> guarded_classes = {};
         #! the variables and constants whose every read is under a guard (True) or not (False), once checked
@@ -1446,6 +1450,11 @@ class DebugBuiltinFile {
     const NotAfterSetUp = {"constructor": True, "destructor": True, "copy": True, "setUp": True,
         "globalSetUp": True, "globalTearDown": True};
 
+    #! the methods of a test that QUnit runs also when its globalSetUp() skips: a skip there stops the test cases with
+    #! their setUp() and tearDown() (qore#6659)
+    const NotAfterGlobalSetUp = {"constructor": True, "destructor": True, "copy": True, "globalSetUp": True,
+        "globalTearDown": True};
+
     #! the guard of the code at the offset in its own method or function, if any
     private *string localGuard(int pos, bool direct) {
         string key = sprintf("%d:%d", pos, direct);
@@ -1678,11 +1687,11 @@ class DebugBuiltinFile {
         return k;
     }
 
-    #! True if the method whose block opens at the offset is one that QUnit runs only after its test's setUp(), and
-    #! the setUp() skips the test case when the build is not a debug build
+    #! True if the method whose block opens at the offset is one that QUnit runs only after its test's setUp() or
+    #! globalSetUp(), and that method skips the test case (or every test case) when the build is not a debug build
     private bool afterGuardedSetUp(int open) {
         *string name = def_by_open{open};
-        if (!name || NotAfterSetUp{name}) {
+        if (!name || NotAfterGlobalSetUp{name}) {
             return False;
         }
         int i = block_index{open};
@@ -1691,18 +1700,30 @@ class DebugBuiltinFile {
             return False;
         }
         int co = blocks[cls][0];
-        if (setup_guarded.hasKey(co)) {
-            return setup_guarded{co};
+        if (!global_setup_guarded.hasKey(co)) {
+            global_setup_guarded{co} = setUpSkips(cls, "globalSetUp");
         }
-        bool rv = False;
+        if (global_setup_guarded{co}) {
+            return True;
+        }
+        if (NotAfterSetUp{name}) {
+            return False;
+        }
+        if (!setup_guarded.hasKey(co)) {
+            setup_guarded{co} = setUpSkips(cls, "setUp");
+        }
+        return setup_guarded{co};
+    }
+
+    #! True if the class whose block is at the index has a method of the name that skips without debugging
+    private bool setUpSkips(int cls, string method) {
         foreach list d in (defs) {
-            if (d[0] == "setUp" && parents[block_index{d[1]}] == cls
+            if (d[0] == method && parents[block_index{d[1]}] == cls
                     && exitsBefore(d[1] + 1, d[2], d[1], DebugBuiltinScanner::ExitCaller, True)) {
-                rv = True;
-                break;
+                return True;
             }
         }
-        return setup_guarded{co} = rv;
+        return False;
     }
 
     #! True if every use of a method or function of the file is under a guard
@@ -2489,6 +2510,33 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
                 "        call_function(\"dbg_y\");\n"
                 "        U u();\n"
                 "    }\n"
+                "}\n",
+        }));
+
+        # a test's methods after a globalSetUp() that skips without debugging, which stops every test case with its
+        # setUp() and tearDown(); not the constructor or globalTearDown(), which QUnit runs all the same (qore#6659)
+        assertEq(("g1.qtest:18 dbg_y name", "g1.qtest:4 dbg_y name"), scanSample({
+            "g1.qtest":
+                "%modern\n"
+                "class T inherits QUnit::Test {\n"
+                "    constructor() {\n"
+                "        call_function(\"dbg_y\");\n"
+                "    }\n"
+                "    globalSetUp() {\n"
+                "        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function(\"dbg_x\")) {\n"
+                "            testSkip(\"needs a debug build\");\n"
+                "        }\n"
+                "    }\n"
+                "    setUp() { call_function(\"dbg_x\"); }\n"
+                "    tearDown() { call_function(\"dbg_x\"); }\n"
+                "    caseA() {\n"
+                "        call_function(\"dbg_x\");\n"
+                "        helper();\n"
+                "    }\n"
+                "    globalTearDown() {\n"
+                "        call_function(\"dbg_y\");\n"
+                "    }\n"
+                "    private helper() { call_function(\"dbg_x\"); }\n"
                 "}\n",
         }));
 

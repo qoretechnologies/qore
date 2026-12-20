@@ -625,6 +625,14 @@ static int get_number(char** param) {
 #define P_SPACE_FILL        4
 #define P_ZERO_FILL         8
 
+// A module can change the decimal point to a comma with setlocale() (issue 1556).
+// Preserve the precision, exponent and padding of an explicit printf conversion.
+static void q_normalize_decimal_point(QoreString& str, size_t offset) {
+    if (char* p = const_cast<char*>(strchr(str.c_str() + offset, ','))) {
+        *p = '.';
+    }
+}
+
 // writes a NaN for a floating-point conversion of the printf functions as glibc writes it: the sign of a negative NaN,
 // else '+' or ' ' by the flags; "nan" or "NAN" by the conversion; padded with spaces to the width (a '0' flag does not
 // apply); the C library of macOS writes a NaN without any sign, even with the '+' flag (qore#8393)
@@ -1129,9 +1137,7 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
                     process_opt_format_error(str, param, xsink);
                     return static_cast<int>(param - str);
                 }
-                // issue 1556: external modules that call setlocale() can change
-                // the decimal point character used here from '.' to ','
-                q_fix_decimal(&tbuf, offset);
+                q_normalize_decimal_point(tbuf, offset);
                 //printd(5, "fmt: '%s' val: %f tbuf: '%s'\n", fmt, val, tbuf.c_str());
             }
             if (type && (width != -1)) {
@@ -2260,14 +2266,14 @@ void qore_setup_argv(int pos, int argc, char* argv[]) {
 // QoreStringDataHelper, which reads both of its representations, as one of up to QoreValue::SHORTSTR_MAX_BYTES bytes
 // can be held inline, with no QoreStringNode to change (qore#7038)
 static QoreListNode* qore_argv_in_default_encoding(const QoreListNode* l) {
-    QoreListNode* rv = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
     ConstListIterator li(l);
     while (li.next()) {
         QoreStringDataHelper str(li.getValue());
         assert(str);
         rv->push(new QoreStringNode(str.c_str(), str.size(), QCS_DEFAULT), nullptr);
     }
-    return rv;
+    return rv.release();
 }
 
 void qore_tag_argv_encoding() {
@@ -2517,16 +2523,16 @@ static inline void assign_hv(QoreHashNode* h, const char* key, int val) {
 
 #ifdef HAVE_PWD_H
 static QoreHashNode* pwd2hash(const struct passwd& pw) {
-   QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+   ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
    // assign values
-   assign_hv(h, "pw_name", pw.pw_name);
-   assign_hv(h, "pw_passwd", pw.pw_passwd);
-   assign_hv(h, "pw_gecos", pw.pw_gecos);
-   assign_hv(h, "pw_dir", pw.pw_dir);
-   assign_hv(h, "pw_shell", pw.pw_shell);
-   assign_hv(h, "pw_uid", pw.pw_uid);
-   assign_hv(h, "pw_gid", pw.pw_gid);
-   return h;
+   assign_hv(*h, "pw_name", pw.pw_name);
+   assign_hv(*h, "pw_passwd", pw.pw_passwd);
+   assign_hv(*h, "pw_gecos", pw.pw_gecos);
+   assign_hv(*h, "pw_dir", pw.pw_dir);
+   assign_hv(*h, "pw_shell", pw.pw_shell);
+   assign_hv(*h, "pw_uid", pw.pw_uid);
+   assign_hv(*h, "pw_gid", pw.pw_gid);
+   return h.release();
 }
 
 QoreHashNode* q_getpwuid(uid_t uid) {
@@ -2582,18 +2588,18 @@ int q_uname2uid(const char* name, uid_t& uid) {
 }
 
 static QoreHashNode* gr2hash(struct group& gr) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     // assign values
-    assign_hv(h, "gr_name", gr.gr_name);
-    assign_hv(h, "gr_passwd", gr.gr_passwd);
-    assign_hv(h, "gr_gid", gr.gr_gid);
+    assign_hv(*h, "gr_name", gr.gr_name);
+    assign_hv(*h, "gr_passwd", gr.gr_passwd);
+    assign_hv(*h, "gr_gid", gr.gr_gid);
 
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
     for (char* *p = gr.gr_mem; *p; ++p)
         l->push(new QoreStringNode(*p), nullptr);
 
-    h->setKeyValue("gr_mem", l, 0);
-    return h;
+    h->setKeyValue("gr_mem", l.release(), 0);
+    return h.release();
 }
 
 QoreHashNode* q_getgrgid(gid_t gid) {
@@ -3408,6 +3414,76 @@ int q_check_http_string(const QoreString& str, const char* what, const char* wha
     return q_raise_bad_char(p, len, i, what, what_plural, "a NEL character", "NEL characters", err, secret, xsink);
 }
 
+//! Percent-decodes the user name or the password of a URL (RFC 3986 section 3.2.1; qore#9200)
+/** User information without a '%' character is kept as it is, byte for byte, as before.  Otherwise it is decoded
+    as decode_url() decodes it: the text is converted from the encoding of the URL to UTF-8, then each '%' with
+    two hexadecimal digits gives the byte that they give ("%25" gives '%'), and a '%' without two hexadecimal
+    digits after it is kept; the result must be valid UTF-8.  The
+    credentials go into HTTP authorization headers or FTP login commands.  A line break, NUL or NEL character
+    in them, as given or decoded, could add lines or cut the credentials (qore#9093).  No
+    error gives the text of the credentials: the user name is treated as secret as the password is.
+
+    @param str the user name or the password as given in the URL, if any
+    @param enc the encoding of the text of the URL
+    @param out the decoded value
+    @param is_password true for the password, false for the user name
+    @param err the protocol-specific URL exception name
+    @param xsink for exceptions
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+int q_decode_url_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
+        bool is_password, const char* err, ExceptionSink* xsink) {
+    out.clear();
+    if (!str || str->empty()) {
+        return 0;
+    }
+    const char* what = is_password ? "URL password" : "URL user name";
+    const char* whats = is_password ? "URL passwords" : "URL user names";
+    if (!memchr(str->c_str(), '%', str->size())) {
+        if (q_check_http_string(*str, what, whats, err, true, xsink)) {
+            return -1;
+        }
+        out.assign(str->c_str(), str->size());
+        return 0;
+    }
+    QoreString decoded(QCS_UTF8);
+    {
+        // the decoder's message is not given: it can say where an invalid byte is in the credentials
+        ExceptionSink decode_sink;
+        // the text is taken in the encoding of the URL (QoreURL gives its parts in the default encoding), and
+        // converted to UTF-8 before it is decoded
+        QoreString src(str->c_str(), str->size(), enc);
+        if (decoded.concatDecodeUrl(src, &decode_sink)) {
+            decode_sink.clear();
+            xsink->raiseException(err, "invalid %s: percent-decoding it does not give "
+                "valid UTF-8 text (RFC 3986 section 3.2.1)", what);
+            return -1;
+        }
+    }
+    if (q_check_http_string(decoded, what, whats, err, true, xsink)) {
+        return -1;
+    }
+    out.assign(decoded.c_str(), decoded.size());
+    return 0;
+}
+
+//! Appends a user name or a password to a URL, percent-encoding the characters that would end it or be decoded
+/** The user information of a URL is percent-decoded when it is set (see q_decode_url_userinfo()), so it is encoded when
+    a URL is made from it, which then gives the same credentials (qore#9200)
+*/
+void q_concat_url_userinfo(QoreString& url, const std::string& str, bool is_password) {
+    for (unsigned char c : str) {
+        // characters that are not ASCII are kept: a URL in another encoding than UTF-8 can give them
+        if (c == '%' || c == '@' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' || c == '\\'
+                || c <= ' ' || c == 0x7f || (!is_password && c == ':')) {
+            url.sprintf("%%%02X", (unsigned)c);
+        } else {
+            url.concat((char)c);
+        }
+    }
+}
+
 int q_check_line_text(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
         bool secret, ExceptionSink* xsink) {
     assert(str || !len);
@@ -3959,7 +4035,7 @@ static void stat_get_microseconds(const struct stat& sbuf, int& atime_us,
 }
 
 QoreListNode* stat_to_list(const struct stat& sbuf) {
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
 
     // note that dev_t on Linux is an unsigned 64-bit integer, so we could lose precision here
     l->push(((int64)sbuf.st_dev), nullptr);
@@ -3983,7 +4059,7 @@ QoreListNode* stat_to_list(const struct stat& sbuf) {
     l->push(blksize, nullptr);
     l->push(blocks, nullptr);
 
-    return l;
+    return l.release();
 }
 
 TypedHashDecl* qore_get_hashdecl(const char* name) {
@@ -3993,10 +4069,10 @@ TypedHashDecl* qore_get_hashdecl(const char* name) {
 }
 
 QoreHashNode* stat_to_hash(const struct stat& sbuf, const TypedHashDecl* hd) {
-    QoreHashNode* h = new QoreHashNode(hd, nullptr);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hd, nullptr), nullptr);
 
     // note that dev_t on Linux is an unsigned 64-bit integer, so we could lose precision here
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("dev",     (int64)sbuf.st_dev);
     ph->setKeyValueIntern("inode",   (int64)sbuf.st_ino);
     ph->setKeyValueIntern("mode",    (int64)sbuf.st_mode);
@@ -4022,19 +4098,21 @@ QoreHashNode* stat_to_hash(const struct stat& sbuf, const TypedHashDecl* hd) {
     ph->setKeyValueIntern("blocks",  (int64)blocks);
 
     // process permissions
-    QoreStringNode* perm = new QoreStringNode;
-    const char* type = q_mode_to_perm(sbuf.st_mode, *perm);
+    // held until it is stored: memory that cannot be allocated for it or for the type (std::bad_alloc) frees it
+    // (qore#8772)
+    SimpleRefHolder<QoreStringNode> perm(new QoreStringNode);
+    const char* type = q_mode_to_perm(sbuf.st_mode, **perm);
 
     ph->setKeyValueIntern("type", new QoreStringNode(type));
-    ph->setKeyValueIntern("perm", perm);
+    ph->setKeyValueIntern("perm", perm.release());
 
-    return h;
+    return h.release();
 }
 
 #ifdef Q_HAVE_STATVFS
 QoreHashNode* statvfs_to_hash(const struct statvfs& vfs) {
-    QoreHashNode* h = new QoreHashNode(hashdeclFilesystemInfo, nullptr);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclFilesystemInfo, nullptr), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     ph->setKeyValueIntern("namemax", vfs.f_namemax);
     ph->setKeyValueIntern("fsid", vfs.f_fsid);
@@ -4048,7 +4126,7 @@ QoreHashNode* statvfs_to_hash(const struct statvfs& vfs) {
     ph->setKeyValueIntern("ffree", vfs.f_ffree);
     ph->setKeyValueIntern("favail", vfs.f_favail);
 
-    return h;
+    return h.release();
 }
 #endif
 
@@ -6259,10 +6337,8 @@ QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncodi
 
 template <typename T>
 T* q_fix_decimal_tmpl(T* str, size_t offset) {
-    char* p = const_cast<char*>(strchr(str->c_str() + offset, ','));
-    if (p)
-        *p = '.';
-    // concatentate ".0" to floating-point strings without a decimal point or an exponent
+    q_normalize_decimal_point(*str, offset);
+    // concatenate ".0" to floating-point strings without a decimal point or an exponent
     if (!strchrs(str->c_str() + offset, ".e")) {
         str->concat(".0");
     }

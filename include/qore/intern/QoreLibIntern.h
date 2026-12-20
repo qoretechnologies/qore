@@ -3154,6 +3154,13 @@ DLLLOCAL int q_check_http_text(const char* str, size_t len, const char* what, co
 DLLLOCAL int q_check_http_string(const QoreString& str, const char* what, const char* what_plural,
         const char* err, bool secret, ExceptionSink* xsink, bool check_bytes = true);
 
+//! Decode a URL credential without exposing its contents in diagnostics
+DLLLOCAL int q_decode_url_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
+        bool is_password, const char* err, ExceptionSink* xsink);
+
+//! Escape a decoded credential when reconstructing a URL
+DLLLOCAL void q_concat_url_userinfo(QoreString& url, const std::string& str, bool is_password);
+
 //! checks a string written to a command line of a line-based protocol such as FTP
 /** The string cannot contain a NUL character, which would cut it, or a CR or LF character, which would end the
     command line and start another command (command injection).
@@ -4137,6 +4144,20 @@ DLLLOCAL extern const char q_url_invalid_scheme_text[];
 //! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
 DLLLOCAL extern const char q_url_ambiguous_authority_text[];
+
+//! Returns true if \a str contains a raw backslash ('\') or ASCII control character (< 0x20 or 0x7f)
+/** Used by QoreURL and the proxy URL parser of the HTTP client connection manager to refuse authority components that
+    WHATWG and other URL parsers interpret differently from RFC 3986 (qore#9545).
+*/
+DLLLOCAL bool q_url_has_invalid_authority_char(const char* str, size_t len);
+
+//! The fixed text of the error for a URL with a raw backslash or control character in user information; it follows
+//! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL (qore#9545)
+DLLLOCAL extern const char q_url_invalid_userinfo_text[];
+
+//! The fixed text of the error for a URL with a raw backslash or control character in the host; it follows the name
+//! of the URL ("URL ", "the proxy URL ") and gives no text of the URL (qore#9545)
+DLLLOCAL extern const char q_url_invalid_host_text[];
 
 //! Raises an exception for a URL that the URL parser refused, with the parser's message
 /** Every message of the parser is fixed text that gives no text of the URL, so it is given as it is, after

@@ -93,10 +93,16 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetBeforeQuicSubmitHook(*code<nothing(Http3ClientPollOperation)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-QUIC-submit hook of HTTP/3 client poll "
             "operations", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the before-QUIC-submit hook of HTTP/3 client poll operations from "
+                "a context with restricted process control";
+        }
         dbg_before_quic_submit_hook = hook;
     }
     #! @endcond

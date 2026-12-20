@@ -948,13 +948,13 @@ SocketQuicClientPollOperation::~SocketQuicClientPollOperation() {
 QoreHashNode* SocketQuicClientPollOperation::getResolverPollInfo(ExceptionSink* xsink) const {
     std::vector<std::pair<int, int>> extra_fds;
     resolver->getExtraFds(extra_fds);
-    QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+    ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
     if (*xsink) {
         return nullptr;
     }
     int poll_timeout_ms = resolver->getPollTimeoutMs();
     rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-    return rv;
+    return rv.release();
 }
 
 QoreHashNode* SocketQuicClientPollOperation::continueResolve(ExceptionSink* xsink) {
@@ -1495,19 +1495,19 @@ QoreHashNode* SocketQuicClientPollOperation::getRacePollInfo(ExceptionSink* xsin
         }
     }
     // the operation's socket has no descriptor while the attempts race
-    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, 0, fds);
+    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, 0, fds), xsink);
     if (!poll_info) {
         return nullptr;
     }
-    setPollTimeoutFromExpiry(poll_info, expiry, xsink);
+    setPollTimeoutFromExpiry(*poll_info, expiry, xsink);
     for (const std::unique_ptr<QuicConnectAttempt>& a : attempts_) {
-        clampPollTimeoutToDeadline(poll_info, a->econnrefused_deadline_ns, xsink);
+        clampPollTimeoutToDeadline(*poll_info, a->econnrefused_deadline_ns, xsink);
     }
-    clampPollTimeoutToDeadline(poll_info, handshake_deadline_ns_, xsink);
+    clampPollTimeoutToDeadline(*poll_info, handshake_deadline_ns_, xsink);
     if (race_next_ < race_addrs_.size()) {
-        clampPollTimeoutToDeadline(poll_info, race_next_start_ns_, xsink);
+        clampPollTimeoutToDeadline(*poll_info, race_next_start_ns_, xsink);
     }
-    return poll_info;
+    return poll_info.release();
 }
 
 void SocketQuicClientPollOperation::removeAttempt(size_t idx) {
@@ -1554,9 +1554,19 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
         return QoreValue();
     }
 
+    // the I/O thread takes the output after continuePoll() released the poll lock, and an abort on another thread can
+    // release the session meanwhile: the session is read with its own lock and kept by the reference (qore#9552)
+    std::shared_ptr<QuicSession> session = getSession();
+#ifdef DEBUG
+    // a test can hold the thread here while another thread aborts the operation (qore#9552)
+    if (qore_dbg_quic_client_output_hold_armed.load(std::memory_order_relaxed)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientOutput, sock);
+    }
+#endif
+
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
-    h->setKeyValue("session_id", quic_session ? quic_session->getSessionId() : (int64_t)0, nullptr);
+    h->setKeyValue("session_id", session ? session->getSessionId() : (int64_t)0, nullptr);
     h->setKeyValue("status_code", cached_stream->status_code, nullptr);
     h->setKeyValue("method", new QoreStringNode(cached_stream->method), nullptr);
     h->setKeyValue("path", new QoreStringNode(cached_stream->path), nullptr);
@@ -1631,6 +1641,8 @@ int SocketQuicClientPollOperation::sendPendingPackets(
     if (quic_session && quic_session->isClosed()) {
         qore_dbg_h3_client_closed_sends.fetch_add(1, std::memory_order_relaxed);
     }
+    // a test can hold the thread after the send and before the datagrams sent are removed from the batch (qore#9552)
+    QuicTestClientSending sending(sock);
 #endif
     return quic_client_send_packets(*quic_session, qore_socket_ops(sock->priv->socket).getDescriptor(), pkt_batch_,
         test_datagram_seq_, next_expiry, xsink);
@@ -1684,13 +1696,106 @@ QoreHashNode* SocketQuicClientPollOperation::trySetupEarlyHttp3(ExceptionSink* x
     }
     if (srv == SOCK_POLLOUT) {
         // Partial send — caller should yield for write readiness
-        QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+        ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLOUT), xsink);
         if (poll_info) {
-            setPollTimeoutFromExpiry(poll_info, h3_expiry, xsink);
+            setPollTimeoutFromExpiry(*poll_info, h3_expiry, xsink);
         }
-        return poll_info;
+        return poll_info.release();
     }
     return nullptr;
+}
+
+// Client QUIC: clean up session and close the dedicated UDP socket.
+// Unlike SocketQuicServerPollOperation (shared socket, many sessions),
+// client connections own their UDP socket — it must be closed to prevent
+// fd leaks.
+void SocketQuicClientPollOperation::abort(ExceptionSink* xsink) {
+    std::shared_ptr<QuicSession> session_to_cleanup;
+    int64_t session_id_to_remove = 0;
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientAbortLock, sock);
+#endif
+    {
+        // the abort can run on any thread (Http3ClientPollOperationPriv::abort()): with the poll lock, it runs before
+        // or after a pass of the thread that drives the operation, whose packet batch, connection attempts and
+        // session it uses, not during one (qore#9552)
+        std::lock_guard<std::mutex> poll_lock(poll_mtx_);
+        // the connection attempts of an address family race that has no winner yet are given up
+        releaseAttempts();
+        // Drain any pending stream data BEFORE sending CONNECTION_CLOSE.
+        // submitQuicRequestNoWake() queues stream data without producing UDP
+        // datagrams; the corresponding WakeSocket command may still be
+        // pending in this thread's cmdq when a fast
+        // closeAll() → cancelByOwner() arrives in the same batch.  Without
+        // this final sendPendingPackets() the data that was successfully
+        // submitted by the application is dropped: the cache entry is gone,
+        // Phase 1 cannot dispatch a Phase 2 send, and the CONNECTION_CLOSE
+        // emitted below discards the still-buffered stream data.
+        if (quic_session) {
+            ngtcp2_tstamp next_expiry = 0;
+            (void)sendPendingPackets(next_expiry, xsink);
+            if (*xsink) {
+                // Best-effort during shutdown: a send error here is fine
+                // because we are about to tear the session down anyway.
+                xsink->clear();
+            }
+        }
+        // Hold socket lock for session cleanup (lock ordering: poll_mtx_ → priv->m →
+        // quic_sessions_lock). Released before closeIo() which also takes
+        // priv->m.
+        AutoLocker al(sock->priv->m);
+        // Send CONNECTION_CLOSE (RFC 9000 §10.2) so the peer sees an
+        // immediate error instead of falling back to its 30s idle
+        // timeout.  Without this, a graceful client disconnect leaves
+        // the server's handler blocked on readQuicStreamDataBlock()
+        // until its own max_idle_timeout fires — observed as
+        // testH3DispatchStreamRaceOnClientClose body_read never
+        // setting and testH3MultiStreamServerCrash cleanup exceeding
+        // the 15s bound.  Best-effort: a send failure is fine because
+        // the peer may already be gone; we still do the normal
+        // teardown below.  Matches the pattern used on the server
+        // side (SocketQuicServerPollOperation::abort).
+        if (quic_session) {
+            int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
+            if (fd >= 0) {
+                uint8_t close_buf[1280];
+                ssize_t close_len = quic_session->writeConnectionClose(
+                    close_buf, sizeof(close_buf));
+                if (close_len > 0) {
+                    // Client UDP socket is connect()-ed, so send()
+                    // works without specifying the peer.  MSG_DONTWAIT
+                    // keeps this non-blocking.
+                    (void)::send(fd, close_buf,
+                        static_cast<size_t>(close_len), MSG_DONTWAIT);
+                }
+            }
+        }
+        // Wake handler threads waiting for QUIC stream data/drain
+        // BEFORE removing the session from the socket map; keep the
+        // session registered until cleanupStreamInputStreams() finishes
+        // below so a concurrent close() waits for TID release on
+        // QuicSession::mtx_ instead of observing an empty map (qore#9115).
+        if (quic_session) {
+            session_to_cleanup = quic_session;
+            session_id_to_remove = quic_session->getSessionId();
+            quic_session->markClosed();
+            resetSession();
+        }
+        qore_socket_poll_claim::releaseLocked(this);
+    }
+    // Release any half-read body InputStream thread assignments outside
+    // the locks before removing the session from the socket map and
+    // dropping our reference so callers can reclaim them immediately even
+    // if another thread still holds a transient shared_ptr or races with
+    // Socket::close() (qore#9115).
+    if (session_to_cleanup) {
+        session_to_cleanup->cleanupStreamInputStreams();
+        sock->priv->socket->priv->removeQuicSession(session_id_to_remove);
+        session_to_cleanup.reset();
+    }
+    // Close the dedicated client UDP socket to prevent fd leak.
+    // Must be called outside the socket lock — closeIo() acquires it.
+    sock->closeIo(xsink);
 }
 
 QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSink* xsink,
@@ -1747,16 +1852,22 @@ QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSin
     if (srv == SOCK_POLLOUT) {
         events |= SOCK_POLLOUT;
     }
-    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, events);
+    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, events), xsink);
     if (poll_info) {
         // data still pending here is flow-control-blocked; the timers are honoured all the same, as running them
         // never loops (see qore_quic_poll_timeout_ms())
-        setPollTimeoutFromExpiry(poll_info, expiry, xsink);
+        setPollTimeoutFromExpiry(*poll_info, expiry, xsink);
     }
-    return poll_info;
+    return poll_info.release();
 }
 
 QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) {
+    // see poll_mtx_: abort() and migrateConnection() can be called by other threads (qore#9552)
+    std::lock_guard<std::mutex> poll_lock(poll_mtx_);
+    return continuePollLocked(xsink);
+}
+
+QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* xsink) {
     if (qcs_state == QCS::NONE) {
         QoreHashNode* poll_info = race_addrs_.empty() ? continueResolve(xsink) : continueRace(xsink);
         // the race can be started by the resolution
@@ -1843,13 +1954,13 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                     return nullptr;
                 }
                 if (rv == SOCK_POLLOUT) {
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLOUT), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
-                        clampPollTimeoutToDeadline(poll_info, handshake_deadline_ns_, xsink);
-                        clampPollTimeoutToDeadline(poll_info, econnrefused_deadline_ns_, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
+                        clampPollTimeoutToDeadline(*poll_info, handshake_deadline_ns_, xsink);
+                        clampPollTimeoutToDeadline(*poll_info, econnrefused_deadline_ns_, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
 
                 // 0-RTT: set up HTTP/3 early when 0-RTT TX key is installed
@@ -1940,13 +2051,13 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                     qcs_state = QCS::HANDSHAKE_RECV;
                     // Compute QUIC-aware poll timeout hint so retransmission
                     // timers fire even when no packets arrive (lossy networks)
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
-                        clampPollTimeoutToDeadline(poll_info, handshake_deadline_ns_, xsink);
-                        clampPollTimeoutToDeadline(poll_info, econnrefused_deadline_ns_, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
+                        clampPollTimeoutToDeadline(*poll_info, handshake_deadline_ns_, xsink);
+                        clampPollTimeoutToDeadline(*poll_info, econnrefused_deadline_ns_, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
                 [[fallthrough]];
             }
@@ -1978,21 +2089,21 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                         return nullptr;
                     }
                     if (rv == SOCK_POLLOUT) {
-                        QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLOUT);
+                        ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLOUT), xsink);
                         if (poll_info) {
-                            setPollTimeoutFromExpiry(poll_info, setup_expiry, xsink);
+                            setPollTimeoutFromExpiry(*poll_info, setup_expiry, xsink);
                         }
-                        return poll_info;
+                        return poll_info.release();
                     }
                 }
 
                 qcs_state = QCS::READING;
                 {
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, setup_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, setup_expiry, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
             }
 
@@ -2195,17 +2306,17 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 
                     // Compute QUIC-aware poll timeout hint so retransmission
                     // timers fire even when no packets arrive
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, events);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, events), xsink);
                     if (poll_info) {
                         if (budget_exhausted) {
                             // More packets may remain in the socket buffer;
                             // request immediate re-poll for fair scheduling
                             poll_info->setKeyValue("poll_timeout_ms", 0, xsink);
                         } else {
-                            setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                            setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                         }
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
             }
 
@@ -2239,6 +2350,8 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 }
 
 int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool* conn_id_blocked) {
+    // an application thread can call it (SocketPollOperation::migrateQuicConnection()); see poll_mtx_ (qore#9552)
+    std::lock_guard<std::mutex> poll_lock(poll_mtx_);
     // Create a new connected UDP socket and swap the fd on the socket object.
     // The old fd is closed immediately — this removes it from epoll so the
     // controller's next continuePoll cycle re-adds the new fd cleanly.
@@ -3225,11 +3338,11 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
 
                     // Compute QUIC-aware poll timeout from handshake timers
                     // (retransmission PTO may already be pending from handshake)
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, min_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, min_expiry, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
             }
 
@@ -3368,14 +3481,14 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                     }
 
                     // Compute QUIC-aware poll timeout hint from timer expiries
-                    QoreHashNode* poll_info;
+                    ReferenceHolder<QoreHashNode> poll_info(xsink);
                     if (!extra_fds.empty()) {
                         poll_info = getSocketPollInfoHash(xsink, events, extra_fds);
                     } else {
                         poll_info = getSocketPollInfoHash(xsink, events);
                     }
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, min_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, min_expiry, xsink);
                         // a connection with a pumped body waiting for its client is checked in time (qore#7280)
                         for (auto& entry : sessions_) {
                             int ms = entry.second->getInputStreamPollTimeoutMs();
@@ -3402,7 +3515,7 @@ QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) 
                             }
                         }
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
             }
 
@@ -3719,23 +3832,24 @@ QoreHashNode* SocketQuicSendResponsePollOperation::continuePoll(ExceptionSink* x
                     // Register for both read (ACKs) and write (more data); POLLOUT only for a full socket buffer:
                     // datagrams kept after a send that failed with ENOBUFS are sent again at next_expiry, as a UDP
                     // socket is writable all the while (qore#7414)
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink,
-                        rv == SOCK_POLLOUT ? SOCK_POLLIN | SOCK_POLLOUT : SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink,
+                        rv == SOCK_POLLOUT ? SOCK_POLLIN | SOCK_POLLOUT : SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
 
                 // Check if all data has been packetized and sent
                 qcs_state = QCS::FLUSHING;
                 // Register for both read (ACKs) and write (flush remaining)
                 {
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN | SOCK_POLLOUT);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink,
+                        SOCK_POLLIN | SOCK_POLLOUT), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
             }
 
@@ -3762,12 +3876,12 @@ QoreHashNode* SocketQuicSendResponsePollOperation::continuePoll(ExceptionSink* x
                 if (rv == SOCK_POLLOUT || rv == QUIC_SEND_BACKOFF) {
                     // POLLOUT only for a full socket buffer: datagrams kept after a send that failed with ENOBUFS
                     // are sent again at next_expiry, as a UDP socket is writable all the while (qore#7414)
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink,
-                        rv == SOCK_POLLOUT ? SOCK_POLLIN | SOCK_POLLOUT : SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink,
+                        rv == SOCK_POLLOUT ? SOCK_POLLIN | SOCK_POLLOUT : SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
 
                 // Check if there's still more data to send (flow/congestion
@@ -3775,13 +3889,13 @@ QoreHashNode* SocketQuicSendResponsePollOperation::continuePoll(ExceptionSink* x
                 // Wait only for POLLIN (ACKs from peer) to avoid busy-waiting
                 // on POLLOUT (UDP sockets are always writable).
                 if (quic_session->hasPendingWrite()) {
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                     if (poll_info) {
                         // flow-control-blocked pending data: the unblocking ACK / MAX_STREAM_DATA wakes the
                         // operation, and the connection's timers are honoured meanwhile
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
 
                 // If a connection migration occurred during this response, data
@@ -3801,11 +3915,11 @@ QoreHashNode* SocketQuicSendResponsePollOperation::continuePoll(ExceptionSink* x
                             "FLUSHING stream_id=" QLLD " migration detected, "
                             "waiting for ACKs (bytes_in_flight=%" PRIu64 ")\n",
                             (int64)stream_id_, quic_session->getBytesInFlight());
-                        QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                        ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                         if (poll_info) {
-                            setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                            setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                         }
-                        return poll_info;
+                        return poll_info.release();
                     }
                     // the response is sent: release the records of the stream
                     quic_session->removeClosedStream(stream_id_);
@@ -3987,24 +4101,27 @@ static void quic_poll_info_limit_timeout(QoreHashNode& rv, int ms, ExceptionSink
 // a streamed response that waits for its client is bounded by the connection's minimum rate while the connection's
 // bounds are set, as the sends of handler threads (Socket::checkQuicStreamSendRate()) and the bodies that the I/O
 // thread pumps are (qore#7280)
-QoreHashNode* SocketQuicSendStreamingResponsePollOperation::waitForClient(QoreHashNode* rv, ExceptionSink* xsink) {
+QoreHashNode* SocketQuicSendStreamingResponsePollOperation::waitForClient(QoreHashNode* poll_info,
+        ExceptionSink* xsink) {
+    // the poll info is freed if memory cannot be allocated while it is updated (qore#8772)
+    ReferenceHolder<QoreHashNode> rv(poll_info, xsink);
     if (!rv || !quic_session || !quic_session->hasInputStreamSendBound()) {
-        return rv;
+        return rv.release();
     }
     rate_waiting = true;
     // the rate of the connection is that of its bounds; the bodies that a verdict ends are cancelled by the check
     bool verdict;
     if (quic_session->checkStreamSendRate(stream_id, true, 0, 0, verdict)) {
-        rv->deref(xsink);
+        rv = nullptr;
         endForRate(xsink);
         return nullptr;
     }
     // checked again in time without a socket event: a client that acknowledges nothing sends nothing
     int ms = quic_session->getSendRateCheckIntervalMs();
     if (ms >= 0) {
-        quic_poll_info_limit_timeout(*rv, ms, xsink);
+        quic_poll_info_limit_timeout(**rv, ms, xsink);
     }
-    return rv;
+    return rv.release();
 }
 
 bool SocketQuicSendStreamingResponsePollOperation::endClientWait() {
@@ -4190,11 +4307,12 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                         // Stream not ready: register fd with event loop and
                         // retry reading on next continuePoll() call.
                         std::vector<std::pair<int, int>> extra_fds{{stream_fd, SOCK_POLLIN}};
-                        QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN, extra_fds);
+                        ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink,
+                            SOCK_POLLIN, extra_fds), xsink);
                         if (poll_info) {
-                            setPollTimeoutFromExpiry(poll_info, quic_session->getExpiry(), xsink);
+                            setPollTimeoutFromExpiry(*poll_info, quic_session->getExpiry(), xsink);
                         }
-                        return poll_info;
+                        return poll_info.release();
                     }
 
                     // Stream FD is readable — do non-blocking read
@@ -4294,25 +4412,25 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                 if (rv == SOCK_POLLOUT || rv == QUIC_SEND_BACKOFF) {
                     // POLLOUT only for a full socket buffer: datagrams kept after a send that failed with ENOBUFS
                     // are sent again at next_expiry, as a UDP socket is writable all the while (qore#7414)
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink,
-                        rv == SOCK_POLLOUT ? SOCK_POLLIN | SOCK_POLLOUT : SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink,
+                        rv == SOCK_POLLOUT ? SOCK_POLLIN | SOCK_POLLOUT : SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
                     // the data waits for the client (qore#7280)
-                    return waitForClient(poll_info, xsink);
+                    return waitForClient(poll_info.release(), xsink);
                 }
 
                 // Check if there's still more data to send
                 if (quic_session->hasPendingWrite()) {
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                     if (poll_info) {
                         // flow-control-blocked pending data: the unblocking ACK / MAX_STREAM_DATA wakes the
                         // operation, and the connection's timers are honoured meanwhile
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
                     // the data waits for the client's acknowledgements or credit (qore#7280)
-                    return waitForClient(poll_info, xsink);
+                    return waitForClient(poll_info.release(), xsink);
                 }
 
                 if (eof) {
@@ -4391,11 +4509,11 @@ QoreHashNode* SocketQuicSendStreamingResponsePollOperation::continuePollIntern(E
                 qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicStreamingResponseFull);
 #endif
                 {
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, SOCK_POLLIN);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, SOCK_POLLIN), xsink);
                     if (poll_info) {
-                        setPollTimeoutFromExpiry(poll_info, next_expiry, xsink);
+                        setPollTimeoutFromExpiry(*poll_info, next_expiry, xsink);
                     }
-                    return waitForClient(poll_info, xsink);
+                    return waitForClient(poll_info.release(), xsink);
                 }
             }
 

@@ -379,6 +379,10 @@ or a date, and a \c date-time string property of an object alternative a date
 
 
     @section openapi3_1_3 OpenApi3 v1.3
+    - the type caches of a schema are keyed by the engine's identity of a schema object or type
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
+      subclass can declare, so that one object cannot take the cached type of another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
       and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
@@ -2297,7 +2301,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     private AbstractDataProviderType getTenantType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required, *bool strict) {
         string key = getTenantCacheKey(sprintf("type-%s-%s-%s-%s-%s%s", required ? "Y" : "N", path, typestr,
-            format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x", strict ? "-strict" : ""));
+            format ?? "x", arrayItems ? get_object_unique_hash(arrayItems) : "x", strict ? "-strict" : ""));
         if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
             return rv;
         }
@@ -2320,7 +2324,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 return rv;
             }
         } else {
-            id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", arrayItems.uniqueHash(),
+            id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", get_object_unique_hash(arrayItems),
                 strict ? "-strict" : "");
         }
         # the per-Program cache can be the one of trusted code that called the code of a tenant, which reads it too:
@@ -2373,8 +2377,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     #! Checks the type cache
     private *AbstractDataProviderType checkType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required = True, reference<string> id, *bool strict) {
-        id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x",
-            strict ? "-strict" : "");
+        id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x",
+            arrayItems ? get_object_unique_hash(arrayItems) : "x", strict ? "-strict" : "");
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
@@ -3979,6 +3983,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @param file_fields declared file positions; omitted for legacy schema-less callers
         @return the serialized body and Content-Type header including its boundary
         @throw MULTIPART-FORMDATA-ERROR an invalid part name or filename was supplied
+        @throw PART-ERROR a part name, filename or content type contains a NUL, CR or LF character
         @throw BASE64-PARSE-ERROR encoded file contents are invalid
         @throw SERIALIZATION-ERROR a structured part encoding is unsupported
 
@@ -4056,6 +4061,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @return the multipart message and its Content-Type header
         @throw SERIALIZATION-ERROR a declared part encoding is unsupported
         @throw MULTIPART-FORMDATA-ERROR a part name or filename is invalid
+        @throw PART-ERROR a part name, filename or content type contains a NUL, CR or LF character
         @throw BASE64-PARSE-ERROR encoded file contents are invalid
     */
     hash<MessageInfo> getMultipartRequestBody(PathItemObject pio, hash<auto> value) {
@@ -5478,7 +5484,7 @@ public class OpenApi3HashDataType inherits HashDataType {
 
     private static AbstractDataProviderType copyResponse(AbstractDataProviderType type,
             Priv::OpenApi3ResponseCopyContext copy_ctx) {
-        string id = type.uniqueHash();
+        string id = get_object_unique_hash(type);
         if (copy_ctx.copies{id}) { return copy_ctx.copies{id}; }
         AbstractDataProviderType result = type;
         if (type instanceof QoreUnionDataType) {
@@ -7763,7 +7769,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Retains declared examples through composition wrappers without constructing recursive field types
     private addDeclaredExampleCandidates(reference<hash<string, bool>> seen, reference<list<auto>> candidates) {
-        string key = self.uniqueHash();
+        string key = get_object_unique_hash(self);
         if (seen{key}) {
             return;
         }

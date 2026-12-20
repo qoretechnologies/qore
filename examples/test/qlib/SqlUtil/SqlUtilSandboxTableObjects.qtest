@@ -4,10 +4,12 @@
 #
 # Restricted code (that a restricting sandbox governs, also trusted code that acts for it) uses a table object in a
 # query of a table (an in_select sub-select in both forms, a join, a set operation, a member of a recursive query, the
-# source of an insert-select or a create-as-select) only if it was given the object on the table's connection (an
-# object that was not created, copied or deserialized for it), or if its sandbox created the table's connection; any
-# other object raises TABLE-ACCESS-DENIED, as the SQL of the object runs on the table's connection.  Trusted code and
-# code that only a trusted sandbox governs use any object as before (qore#8947).
+# source of an insert-select or a create-as-select) if the object is of the table's connection, which it holds with
+# the table: one that it was given, one that it or the host's code serving it created, copied or deserialized, and an
+# object of a class that restricted code declared only if it created it; an object of another connection, and an object
+# of a class that other restricted code declared, raise TABLE-ACCESS-DENIED, as the SQL of the object runs on the
+# table's connection.  Code restricted from database access uses only the objects of the table's connection that were
+# not created for it.  Trusted code and code that only a trusted sandbox governs use any object as before (qore#8947).
 
 %modern
 
@@ -91,8 +93,7 @@ auto sub use(string u, AbstractTable t, AbstractTable o, *AbstractDataProvider p
     }
 }
 
-# a table object of the given connection, which the host lent to the code, with the given name; restricted code gets
-# no connection from a table object that it was lent (qore#8977)
+# a table object of the given connection, which the host lent to the code, with the given name
 AbstractTable sub table_of(AbstractDatasource ds, string name) {
     return (new Table(ds, name)).getTable();
 }
@@ -314,9 +315,9 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
     createdObjectTest() {
         skipNoDb();
         Program p = tenant();
-        # an object that it created on the connection of a table that the host lent it
+        # an object that it created on the connection of a table that the host lent it: it holds the connection
         AbstractTable created = p.callFunction("table_of", ds, "secret_t");
-        assertEq(refused(), uses(p, created));
+        assertEq(acceptedSecret(), uses(p, created));
         # the host uses it
         assertEq(acceptedSecret(), uses(host(), created));
     }
@@ -329,12 +330,13 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
         assertTrue(SandboxManager::isFromRestrictedProgram(other_class));
         Program p = tenant();
         assertEq(refused(), uses(p, other_class));
-        # as is an object of a class of the library that the module created for the other code
+        # an object of a class of the library that the module created for the other code is of the connection that
+        # the code holds
         AbstractTable other_table = other.callFunction("table_of", ds, "secret_t");
         assertFalse(SandboxManager::isFromRestrictedProgram(other_table));
-        assertEq(refused(), uses(p, other_table));
-        # and the code that declared the class does not use it either, as it created it
-        assertEq(refused(), uses(other, other_class));
+        assertEq(acceptedSecret(), uses(p, other_table));
+        # and the code that declared the class uses its own object of the connection
+        assertEq(acceptedSecret(), uses(other, other_class));
     }
 
     givenObjectTest() {
@@ -371,14 +373,14 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
     createdForTest() {
         skipNoDb();
         Program p = tenant();
-        # a table object that the host's code creates while it serves the restricted code is the restricted code's,
-        # also though no sandbox owns it
+        # a table object that the host's code creates while it serves the restricted code is the restricted code's, of
+        # the connection that it holds
         code factory = AbstractTable sub (AbstractTable t, string name) {
             return (new Table(t.getDatasource(), name)).getTable();
         };
         AbstractTable made = p.callFunction("call_code", factory, pub, "secret_t", NOTHING, NOTHING);
         assertFalse(SandboxManager::isFromRestrictedProgram(made));
-        assertEq(refused(), uses(p, made));
+        assertEq(acceptedSecret(), uses(p, made));
         # the same object that the host's code creates for itself is one that it can give
         assertEq(acceptedSecret(), uses(p, factory(pub, "secret_t")));
     }
@@ -474,13 +476,12 @@ AbstractTable sub own_class_own_table(string connstr, string name) {
     copyTest() {
         skipNoDb();
         Program p = tenant();
-        # a copy that the restricted code makes of an object that the host gave it
+        # a copy that the restricted code makes of an object that the host gave it is of the connection that it holds
         AbstractTable mine = p.callFunction("copy_table", secret);
-        assertEq(refused(), uses(p, mine));
-        # a copy that the host makes for itself is one that it can give, unless it copies an object that was created
-        # for restricted code
+        assertEq(acceptedSecret(), uses(p, mine));
+        # as is a copy that the host makes, also of an object that was created for restricted code
         assertEq(acceptedSecret(), uses(p, secret.copy()));
-        assertEq(refused(), uses(p, mine.copy()));
+        assertEq(acceptedSecret(), uses(p, mine.copy()));
     }
 
     recursiveCteTest() {

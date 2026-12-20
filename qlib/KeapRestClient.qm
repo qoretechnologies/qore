@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module KeapRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Keap REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -82,6 +82,10 @@ printf("Contacts: %y\n", result.body.contacts);
     @endcode
 
     @section keaprestclientrelnotes Release Notes
+
+    @subsection keaprestclientv1_1 KeapRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection keaprestclientv1_0 KeapRestClient v1.0
     - initial release
@@ -292,10 +296,14 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = KeapRestClientBase::DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, name), attributes, options) {
     }
 
     #! creates the KeapRestConnection object
@@ -316,7 +324,8 @@ public class KeapRestConnection inherits RestClient::RestConnection {
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
-    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
+    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(RestConnection::endpointConfig(config,
+        DefaultConnectionUrl), attr) {
     }
 
     #! returns \c "keaprest"
@@ -376,8 +385,9 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != DefaultConnectionUrl) {
-                update.url = DefaultConnectionUrl;
+            string selected_url = RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, getName());
+            if (url != selected_url) {
+                update.url = selected_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);
@@ -395,14 +405,14 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         @return a @ref KeapRestClient object
     */
     private KeapRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClient(getConnectionOptions(rtopts), !connect);
+        return new KeapRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since KeapRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClientIo(getConnectionOptions(rtopts));
+        return new KeapRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

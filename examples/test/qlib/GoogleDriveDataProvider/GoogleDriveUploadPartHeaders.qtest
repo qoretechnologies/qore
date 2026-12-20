@@ -1,0 +1,213 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that the uploads of the GoogleDriveDataProvider module refuse a content type that is not a media type, such
+# as one with a line break that would add a header to the content part of a multipart/related upload or put text
+# before the file content (qore#9094)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires GoogleRestClient
+%requires FileLocationHandler
+%requires GoogleDriveDataProvider
+
+%exec-class GoogleDriveUploadPartHeadersTest
+
+#! A local Drive API server that records the requests it receives
+class DriveRecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests += {
+            "method": hdr.method,
+            "path": hdr.path,
+            "content-type": hdr."content-type",
+            "x-upload-content-type": hdr."x-upload-content-type",
+            "body": binary(body ?? binary()),
+        };
+        hash<auto> rv = {"id": "f1", "name": "x.txt", "mimeType": "text/plain"};
+        hash<auto> rhdr = {"Content-Type": MimeTypeJson};
+        if (hdr.path =~ /uploadType=resumable/) {
+            # the session URI of a resumable upload
+            rhdr.Location = sprintf("http://127.0.0.1:%d/upload/drive/v3/files?uploadType=resumable&upload_id=U1",
+                cx."socket-info".port);
+        }
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": make_json(rv),
+            "hdr": rhdr,
+        };
+    }
+}
+
+public class GoogleDriveUploadPartHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        DriveRecordingHandler handler();
+        GoogleRestClientIo rest;
+    }
+
+    public {
+        #! the line breaks and other characters that a content type must not contain
+        const Bad = ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "\r\n\r\nprefix", "a\x00b");
+    }
+
+    constructor() : Test("GoogleDriveUploadPartHeadersTest", "1.0") {
+        addTestCase("content type of the part", \contentTypeTest());
+        addTestCase("refused content types", \refusedContentTypeTest());
+        addTestCase("file location handler content types", \locationHandlerContentTypeTest());
+        addTestCase("file location handler refused content types", \locationHandlerRefusedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("drive", "", NOTHING, handler);
+        server.setDefaultHandler("drive", handler);
+        rest = new GoogleRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "test-id",
+            "oauth2_client_secret": "test-secret",
+            "oauth2_redirect_url": "https://redirect.example.invalid/oauth2-callback",
+            "token": "test-token",
+            "token_type": "Bearer",
+            "api_profile": "drive",
+        });
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Returns the headers of the content part (the second part) of the last multipart upload
+    private hash<auto> getContentPartHeaders() {
+        hash<auto> req = handler.requests.last();
+        string boundary = mime_parse_header_value(req."content-type").params.boundary;
+        hash<MessageInfo> msg = MultiPartMessage::parseBody(boundary, req.body);
+        assertEq(2, msg.part.size());
+        return msg.part[1].hdr;
+    }
+
+    #! A media type, with parameters, is the Content-Type of the content part
+    contentTypeTest() {
+        handler.requests = ();
+        GoogleDriveUploadFileDataProvider upload(rest);
+        upload.doRequest({"file": {"name": "x.txt", "content": make_base64_string("abc"),
+            "mime_type": "text/plain; charset=utf-8"}});
+        assertEq(1, handler.requests.size());
+        assertRegex("uploadType=multipart", handler.requests[0].path);
+        hash<auto> hdr = getContentPartHeaders();
+        assertEq(("content-type",), keys hdr);
+        assertEq("text/plain; charset=utf-8", hdr."content-type");
+
+        GoogleDriveCreateTextFileDataProvider create(rest);
+        create.doRequest({"name": "x.md", "content": "# x", "mime_type": "text/markdown"});
+        assertEq("text/markdown", getContentPartHeaders()."content-type");
+
+        GoogleDriveFileTransferProvider transfer(rest);
+        transfer.put("x.bin", NOTHING, <01>, MimeTypeOctetStream);
+        assertEq(MimeTypeOctetStream, getContentPartHeaders()."content-type");
+        assertEq(3, handler.requests.size());
+    }
+
+    #! A content type with a line break or NUL character, or one that is not a media type, is refused on every
+    #! path that uploads, and nothing is sent
+    refusedContentTypeTest() {
+        handler.requests = ();
+        GoogleDriveUploadFileDataProvider upload(rest);
+        GoogleDriveCreateTextFileDataProvider create(rest);
+        GoogleDriveReplaceFileDataProvider replace(rest);
+        GoogleDriveFileTransferProvider transfer(rest);
+        list<string> bad = map "text/plain" + $1, Bad;
+        # in a parameter, where a media type may have any other character
+        bad += map "text/plain; a=b" + $1, Bad;
+        # content large enough for a resumable upload session
+        binary big = binary(strmul("x", ResumableChunkSize));
+        bad += ("text", "text/", "/plain", "text/plain/x", "text plain", "");
+        foreach string mime in (bad) {
+            # an empty content type is taken from the filename by the providers
+            if (mime.val()) {
+                assertThrows("PART-ERROR", \upload.doRequest(), ({"file": {"name": "x.txt",
+                    "content": make_base64_string("abc"), "mime_type": mime}},), mime);
+                assertThrows("PART-ERROR", \create.doRequest(), ({"name": "x.txt", "content": "abc",
+                    "mime_type": mime},), mime);
+                assertThrows("PART-ERROR", \replace.doRequest(), ({"file_id": "f1", "file": {"name": "x.txt",
+                    "content": make_base64_string("abc"), "mime_type": mime}},), mime);
+            }
+            # the multipart and the resumable upload paths
+            assertThrows("PART-ERROR", \transfer.put(), ("x.txt", NOTHING, <01>, mime), mime);
+            assertThrows("PART-ERROR", \transfer.putStream(), ("x.txt", NOTHING, new BinaryInputStream(<01>), mime),
+                mime);
+            assertThrows("PART-ERROR", \transfer.putStream(), ("x.txt", NOTHING, new BinaryInputStream(big), mime),
+                mime);
+        }
+        assertEq(0, handler.requests.size());
+    }
+
+    #! A write through the file location handler sends the content type option, or the type inferred from the name
+    #! if the option is missing, empty or "auto", as the providers do
+    locationHandlerContentTypeTest() {
+        GoogleDriveFileLocationHandler loc(rest);
+        foreach hash<auto> opt in ({"content_type": "text/csv"}, {"content_type": ""}, {"content_type": "auto"}, {}) {
+            string expected = opt.content_type.val() && opt.content_type != "auto" ? opt.content_type : MimeTypeText;
+            handler.requests = ();
+            loc.writeFile("conn", "x.txt", "abc", opt);
+            assertEq(1, handler.requests.size());
+            assertEq(expected, getContentPartHeaders()."content-type", sprintf("writeFile %y", opt));
+
+            handler.requests = ();
+            FileLocationHandler::OutputStreamWrapper os = loc.getOutputStream("conn", "x.txt", opt);
+            {
+                on_exit os.close();
+                os.write(binary("abc"));
+            }
+            os.waitForIo();
+            assertEq(1, handler.requests.size());
+            assertEq(expected, getContentPartHeaders()."content-type", sprintf("getOutputStream %y", opt));
+        }
+    }
+
+    #! A content type option that is not a media type is refused by both write paths of the file location handler
+    #! before anything is sent; the stream path refuses it in the caller's thread, before the upload starts
+    locationHandlerRefusedTest() {
+        handler.requests = ();
+        GoogleDriveFileLocationHandler loc(rest);
+        list<string> bad = (map "text/plain" + $1, Bad) + ("text plain", "text/");
+        foreach string mime in (bad) {
+            assertThrows("PART-ERROR", \loc.writeFile(), ("conn", "x.txt", "abc", {"content_type": mime}), mime);
+
+            *hash<ExceptionInfo> err;
+            try {
+                FileLocationHandler::OutputStreamWrapper os = loc.getOutputStream("conn", "x.txt",
+                    {"content_type": mime});
+                # not refused when the stream is created: the upload is ended so that no thread is left waiting
+                os.close();
+                try {
+                    os.waitForIo();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex;
+            }
+            assertEq("PART-ERROR", err.err, sprintf("getOutputStream %y", mime));
+        }
+        assertEq(0, handler.requests.size());
+    }
+}

@@ -4116,8 +4116,6 @@ static QORE_INTERN_NOINLINE void cleanupInstantiatedLocalsIntern(const std::vect
 //! out of line: its LValueHelper and QoreBindRetry are not in the frame of QoreIRInterpreter::execute() (qore#7391)
 static QORE_INTERN_NOINLINE QoreValue evalPlusEquals(const QoreValue& lvalue, const QoreValue& right,
         ExceptionSink* xsink);
-QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right, ExceptionSink* xsink);
-QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink);
 
 //! Makes the retries of a store to a local whose first round recorded reference elements to bind (qore#7391)
 /** The local holds a reference to a member or to a global or closure-bound variable, or is closure-bound: its lvalue is
@@ -11196,12 +11194,12 @@ static QoreListNode* qore_ir_build_call_args(const void* ctx) {
     if (call->operands.size() <= first) {
         return nullptr;
     }
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
     for (size_t i = first; i < call->operands.size(); ++i) {
         QoreValue arg = getIRValue(call_args.values, call->operands[i]);
         l->push(arg.needsRef() ? arg.refSelf() : arg, nullptr);
     }
-    return l;
+    return l.release();
 }
 
 static QORE_INTERN_NOINLINE bool qore_ir_call_target_check_slow(const QoreIRFunction& func,
@@ -13325,20 +13323,25 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
         if (path_inst->ternary_op == LVTernaryOp::Splice) {
             if (vt == NT_LIST) {
                 QoreListNode* vl = lvh.getValue().get<QoreListNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
-                    removed_list = vl->splice(offset);
-                } else {
-                    size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
-                        removed_list = vl->splice(offset, length);
+                try {
+                    if (length_val.isNothing() && replacement_val.isNothing()) {
+                        removed_list = vl->splice(offset);
                     } else {
-                        QoreListNode* removed;
-                        if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, false,
-                                removed, xsink)) {
-                            return -1;
+                        size_t length = static_cast<size_t>(length_val.getAsBigInt());
+                        if (replacement_val.isNothing()) {
+                            removed_list = vl->splice(offset, length);
+                        } else {
+                            QoreListNode* removed;
+                            if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, false,
+                                    removed, xsink)) {
+                                return -1;
+                            }
+                            removed_list = removed;
                         }
-                        removed_list = removed;
                     }
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "compiled code");
+                    return -1;
                 }
                 // the elements taken out of a list reached through a weak reference (qore#7373)
                 if (removed_list) {
@@ -13386,20 +13389,25 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
         } else {
             if (vt == NT_LIST) {
                 QoreListNode* vl = lvh.getValue().get<QoreListNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
-                    res = vl->extract(offset);
-                } else {
-                    size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
-                        res = vl->extract(offset, length);
+                try {
+                    if (length_val.isNothing() && replacement_val.isNothing()) {
+                        res = vl->extract(offset);
                     } else {
-                        QoreListNode* extracted;
-                        if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, true,
-                                extracted, xsink)) {
-                            return -1;
+                        size_t length = static_cast<size_t>(length_val.getAsBigInt());
+                        if (replacement_val.isNothing()) {
+                            res = vl->extract(offset, length);
+                        } else {
+                            QoreListNode* extracted;
+                            if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, true,
+                                    extracted, xsink)) {
+                                return -1;
+                            }
+                            res = extracted;
                         }
-                        res = extracted;
                     }
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "compiled code");
+                    return -1;
                 }
                 // the elements taken out of a list reached through a weak reference (qore#7373)
                 lvh.removedValueThroughWeak(res);
@@ -18354,7 +18362,11 @@ load_local_done:
                                         && !qore_list_private::get(*l)->checkValid(xsink)
                                         && !qore_list_private::get(*l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
-                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    try {
+                                        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    } catch (const std::bad_alloc&) {
+                                        qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+                                    }
                                 }
                             } else if (entry.isPointer()) {
                                 strip_untyped_list_element(vti, entry, xsink);
@@ -18435,7 +18447,11 @@ load_local_done:
                                 if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
                                         && !qore_list_private::get(*new_l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
-                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    try {
+                                        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    } catch (const std::bad_alloc&) {
+                                        qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+                                    }
                                 }
                             } else if (entry.isPointer()) {
                                 strip_untyped_list_element(vti, entry, xsink);
@@ -28365,13 +28381,20 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
     return QoreValue(holder.release());
 }
 
+// Use the parse-time unit only for an integer value. In particular, *timeout can also be NOTHING.
+static int qore_compound_date_operand(DateTime& date, QoreValue value, bool timeout_rhs, ExceptionSink* xsink) {
+    if (timeout_rhs && value.getType() == NT_INT) {
+        int64 ms = value.getAsBigInt();
+        return date.setRelativeDateSeconds(ms / 1000, static_cast<int>((ms % 1000) * 1000), xsink);
+    }
+    return qore_date_private::setRelative(date, value, xsink);
+}
+
 // Inner function: perform += on an already-navigated LValueHelper.
 // Used by both evalPlusEquals (AST path) and LValuePathCompound (path-based).
-// documented in QoreIRInterpreter.h
-
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, ValueHolder& right_holder,
-        ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+        ExceptionSink* xsink, LexicalSemanticPolicy policy, bool timeout_rhs) {
     auto assign = [&](QoreValue value, const char* description) {
         if constexpr (Lexical) {
             return v.assign(value, description, policy);
@@ -28638,7 +28661,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             // the value added is converted to a relative date, and a result out of range raises INVALID-DATE
             // (qore#6103)
             DateTime date(true);
-            if (qore_date_private::setRelative(date, operand, xsink)) {
+            if (qore_compound_date_operand(date, operand, timeout_rhs, xsink)) {
                 return QoreValue();
             }
             DateTimeNode* sum = v.getValue().get<DateTimeNode>()->add(date, xsink);
@@ -28699,13 +28722,14 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     return v.getReferencedValue();
 }
 
-QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, ExceptionSink* xsink) {
-    return doPlusEqualsOnLValueImpl<false>(v, right_holder, xsink, {});
+QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, ExceptionSink* xsink,
+        bool timeout_rhs) {
+    return doPlusEqualsOnLValueImpl<false>(v, right_holder, xsink, {}, timeout_rhs);
 }
 
 QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, ExceptionSink* xsink,
-        LexicalSemanticPolicy policy) {
-    return doPlusEqualsOnLValueImpl<true>(v, right_holder, xsink, policy);
+        LexicalSemanticPolicy policy, bool timeout_rhs) {
+    return doPlusEqualsOnLValueImpl<true>(v, right_holder, xsink, policy, timeout_rhs);
 }
 
 //! Makes a store of the generic IR fallback with the operation \a op on the AST lvalue \a lvalue (qore#7391)
@@ -28888,7 +28912,8 @@ static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHel
     return QoreValue(holder.release());
 }
 
-QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink) {
+QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink,
+        bool timeout_rhs) {
     if (right.isNothing()) {
         // the value of the operator is the object of a weak reference, as a read of it gives it (qore#7368)
         if (v.getType() == NT_WEAKREF) [[unlikely]] {
@@ -28993,7 +29018,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
         } else {
             // the value subtracted is converted to a relative date
             DateTime date(true);
-            if (qore_date_private::setRelative(date, right, xsink)) {
+            if (qore_compound_date_operand(date, right, timeout_rhs, xsink)) {
                 return QoreValue();
             }
             DateTimeNode* diff = v.getValue().get<DateTimeNode>()->subtractBy(date, xsink);

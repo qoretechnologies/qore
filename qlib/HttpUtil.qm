@@ -28,7 +28,7 @@
 %modern
 
 module HttpUtil {
-    version = "1.0";
+    version = "1.1";
     desc = "Shared HTTP client and server utilities: cookies (RFC 6265) and redirects (RFC 9110)";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -103,6 +103,14 @@ list<string> types = http_get_list_field_elements(hdr, "accept");
     @endcode
 
     @section httputilrelnotes Release Notes
+
+    @subsection httputil_1_1 HttpUtil 1.1
+    - @ref HttpUtil::HttpRedirectFollower "HttpRedirectFollower" refuses redirect targets whose authority contains
+      characters not valid in RFC 3986 user information
+      (<a href="https://github.com/qoretechnologies/qore/issues/9082">issue 9082</a>)
+    - @ref HttpUtil::HttpAuthenticator "HttpAuthenticator" has a copy constructor: the copy has the credentials and
+      the Digest challenge state of the original and a lock of its own, so that challenges processed through one
+      object do not reach the other
 
     @subsection httputil_1_0 HttpUtil 1.0
     - initial release
@@ -1004,10 +1012,21 @@ public class HttpRedirectFollower {
         }
         # user information in a redirect location is never used as credentials
         string authority = parts[1];
-        authority =~ s/^.*@//s;
+        *string userinfo;
+        int at = authority.rfind("@");
+        if (at >= 0) {
+            userinfo = authority.substr(0, at);
+            authority = authority.substr(at + 1);
+        }
         if (!authority.val()) {
             throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has no host",
                 diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
+        }
+        # refuse characters in userinfo that terminate the authority in WHATWG URL parsers ('\') or are
+        # control characters, which cause a host parser differential with RFC 3986 (qore#9082)
+        if (exists userinfo && userinfo =~ /[\\\x00-\x1f\x7f]/) {
+            throw "HTTP-CLIENT-REDIRECT-ERROR", sprintf("redirect location %y from %y (code %d) has an invalid "
+                "authority", diagnosticUrl(location.toString()), diagnosticUrl(request_url), status_code);
         }
         # the host is sent in the Host header and, through a proxy, in the request line
         if (authority =~ /[\x00-\x20\x7f"<>\\^`{|}]|%(?![0-9a-fA-F]{2})/) {
@@ -1362,6 +1381,19 @@ public class HttpAuthenticator {
         self.username = username;
         self.password = password;
         self.proxy = proxy;
+    }
+
+    #! Creates a copy with the credentials and the Digest challenge state of the original, which it does not share
+    /** The copy has a lock of its own: challenges processed and nonce counts used by one object do not reach the other
+
+        @since HttpUtil 1.1
+    */
+    copy(HttpAuthenticator old) {
+        m = new Mutex();
+        AutoLock al(old.m);
+        challenge = old.challenge;
+        algorithm = old.algorithm;
+        nc = old.nc;
     }
 
     #! Returns the user name

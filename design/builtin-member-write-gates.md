@@ -14,9 +14,10 @@ and internal declarations: they retain ordinary storage, type checks, and access
 write gate wins unless the subclass registers its own. Source initialization, builtin initialization, AOT class commit,
 and Program class copies preserve the registration.
 
-Builtin `memberGate()` methods are also inherited unless the subclass declares its own gate. User-defined read gates
-and notifications keep their existing non-inherited behavior. Self-member reads, including optimized native getters,
-use the builtin read gate for undeclared members. A subclass's own gate takes precedence during parsing and commit.
+Builtin `memberGate()` methods are also inherited unless the subclass declares its own gate, also by classes declared
+with `%broken-gate-inheritance`. User-defined gates and notifications are inherited as described in
+`design/gate-inheritance.md`. Self-member reads, including optimized native getters, use the builtin read gate for
+undeclared members. A subclass's own gate takes precedence during parsing and commit.
 
 ## Lvalue lifetime and execution
 

@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.18
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.22";
+    version = "1.23";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -311,6 +311,10 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_23 PgsqlSqlUtilBase v1.23
+    - code that is lent a table now adds trigger functions to it instead of \c PERMISSION-DENIED unless it is restricted
+      from database access (see @ref sandbox_lent_ownership)
 
     @section pgsqlsqlutilbasev1_22 PgsqlSqlUtilBase v1.22
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
@@ -7478,11 +7482,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     PgsqlFunction addTriggerFunction(string tfname, string src, string trigger) {
         # the method takes SQL text from the caller (the source of a trigger function, which the table writes when it is
-        # created or aligned), which runs on the connection: only code that may take the connection (getDatasource())
-        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # created or aligned), which runs on the connection: code restricted from database access calls it only on an
+        # object that it created, as for tryExecRaw(); the check is in this method itself, as it reads the frame of the
         # method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());

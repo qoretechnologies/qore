@@ -2511,6 +2511,7 @@ static void appendBuildInfoSection(QoreAOTBinaryWriter& writer, const char* bina
     add("builtin-api-identity", qore_aot_get_compile_builtin_api_identity());
     add("aot-format-version", std::to_string(QORE_AOT_BINARY_VERSION));
     add("supported-features", std::to_string(QORE_AOT_SUPPORTED_FEATURES));
+    add("supported-features2", std::to_string(QORE_AOT_SUPPORTED_FEATURES2));
     add("max-opcode", std::to_string(QORE_IR_MAX_OPCODE));
     add("llvm-version", LLVM_VERSION_STRING);
     add("target-triple", target_triple && *target_triple
@@ -2680,7 +2681,7 @@ static void writeAOTMetadataU32(uint8_t* ptr, uint32_t value) {
 
 static bool finalizeAOTSectionedMetadataCompression(std::vector<uint8_t>& metadata,
         std::string& error) {
-    static constexpr uint32_t AOT_HEADER_BYTES = 60;
+    static constexpr uint32_t AOT_HEADER_BYTES = QORE_AOT_HEADER_SIZE;
     static constexpr uint32_t AOT_SECTION_HEADER_BYTES = 12;
     static constexpr size_t AOT_HEADER_COMPRESSION_OFFSET = 34;
 
@@ -2781,7 +2782,7 @@ static bool finalizeAOTSectionedMetadataCompression(std::vector<uint8_t>& metada
 
 static uint32_t getAOTMetadataSectionSize(const std::vector<uint8_t>& metadata,
         QoreAOTSectionType wanted_type) {
-    static constexpr uint32_t AOT_HEADER_BYTES = 60;
+    static constexpr uint32_t AOT_HEADER_BYTES = QORE_AOT_HEADER_SIZE;
     static constexpr uint32_t AOT_SECTION_HEADER_BYTES = 12;
     if (metadata.size() < AOT_HEADER_BYTES) {
         return 0;
@@ -2836,7 +2837,7 @@ static void finalizeAOTMetadataCompression(std::vector<uint8_t>& metadata, bool 
 
 static void finalizeAOTMetadataCompressionIntern(std::vector<uint8_t>& metadata, bool include_source,
         bool report_metadata, const QoreAOTBinaryWriter& writer) {
-    static constexpr uint32_t AOT_HEADER_BYTES = 60;
+    static constexpr uint32_t AOT_HEADER_BYTES = QORE_AOT_HEADER_SIZE;
     static constexpr size_t AOT_HEADER_COMPRESSION_OFFSET = 34;
 
     AOTMetadataCompressionPolicy policy = getAOTMetadataCompressionPolicy();
@@ -19930,7 +19931,7 @@ static bool loadAOTFastEntryInfo(const QoreAOTSymbolIndexRecord& rec,
                 || info.object_compound_get_param
                     >= static_cast<int>(info.num_params)
                 || info.object_compound_get_op
-                    > static_cast<uint8_t>(LVCompoundOp::ShrAssign))) {
+                    > static_cast<uint8_t>(LVCompoundOp::SubAssignTimeout))) {
         return false;
     }
     if (!info.object_set_get_member.empty()
@@ -39494,11 +39495,18 @@ class ExprTreeSerializer {
         if (auto* op = dynamic_cast<const QoreListAssignmentOperatorNode*>(node)) {
             return serializeBinary(AOTExprNodeKind::EN_LIST_ASSIGN, op->getLeft(), op->getRight());
         }
+        // the timeout flags of the operator are the metadata of the node (qore#9000)
         if (auto* op = dynamic_cast<const QorePlusOperatorNode*>(node)) {
-            return serializeBinary(AOTExprNodeKind::EN_PLUS, op->getLeft(), op->getRight());
+            writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_PLUS));
+            writeU8(qore_aot_timeout_flags(*op));
+            writeU16(2);
+            return serializeValue(op->getLeft()) && serializeValue(op->getRight());
         }
         if (auto* op = dynamic_cast<const QoreMinusOperatorNode*>(node)) {
-            return serializeBinary(AOTExprNodeKind::EN_MINUS, op->getLeft(), op->getRight());
+            writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_MINUS));
+            writeU8(qore_aot_timeout_flags(*op));
+            writeU16(2);
+            return serializeValue(op->getLeft()) && serializeValue(op->getRight());
         }
         if (auto* op = dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
             return serializeBinary(AOTExprNodeKind::EN_MULTIPLY, op->getLeft(), op->getRight());

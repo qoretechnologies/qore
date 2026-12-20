@@ -47,7 +47,7 @@
 %requires Util
 
 # supports logging with the Logger module
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 
 # supports reflection for dynamic schema loading
 %requires reflection
@@ -113,6 +113,12 @@ module RestSchemaValidator {
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
 
     @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the clients and catalog types that a validator caches are keyed by the engine's identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
+      subclass can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
     - a published schema, one that a process-wide publication registered and shares with every Program, is immutable:
       its public mutators (such as
       @ref RestSchemaValidator::AbstractRestSchemaValidator::setBasePath() "AbstractRestSchemaValidator::setBasePath()"
@@ -2434,7 +2440,7 @@ public namespace RestSchemaValidator {
             if (!defaults || !AbstractRestSchemaObject::isPlainData(defaults)) {
                 return;
             }
-            string client_key = (required ? "rest-client-Y-" : "rest-client-N-") + rest.uniqueHash();
+            string client_key = (required ? "rest-client-Y-" : "rest-client-N-") + get_object_unique_hash(rest);
             if (tenant) {
                 client_key = AbstractRestSchemaValidator::getTenantCacheKey(client_key);
             }
@@ -2465,7 +2471,7 @@ public namespace RestSchemaValidator {
             *string client_key;
             if (AbstractRestSchemaObject::isPlainData(defaults)) {
                 # the identity of the client only finds the entry; the defaults decide whether it is used
-                client_key = (required ? "rest-client-Y-" : "rest-client-N-") + rest.uniqueHash();
+                client_key = (required ? "rest-client-Y-" : "rest-client-N-") + get_object_unique_hash(rest);
                 if (tenant) {
                     client_key = AbstractRestSchemaValidator::getTenantCacheKey(client_key);
                 }
@@ -4497,7 +4503,7 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             if (SandboxManager::isSharedObject(self) && !SandboxManager::isSharedObject(so)) {
                 return False;
             }
-            string key = so.uniqueHash();
+            string key = get_object_unique_hash(so);
             # a weak reference to an object that has been destroyed gives no object, and an object created since can
             # have the same unique hash
             *AbstractRestSchemaObject holder = opaque_type_cache_holders{key};
@@ -4524,7 +4530,7 @@ if (schema && schema.isTypeBuildActive() && schema.holdTypeCacheOpaquely(self)) 
             @code{.py}
 setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
     stopOpaqueTypeCaches();
-    catalog_types{so.uniqueHash()} = t;
+    catalog_types{get_object_unique_hash(so)} = t;
 }
             @endcode
 
@@ -4787,6 +4793,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return a @ref RestRequestClientInfo hash with information about the request
 
             @throws SERIALIZATION-ERROR unsupported message body MIME type requested or missing serialization module
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
         */
         hash<RestRequestClientInfo> processRequest(string method, string path, auto body, *hash<auto> headers,
                 *softlist<string> content_types) {
@@ -4830,6 +4837,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throw ACCEPT-ERROR the response body could not be serialized because the client does not accept a
             supported type
             @throw SERIALIZATION-ERROR the response body could not be serialized due to an error
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
 
             @note <a href="http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html">RFC 2616 section 14</a>: If an
             \c Accept header field is present, and if the server cannot send a response which is acceptable according
@@ -5179,6 +5187,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return a @ref RestRequestClientInfo hash with information about the request
 
             @throws SERIALIZATION-ERROR unsupported message body MIME type requested or missing serialization module
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
         */
         private abstract hash<RestRequestClientInfo> processRequestImpl(string method, string path, auto body,
                 *hash<auto> headers, *softlist<string> content_types);
@@ -5210,6 +5219,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw ACCEPT-ERROR the response body could not be serialized because the client does not accept a supported type
             @throw SERIALIZATION-ERROR the response body could not be serialized due to an error
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
 
             @note <a href="http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html">RFC 2616 section 14</a>: If an Accept header field is present, and if the server cannot send a response which is acceptable according to the combined Accept field value, then the server SHOULD send a 406 (not acceptable) response.  To ensure this happens, if
             an Accept error of this nature occurs in this call, an \c "ACCEPT-ERROR" must be thrown
@@ -5697,7 +5707,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     } catch (hash<ExceptionInfo> ex1) {
                         log(LoggerLevel::ERROR, "error serializing response with Content-Type %y (%d/%d): "
                             "%s; failed with a response body of type %s", ct, $#, ctl.size(),
-                            get_exception_string(ex1), response_body.fullType());
+                            log_get_masked_exception_string(ex1), response_body.fullType());
                         # ignore serialization exceptions
                         ex = ex1;
                     }

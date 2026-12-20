@@ -35,6 +35,8 @@
 class QorePlusEqualsOperatorNode : public QoreBinaryLValueOperatorNode {
 OP_COMMON
 protected:
+    bool timeout_rhs = false;
+
     //! how the lvalue path is resolved, decided when the operation first runs (qore#7391)
     QoreStorePathMode store_mode;
 
@@ -60,8 +62,16 @@ public:
             : QoreBinaryLValueOperatorNode(loc, left, right) {
     }
 
+    DLLLOCAL bool hasTimeoutOperand() const {
+        return timeout_rhs;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
-        return copyBackgroundExplicit<QorePlusEqualsOperatorNode>(xsink);
+        auto* copy = copyBackgroundExplicit<QorePlusEqualsOperatorNode>(xsink);
+        if (copy) {
+            copy->timeout_rhs = timeout_rhs;
+        }
+        return copy;
     }
 };
 
@@ -73,6 +83,7 @@ public:
         auto* copy = copyBackgroundExplicit<LexicalQorePlusEqualsOperatorNode>(xsink);
         if (copy) {
             copy->ti = ti;
+            copy->timeout_rhs = timeout_rhs;
         }
         return copy;
     }

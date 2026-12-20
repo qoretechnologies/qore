@@ -35,6 +35,8 @@
 class QoreMinusEqualsOperatorNode : public QoreBinaryLValueOperatorNode {
 OP_COMMON
 protected:
+    bool timeout_rhs = false;
+
     DLLLOCAL virtual int parseInitImpl(QoreValue& val, QoreParseContext& parse_context);
     DLLLOCAL virtual QoreValue evalImpl(bool& needs_deref, ExceptionSink* xsink) const;
 
@@ -43,8 +45,16 @@ public:
             : QoreBinaryLValueOperatorNode(loc, left, right) {
     }
 
+    DLLLOCAL bool hasTimeoutOperand() const {
+        return timeout_rhs;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink *xsink) const {
-        return copyBackgroundExplicit<QoreMinusEqualsOperatorNode>(xsink);
+        auto* copy = copyBackgroundExplicit<QoreMinusEqualsOperatorNode>(xsink);
+        if (copy) {
+            copy->timeout_rhs = timeout_rhs;
+        }
+        return copy;
     }
 };
 

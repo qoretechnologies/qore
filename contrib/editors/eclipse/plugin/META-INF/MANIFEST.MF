@@ -1,0 +1,16 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Name: Qore Language Support (TM4E + QLS)
+Bundle-SymbolicName: org.qore.eclipse;singleton:=true
+Bundle-Version: 1.0.3
+Bundle-Vendor: Qore Technologies, s.r.o.
+Bundle-RequiredExecutionEnvironment: JavaSE-17
+Require-Bundle: org.eclipse.core.runtime,
+ org.eclipse.core.contenttype,
+ org.eclipse.ui.editors,
+ org.eclipse.ui.genericeditor,
+ org.eclipse.tm4e.ui,
+ org.eclipse.tm4e.registry,
+ org.eclipse.tm4e.languageconfiguration,
+ org.eclipse.lsp4e
+Bundle-ActivationPolicy: lazy

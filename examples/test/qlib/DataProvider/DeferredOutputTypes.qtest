@@ -272,7 +272,15 @@ public class DeferredOutputTypesTest inherits QUnit::Test {
         };
         foreach hash<auto> i in (getters.pairIterator()) {
             int calls = Callbacks::count(app, "bad");
-            *hash<ExceptionInfo> ex = getException(i.value);
+            hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(i.value);
+            assertEq(1, inspection.diagnostics.total);
+            hash<ProviderIndexDiagnosticInfo> record = inspection.diagnostics.records[0];
+            assertEq("action-output-failed", record.reason.toString());
+            assertEq(ProviderIndexDiagnosticSeverity::Error, record.severity);
+            assertEq("the output type of an action cannot be resolved", record.text);
+            assertEq(app, record.app);
+            assertEq("bad", record.action);
+            *hash<ExceptionInfo> ex = inspection.exception;
             assertEq("ACTION-OUTPUT-TYPE-ERROR", ex.err, i.key + " raises the failure");
             assertRegex("action \"bad\" of application \"" + app + "\".*" + CallbackError, ex.desc,
                 i.key + " names the action and the cause");

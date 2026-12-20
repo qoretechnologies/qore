@@ -31,12 +31,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module DeelRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Deel REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -96,6 +96,10 @@ Center|\c oauth2_client_id, \c oauth2_client_secret
     client does not try to run the OAuth2 flow.
 
     @section deelrestclientrelnotes Release Notes
+
+    @subsection deelrestclientv1_2 DeelRestClient v1.2
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection deelrestclientv1_1 DeelRestClient v1.1
     - added OAuth2 authorization code authentication with refresh tokens as the first alternative of the
@@ -424,10 +428,16 @@ public class DeelRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url,
+                    options.use_sandbox ? SandboxConnectionUrl : DefaultConnectionUrl, (DefaultConnectionUrl,), name),
+                attributes, options) {
     }
 
     #! creates the DeelRestConnection object
@@ -455,7 +465,9 @@ public class DeelRestConnection inherits RestClient::RestConnection {
     #! returns config for @ref DeelRestConnection::constructor()
     private static hash<auto> getConfig(hash<auto> config) {
         return config + {
-            "url": config.opts.use_sandbox ? SandboxConnectionUrl : DefaultConnectionUrl,
+            "url": RestConnection::selectEndpointUrl(config.url,
+                config.opts.use_sandbox ? SandboxConnectionUrl : DefaultConnectionUrl, (DefaultConnectionUrl,),
+                config.name),
         };
     }
 
@@ -502,8 +514,12 @@ public class DeelRestConnection inherits RestClient::RestConnection {
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         *string target_url = opts.use_sandbox ? SandboxConnectionUrl : DefaultConnectionUrl;
-        if (update_options && url != target_url) {
-            doUpdateOptions(self, {"url": target_url});
+        if (!update_options) {
+            return;
+        }
+        string selected_url = RestConnection::selectEndpointUrl(url, target_url, (DefaultConnectionUrl,), getName());
+        if (url != selected_url) {
+            doUpdateOptions(self, {"url": selected_url});
         }
     }
 
@@ -514,14 +530,14 @@ public class DeelRestConnection inherits RestClient::RestConnection {
         @return a @ref DeelRestClient object
     */
     private DeelRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DeelRestClient(getConnectionOptions(rtopts), !connect);
+        return new DeelRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since DeelRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DeelRestClientIo(getConnectionOptions(rtopts));
+        return new DeelRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

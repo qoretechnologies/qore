@@ -335,7 +335,8 @@ public class LlmTelemetry {
     /** @param ex caught exception info
 
         @return safe error metadata with selected non-sensitive exception
-            argument fields
+            argument fields, and as \c retry the retry record of the error from
+            @ref LlmBackend::getRetryRecord(), when it has one
     */
     static hash<auto> errorInfo(hash<ExceptionInfo> ex) {
         hash<auto!> rv = {
@@ -351,6 +352,10 @@ public class LlmTelemetry {
                     rv{key} = arg{key};
                 }
             }
+        }
+        *hash<auto> retry = LlmBackend::getRetryRecord(ex);
+        if (retry) {
+            rv.retry = retry;
         }
         return rv;
     }

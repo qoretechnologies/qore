@@ -375,6 +375,137 @@ A type build on a published REST schema holds the schema's build lock while reso
 references. When the caller cannot publish, the transaction restores its cache writes before returning the private
 result. A later host build starts with the original cache and publishes its own response type.
 
+## DataProvider's factories, types and type cache (qore#8245)
+
+`DataProvider::registerFactory()` publishes the factory with the factory, type and field classes, and the type cache
+publishes each type that an entry of the process-wide cache stores (`DataProviderTypeEntry::freezeShared()`, used by
+`setType()` and `setOrReplaceType()`, which also publishes the entry's free-form information) with the type and field
+classes; both go through `DataProviderSandboxState::publish()`, before the registry stores the value. The admission
+check before it, `DataProviderSandboxState::checkPublicationOf()`, is `checkRegistrationOf()` without its exception
+for a deferred initialization of trusted code: the publication decides with the admission of the calling code.
+
+- **No retry.** The registries publish a value before any other thread can reach it through them, and hold no lock
+  that the publication waits for, so `SANDBOX-REGISTRATION-BUSY` means that the value is in use elsewhere; it fails
+  the registration with `DATA-PROVIDER-REGISTRATION-DENIED` (whose message gives the cause), and nothing is stored.
+- **The type cache.** The process-wide `DataProviderTypeCache` and its `DataProviderTypeEntry` objects are not frozen:
+  trusted code keeps changing them. Trusted code marks them as shared objects (`SandboxManager::shareObject()`) when
+  it creates them (the cache's constructor, `markShared()`, `newChild()`, and the constructor of the entry of a field),
+  so that restricted code cannot change, delete, copy or serialize them, also through their own methods; the type and
+  the free-form information that an entry stores are published at the store, with the type classes
+  (`DataProviderSandboxState::TypeClasses`).  Residual: an object of another class in the free-form information is
+  registered (restricted code cannot store it elsewhere process-wide or delete it), not shared: restricted code that
+  gets it through `getFreeFormInfo()` can change its members; the information is meant to be plain data, and an object
+  in it would need a publication of every class (the all-class selection of the C++ publication that step 3c adds). The inventory class of these registries is
+  `shared-trusted-mutable`, which `test_process_wide_registry_inventory.py` enforces (`share` lines).
+- **Atomic registration.** A refused publication, like any other failure in `setType()` or `setOrReplaceType()`,
+  leaves the cache as it was (qore#8950): the cache sets the type on a new entry for the path that is not attached
+  (`DataProviderTypeCache::newPathEntry()`), and only once the type is accepted does it store it on the entry that the
+  cache has at the path (`DataProviderTypeEntryPrivate::commitType()`, `commitReplaceType()`: the type, its lock, ID,
+  information and the entries of its fields, after the entry's checks) or attach the new entry with the entries that
+  its path needs (`attachPathEntry()`).  An entry computes everything that can fail before it changes: the entries of
+  the type's fields first, then the publication, so that a type whose fields fail is not published.  So a refusal
+  leaves no intermediate entry that would hide the path from its type loader.  The code of the type (`getFields()`,
+  `freeze()`) runs once, on the new entry, and can register, remove or roll back types in the same cache on the same
+  thread (the cache's write lock is reentrant), so nothing of the cache is resolved before it and used after it: the
+  path is resolved after it, and the type stored with no code running in between, also when the entry refuses it (the
+  refusal names the type's name read before its code ran and the class of the entry's type).  An entry that has
+  another type, or a locked one, refuses a type before any code of the type runs, and a refusal calls no method of
+  either type: the name of the type that is set (`getName()`) is read once, first, and the refusal names it and the
+  class of the entry's type (`DataProviderTypeEntryPrivate::canSetType()`); a type that its own code made the
+  cache refuse (it set a type at the path) stays published, which is harmless, as only trusted code stores types in
+  the process-wide cache and the type is not in it.  The size and the path and ID indexes of the cache list exactly
+  the types of its tree: a replacement removes the replaced type's ID, and the removal of a typed entry removes the
+  types of the entries below it.  The rollback of a registration of a module whose initialization fails
+  (`rollbackRegistration()`, qore#8961) removes the type and, from its entry up, the entries that the registration
+  created while they hold nothing; `ImplicitModuleTransaction` undoes the registrations in reverse
+  order.  An entry that still holds something is marked (`DataProviderTypeEntry::orphan`) and removed once its last
+  child goes (by a rollback, also one on another thread, or a removal of a type), unless a registration accepted
+  since uses it, which takes it over; the marked entries that a registration takes over are, like its path, resolved
+  only after the code of its type ran (`getPathOrphans()`), as that code can roll back or make registrations.
+- **Changes through entries.** An entry of a type cache (its root and the entries below it) holds the cache with a
+  weak reference (`DataProviderTypeEntry::type_cache`, set by `DataProviderTypeEntryPrivate::link()` when the cache
+  attaches the entry and inherited by the children that the entry creates), so it does not keep the cache: a cache and
+  its entries are destroyed when the last reference to the cache goes, and the cache's destructor detaches the entries
+  that code still holds.  Every change of such an entry is made by the cache, under its write lock, which is taken in
+  the same order as by a registration (no lock of the entry is held): `setType()`, `setOrReplaceType()`,
+  `removeChild()`, `clear()` and `lockAll()` (`DataProviderTypeCache::setEntryTypeIntern()` and the other `*Intern()`
+  methods), and `lock()`, `addChild()` and `getCreateChild()` (`changeEntryIntern()`, which runs the entry's own
+  change under the lock, so that a child is created and attached while no removal of its parent can run).  A type is
+  set as `registerType()` or `registerOrReplaceType()` sets it for the entry's path: a type registered at another path
+  is refused (`TYPE-ARG-ERROR`), the type gets the entry's path, and it is indexed; it is not recorded for the
+  rollback of a module's registrations (`ImplicitModuleTransaction`), which only `registerType()` with its rollback
+  flag does.  A removed or cleared type leaves the size and the indexes with the entries below it, which are detached.
+  `lockAll()` and `lock()` change no index; they hold the lock so that no registration or removal runs at the same
+  time.  The cache checks under its lock that the entry is still attached, and again after the code of the type ran:
+  an entry that another thread or that code detached is changed alone, as an entry that is not in a cache is.
+  `lock()`, `addChild()` and `getCreateChild()` make their change under the lock also for an entry detached since the
+  caller read its cache: its link was cleared under the lock when it was detached, so it makes the change as an entry
+  in no cache does.  A call that the cache refuses because another thread is destroying it (`OBJECT-ALREADY-DELETED`
+  before the call entered it, `DataProviderTypeCache::route()`) also changes the entry alone.  A deserialized cache
+  attaches its entries (`deserializeMembers()`), and a copy of a cache (`copy()`) has copies of the entries, attached
+  to it, and its own indexes and lock, as a copy of an entry is an entry in no cache with copies of the entries below
+  it; the entries are copied under the read lock of the cache of the entry (`readEntryIntern()`), and keep the mark of
+  an entry that a rolled-back registration left, so that the copy of a cache removes it as the cache does; as a class
+  that declares `copy()` gives sandboxed code a copy of a shared object (qore#7667), both refuse a copy of the
+  process-wide cache or of its entries first with the library's rule for a copy of a shared object
+  (`DataProviderTypeEntryPrivate::checkSharedCopy()`, `SHARED-OBJECT-ERROR`): restricted code is refused
+  (`SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()`, the pair of `HttpServer`'s
+  `checkAnyOwner()`: the second also classifies the code of a Program that is restricted for good with no restricting
+  sandbox, qore#7737, and the first fails closed when a sandbox cannot be resolved), and code that a trusted
+  (governed) sandbox governs gets a copy, which is not shared.  A removal through the cache of an attribute of a type
+  (the entry of a field) is refused before the cache changes.  As a change through an entry takes the write lock, it
+  waits while another thread holds the lock (a registration running the code of its type, or a type loader that
+  `getTypeImpl()` runs with the lock held), and a thread that holds the read lock gets `LOCK-ERROR`, as
+  `registerType()` does: code that holds the lock must not wait for a thread that makes such a change.
+- **Deferred registrations.** No registration of trusted code runs on the thread of a reader that a sandbox governs
+  or that is restricted, so dropping the exception for a deferred initialization from the factory and type checks
+  needs no new capability:
+  - a deferred registration is stored only when the catalog has a worker and no sandbox governs the registrar
+    (`registerPendingApp()`, `registerPendingAppAction()`, `registerLazyAppActions()`); otherwise it runs when it is
+    registered, on the registrar's thread (`runInitNow()`: detached for a governed registrar, which is then admitted
+    by the governed rules), and a restricted registrar is refused by the value-aware check before anything runs;
+  - so every stored registration has `governed: False`, and `initPending()` runs only the governed ones
+    (`RunGoverned`) on the own thread of a reader that may not publish what it builds (`initPending()` with
+    `mayPublishBuiltValue()`, which is `DataProviderSandboxState::mayPublishShared()`, qore#8804): none; the trusted
+    ones go to a catalog worker (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted
+    code and what they create has the provenance of trusted code.  A reader may not publish what it builds when a
+    sandbox governs it (`SandboxManager::isSandboxed()`), when it may not change a process-wide registry
+    (`DataProviderSandboxState::mayRegisterShared()`, `SandboxManager::isProcessWideRegistrationAllowedFor()`: also a
+    restricted reader, and one that acts for restricted code), and when its creations record restrictions of any
+    functional domain (`SandboxManager::recordsCreationProvenance()`), as those of a reader with restricting parse
+    options (such as `PO_NO_TERMINAL_IO`) and no sandbox do: on its own thread the objects that the registration
+    created would record the reader's restrictions (their creation origin), their publication would be refused, and
+    the app would fail for every caller.  `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is
+    False also for trusted code on a thread whose origin no host attestation captured, and in a module's
+    initialization, so trusted readers there would be sent to the worker, and refused in a module load;
+  - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
+    cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
+    registration stays pending for the next reader;
+  - nothing sticks because of the reader: a registration that fails by itself fails as it does for every reader (as
+    before #8245: it is removed, and its error is retained, see `reportInitializationFailure()` and
+    `getInitializationFailures()`), as the worker runs it as trusted code; a transient failure (the reader's thread
+    stopped) is restored for the next reader as before;
+  - `doInitIntern()` is reached only from `doInit()`, `doLazyInit()` and the registration-time `runInitNow()` paths,
+    and `doInit()` / `doLazyInit()` only from those paths and `runGated()`, which only `runPending()` calls (from
+    `initPending()` and from the worker).
+  Should a trusted registration still run on a restricted thread, its factories and types are refused, never
+  published as trusted, and a type that the type cache would store unpublished (its code cannot create shared
+  objects) is refused (`DataProviderTypeEntry::freezeShared()`).
+
+- **Modules that are not library code.** Such a module takes the restrictions of the code that loads it first, so
+  if restricted code loads it first, its classes are declared by restricted code: a sandboxed loader's module
+  initialization is refused by the admission check (as before), and one with a restricting parse option (such as
+  `PO_NO_TERMINAL_IO`) by the publication's check of the classes, which is new: `registerFactory()` stored such a
+  factory or type before.  Both refusals name the module, its file and the remedy (install the module in a directory
+  of library code, or load it first from code that is not restricted; `explainPublication()`), for factories and for
+  types (`registerType()` and the type cache's publication), unless the refusal can have another cause: a busy
+  publication, or a caller other than the module's initialization that may not register process-wide itself (a
+  restricted or sandboxed caller).  A library module
+  that restricted code loads first is library code and registers its factories, as does a module outside of library
+  code that unrestricted code loads first (coordinator decision, option A).
+
+`examples/test/qlib/DataProvider/PublishedRegistries.qtest` tests each of these.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in

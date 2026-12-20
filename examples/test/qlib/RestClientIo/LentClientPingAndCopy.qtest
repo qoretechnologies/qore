@@ -1,0 +1,167 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires ConnectionProvider
+%requires ../../TestCertificates.qm
+
+%exec-class LentClientPingAndCopyTest
+
+#! The ping state of a lent connection and the copies of a lent client are the borrower's to use
+/** A sandboxed borrower, a borrower that the parse options restrict from external information and a tenant change the
+    ping state of a lent connection with its public handlePingFailed() and handlePingSuccess(), and copy a lent
+    @ref RestClientIo::RestClientIo "RestClientIo" and @ref RestClient::RestClient "RestClient" with \c copyWithUrl().
+    Certificate pinning still holds: the copy of a pinned client keeps the pin (\c ssl_pinned_cert) for the client's
+    origin and gives no pin to another origin, and the private:hierarchy state methods of a connection stay
+    unreachable.
+*/
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires RestClientIo
+%requires ConnectionProvider
+# marks a lent connection down with an error
+nothing sub markDown(object conn, string err) {
+    conn.handlePingFailed(0s, err);
+}
+# marks a lent connection up
+nothing sub markUp(object conn) {
+    conn.handlePingSuccess(0s);
+}
+# calls the private:hierarchy state method of a lent connection
+nothing sub markDownIntern(object conn) {
+    call_object_method(conn, 'handlePingFailedIntern', 0s, 'INTERN');
+}
+# copies a lent client for another URL; returns the URL of the copy and the TLS options that it gives the given URLs
+hash<auto> sub copyClient(object c, string url, string same_origin, string other_origin) {
+    object copy = c.copyWithUrl(url);
+    return {
+        'url': copy.getUrl(),
+        'same': copy.getTlsOptionsForUrl(same_origin),
+        'other': copy.getTlsOptionsForUrl(other_origin),
+    };
+}
+# copies a lent synchronous client for another URL; returns the URL of the copy
+string sub copySyncClient(object c, string url) {
+    return c.copyWithUrl(url).getUrl();
+}
+";
+
+class LentClientPingAndCopyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LentClientPingAndCopy", "1.0", \ARGV) {
+        addTestCase("a borrower changes the ping state of a lent connection", \pingStateTest());
+        addTestCase("a borrower copies a lent pinned RestClientIo and the copy keeps the pin", \pinnedCopyTest());
+        addTestCase("a borrower copies a lent RestClient", \syncCopyTest());
+        set_return_value(main());
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "sandboxed": getSandboxed(),
+            "PO_NO_EXTERNAL_INFO": getNoExternalInfo(),
+            "tenant": getTenant(),
+        };
+    }
+
+    #! a sandboxed borrower whose sandbox allows only the loopback address
+    private Program getSandboxed() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-sandboxed");
+        return p;
+    }
+
+    #! a borrower that the parse options restrict from external information
+    private Program getNoExternalInfo() {
+        Program p(PO_NO_EXTERNAL_INFO | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, "borrower-noext");
+        return p;
+    }
+
+    #! a tenant: it has an isolation domain and may use uncontrolled APIs
+    private Program getTenant() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        sm.setIsolationDomain("tenant-ping-copy");
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower-tenant");
+        return p;
+    }
+
+    pingStateTest() {
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            HttpConnection conn("lent-http-" + i.key, "test", "http://127.0.0.1:1", {"monitor": False});
+            conn.handlePingSuccess(0s);
+            assertTrue(conn.up, i.key + " premise: up");
+
+            i.value.callFunction("markDown", conn, "BORROWER-DOWN");
+            assertFalse(conn.up, i.key + ": the borrower marked the connection down");
+            assertEq("BORROWER-DOWN", conn.status, i.key + ": the borrower set the status");
+
+            i.value.callFunction("markUp", conn);
+            assertTrue(conn.up, i.key + ": the borrower marked the connection up");
+            assertEq("OK", conn.status, i.key + ": the borrower set the status OK");
+
+            # the private:hierarchy state methods stay unreachable
+            Program p = i.value;
+            assertThrows("METHOD-IS-PRIVATE", \p.callFunction(), ("markDownIntern", conn),
+                i.key + ": handlePingFailedIntern() is private");
+            assertTrue(conn.up, i.key + ": the state is unchanged after the refused call");
+            assertEq("OK", conn.status, i.key + ": the status is unchanged after the refused call");
+        }
+    }
+
+    pinnedCopyTest() {
+        string pem = new SSLCertificate(TestCertificates::CertPem).getPEM();
+        RestClientIo::RestClientIo client({
+            "url": "https://127.0.0.1:1/a",
+            "no_connect": True,
+            "ssl_pinned_cert": new SSLCertificate(TestCertificates::CertPem),
+        });
+        # the host's own copy keeps the pin
+        hash<auto> host_opts = cast<RestClientIo::RestClientIo>(client.copyWithUrl("https://127.0.0.1:1/h"))
+            .getTlsOptionsForUrl("https://127.0.0.1:1/x");
+        assertEq(pem, LentClientPingAndCopyTest::getPem(host_opts.ssl_pinned_cert), "the host's copy keeps the pin");
+
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            string url = "https://127.0.0.1:1/copy-" + i.key.lwr();
+            hash<auto> r = i.value.callFunction("copyClient", client, url, "https://127.0.0.1:1/same",
+                "https://other-origin.invalid/x");
+            assertEq(url, r.url, i.key + ": the URL of the copy");
+            assertEq(pem, LentClientPingAndCopyTest::getPem(r.same.ssl_pinned_cert),
+                i.key + ": the copy keeps the pin for the client's origin");
+            assertFalse(r.other.hasKey("ssl_pinned_cert"), i.key + ": the copy gives another origin no pin");
+        }
+    }
+
+    syncCopyTest() {
+        RestClient::RestClient client({"url": "http://127.0.0.1:1/a", "token": "SYNC-TOKEN"}, True);
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            string url = "http://127.0.0.1:1/sync-" + i.key.lwr();
+            assertEq(url, i.value.callFunction("copySyncClient", client, url), i.key + ": the URL of the copy");
+        }
+        assertEq("http://127.0.0.1:1/a", client.getUrl(), "the host's client is unchanged");
+    }
+
+    #! returns the PEM of a pinned certificate given as an object or as a string
+    private static *string getPem(auto cert) {
+        if (cert instanceof SSLCertificate) {
+            return cert.getPEM();
+        }
+        if (cert.typeCode() == NT_STRING) {
+            return new SSLCertificate(cert).getPEM();
+        }
+    }
+}

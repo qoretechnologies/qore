@@ -66,14 +66,14 @@ static void hash_set_int_key(QoreHashNode& h, int k, const char* str) {
 }
 
 static QoreHashNode* get_network_address_family_map() {
-    QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
 
-    hash_set_int_key(*rv, AF_INET, "AF_INET");
-    hash_set_int_key(*rv, AF_INET6, "AF_INET6");
-    hash_set_int_key(*rv, AF_UNIX, "AF_UNIX");
-    hash_set_int_key(*rv, AF_UNSPEC, "AF_UNSPEC");
+    hash_set_int_key(**rv, AF_INET, "AF_INET");
+    hash_set_int_key(**rv, AF_INET6, "AF_INET6");
+    hash_set_int_key(**rv, AF_UNIX, "AF_UNIX");
+    hash_set_int_key(**rv, AF_UNSPEC, "AF_UNSPEC");
 
-    return rv;
+    return rv.release();
 }
 
 static int64 checkOpenResult(int rc, const char *method_name, ExceptionSink *xsink) {

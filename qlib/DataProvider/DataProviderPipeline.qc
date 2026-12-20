@@ -244,6 +244,10 @@ public hashdecl PipelineMetricsSnapshot {
 public hashdecl PipelineOptionInfo {
     #! a closure or call reference for debug logging
     /** it must take a single format string and then optional arguments corresponding to the placeholders in the format string
+
+        @note the arguments, such as the records that the pipeline processes, are masked before the callback is called
+        (see @ref Logger::log_mask_value() "log_mask_value()"); as the pipeline has no log level to check, each record
+        costs that masking whenever this option is set, so set it only when the debug messages are wanted
     */
     *code<nothing(string, ...)> debug_log;
 
@@ -407,11 +411,16 @@ class PipelineSharedState {
     }
 
     #! Logs to the debug log, if set
+    /** The arguments, such as the records that the pipeline processes, are masked (see
+        @ref Logger::log_mask_value() "log_mask_value()"), as they can carry credentials (qore#9272); the pipeline
+        has no log level to check, so the masking is done for every message, and every record, whenever a debug log
+        is set, also if the callback then discards the message
+    */
     logDebug(string fmt, ...) {
         if (debug_log) {
             softlist<auto> args += ("PIPELINE " + name + " DEBUG: " + fmt);
             if (argv) {
-                args += argv;
+                args += map log_mask_value($1), argv;
             }
             call_function_args(debug_log, args);
         }
@@ -819,7 +828,7 @@ class PipelineQueue {
         # the error is recorded, and the pipeline aborted, first: logging it runs code that can raise an error, which
         # is logged here and does not end the error path
         shared.recordError(ex);
-        string exstr = get_exception_string(ex);
+        string exstr = log_get_masked_exception_string(ex);
         string msg = sprintf("pipeline %d: %s", id, exstr);
         try {
             *DataProviderPipeline p = getPipeline();
@@ -836,7 +845,7 @@ class PipelineQueue {
             shared.logError("%s", msg);
         } catch (hash<ExceptionInfo> ex1) {
             try {
-                shared.logError("%s; the error could not be logged: %s", msg, get_exception_string(ex1));
+                shared.logError("%s; the error could not be logged: %s", msg, log_get_masked_exception_string(ex1));
             } catch () {
                 # the error has been recorded; the shared state's log raised an error as well
             }
@@ -928,7 +937,8 @@ class PipelineQueue {
             remove thread_hold;
         } catch (hash<ExceptionInfo> ex) {
             try {
-                shared.logError("error destroying the pipeline in queue %d: %s", id, get_exception_string(ex));
+                shared.logError("error destroying the pipeline in queue %d: %s", id,
+                    log_get_masked_exception_string(ex));
             } catch () {
             }
         }
@@ -1761,7 +1771,8 @@ public class PipelineMetricsCollector {
             cached_record_interval = collector.getRecordInterval();
             cached_interval_ms = collector.getIntervalMs();
         } catch (hash<ExceptionInfo> ex) {
-            parent.logError("metrics collector error reading thresholds: %s: %s", ex.err, ex.desc);
+            parent.logError("metrics collector error reading thresholds: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
             cached_record_interval = 0;
             cached_interval_ms = 0;
         }
@@ -1907,7 +1918,7 @@ public class PipelineMetricsCollector {
             try {
                 collector.reportMetrics(snapshot);
             } catch (hash<ExceptionInfo> ex) {
-                logError("metrics collector error: %s: %s", ex.err, ex.desc);
+                logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -2016,7 +2027,7 @@ public class PipelineMetricsCollector {
             try {
                 collector.reportMetrics(snapshot);
             } catch (hash<ExceptionInfo> ex) {
-                logError("metrics collector error: %s: %s", ex.err, ex.desc);
+                logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
         }
         return since_report;
@@ -2233,7 +2244,7 @@ public class PipelineMetricsCollector {
         try {
             collector.reportMetrics(snapshot);
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector error: %s: %s", ex.err, ex.desc);
+            logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -2256,7 +2267,7 @@ public class PipelineMetricsCollector {
         try {
             collector.shutdown();
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector shutdown error: %s: %s", ex.err, ex.desc);
+            logError("metrics collector shutdown error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -2319,7 +2330,7 @@ public class PipelineMetricsCollector {
         try {
             collector.reset();
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector reset error: %s: %s", ex.err, ex.desc);
+            logError("metrics collector reset error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -3090,6 +3101,7 @@ public class DataProviderPipeline {
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Sets the test hooks of the pipelines (debug builds only)
     /** For tests: they are called in every pipeline of the process
 
@@ -3108,37 +3120,37 @@ public class DataProviderPipeline {
         (<tt>sub (int id, bool woke, *code unlocked)</tt>); before it waits, \a unlocked is @ref nothing, as a wake-up
         while the lock was released would be lost
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is governed by a
-        sandbox
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static setTestHooks(*code after_flush, *code after_stop, *code release, *code submit_wait) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the test hooks of DataProviderPipeline",
+            (after_flush, after_stop, release, submit_wait));
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set a pipeline test hook from a context with restricted process "
                 "control";
-        }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the pipeline's test hooks";
         }
         PipelineQueue::after_flush_test_hook = after_flush;
         PipelineQueue::release_test_hook = release;
         PipelineQueue::submit_wait_test_hook = submit_wait;
         stop_test_hook = after_stop;
     }
-
+    #! @endcond
 %endif
     #! Called from a pipeline queue object to report a fatal error durring processing
     reportError(PipelineQueue queue, hash<ExceptionInfo> ex) {
         # the error is recorded, and the pipeline aborted, before it is logged, whose code can raise an error
         shared.recordError(ex);
-        string exstr = get_exception_string(ex);
+        string exstr = log_get_masked_exception_string(ex);
         string msg = sprintf("pipeline %d: %s", queue.getId(), exstr);
         try {
             logError("pipeline %d: %s", queue.getId(), exstr);
         } catch (hash<ExceptionInfo> ex1) {
             try {
-                shared.logError("%s; the error could not be logged: %s", msg, get_exception_string(ex1));
+                shared.logError("%s; the error could not be logged: %s", msg, log_get_masked_exception_string(ex1));
             } catch () {
             }
         }
@@ -3167,11 +3179,16 @@ public class DataProviderPipeline {
     }
 
     #! Logs to the debug log, if set
+    /** The arguments, such as the records that the pipeline processes, are masked (see
+        @ref Logger::log_mask_value() "log_mask_value()"), as they can carry credentials (qore#9272); the pipeline
+        has no log level to check, so the masking is done for every message, and every record, whenever a debug log
+        is set, also if the callback then discards the message
+    */
     logDebug(string fmt, ...) {
         if (debug_log) {
             softlist<auto> args += ("PIPELINE " + name + " DEBUG: " + fmt);
             if (argv) {
-                args += argv;
+                args += map log_mask_value($1), argv;
             }
             call_function_args(debug_log, args);
         }
@@ -3375,7 +3392,7 @@ public class DataProviderPipeline {
                     # a thread callback raised an error: the run does not start, and the error is raised to the
                     # caller (qore#7777); the run is ended before the error is logged, as the log can raise an error
                     endRunIntern();
-                    logError("pipeline %y: cannot start a queue thread: %s", name, get_exception_string(ex));
+                    logError("pipeline %y: cannot start a queue thread: %s", name, log_get_masked_exception_string(ex));
                     rethrow;
                 }
             }

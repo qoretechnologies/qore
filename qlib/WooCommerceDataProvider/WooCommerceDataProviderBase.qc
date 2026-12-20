@@ -123,24 +123,15 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
 
     private:internal {
         #! The program of the code that created the provider (qore#7945)
-        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
-            that created it gets them (see
-            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
-            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
-            deserializes it, which holds what was serialized
+        /** A copy keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it; lending the provider lends its connection and credentials with it (see
+            @ref sandbox_lent_ownership)
         */
         transient *int secret_owner = SandboxManager::getCallerProgramId();
     }
 
     #! Returns the connection, if any
-    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
-        not give restricted code that it is lent the connection that it was created from (see
-        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
-    */
     *WooCommerceRestClient::WooCommerceRestConnection getConnection() {
-        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "connection")) {
-            SandboxManager::checkSecretAccess(secret_owner, "connection");
-        }
         return conn;
     }
 
@@ -267,7 +258,7 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                     IdempotentMethods{method} ? IdempotentRetrySet : RetrySet);
                 if (retriable && ++retries <= MaxRetries) {
                     log(LoggerLevel::WARN, "WooCommerce %s %s: %s: %s; retrying (%d/%d)", method, path, ex.err,
-                        ex.desc, retries, MaxRetries);
+                        log_get_masked_exception_desc(ex), retries, MaxRetries);
                     continue;
                 }
                 rethrow;
@@ -376,7 +367,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceCategories: error fetching categories: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceCategories: error fetching categories: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -397,7 +389,7 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceTags: error fetching tags: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceTags: error fetching tags: %s", log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -424,7 +416,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -446,7 +439,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceProducts: error fetching products: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceProducts: error fetching products: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -467,7 +461,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceShippingZones: error fetching zones: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceShippingZones: error fetching zones: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -491,7 +486,7 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceOrders: error fetching orders: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceOrders: error fetching orders: %s", log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -514,7 +509,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceCoupons: error fetching coupons: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceCoupons: error fetching coupons: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -537,7 +533,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceWebhooks: error fetching webhooks: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceWebhooks: error fetching webhooks: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -560,7 +557,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceTaxRates: error fetching tax rates: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceTaxRates: error fetching tax rates: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -588,7 +586,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceVariations: error fetching variations: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceVariations: error fetching variations: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -618,7 +617,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceOrderNotes: error fetching notes: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceOrderNotes: error fetching notes: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }

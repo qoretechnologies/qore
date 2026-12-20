@@ -1,0 +1,635 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The retries of a provider (AbstractLlmProvider::withRetry() and the asynchronous retry loop) are reported to the
+# call's telemetry observer as "retry" events, and the retry record of a call that ends with an error is returned by
+# LlmBackend::getRetryRecord() and given in the "error" telemetry event.  A local HTTP server answers each request
+# from a script.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+%requires json
+%exec-class LlmRetryReportingTest
+
+#! A scripted reply of the test server
+hashdecl ScriptedReply {
+    #! HTTP status code
+    int code = 200;
+    #! Extra response headers
+    hash<auto> headers = {};
+    #! Content-Type of the response
+    string content_type = MimeTypeJson;
+    #! Response body
+    string body;
+}
+
+#! Answers each request with the next reply of its script, and records the path of each request
+class ScriptedLlmHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<hash<ScriptedReply>> replies = ();
+        list<string> paths = ();
+    }
+
+    #! Sets the replies of the next requests and clears the recorded requests
+    script(list<hash<ScriptedReply>> replies) {
+        AutoLock al(m);
+        self.replies = replies;
+        paths = ();
+    }
+
+    #! Returns the paths of the requests received since the last script() call
+    list<string> getPaths() {
+        AutoLock al(m);
+        return paths;
+    }
+
+    #! Returns the number of replies of the script not yet sent
+    int getPending() {
+        AutoLock al(m);
+        return replies.size();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<ScriptedReply> reply;
+        {
+            AutoLock al(m);
+            push paths, cx.raw_path;
+            if (!replies) {
+                return makeResponse({"Content-Type": MimeTypeJson}, 500,
+                    make_json({"error": {"code": "unscripted_request", "message": "no reply scripted"}}));
+            }
+            reply = shift replies;
+        }
+        return makeResponse({"Content-Type": reply.content_type} + reply.headers, reply.code, reply.body);
+    }
+}
+
+#! Records the telemetry events that an observer receives
+class EventRecorder {
+    private {
+        Mutex m();
+        #! Every event, from event_callback
+        list<hash<LlmTelemetryEvent>> events = ();
+        #! The events of retry_callback
+        list<hash<LlmTelemetryEvent>> retries = ();
+        #! When True, the callbacks raise an error after recording the event
+        bool fail;
+    }
+
+    constructor(bool fail = False) {
+        self.fail = fail;
+    }
+
+    hash<LlmTelemetryObserver> observer() {
+        EventRecorder rec = self;
+        return <LlmTelemetryObserver>{
+            "event_callback": sub (hash<LlmTelemetryEvent> event) {
+                rec.addEvent(event);
+            },
+            "retry_callback": sub (hash<LlmTelemetryEvent> event) {
+                rec.addRetry(event);
+            },
+        };
+    }
+
+    addEvent(hash<LlmTelemetryEvent> event) {
+        {
+            AutoLock al(m);
+            push events, event;
+        }
+        if (fail) {
+            throw "OBSERVER-ERROR", "the event observer fails";
+        }
+    }
+
+    addRetry(hash<LlmTelemetryEvent> event) {
+        {
+            AutoLock al(m);
+            push retries, event;
+        }
+        if (fail) {
+            throw "OBSERVER-ERROR", "the retry observer fails";
+        }
+    }
+
+    list<hash<LlmTelemetryEvent>> getEvents() {
+        AutoLock al(m);
+        return events;
+    }
+
+    list<hash<LlmTelemetryEvent>> getRetries() {
+        AutoLock al(m);
+        return retries;
+    }
+
+    list<string> getTypes() {
+        AutoLock al(m);
+        return map $1.type, events;
+    }
+
+    *hash<LlmTelemetryEvent> getError() {
+        AutoLock al(m);
+        return (select events, $1.type == "error")[0];
+    }
+}
+
+public class LlmRetryReportingTest inherits QUnit::Test {
+    private {
+        HttpServer http;
+        ScriptedLlmHandler handler();
+        int port;
+        LlmThreadPoolExecutor executor;
+    }
+
+    #! The initial retry wait of the backends
+    const RetryDelayMs = 10;
+
+    constructor() : Test("LlmRetryReportingTest", "1.0") {
+        Logger logger("test", LoggerLevel::getLevelError());
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": logger, "debug": False});
+        http.setHandler("llm", "", NOTHING, handler);
+        http.setDefaultHandler("llm", handler);
+        port = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        executor = new LlmThreadPoolExecutor(1);
+        on_exit {
+            executor.shutdown();
+            http.stop();
+        }
+
+        addTestCase("retry events of a call that succeeds after retries", \retryEventsOnSuccessTest());
+        addTestCase("the backend observer receives the retry events", \backendObserverTest());
+        addTestCase("no retry event without a retry", \noRetryNoEventTest());
+        addTestCase("a failing observer does not change the call", \failingObserverTest());
+        addTestCase("a Retry-After wait is reported", \retryAfterWaitTest());
+        addTestCase("the record of an error whose retries were spent", \retriesSpentTest());
+        addTestCase("the record of an error whose Retry-After is too long", \retryAfterTooLongTest());
+        addTestCase("the record of an error that is not retryable", \notRetryableTest());
+        addTestCase("the record of an Anthropic call", \anthropicTest());
+        addTestCase("the retry events of a stream", \streamTest());
+        addTestCase("the retry events of an asynchronous call", \asyncTest());
+        addTestCase("the helper searches the cause chain", \helperChainTest());
+        addTestCase("the helper returns nothing for an error without a record", \helperNoRecordTest());
+        addTestCase("a long provider error code is cut", \longProviderCodeTest());
+        set_return_value(main());
+    }
+
+    private LlmBackend backend(string mode = "http", *hash<auto> extra) {
+        hash<auto> config = {
+            "mode": mode,
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "protocol": "h1",
+            "model": mode == "anthropic" ? "claude-test" : "gpt-test",
+            "api_key": "test-key",
+            "timeout_ms": 10000,
+            "max_retries": 3,
+            "retry_delay_ms": RetryDelayMs,
+        } + extra;
+        return new LlmBackend(cast<hash<LlmBackendConfig>>(config));
+    }
+
+    private static list<hash<ChatMessage>> messages() {
+        return (<ChatMessage>{"role": "user", "content": "hello"},);
+    }
+
+    private static hash<ScriptedReply> openAiOk(string text = "done") {
+        return <ScriptedReply>{"body": make_json({
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "created": 1700000000,
+            "model": "gpt-test",
+            "choices": ({
+                "index": 0,
+                "message": {"role": "assistant", "content": text},
+                "finish_reason": "stop",
+            },),
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+        })};
+    }
+
+    private static hash<ScriptedReply> openAiStreamOk(string text) {
+        string body = "data: " + make_json({
+            "id": "chatcmpl-2",
+            "object": "chat.completion.chunk",
+            "model": "gpt-test",
+            "choices": ({"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": NOTHING},),
+        }) + "\n\n" + "data: " + make_json({
+            "id": "chatcmpl-2",
+            "object": "chat.completion.chunk",
+            "model": "gpt-test",
+            "choices": ({"index": 0, "delta": {}, "finish_reason": "stop"},),
+        }) + "\n\ndata: [DONE]\n\n";
+        return <ScriptedReply>{"content_type": "text/event-stream", "body": body};
+    }
+
+    private static hash<ScriptedReply> openAiError(int code, string provider_code, *hash<auto> headers) {
+        return <ScriptedReply>{
+            "code": code,
+            "headers": headers ?? {},
+            "body": make_json({"error": {"message": "try later", "type": "requests", "code": provider_code}}),
+        };
+    }
+
+    private static hash<ScriptedReply> anthropicOk(string text) {
+        return <ScriptedReply>{"body": make_json({
+            "id": "msg_1",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-test",
+            "content": ({"type": "text", "text": text},),
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 5, "output_tokens": 2},
+        })};
+    }
+
+    private static hash<ScriptedReply> anthropicError(int code, string type) {
+        return <ScriptedReply>{
+            "code": code,
+            "body": make_json({"type": "error", "error": {"type": type, "message": "try later"}}),
+        };
+    }
+
+    #! Returns the error that the call raises
+    private hash<ExceptionInfo> callError(code call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "the call did not raise an error";
+    }
+
+    retryEventsOnSuccessTest() {
+        LlmBackend llm = backend();
+        EventRecorder rec();
+        handler.script((
+            openAiError(429, "rate_limit_exceeded"),
+            openAiError(503, "server_overloaded"),
+            openAiOk("after retries"),
+        ));
+        hash<LlmCompletionResult> res = llm.complete("system", "user", NOTHING, <LlmRequestOptions>{
+            "telemetry_observer": rec.observer(),
+            "telemetry_context": {"trace_id": "t-1"},
+        });
+        assertEq("after retries", res.content);
+        assertEq(3, handler.getPaths().size(), "three requests made");
+
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(2, retries.size(), "one retry event per retry");
+        assertEq(("start", "retry", "retry", "end"), rec.getTypes(), "the retry events come between start and end");
+        assertEq((1, 2), map $1.attributes.attempt, retries);
+        assertEq((RetryDelayMs, RetryDelayMs * 2), map $1.attributes.wait_ms, retries);
+        assertEq((429, 503), map $1.attributes.status, retries);
+        assertEq(("rate_limit_exceeded", "server_overloaded"), map $1.attributes.provider_code, retries);
+        foreach hash<LlmTelemetryEvent> event in (retries) {
+            assertEq("retry", event.type);
+            assertEq("complete", event.operation, "the operation of the call");
+            assertEq("http", event.provider_mode);
+            assertEq("gpt-test", event.model);
+            assertEq({"trace_id": "t-1"}, event.telemetry_context);
+            assertFalse(exists event.attributes.retry_after_ms, "no Retry-After was given");
+        }
+        # the event callback receives the same retry events
+        assertEq(retries, select rec.getEvents(), $1.type == "retry");
+    }
+
+    backendObserverTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {
+            "telemetry_observer": rec.observer(),
+            "telemetry_context": {"tenant": "a"},
+        });
+        handler.script((openAiError(500, "internal_error"), openAiOk("ok")));
+        hash<ChatResponse> res = llm.chat(messages());
+        assertEq("ok", res.content);
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(1, retries.size());
+        assertEq("chat", retries[0].operation);
+        assertEq(500, retries[0].attributes.status);
+        assertEq("internal_error", retries[0].attributes.provider_code);
+        assertEq({"tenant": "a"}, retries[0].telemetry_context);
+        assertEq(("start", "retry", "end"), rec.getTypes());
+
+        # a per-call observer takes the place of the backend's
+        EventRecorder call_rec();
+        handler.script((openAiError(502, "bad_gateway"), openAiOk("ok")));
+        llm.chat(messages(), NOTHING, <LlmRequestOptions>{"telemetry_observer": call_rec.observer()});
+        assertEq(1, call_rec.getRetries().size(), "the call's observer gets the retry event");
+        assertEq(502, call_rec.getRetries()[0].attributes.status);
+        assertEq(1, rec.getRetries().size(), "the backend observer gets no event of the call with its own observer");
+    }
+
+    noRetryNoEventTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((openAiOk("first time"),));
+        assertEq("first time", llm.complete("system", "user").content);
+        assertEq(("start", "end"), rec.getTypes());
+        assertEq(0, rec.getRetries().size());
+        assertNothing(rec.getEvents()[1].error);
+    }
+
+    failingObserverTest() {
+        EventRecorder rec(True);
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((openAiError(429, "rate_limit_exceeded"), openAiError(503, "server_overloaded"),
+            openAiOk("unaffected")));
+        hash<ChatResponse> res = llm.chat(messages());
+        assertEq("unaffected", res.content);
+        assertEq(3, handler.getPaths().size(), "the retries are made although the observer fails");
+        assertEq(2, rec.getRetries().size(), "every retry event is delivered");
+        assertEq(("start", "retry", "retry", "end"), rec.getTypes());
+    }
+
+    retryAfterWaitTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend();
+        handler.script((openAiError(429, "rate_limit_exceeded", {"Retry-After": "1"}), openAiOk("waited")));
+        date start = now_us();
+        hash<ChatResponse> res = llm.chat(messages(), NOTHING, <LlmRequestOptions>{
+            "telemetry_observer": rec.observer(),
+        });
+        assertEq("waited", res.content);
+        assertGe(1000, (now_us() - start).durationMilliseconds(), "the Retry-After wait was taken");
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(1, retries.size());
+        assertEq(1000, retries[0].attributes.retry_after_ms);
+        assertEq(1000, retries[0].attributes.wait_ms);
+        assertEq(1, retries[0].attributes.attempt);
+    }
+
+    retriesSpentTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((
+            openAiError(429, "rate_limit_exceeded"),
+            openAiError(429, "rate_limit_exceeded"),
+            openAiError(429, "rate_limit_exceeded"),
+            openAiError(429, "rate_limit_exceeded"),
+        ));
+        hash<ExceptionInfo> ex = callError(sub () { llm.complete("system", "user"); });
+        assertEq("LLM-ERROR", ex.err);
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq("retries_spent", record.stopped);
+        assertEq(4, record.attempts);
+        assertEq((RetryDelayMs, RetryDelayMs * 2, RetryDelayMs * 4), record.waits_ms);
+        assertEq(4, record.failures.size());
+        assertEq((429, 429, 429, 429), map $1.status, record.failures);
+        assertEq("rate_limit_exceeded", record.failures[0].provider_code);
+        # a retry event for each retry, none for the failure that ends the call
+        assertEq(3, rec.getRetries().size());
+        assertEq(("start", "retry", "retry", "retry", "error"), rec.getTypes());
+
+        # the error event carries the record
+        *hash<LlmTelemetryEvent> error_event = rec.getError();
+        assertEq("LLM-ERROR", error_event.error.err);
+        assertEq(record, error_event.error.retry, "the error event gives the retry record");
+    }
+
+    longProviderCodeTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        string long_code = strmul("x", 1000);
+        handler.script((openAiError(429, long_code), openAiError(400, long_code)));
+        hash<ExceptionInfo> ex = callError(sub () { llm.complete("system", "user"); });
+        string cut = strmul("x", AbstractLlmProvider::MaxProviderCodeLength);
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(1, retries.size());
+        assertEq(cut, retries[0].attributes.provider_code, "the code in the retry event is cut");
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq((cut, cut), map $1.provider_code, record.failures, "the codes in the record are cut");
+    }
+
+    retryAfterTooLongTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((openAiError(429, "rate_limit_exceeded", {"Retry-After": "120"}),));
+        date start = now_us();
+        hash<ExceptionInfo> ex = callError(sub () { llm.chat(messages()); });
+        assertLt(10000, (now_us() - start).durationMilliseconds(), "the call fails without waiting");
+        assertEq("LLM-ERROR", ex.err);
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq("retry_after_too_long", record.stopped);
+        assertEq(1, record.attempts);
+        assertEq((), record.waits_ms);
+        assertEq(<auto>{"status": 429, "provider_code": "rate_limit_exceeded", "retry_after_ms": 120000},
+            record.failures[0]);
+        assertEq(0, rec.getRetries().size(), "no retry was made");
+        assertEq(record, rec.getError().error.retry);
+        assertEq(429, LlmBackend::getRetryRecord(ex).failures[0].status);
+
+        # the same through complete()
+        handler.script((openAiError(429, "rate_limit_exceeded", {"Retry-After": "120"}),));
+        ex = callError(sub () { llm.complete("system", "user"); });
+        assertEq("retry_after_too_long", LlmBackend::getRetryRecord(ex).stopped);
+    }
+
+    notRetryableTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((openAiError(400, "invalid_request_error"),));
+        hash<ExceptionInfo> ex = callError(sub () { llm.chat(messages()); });
+        assertEq("LLM-ERROR", ex.err);
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq("not_retryable", record.stopped);
+        assertEq(1, record.attempts);
+        assertEq(400, record.failures[0].status);
+        assertEq("invalid_request_error", record.failures[0].provider_code);
+        assertEq(0, rec.getRetries().size());
+        assertEq(1, handler.getPaths().size());
+        assertEq(record, rec.getError().error.retry);
+
+        handler.script((openAiError(400, "invalid_request_error"),));
+        ex = callError(sub () { llm.complete("system", "user"); });
+        assertEq("not_retryable", LlmBackend::getRetryRecord(ex).stopped);
+    }
+
+    anthropicTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("anthropic", {"telemetry_observer": rec.observer()});
+        handler.script((anthropicError(429, "rate_limit_error"), anthropicError(502, "overloaded_error"),
+            anthropicOk("anthropic ok")));
+        hash<ChatResponse> res = llm.chat(messages());
+        assertEq("anthropic ok", res.content);
+        assertEq(3, handler.getPaths().size());
+        assertRegex("/v1/messages$", handler.getPaths()[0]);
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(2, retries.size());
+        assertEq(("anthropic", "anthropic"), map $1.provider_mode, retries);
+        assertEq(("chat", "chat"), map $1.operation, retries);
+        assertEq("claude-test", retries[0].model);
+        assertEq((429, 502), map $1.attributes.status, retries);
+        assertEq(("rate_limit_error", "overloaded_error"), map $1.attributes.provider_code, retries);
+        assertEq((1, 2), map $1.attributes.attempt, retries);
+
+        # complete() reports its retries with its own operation
+        EventRecorder complete_rec();
+        handler.script((anthropicError(503, "api_error"), anthropicOk("completed")));
+        hash<LlmCompletionResult> cres = llm.complete("system", "user", NOTHING,
+            <LlmRequestOptions>{"telemetry_observer": complete_rec.observer()});
+        assertEq("completed", cres.content);
+        assertEq(("complete",), map $1.operation, complete_rec.getRetries());
+
+        # an Anthropic error whose retries were spent
+        EventRecorder error_rec();
+        LlmBackend one_retry = backend("anthropic", {"max_retries": 1, "telemetry_observer": error_rec.observer()});
+        handler.script((anthropicError(503, "api_error"), anthropicError(503, "api_error")));
+        hash<ExceptionInfo> ex = callError(sub () { one_retry.chat(messages()); });
+        assertEq("LLM-ERROR", ex.err);
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq("retries_spent", record.stopped);
+        assertEq(2, record.attempts);
+        assertEq((RetryDelayMs,), record.waits_ms);
+        assertEq(("api_error", "api_error"), map $1.provider_code, record.failures);
+        assertEq(record, error_rec.getError().error.retry);
+
+        handler.script((anthropicError(400, "invalid_request_error"),));
+        ex = callError(sub () { one_retry.complete("system", "user"); });
+        assertEq("not_retryable", LlmBackend::getRetryRecord(ex).stopped);
+    }
+
+    streamTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((openAiError(503, "server_overloaded"), openAiStreamOk("streamed")));
+        list<string> deltas = ();
+        llm.chatStream(messages(), sub (hash<ChatStreamEvent> event) {
+            if (event.delta.val()) {
+                push deltas, event.delta;
+            }
+        });
+        assertEq(("streamed",), deltas);
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(1, retries.size());
+        assertEq("chat_stream", retries[0].operation);
+        assertEq(503, retries[0].attributes.status);
+        assertEq(RetryDelayMs, retries[0].attributes.wait_ms);
+        list<string> types = rec.getTypes();
+        assertEq(("start", "retry"), types[0..1], "the retry event comes before the stream's deltas");
+        assertEq("end", types[-1]);
+
+        # a stream whose retries were spent
+        EventRecorder error_rec();
+        LlmBackend no_retry = backend("http", {"max_retries": 0, "telemetry_observer": error_rec.observer()});
+        handler.script((openAiError(503, "server_overloaded"),));
+        hash<ExceptionInfo> ex = callError(sub () { no_retry.chatStream(messages(),
+            sub (hash<ChatStreamEvent> event) {}); });
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq("retries_spent", record.stopped);
+        assertEq(1, record.attempts);
+        assertEq(record, error_rec.getError().error.retry);
+        assertEq(0, error_rec.getRetries().size());
+    }
+
+    asyncTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        handler.script((openAiError(429, "rate_limit_exceeded"), openAiOk("async ok")));
+        LlmAsyncOperation op = llm.chatAsync(messages(), NOTHING, NOTHING,
+            <LlmAsyncCallOptions>{"executor": executor});
+        hash<ChatResponse> res = op.get(30s);
+        assertEq("async ok", res.content);
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(1, retries.size());
+        assertEq("chat", retries[0].operation);
+        assertEq(429, retries[0].attributes.status);
+        assertEq(1, retries[0].attributes.attempt);
+        assertEq(("start", "retry", "end"), rec.getTypes());
+
+        # an asynchronous call whose retries were spent
+        EventRecorder error_rec();
+        LlmBackend one_retry = backend("http", {"max_retries": 1, "telemetry_observer": error_rec.observer()});
+        handler.script((openAiError(503, "server_overloaded"), openAiError(503, "server_overloaded")));
+        op = one_retry.chatAsync(messages(), NOTHING, NOTHING, <LlmAsyncCallOptions>{"executor": executor});
+        hash<ExceptionInfo> ex = callError(sub () { op.get(30s); });
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq("retries_spent", record.stopped);
+        assertEq(2, record.attempts);
+        assertEq(1, error_rec.getRetries().size());
+        assertEq(record, error_rec.getError().error.retry);
+    }
+
+    helperChainTest() {
+        hash<auto> record = {"attempts": 2, "waits_ms": (5,), "failures": (), "stopped": "retries_spent"};
+        # the record of the error itself
+        hash<ExceptionInfo> ex = callError(sub () { throw "REST-RESPONSE-ERROR", "429", {"retry": record}; });
+        assertEq(record, LlmBackend::getRetryRecord(ex));
+
+        # the record of a cause two levels down
+        ex = callError(sub () {
+            try {
+                try {
+                    throw "REST-RESPONSE-ERROR", "429", {"status_code": 429, "retry": record};
+                } catch (hash<ExceptionInfo> cause) {
+                    throw "MIDDLE-ERROR", "middle", cause;
+                }
+            } catch (hash<ExceptionInfo> cause) {
+                throw "LLM-ERROR", "outer", cause;
+            }
+        });
+        assertEq(record, LlmBackend::getRetryRecord(ex));
+
+        # the record of a chained error
+        hash<ExceptionInfo> cause = callError(sub () { throw "REST-RESPONSE-ERROR", "503", {"retry": record}; });
+        hash<ExceptionInfo> outer = callError(sub () { throw "LLM-ERROR", "outer"; });
+        outer.next = cause;
+        assertEq(record, LlmBackend::getRetryRecord(outer));
+
+        # the outermost record is returned
+        hash<auto> outer_record = record + {"attempts": 3};
+        ex = callError(sub () {
+            try {
+                throw "REST-RESPONSE-ERROR", "429", {"retry": record};
+            } catch (hash<ExceptionInfo> c) {
+                throw "LLM-ERROR", "outer", <ExceptionInfo>{} + c + {"arg": {"retry": outer_record}};
+            }
+        });
+        assertEq(outer_record, LlmBackend::getRetryRecord(ex));
+    }
+
+    helperNoRecordTest() {
+        # no argument
+        assertNothing(LlmBackend::getRetryRecord(callError(sub () { throw "TEST-ERROR", "no arg"; })));
+        # an argument that is not a hash
+        assertNothing(LlmBackend::getRetryRecord(callError(sub () { throw "TEST-ERROR", "string", "arg"; })));
+        # a hash argument without a record, and a retry key that is not a hash
+        assertNothing(LlmBackend::getRetryRecord(callError(sub () {
+            throw "TEST-ERROR", "hash", {"status_code": 500, "retry": "no"};
+        })));
+        # a cause chain without a record
+        assertNothing(LlmBackend::getRetryRecord(callError(sub () {
+            try {
+                throw "CAUSE-ERROR", "cause", {"status_code": 500};
+            } catch (hash<ExceptionInfo> cause) {
+                throw "LLM-ERROR", "outer", cause;
+            }
+        })));
+
+        # an error of a call that no provider retried: callback mode makes no transport retry
+        EventRecorder rec();
+        LlmBackend llm(<LlmBackendConfig>{
+            "mode": "callback",
+            "model": "callback-test",
+            "api_callback": hash<auto> sub (string method, string path, *hash<auto> body) {
+                throw "CALLBACK-ERROR", "the callback fails", {"status_code": 503};
+            },
+            "telemetry_observer": rec.observer(),
+        });
+        hash<ExceptionInfo> ex = callError(sub () { llm.complete("system", "user"); });
+        assertEq("LLM-ERROR", ex.err);
+        assertNothing(LlmBackend::getRetryRecord(ex), "an error of a call without retries has no record");
+        assertEq("LLM-ERROR", rec.getError().error.err);
+        assertFalse(rec.getError().error.hasKey("retry"), "the error event has no record");
+        assertEq(0, rec.getRetries().size());
+    }
+}

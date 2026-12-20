@@ -727,16 +727,15 @@ public class PaddleDataProviderTest inherits QUnit::Test {
         assertThrows("PADDLE-INSTANCE-TYPE-ERROR", "is unknown",
             \PaddleRestClientBase::getUrlForInstanceType(), ("production",));
 
-        # the environment is the connection's defining property, so a stored URL that disagrees with it
-        # must not decide where requests go -- in either direction
+        # A non-default API host is explicit.  The default sandbox host selects the configured environment.
         PaddleRestConnection sbx({"name": "s", "url": "paddle://api.paddle.com",
             "opts": {"token": "x", "instance_type": "sandbox-api"}});
-        assertEq("paddle://sandbox-api.paddle.com", sbx.getUrl());
+        assertEq("paddle://api.paddle.com", sbx.getUrl());
         PaddleRestConnection prod({"name": "p", "url": "paddle://sandbox-api.paddle.com",
             "opts": {"token": "x", "instance_type": "api"}});
         assertEq("paddle://api.paddle.com", prod.getUrl());
-        # ... and the URL is not passed on to the client, which derives it from the option
-        assertFalse(exists sbx.getConnectionOptions().url);
+        # The client receives the selected endpoint.
+        assertEq(parse_url(sbx.getUrl()).host, parse_url(sbx.getConnectionOptions().url).host);
 
         # sandbox is the default: a key belongs to one environment and is rejected by the other, so no
         # default can be right for everyone -- and getting it wrong towards sandbox costs nothing, while

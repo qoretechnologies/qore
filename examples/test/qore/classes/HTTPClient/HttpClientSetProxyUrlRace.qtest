@@ -1,0 +1,1176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTPClient requests through loopback HTTP proxies that setProxyURL() replaces in other threads
+# HttpClientSetProxyUrlRace.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A request of an HTTPClient takes one consistent copy of the client's proxy URL with its URL under the client's lock
+# and uses only that copy for the proxy that its connection manager connects through, the Proxy-Authorization value
+# sent there and the credentials that answer a 407 challenge of that proxy, so that a setProxyURL() in another thread
+# meanwhile cannot send the credentials of one proxy to another; HTTPClient::connect() connects with such a copy of
+# the URL; a request whose copy is older than the client's settings neither takes an HTTP/3 upgrade nor is kept from
+# falling back from one that it took with a current copy (qoretechnologies/qore#9509)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
+
+%exec-class HttpClientSetProxyUrlRaceTest
+
+#! An HTTP proxy that records the requests it receives and answers them itself
+/** With a challenge, a request without Digest proxy credentials is answered with 407 and the challenge; every other
+    request is answered with 200 and the Proxy-Authorization value received as the body.  Every connection is served
+    in a thread of its own.
+*/
+class RecordingProxy {
+    private {
+        Socket listener();
+        Mutex m();
+        list<hash<auto>> requests();
+        #! the Proxy-Authenticate header line of the 407 response, if any
+        *string challenge;
+        #! the Location of the 302 response to a request whose path ends with "/redirect", if any
+        *string redirect_location;
+        #! the connections accepted (without the one of stop())
+        int accepted = 0;
+        #! set when stop() starts
+        bool stopped = False;
+        #! the local port of the connection of stop(), once it is connected
+        *int stop_port;
+        #! signalled when stop_port is set
+        Condition stop_cond();
+        #! the accept thread and the connection threads
+        Counter threads();
+        #! the client connections that have ended
+        int closed = 0;
+        #! signalled when a client connection has ended
+        Condition closed_cond();
+        #! signalled when a request is recorded
+        Condition request_cond();
+        #! the responses to the requests whose path ends with "/hold" wait until it is zero
+        Counter hold();
+    }
+
+    constructor(*string challenge, *string redirect_location) {
+        self.challenge = challenge;
+        self.redirect_location = redirect_location;
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        threads.inc();
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns the proxy URL with the given credentials
+    string getUrl(string user, string pass) {
+        return sprintf("http://%s:%s@127.0.0.1:%d", user, pass, getPort());
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    #! waits until \a n requests have been received; returns False if they have not after \a timeout
+    bool waitRequests(int n, date timeout) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(timeout);
+        AutoLock al(m);
+        while (requests.size() < n) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                return False;
+            }
+            request_cond.wait(m, remaining);
+        }
+        return True;
+    }
+
+    #! makes the responses to the requests whose path ends with "/hold" wait until releaseResponses()
+    holdResponses() {
+        AutoLock al(m);
+        if (!hold.getCount()) {
+            hold.inc();
+        }
+    }
+
+    #! releases the responses held by holdResponses(), if any; must be called before stop()
+    releaseResponses() {
+        AutoLock al(m);
+        if (hold.getCount()) {
+            hold.dec();
+        }
+    }
+
+    #! returns the Proxy-Authorization values received, in the order received
+    list<string> getAuth() {
+        return map $1."proxy-authorization" ?? "<none>", getRequests();
+    }
+
+    #! ends the proxy and returns the number of connections it accepted; the clients must be disconnected first
+    /** The connection of stop() is accepted after every connection made before it, so the count includes every
+        connection that a client made to the proxy before.  The accept thread tells the connection of stop() from
+        the others by its port, not by the time that it accepts it: a client's connection can still wait in the
+        listen queue when stop() starts
+    */
+    int stop() {
+        {
+            AutoLock al(m);
+            stopped = True;
+        }
+        Socket s();
+        try {
+            s.connectINET("127.0.0.1", getPort());
+        } catch (hash<ExceptionInfo> ex) {
+            # no connection of stop() will come: the accept thread stops waiting for its port, and closing the
+            # listener ends its accept() (SOCKET-CLOSED or SOCKET-NOT-OPEN), so that it ends
+            {
+                AutoLock al(m);
+                stop_port = -1;
+                stop_cond.broadcast();
+            }
+            listener.close();
+            rethrow;
+        }
+        {
+            AutoLock al(m);
+            stop_port = s.getSocketInfo().port;
+            stop_cond.broadcast();
+        }
+        threads.waitForZero();
+        AutoLock al(m);
+        return accepted;
+    }
+
+    #! returns True if the given connection is the one of stop()
+    /** A connection accepted after stop() started can be a client's that waited in the listen queue; the port of
+        the connection of stop() is known once its connect returned.  A connection without a peer (a client's that
+        was reset in the listen queue) is a client's: the socket of stop() stays open until stop() returns
+    */
+    private bool isStopConnection(Socket ns) {
+        int port;
+        try {
+            port = ns.getPeerInfo().port;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+        AutoLock al(m);
+        while (stopped && !exists stop_port) {
+            stop_cond.wait(m);
+        }
+        return stop_port === port;
+    }
+
+    private acceptLoop() {
+        on_exit threads.dec();
+        while (True) {
+            Socket ns;
+            try {
+                ns = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                # stop() closed the listener, as it could not connect to it; any other error fails the test
+                if (!listener.isOpen()) {
+                    return;
+                }
+                rethrow;
+            }
+            if (isStopConnection(ns)) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                ++accepted;
+            }
+            threads.inc();
+            background serve(ns);
+        }
+    }
+
+    #! waits until \a n client connections have ended; returns False if they have not after \a timeout
+    bool waitClosed(int n, date timeout) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(timeout);
+        AutoLock al(m);
+        while (closed < n) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                return False;
+            }
+            closed_cond.wait(m, remaining);
+        }
+        return True;
+    }
+
+    #! returns the number of client connections that have ended
+    int getClosed() {
+        AutoLock al(m);
+        return closed;
+    }
+
+    private serve(Socket ns) {
+        on_exit threads.dec();
+        on_exit {
+            AutoLock al(m);
+            ++closed;
+            closed_cond.broadcast();
+        }
+        while (True) {
+            hash<auto> req;
+            try {
+                req = ns.readHTTPHeader();
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+                return;
+            }
+            if (!req.method) {
+                return;
+            }
+            {
+                AutoLock al(m);
+                requests += req;
+                request_cond.broadcast();
+            }
+            *string pauth = req."proxy-authorization";
+            if (req.path =~ /\/hold$/) {
+                hold.waitForZero();
+            }
+            try {
+                if (redirect_location && req.path =~ /\/redirect$/) {
+                    ns.sendHTTPResponse(302, "Found", "1.1", {"Connection": "keep-alive",
+                        "Location": redirect_location}, "");
+                } else if (challenge && (pauth ?? "") !~ /^Digest /) {
+                    ns.send(binary(sprintf("HTTP/1.1 407 Proxy Authentication Required\r\n%s\r\n"
+                        "Content-Length: 0\r\nConnection: keep-alive\r\n\r\n", challenge)));
+                } else {
+                    ns.sendHTTPResponse(200, "OK", "1.1", {"Connection": "keep-alive"}, pauth ?? "<none>");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the client closed the connection
+                return;
+            }
+        }
+    }
+}
+
+#! A proxy served by an HttpServer that answers with the Proxy-Authorization value it received (qore#9291)
+/** A request whose value is not the Basic credentials of this proxy is recorded as a mismatch
+*/
+class EchoAuthProxyHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the user name and password that this proxy's URL carries, ex: "ua:pa"
+        string expected;
+        Mutex m();
+        int requests = 0;
+        list<string> mismatches();
+    }
+
+    constructor(string expected) {
+        self.expected = expected;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string auth = hdr."proxy-authorization";
+        string got = auth ?? "<none>";
+        string want = "Basic " + expected.toBase64();
+        AutoLock al(m);
+        ++requests;
+        if (got != want) {
+            mismatches += got;
+        }
+        return makeResponse(200, got, {"Content-Type": "text/plain"});
+    }
+}
+
+#! A proxy served by an HttpServer that answers Basic credentials with 407 and a Digest challenge (qore#9291)
+/** The user name of each Digest answer is recorded
+*/
+class DigestAuthProxyHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        int requests = 0;
+        list<string> users();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string auth = hdr."proxy-authorization";
+        AutoLock al(m);
+        ++requests;
+        if (auth && auth =~ /^Digest /i) {
+            *list<string> u = (auth =~ x/username="([^"]*)"/);
+            users += u[0] ?? "<none>";
+            return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+        }
+        return makeResponse(407, "challenge", {
+            "Proxy-Authenticate": "Digest realm=\"r\", nonce=\"abcdef\", qop=\"auth\", algorithm=MD5",
+            "Content-Type": "text/plain",
+        });
+    }
+}
+
+#! An HttpServer on 127.0.0.1 that serves one handler, for the cases of qore#9291
+class HandlerServer {
+    public {
+        HttpServer server(<HttpServerOptionInfo>{});
+        int port;
+    }
+
+    constructor(AbstractHttpRequestHandler handler) {
+        on_error {
+            server.stop();
+        }
+        server.setDefaultHandler("proxy", handler);
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+    }
+
+    string getUrl(string user, string pass) {
+        return sprintf("http://%s:%s@127.0.0.1:%d", user, pass, port);
+    }
+
+    stop() {
+        server.stop();
+    }
+}
+
+#! answers every request with "ok" and an Alt-Svc header, if one is given
+class AltSvcHandler inherits AbstractHttpRequestHandler {
+    private {
+        *string alt_svc;
+    }
+
+    constructor(*string alt_svc) {
+        self.alt_svc = alt_svc;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> h = {"Content-Type": "text/plain"};
+        if (alt_svc) {
+            h."Alt-Svc" = alt_svc;
+        }
+        return makeResponse(200, "ok", h);
+    }
+}
+
+class HttpClientSetProxyUrlRaceTest inherits QUnit::Test {
+    public {
+        #! the target URL of the requests: the proxies answer them, it is never connected to
+        const TargetUrl = "http://127.0.0.1:1";
+
+        #! the hook points of dbg_http_client_set_proxy_url_at()
+        const PointConnMgr = 0;
+        const PointAuthChallenge = 1;
+        const PointAfterCopy = 2;
+    }
+
+    constructor() : QUnit::Test("HttpClientSetProxyUrlRace", "1.0") {
+        addTestCase("setProxyURL() between the proxy and the credentials of the request's manager",
+            \testSetProxyUrlDuringRequest());
+        addTestCase("setProxyURL() completed after the request's copy", \testSetProxyUrlAfterCopy());
+        addTestCase("setProxyURL() before a 407 challenge is answered", \testSetProxyUrlBeforeChallenge());
+        addTestCase("setProxyURL() during a poll operation", \testSetProxyUrlDuringPollRequest());
+        addTestCase("setProxyURL() during a WebSocket upgrade request", \testSetProxyUrlDuringUpgrade());
+        addTestCase("setProxyUserPassword() between requests", \testSetProxyUserPassword());
+        addTestCase("setURL() during connect()", \testSetUrlDuringConnect());
+        addTestCase("setProxyURL() concurrent with requests", \testConcurrent());
+        addTestCase("dbg_http_client_set_proxy_url_at() point range", \testHookPointRange());
+        # the cases of qore#9291 with proxies served by HttpServer
+        addTestCase("HttpServer proxies: setProxyURL() after the copy of a request", \testServerProxyAfterCopy());
+        addTestCase("HttpServer proxies: setProxyURL() after the copy of a poll operation",
+            \testServerProxyAfterCopyPoll());
+        addTestCase("HttpServer proxies: setProxyURL() after the copy, then a 407 challenge",
+            \testServerProxyAfterCopyChallenge());
+        # the HTTP/3 upgrade and its fallback when the copy of a request is older than the client's settings
+        addTestCase("setURL() after the copy of a request that finds an HTTP/3 advertisement",
+            \testStaleCopyNoHttp3Upgrade());
+        addTestCase("setURL() between the HTTP/3 upgrade of a request and its fallback",
+            \testSetUrlBeforeHttp3Fallback());
+        addTestCase("setURL() between the HTTP/3 upgrade of a request and its manager",
+            \testSetUrlBeforeUpgradeManager());
+        addTestCase("HTTP/3 CONNECT with an older copy keeps the client's manager",
+            \testStaleHttp3ConnectKeepsManager());
+        addTestCase("a failed forced HTTP/3 CONNECT falls back", \testForcedHttp3ConnectFallback());
+        addTestCase("setProxyURL() after the copy of a request redirected to another origin",
+            \testRedirectWithOlderCopy());
+        addTestCase("clearProxyURL() after the copy of a request with a Proxy-Connection header",
+            \testProxyConnectionHeaderOlderCopy());
+        addTestCase("setProxyURL() after the copy of a poll operation of a client with a manager",
+            \testPollWithOlderCopyAndClientManager());
+        addTestCase("setProxyURL() after the copy of a connect poll operation of a client with a manager",
+            \testPollConnectWithOlderCopyAndClientManager());
+        addTestCase("disconnect() after the start of a poll operation with an older copy",
+            \testPollOwnManagerClosedByLaterDisconnect());
+        set_return_value(main());
+    }
+
+    private static string basic(string creds) {
+        return "Basic " + creds.toBase64();
+    }
+
+    #! drives a poll operation until continuePoll() returns no more poll information, as a caller that does not use
+    #! goalReached() does; throws TEST-TIMEOUT if it has not ended after 30 seconds
+    private static driveToEnd(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                throw "TEST-TIMEOUT", "the poll operation did not complete";
+            }
+            Socket::poll((pi,), remaining);
+        }
+    }
+
+    private skipIfNoHook() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_proxy_url_at())");
+        }
+    }
+
+    #! a setProxyURL() of another thread that has written the new proxy and its credentials while the request builds
+    #! its connection manager does not change the request: it goes through the proxy that it started with, with that
+    #! proxy's credentials; only the next request uses the new proxy
+    testSetProxyUrlDuringRequest() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        # separate statements, run in reverse order: one that throws cannot keep the others from running
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, "");
+            hc.disconnect();
+        }
+
+        call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, p2.getUrl("u2", "p2"));
+        hash<auto> resp = hc.send(NOTHING, "GET", "/first");
+        assertEq(200, resp.status_code);
+        assertEq((basic("u1:p1"),), p1.getAuth(),
+            "the request in progress sent the credentials of the proxy that it started with, to that proxy");
+        assertEq((), p2.getAuth(), "no request went to the new proxy");
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+
+        resp = hc.send(NOTHING, "GET", "/second");
+        assertEq(200, resp.status_code);
+        assertEq((basic("u2:p2"),), p2.getAuth(), "the next request uses the new proxy with its credentials");
+        assertEq(1, p1.getAuth().size());
+    }
+
+    #! a setProxyURL() of another thread that completes right after the request copied the client's settings (the
+    #! client's manager is detached and closed) does not change the request either: it goes through the proxy that it
+    #! started with, on a manager of its own; the next request uses the new proxy
+    testSetProxyUrlAfterCopy() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        # separate statements, run in reverse order: one that throws cannot keep the others from running
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+            hc.disconnect();
+        }
+
+        # a manager for the first proxy exists before the request
+        assertEq(200, hc.send(NOTHING, "GET", "/before").status_code);
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, p2.getUrl("u2", "p2"));
+        assertEq(200, hc.send(NOTHING, "GET", "/during").status_code);
+        assertEq((basic("u1:p1"), basic("u1:p1")), p1.getAuth(),
+            "the request in progress went through the proxy that it started with, with its credentials");
+        assertEq((), p2.getAuth(), "no request went to the new proxy");
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+        # the manager of the request in progress was not installed as the client's in place of the one that
+        # setProxyURL() closed: the client has no connection until its next request
+        assertFalse(hc.isConnected(), "the request's own manager is not the client's");
+        # setProxyURL() closed the connection of the client's manager; the request's own manager keeps its idle
+        # connection to the old proxy until a later request retires it
+        assertTrue(p1.waitClosed(1, 30s), "setProxyURL() closed the connection of the client's manager");
+        assertEq(1, p1.getClosed(), "the idle connection of the request's own manager is still open");
+
+        assertEq(200, hc.send(NOTHING, "GET", "/after").status_code);
+        assertEq((basic("u2:p2"),), p2.getAuth(), "the next request uses the new proxy with its credentials");
+        assertEq(2, p1.getAuth().size());
+        # the manager of the finished request of the older settings is released: its connection to the old proxy is
+        # closed by the next request of the client (qore#9509)
+        assertTrue(p1.waitClosed(2, 30s), "the next request retired the manager of the older settings");
+    }
+
+    #! a setProxyURL() of another thread before a 407 challenge of the request's proxy is answered does not change
+    #! the answer: the credentials of the proxy that the request goes through answer it, never those of the new proxy
+    testSetProxyUrlBeforeChallenge() {
+        skipIfNoHook();
+        RecordingProxy p1("Proxy-Authenticate: Digest realm=\"pr\", nonce=\"pn\"");
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        # separate statements, run in reverse order: one that throws cannot keep the others from running
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAuthChallenge, "");
+            hc.disconnect();
+        }
+
+        call_function("dbg_http_client_set_proxy_url_at", PointAuthChallenge, p2.getUrl("u2", "p2"));
+        hash<auto> resp = hc.send(NOTHING, "GET", "/x");
+        assertEq(200, resp.status_code);
+        list<string> auth = p1.getAuth();
+        assertEq(2, auth.size(), "the request was repeated once with the answer to the challenge");
+        assertEq(basic("u1:p1"), auth[0]);
+        assertRegex("^Digest username=\"u1\", realm=\"pr\", nonce=\"pn\"", auth[1],
+            "the challenge was answered with the credentials of the request's proxy");
+        assertFalse(auth[1] =~ /u2/, "the credentials of the new proxy were not sent to the old one");
+        assertEq((), p2.getAuth(), "no request went to the new proxy");
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+    }
+
+    #! the same for a poll operation: setProxyURL() while it builds its manager does not change what it sends
+    testSetProxyUrlDuringPollRequest() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        # separate statements, run in reverse order: one that throws cannot keep the others from running
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, "");
+            hc.disconnect();
+        }
+
+        call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, p2.getUrl("u2", "p2"));
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/poll");
+        on_error op.abort();
+        driveToEnd(op);
+        assertTrue(op.goalReached());
+        hash<auto> out = op.getOutput();
+        assertEq(basic("u1:p1"), out."response-body".toString(),
+            "the poll request sent the credentials of the proxy that it started with");
+        assertEq((basic("u1:p1"),), p1.getAuth());
+        assertEq((), p2.getAuth());
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+    }
+
+    #! the same for a WebSocket upgrade request, which makes a connection manager of its own
+    testSetProxyUrlDuringUpgrade() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        # separate statements, run in reverse order: one that throws cannot keep the others from running
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, "");
+            hc.disconnect();
+        }
+
+        call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, p2.getUrl("u2", "p2"));
+        # the proxy answers the upgrade with 200, which is not an upgrade: only what was sent is checked
+        try {
+            hc.send(NOTHING, "GET", "/ws", {
+                "Connection": "Upgrade",
+                "Upgrade": "websocket",
+                "Sec-WebSocket-Version": "13",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            # the response is not a WebSocket upgrade
+        }
+        list<hash<auto>> reqs = p1.getRequests();
+        assertEq(1, reqs.size(), "the upgrade request went to the proxy that it started with");
+        assertEq("websocket", reqs[0].upgrade, "the request was the upgrade request");
+        assertEq(basic("u1:p1"), reqs[0]."proxy-authorization",
+            "the upgrade request sent the credentials of the proxy that it started with");
+        assertEq((), p2.getAuth(), "no request went to the new proxy");
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+    }
+
+    #! new credentials for the same proxy are sent with the next request: the request's manager is made again for them
+    testSetProxyUserPassword() {
+        RecordingProxy p1();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit p1.stop();
+        on_exit hc.disconnect();
+
+        assertEq(200, hc.send(NOTHING, "GET", "/a").status_code);
+        hc.setProxyUserPassword("u3", "p3");
+        assertEq(200, hc.send(NOTHING, "GET", "/b").status_code);
+        assertEq((basic("u1:p1"), basic("u3:p3")), p1.getAuth());
+    }
+
+    #! connect() connects with one copy of the client's URL: a setURL() of another thread right after the copy was
+    #! taken does not make it connect to the other URL's server
+    testSetUrlDuringConnect() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_url_after_snapshot())");
+        }
+        RecordingProxy a();
+        RecordingProxy b();
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", a.getPort()), "timeout": 30s,
+            "connect_timeout": 30s});
+        bool stopped;
+        on_exit {
+            call_function("dbg_http_client_set_url_after_snapshot", "");
+            if (!stopped) {
+                hc.disconnect();
+                a.stop();
+                b.stop();
+            }
+        }
+
+        string url_b = sprintf("http://127.0.0.1:%d", b.getPort());
+        call_function("dbg_http_client_set_url_after_snapshot", url_b);
+        hc.connect();
+        string url = hc.getURL();
+        hc.disconnect();
+        # both servers are stopped before the first assertion, which ends the case when it fails; b is stopped also
+        # when stopping a fails
+        stopped = True;
+        int na;
+        int nb;
+        {
+            on_exit nb = b.stop();
+            na = a.stop();
+        }
+        assertEq(url_b, url, "the hook set the new URL on the client during connect()");
+        assertEq(1, na, "connect() connected to the server of the URL that it started with");
+        assertEq(0, nb, "connect() did not connect to the server of the new URL");
+    }
+
+    #! requests on one client while another thread switches its proxy between two proxies with different
+    #! credentials: every request carries the credentials of the proxy that it reaches
+    testConcurrent() {
+        RecordingProxy p1();
+        RecordingProxy p2();
+        string url1 = p1.getUrl("u1", "p1");
+        string url2 = p2.getUrl("u2", "p2");
+        HTTPClient hc({"url": TargetUrl, "proxy": url1, "timeout": 30s, "connect_timeout": 30s});
+        # separate statements, run in reverse order: one that throws cannot keep the others from running
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            hc.disconnect();
+        }
+        const int Senders = 4;
+        const int Iterations = 30;
+        Counter senders(Senders);
+        Counter switcher(1);
+        Queue errors();
+        # the requests that failed because setProxyURL() closed their connection
+        Queue failed();
+        # a token for every finished request: the switcher sets the proxy once for each, so that the proxy changes
+        # between the requests without a loop that waits
+        Queue tokens();
+        for (int t = 0; t < Senders; ++t) {
+            background sub () {
+                on_exit senders.dec();
+                try {
+                    for (int i = 0; i < Iterations; ++i) {
+                        try {
+                            hc.send(NOTHING, "GET", "/c");
+                        } catch (hash<ExceptionInfo> ex) {
+                            # setProxyURL() closes the connections of the client's manager, so a request in
+                            # progress on one of them can fail (as before qore#9509); what is checked here is that
+                            # no request sends the credentials of one proxy to the other
+                            failed.push(ex.err);
+                        }
+                        tokens.push(True);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                    # the switcher counts one token for every request, also one that failed
+                    for (int i = 0; i < Iterations; ++i) {
+                        tokens.push(False);
+                    }
+                }
+            }();
+        }
+        # the switcher sets the proxy once for every token
+        background sub () {
+            on_exit switcher.dec();
+            try {
+                bool one = False;
+                for (int i = 0; i < Senders * Iterations; ++i) {
+                    tokens.get();
+                    hc.setProxyURL(one ? url1 : url2);
+                    one = !one;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        senders.waitForZero();
+        switcher.waitForZero();
+        assertEq(0, errors.size(), "no thread failed: " + (errors.size() ? errors.get() : ""));
+        list<string> auth1 = p1.getAuth();
+        list<string> auth2 = p2.getAuth();
+        assertEq((), (select auth1, $1 != basic("u1:p1")),
+            "the requests to the first proxy carried its credentials");
+        assertEq((), (select auth2, $1 != basic("u2:p2")),
+            "the requests to the second proxy carried its credentials");
+        assertGt(0, auth1.size() + auth2.size(), "requests reached the proxies");
+        # a request that failed may have reached a proxy before its connection was closed, and a request on a reused
+        # connection that was closed is repeated once on a new one
+        assertGe(Senders * Iterations, auth1.size() + auth2.size() + failed.size(),
+            "every request reached a proxy or failed");
+    }
+
+    #! the debug hook refuses a point that does not exist
+    testHookPointRange() {
+        skipIfNoHook();
+        assertThrows("DBG-ARGUMENT-ERROR", \call_function(), ("dbg_http_client_set_proxy_url_at", 3, "x"));
+        assertThrows("DBG-ARGUMENT-ERROR", \call_function(), ("dbg_http_client_set_proxy_url_at", -1, "x"));
+        # the proxy URL is cleared only right after the copy
+        assertThrows("DBG-ARGUMENT-ERROR", \call_function(), ("dbg_http_client_set_proxy_url_at", PointConnMgr, "-"));
+        assertThrows("DBG-ARGUMENT-ERROR", \call_function(), ("dbg_http_client_set_proxy_url_at", 1, "-"));
+        assertEq("", call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "-"));
+        assertEq("-", call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, ""));
+        assertEq("", call_function("dbg_http_client_set_proxy_url_at", PointConnMgr, ""));
+    }
+
+    #! a setProxyURL() completed right after the request copied the client's proxy does not change the request: it goes
+    #! through the proxy that it started with and carries that proxy's credentials; only the next request uses the new
+    #! proxy (qore#9291)
+    testServerProxyAfterCopy() {
+        skipIfNoHook();
+        EchoAuthProxyHandler ha("ua:pa");
+        EchoAuthProxyHandler hb("ub:pb");
+        HandlerServer sb(hb);
+        on_exit sb.stop();
+        HandlerServer sa(ha);
+        on_exit sa.stop();
+        HTTPClient hc({"url": TargetUrl, "proxy": sa.getUrl("ua", "pa"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, sb.getUrl("ub", "pb"));
+        hash<auto> resp = hc.send(NOTHING, "GET", "/first");
+        assertEq(200, resp.status_code);
+        assertEq(basic("ua:pa"), resp.body,
+            "the request that was in progress sent the credentials of the proxy that it started with");
+        assertEq(1, ha.requests, "the request went through the old proxy");
+        assertEq(0, hb.requests, "no request went through the new proxy");
+        assertEq((), ha.mismatches);
+
+        resp = hc.send(NOTHING, "GET", "/second");
+        assertEq(basic("ub:pb"), resp.body, "the next request uses the new proxy's credentials");
+        assertEq(1, hb.requests, "the next request went through the new proxy");
+        assertEq((), hb.mismatches);
+        assertEq(1, ha.requests);
+    }
+
+    #! the same for a poll operation (qore#9291)
+    testServerProxyAfterCopyPoll() {
+        skipIfNoHook();
+        EchoAuthProxyHandler ha("ua:pa");
+        EchoAuthProxyHandler hb("ub:pb");
+        HandlerServer sb(hb);
+        on_exit sb.stop();
+        HandlerServer sa(ha);
+        on_exit sa.stop();
+        HTTPClient hc({"url": TargetUrl, "proxy": sa.getUrl("ua", "pa"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, sb.getUrl("ub", "pb"));
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/poll");
+        on_error op.abort();
+        driveToEnd(op);
+        assertTrue(op.goalReached());
+        hash<auto> out = op.getOutput();
+        assertEq(basic("ua:pa"), out."response-body".toString(),
+            "the poll request sent the credentials of the proxy that it started with");
+        assertEq(1, ha.requests);
+        assertEq(0, hb.requests);
+        assertEq((), ha.mismatches);
+    }
+
+    #! the answer to a 407 challenge uses the credentials of the proxy that the request started with, not those of the
+    #! proxy that setProxyURL() set after the request's copy (qore#9291)
+    testServerProxyAfterCopyChallenge() {
+        skipIfNoHook();
+        DigestAuthProxyHandler ha();
+        DigestAuthProxyHandler hb();
+        HandlerServer sb(hb);
+        on_exit sb.stop();
+        HandlerServer sa(ha);
+        on_exit sa.stop();
+        HTTPClient hc({"url": TargetUrl, "proxy": sa.getUrl("ua", "pa"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, sb.getUrl("ub", "pb"));
+        hash<auto> resp = hc.send(NOTHING, "GET", "/challenge");
+        assertEq(200, resp.status_code, "the Digest answer was accepted");
+        assertEq(("ua",), ha.users, "the answer to the challenge carried the user of the proxy that sent it");
+        assertEq(2, ha.requests, "the request and its retry went through the old proxy");
+        assertEq(0, hb.requests, "no request went through the new proxy");
+    }
+
+    #! starts a TLS server on 127.0.0.1 that answers "ok" with the given Alt-Svc header; with \a h3 it also listens
+    #! for HTTP/3 (and advertises it when \a alt_svc is not given)
+    private hash<auto> startAltSvcServer(*string alt_svc, bool h3) {
+        HttpServer hs(<HttpServerOptionInfo>{});
+        hs.setDefaultHandler("alt-svc", new AltSvcHandler(alt_svc));
+        hs.waitForAsyncIo();
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": h3,
+        }).port;
+        hs.waitForAsyncIo();
+        return {"server": hs, "url": sprintf("https://127.0.0.1:%d", port)};
+    }
+
+    #! a request whose copy of the client's settings is older than the client's settings does not take the HTTP/3
+    #! upgrade that the server advertised: the advertisement is one of the origin of its copy, and the client's protocol
+    #! state is not its to change (qore#9509)
+    testStaleCopyNoHttp3Upgrade() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_url_after_snapshot())");
+        }
+        hash<auto> setup = startAltSvcServer(NOTHING, True);
+        on_exit setup.server.stop();
+        HTTPClient hc({"url": setup.url, "ssl_verify_cert": False, "timeout": 30s, "connect_timeout": 10s});
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_client_set_url_after_snapshot", "");
+
+        # a request records the server's HTTP/3 advertisement
+        assertEq("ok", hc.get("/"));
+        assertNeq("HTTP/3", hc.getHttpVersion(), "the first request was not sent with HTTP/3");
+
+        # the next request's copy is made older than the client's settings right after it is taken (the URL is set to
+        # the same URL, which changes the generation of the settings only)
+        call_function("dbg_http_client_set_url_after_snapshot", setup.url);
+        assertEq("ok", hc.get("/"));
+        assertEq("", call_function("dbg_http_client_set_url_after_snapshot", ""), "the hook was used");
+        assertFalse(hc.isHttp3Active(), "the request with the older copy did not switch the client to HTTP/3");
+        assertNeq("HTTP/3", hc.getHttpVersion(), "the request with the older copy was not sent with HTTP/3");
+
+        # a request with a copy of the current settings takes the upgrade
+        assertEq("ok", hc.get("/"));
+        assertEq("HTTP/3", hc.getHttpVersion(), "the next request was sent with HTTP/3");
+    }
+
+    #! a request that took the HTTP/3 upgrade with a current copy of the client's settings falls back from it when
+    #! HTTP/3 fails, also when setURL() changed the client's settings meanwhile: the client is not left on HTTP/3
+    #! (qore#9509)
+    testSetUrlBeforeHttp3Fallback() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_http_hold_at")) {
+            testSkip("needs a debug build (dbg_http_hold_at())");
+        }
+        # a UDP port that nothing listens on: the HTTP/3 upgrade fails there
+        RefusedUdpPort dead();
+        on_exit dead.close();
+        hash<auto> setup = startAltSvcServer(sprintf("h3=\":%d\"; ma=60", dead.port), False);
+        on_exit setup.server.stop();
+        HTTPClient hc({"url": setup.url, "ssl_verify_cert": False, "timeout": 30s, "connect_timeout": 3s});
+        on_exit hc.disconnect();
+
+        # a request records the advertisement
+        assertEq("ok", hc.get("/"));
+
+        # the next request takes the upgrade and is held before it acquires its HTTP/3 connection
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "acquire-start", reached, release);
+        Queue results();
+        Counter done();
+        # the hold is released before the thread is waited for (the exit handlers run in reverse order)
+        on_exit done.waitForZero(30s);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            try {
+                results.push(hc.get("/"));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, reached.waitForZero(30s), "the request was held before it acquired a connection");
+        assertTrue(hc.isHttp3Active(), "the request took the HTTP/3 upgrade");
+
+        # the client's settings change while the request is held: the request's copy is older than them from now on
+        hc.setURL(setup.url);
+        release.dec();
+        assertEq(0, done.waitForZero(30s), "the request ended");
+        assertEq("ok", results.get(30s), "the request fell back from HTTP/3");
+        assertFalse(hc.isHttp3Active(), "the client fell back from HTTP/3");
+        assertEq("ok", hc.get("/"));
+        assertNeq("HTTP/3", hc.getHttpVersion(), "the next request was not sent with HTTP/3");
+    }
+
+    #! a request that took the HTTP/3 upgrade falls back from it when HTTP/3 fails, also when setURL() made its copy
+    #! of the client's settings older before it got its manager: the request then uses an HTTP/3 manager of its own,
+    #! and the client is still not left on HTTP/3 (qore#9509)
+    testSetUrlBeforeUpgradeManager() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_http_hold_at")) {
+            testSkip("needs a debug build (dbg_http_hold_at())");
+        }
+        # a UDP port that nothing listens on: the HTTP/3 upgrade fails there
+        RefusedUdpPort dead();
+        on_exit dead.close();
+        hash<auto> setup = startAltSvcServer(sprintf("h3=\":%d\"; ma=60", dead.port), False);
+        on_exit setup.server.stop();
+        HTTPClient hc({"url": setup.url, "ssl_verify_cert": False, "timeout": 30s, "connect_timeout": 3s});
+        on_exit hc.disconnect();
+
+        # a request records the advertisement
+        assertEq("ok", hc.get("/"));
+
+        # the next request takes the upgrade and is held before it gets its connection manager
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "conn-mgr", reached, release);
+        Queue results();
+        Counter done();
+        # the hold is released before the thread is waited for (the exit handlers run in reverse order)
+        on_exit done.waitForZero(30s);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            call_function("dbg_http_hold_clear");
+        }
+        done.inc();
+        background sub () {
+            on_exit done.dec();
+            try {
+                results.push(hc.get("/"));
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, reached.waitForZero(30s), "the request was held before it got its manager");
+        assertTrue(hc.isHttp3Active(), "the request took the HTTP/3 upgrade");
+
+        # the client's settings change before the request gets its manager: its copy is older than them, and it gets
+        # an HTTP/3 manager of its own
+        hc.setURL(setup.url);
+        release.dec();
+        assertEq(0, done.waitForZero(30s), "the request ended");
+        assertEq("ok", results.get(30s), "the request fell back from HTTP/3");
+        assertFalse(hc.isHttp3Active(), "the client fell back from HTTP/3");
+        assertEq("ok", hc.get("/"));
+        assertNeq("HTTP/3", hc.getHttpVersion(), "the next request was not sent with HTTP/3");
+    }
+
+    #! an HTTP/3 extended CONNECT whose copy of the client's settings is older than the client's settings makes no
+    #! forced change to HTTP/3, and so undoes none: the client's manager and its connection are kept (qore#9509)
+    testStaleHttp3ConnectKeepsManager() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_url_after_snapshot())");
+        }
+        hash<auto> setup = startAltSvcServer(NOTHING, False);
+        on_exit setup.server.stop();
+        HTTPClient hc({"url": setup.url, "ssl_verify_cert": False, "timeout": 30s, "connect_timeout": 10s});
+        on_exit hc.disconnect();
+        on_exit call_function("dbg_http_client_set_url_after_snapshot", "");
+
+        assertEq("ok", hc.get("/"));
+        assertTrue(hc.isConnected(), "the client keeps the connection of its request");
+
+        # the copy of the CONNECT is made older than the client's settings right after it is taken: the forced change
+        # to HTTP/3 is refused, and the request uses the client's manager, which has no HTTP/3 connection
+        call_function("dbg_http_client_set_url_after_snapshot", setup.url);
+        assertThrows("HTTP3-ERROR", "HTTP/3 connection required", \hc.sendHttp3Connect(), ("/", NOTHING,
+            "websocket"));
+        assertEq("", call_function("dbg_http_client_set_url_after_snapshot", ""), "the hook was used");
+        assertFalse(hc.isHttp3Active(), "the client is not on HTTP/3");
+        assertTrue(hc.isConnected(), "the client's manager and its connection were kept");
+        assertEq("ok", hc.get("/"));
+    }
+
+    #! a request whose copy of the client's settings is older than a setProxyURL() follows a redirect to another origin
+    #! through the proxy that it started with, with its credentials, on a manager derived from its own, which is not
+    #! installed as the client's (qore#9509)
+    testRedirectWithOlderCopy() {
+        skipIfNoHook();
+        RecordingProxy p1(NOTHING, "http://other.invalid/target");
+        RecordingProxy p2();
+        # an opt-out of the verification of the server (ssl_verify_cert False) binds the TLS settings of the client to
+        # its origin, so a redirect to another origin is made on a manager derived from the request's (qore#9201)
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s,
+            "ssl_verify_cert": False, "max_redirects": 2});
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+            hc.disconnect();
+        }
+
+        # a manager for the first proxy exists before the request
+        assertEq(200, hc.send(NOTHING, "GET", "/before").status_code);
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, p2.getUrl("u2", "p2"));
+        hash<auto> resp = hc.send(NOTHING, "GET", "/redirect");
+        assertEq(200, resp.status_code, "the redirect to another origin was followed");
+        list<hash<auto>> reqs = p1.getRequests();
+        assertEq(3, reqs.size());
+        assertEq("http://other.invalid/target", reqs[2].path, "the redirect went to the other origin");
+        assertEq((basic("u1:p1"), basic("u1:p1"), basic("u1:p1")), p1.getAuth(),
+            "the redirected request went through the proxy of the request's copy, with its credentials");
+        assertEq((), p2.getAuth(), "no request went to the new proxy");
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+        assertFalse(hc.isConnected(), "the request's own managers are not the client's");
+    }
+
+    #! the Proxy-Connection headers of a request are read (and several joined into one) when the request's copy of
+    #! the client's settings has a proxy, whatever the client's settings are when the headers are made; the request
+    #! goes through the proxy of its copy (qore#9509)
+    testProxyConnectionHeaderOlderCopy() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+            hc.disconnect();
+        }
+
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "-");
+        hash<auto> resp = hc.send(NOTHING, "GET", "/close", {"Proxy-Connection": ("close", "x-test")});
+        assertEq(200, resp.status_code);
+        assertEq((basic("u1:p1"),), p1.getAuth(), "the request went through the proxy of its copy");
+        assertEq("close,x-test", p1.getRequests()[0]."proxy-connection",
+            "the Proxy-Connection headers were read as those of a request through a proxy");
+        assertEq(NOTHING, hc.getProxyURL(), "the hook cleared the client's proxy URL during the request");
+    }
+
+    #! a poll operation whose copy of the client's settings is older than a setProxyURL() that closed the client's
+    #! manager completes on its own manager; it is not reported as a disconnect of the client (qore#9509)
+    testPollWithOlderCopyAndClientManager() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+            hc.disconnect();
+        }
+
+        assertEq(200, hc.send(NOTHING, "GET", "/before").status_code);
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, p2.getUrl("u2", "p2"));
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/poll");
+        on_error op.abort();
+        driveToEnd(op);
+        assertTrue(op.goalReached());
+        hash<auto> out = op.getOutput();
+        assertEq(basic("u1:p1"), out."response-body".toString(),
+            "the poll request completed through the proxy that it started with");
+        assertEq((basic("u1:p1"), basic("u1:p1")), p1.getAuth());
+        assertEq((), p2.getAuth());
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+    }
+
+    #! the same for a connect poll operation (startPollConnect()) (qore#9509)
+    testPollConnectWithOlderCopyAndClientManager() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        bool p2_stopped;
+        on_exit if (!p2_stopped) {
+            p2.stop();
+        }
+        on_exit p1.stop();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+            hc.disconnect();
+        }
+
+        assertEq(200, hc.send(NOTHING, "GET", "/before").status_code);
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, p2.getUrl("u2", "p2"));
+        AbstractPollOperation op = hc.startPollConnect();
+        on_error op.abort();
+        driveToEnd(op);
+        assertTrue(op.goalReached());
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the connect");
+        # the connect went to the proxy of its copy: the new proxy accepted no connection
+        hc.disconnect();
+        p2_stopped = True;
+        assertEq(0, p2.stop(), "the connect did not use the client's new proxy");
+    }
+
+    #! a poll operation with an older copy of the client's settings whose own manager a later disconnect() closes is
+    #! reported as a disconnect of the client, as one on the client's manager is (qore#9509)
+    testPollOwnManagerClosedByLaterDisconnect() {
+        skipIfNoHook();
+        RecordingProxy p1();
+        RecordingProxy p2();
+        HTTPClient hc({"url": TargetUrl, "proxy": p1.getUrl("u1", "p1"), "timeout": 30s, "connect_timeout": 30s});
+        on_exit p2.stop();
+        on_exit p1.stop();
+        on_exit p1.releaseResponses();
+        on_exit {
+            call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, "");
+            hc.disconnect();
+        }
+
+        assertEq(200, hc.send(NOTHING, "GET", "/before").status_code);
+        call_function("dbg_http_client_set_proxy_url_at", PointAfterCopy, p2.getUrl("u2", "p2"));
+        p1.holdResponses();
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/hold");
+        on_error op.abort();
+        # the client is disconnected once the proxy has the request, whose response it holds
+        Counter done(1);
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done.dec();
+            try {
+                if (!p1.waitRequests(2, 30s)) {
+                    throw "TEST-TIMEOUT", "the proxy did not receive the poll request";
+                }
+                hc.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+                op.abort();
+            }
+        }();
+        on_exit done.waitForZero();
+        assertThrows("SOCKET-NOT-OPEN", \driveToEnd(), op);
+        done.waitForZero();
+        if (bg_ex) {
+            throw bg_ex.err, bg_ex.desc;
+        }
+        assertEq("u2", hc.getProxyUsername(), "the hook set the new proxy on the client during the request");
+        assertEq((basic("u1:p1"), basic("u1:p1")), p1.getAuth(), "the request went through its own manager");
+        assertEq((), p2.getAuth());
+    }
+
+    #! a forced change to HTTP/3 that an extended CONNECT makes with a current copy of the client's settings is undone
+    #! when HTTP/3 fails (qore#9509)
+    testForcedHttp3ConnectFallback() {
+        hash<auto> setup = startAltSvcServer(NOTHING, False);
+        on_exit setup.server.stop();
+        HTTPClient hc({"url": setup.url, "ssl_verify_cert": False, "timeout": 30s, "connect_timeout": 3s});
+        on_exit hc.disconnect();
+
+        assertEq("ok", hc.get("/"));
+        # the server has no HTTP/3 listener: the CONNECT fails on its HTTP/3 connection
+        *string err;
+        try {
+            hc.sendHttp3Connect("/", NOTHING, "websocket");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq(Type::String, err.type(), "the CONNECT failed");
+        assertFalse(hc.isHttp3Active(), "the forced change to HTTP/3 was undone");
+        assertEq("ok", hc.get("/"));
+        assertNeq("HTTP/3", hc.getHttpVersion(), "the next request was not sent with HTTP/3");
+    }
+}

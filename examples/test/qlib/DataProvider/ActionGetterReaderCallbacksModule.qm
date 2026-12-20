@@ -1,0 +1,82 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ActionGetterReaderCallbacksModule.qm - test module owning actions with callbacks (qore#8882)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module ActionGetterReaderCallbacksModule {
+    version = "1.0";
+    desc = "test module registering apps whose actions have both callbacks, for the presentation getter";
+    author = "Qore Technologies";
+    license = "MIT";
+    init = sub () {
+        foreach string app in (ReaderCallbacksModCalls::Apps) {
+            ReaderCallbacksModCalls::register(app);
+        }
+    };
+}
+
+#! The registered callbacks of the module's actions: who called them
+public class ReaderCallbacksModCalls {
+    public {
+        #! The applications that the module registers, one for each reader of the test
+        const Apps = (
+            "QoreTestReaderCallbacksModTrusted",
+            "QoreTestReaderCallbacksModSandboxed",
+            "QoreTestReaderCallbacksModGoverned",
+            "QoreTestReaderCallbacksModUncontrolled",
+            "QoreTestReaderCallbacksModDatabase",
+            "QoreTestReaderCallbacksModHost",
+        );
+
+        #! The thread of each call of a dynamic-options callback, per app, in call order
+        static hash<string, list<int>> options_tids = {};
+
+        #! The thread of each call of an output-type callback, per app, in call order
+        static hash<string, list<int>> output_type_tids = {};
+    }
+
+    #! Returns the threads of the calls of the dynamic-options callback of an application's action
+    static *list<int> getOptionsTids(string app) {
+        return options_tids{app};
+    }
+
+    #! Returns the threads of the calls of the output-type callback of an application's action
+    static *list<int> getOutputTypeTids(string app) {
+        return output_type_tids{app};
+    }
+
+    #! Registers an application whose action \c "act" has both callbacks
+    static register(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Module-owned reader callbacks fixture",
+            "desc": "Module-owned reader callbacks fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "reader-callbacks-module.svg",
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": "act",
+            "path": "/act",
+            "display_name": "Action",
+            "short_desc": app,
+            "desc": app,
+            "action_code": DPAT_API,
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                ReaderCallbacksModCalls::options_tids{app} += gettid();
+                info.desc = "options built";
+            },
+            "get_output_type": AbstractDataProviderType sub () {
+                ReaderCallbacksModCalls::output_type_tids{app} += gettid();
+                return AbstractDataProviderType::get(StringType);
+            },
+        });
+    }
+}

@@ -112,8 +112,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         # Default webhook signing key to the API key from the REST client, which is the HTTP basic
         # authentication password
         self.webhook_signing_key = rest.getConstructorOptions().password;
-        # the key is the client's, which can be lent to the calling code: the provider has no owner, so that restricted
-        # code is refused the key (qore#7945)
+        # the key is the client's: the provider has no owner of its own (qore#7945)
         remove secret_owner;
     }
 
@@ -159,24 +158,15 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
     private:internal {
         #! The program of the code that created the provider (qore#7945)
-        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
-            that created it gets them (see
-            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
-            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
-            deserializes it, which holds what was serialized
+        /** A copy keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it; lending the provider lends its connection and credentials with it (see
+            @ref sandbox_lent_ownership)
         */
         transient *int secret_owner = SandboxManager::getCallerProgramId();
     }
 
     #! Returns the connection, if any
-    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
-        not give restricted code that it is lent the connection that it was created from (see
-        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
-    */
     *MailgunRestClient::MailgunRestConnection getConnection() {
-        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "connection")) {
-            SandboxManager::checkSecretAccess(secret_owner, "connection");
-        }
         return conn;
     }
 
@@ -187,18 +177,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
 
     #! Returns the webhook signing key
     /** Used for verifying Mailgun webhook signatures. Defaults to the API key.
-
-        @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
-        not give restricted code that it is lent the credentials of the connection that it was created from (see
-        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a provider
-        created from a client, as the child providers are, takes the key from the client, which can be lent, so it
-        refuses all restricted code
     */
     *string getWebhookSigningKey() {
-        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner,
-                "webhook signing key")) {
-            SandboxManager::checkSecretAccess(secret_owner, "webhook signing key");
-        }
         return webhook_signing_key;
     }
 
@@ -474,7 +454,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceDomains: error fetching domains: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceDomains: error fetching domains: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -497,7 +478,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceMailingLists: error fetching mailing lists: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceMailingLists: error fetching mailing lists: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

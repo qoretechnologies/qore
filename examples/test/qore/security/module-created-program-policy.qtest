@@ -1,0 +1,88 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-platform: macos - file and socket sandbox policy of the calling thread across Program switches, loopback sockets
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ModuleCreatedProgramPolicyTest
+
+#! A module-created Program with a sandbox of its own is checked against the policy of a restricted caller (qore#8703)
+/** A module that creates a %Program with a SandboxManager of its own keeps it for all of its callers.  The manager is
+    the module's: it adds to the sandbox of a restricted caller that uses its code and does not govern alone (the
+    stricter policy wins), so a method, a closure or a destructor of that %Program cannot reach a file or a network
+    address that the caller's own sandbox refuses.  The controls are the calls of an unrestricted caller, which are
+    allowed, a call of the %Program made directly by the restricted caller (refused by its own sandbox), and the calls
+    after the restricted ones.  The checks are in module-created-program-lent/module-created-program-policy-worker.q,
+    which is run in each execution mode.
+*/
+class ModuleCreatedProgramPolicyTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string worker = get_script_dir() + DirSep + "module-created-program-lent" + DirSep
+            + "module-created-program-policy-worker.q";
+        string prefix;
+        FsUtil::TmpDir tmp("qore-8703-policy-");
+    }
+
+    constructor() : QUnit::Test("ModuleCreatedProgramPolicyTest", "1.0", \ARGV) {
+        prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_LIBDIR=" + quote(libdir) + " ";
+        addTestCase("each execution mode", \testModes());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! the expected output of the worker, one line per case in the order it runs them
+    private static string expected() {
+        list<string> lines;
+        foreach string kind in ("method", "closure", "dtor") {
+            lines += (("unrestricted-" + kind + "-file=ALLOWED"), );
+        }
+        foreach string kind in ("method", "closure", "dtor") {
+            lines += (("unrestricted-" + kind + "-net=ALLOWED"), );
+        }
+        foreach string kind in ("t_direct", "t_method", "t_closure", "t_dtor") {
+            lines += (("restricted-" + kind + "-file=FILESYSTEM-ACCESS-DENIED"), );
+        }
+        foreach string kind in ("t_direct", "t_method", "t_closure", "t_dtor") {
+            lines += (("restricted-" + kind + "-net=NETWORK-ACCESS-DENIED"), );
+        }
+        # the control against over-refusal: a caller whose sandbox denies other targets reaches these
+        foreach string kind in ("file", "net") {
+            foreach string fn in ("t_direct", "t_method", "t_closure", "t_dtor") {
+                lines += (("restricted-other-" + fn + "-" + kind + "=ALLOWED"), );
+            }
+        }
+        # a sandboxed caller with a trusting manager of its own: its policy governs the code that it calls as well
+        foreach string fn in ("t_direct", "t_method", "t_closure", "t_dtor") {
+            lines += (("trusting-" + fn + "-file=FILESYSTEM-ACCESS-DENIED"), );
+        }
+        foreach string fn in ("t_direct", "t_method", "t_closure", "t_dtor") {
+            lines += (("trusting-" + fn + "-net=NETWORK-ACCESS-DENIED"), );
+        }
+        lines += ("after-method-file=ALLOWED", "after-method-net=ALLOWED");
+        return (map $1 + "\n", lines).join("");
+    }
+
+    testModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(expected(), ExecModeHarness::run(prefix + quote(qore_bin) + " -b --enable-debug --exec-mode="
+                + mode + " " + quote(worker) + " " + mode + " " + quote(tmp.path)), mode);
+        }
+        assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
+            + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered " + quote(tmp.path)),
+            ExecModeHarness::IRTierName);
+    }
+}

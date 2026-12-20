@@ -163,7 +163,7 @@ int deleted_before = deleted + 1;
 delete deleted;
 int unassigned;
 
-printf(\"values:%d:%d:%d:%g:%y:%d\\n\", repeated(5), mutations(), references(),
+printf(\"values:%d:%d:%d:%y:%y:%d\\n\", repeated(5), mutations(), references(),
     repeatedFloat(2.5), repeatedBool(True), lvaluePathMetadata());
 printf(\"cross:%d:%d:%d:%d:%d:%d\\n\",
     crossBlock(5, True), crossBlock(5, False),

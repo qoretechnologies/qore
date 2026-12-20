@@ -626,10 +626,10 @@ public class ChargebeeDataProviderTest inherits QUnit::Test {
         assertEq("https://proxy.example.com/api/v2", url_without_auth(conn.get(False).getUrl()));
         assertEq("https://proxy.example.com/api/v2", url_without_auth(conn.getAsync(False).getUrl()));
 
-        # the stored URL is updated to the URL derived from the site
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": "chargebee://acme.chargebee.com/api/v2"},), updates);
+        assertEq((), updates);
     }
 
     #! Requests against a local server

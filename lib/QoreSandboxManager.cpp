@@ -2130,6 +2130,34 @@ enum class QoreNetDecision {
     DefaultDeny,
 };
 
+//! the lease path of QoreNetworkSecurityManager::checkConnect() (qore#8854): returns true if an active network fixture
+//! lease of the rules allows a connection to the address as given (compared as leaseAddr() gives it)
+/** Called only for rules that hold a lease (QoreNetworkRules::hasLeases()), in the read of the check.  It is kept out of
+    line and cold so that a check of rules without a lease, the usual case, keeps the code that it had before leases:
+    with this path in its body, the compiler no longer inlined the rest of the check into it
+*/
+static __attribute__((noinline, cold)) bool qore_net_lease_allows_connect(const QoreNetworkRules* rules,
+        const struct sockaddr* orig, int port, int proto) {
+    struct sockaddr_storage lease_storage;
+    return rules->leaseAllows(qore_net_security_private::leaseAddr(orig, lease_storage), port, proto);
+}
+
+//! the lease path of QoreNetworkSecurityManager::checkHostname() (qore#8854): returns true if the host is a numeric
+//! address that an active network fixture lease of the rules allows a connection to
+/** Called only for rules that hold a lease (QoreNetworkRules::hasLeases()), in the read of the check (inet_pton() does
+    not allocate); out of line and cold as qore_net_lease_allows_connect()
+*/
+static __attribute__((noinline, cold)) bool qore_net_lease_allows_host(const QoreNetworkRules* rules,
+        const char* hostname, int port, int proto) {
+    struct sockaddr_storage numeric;
+    if (!qore_net_security_private::parseNumericAddr(hostname, numeric)) {
+        return false;
+    }
+    struct sockaddr_storage lease_storage;
+    return rules->leaseAllows(qore_net_security_private::leaseAddr(reinterpret_cast<const struct sockaddr*>(&numeric),
+        lease_storage), port, proto);
+}
+
 //! raises the exception of a network decision other than QoreNetDecision::Allowed
 /** @param what the start of the message: \c "Connection to" or \c "Binding to"
     @param desc the description of the address (not used for QoreNetDecision::DeniedPort)
@@ -2190,17 +2218,17 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
 
     // one set of rules for the whole check: a change made meanwhile applies to the next check (qore#8727); decided
     // in the read, raised after it (see QoreSandboxRulesRead)
-    // the leases are compared with an address of their own (see leaseAddr()), which is made only when the rules hold
-    // a lease, so that a check without one costs nothing for them
-    struct sockaddr_storage lease_storage;
+    // the leases are compared only when the rules hold one, out of line (see qore_net_lease_allows_connect()), and a
+    // lease that allows the connection returns at once (an allowed check raises nothing), so that a check without a
+    // lease keeps the code that it had before leases
     QoreNetDecision decision;
     {
         auto rules = priv->read();
-        if (rules->hasLeases()
-            && rules->leaseAllows(qore_net_security_private::leaseAddr(orig, lease_storage), port, proto)) {
+        if (rules->hasLeases() && qore_net_lease_allows_connect(rules.operator->(), orig, port, proto)) [[unlikely]] {
             // an active network fixture lease allows its one address, port and protocol, and nothing else (qore#8854)
-            decision = QoreNetDecision::Allowed;
-        } else if (rules->isDeniedAny(orig, addr)) {
+            return true;
+        }
+        if (rules->isDeniedAny(orig, addr)) {
             // denied ranges always take precedence, also over an allowed host name
             decision = QoreNetDecision::DeniedRange;
         } else if (port > 0 && !rules->isPortAllowed(port, proto)) {
@@ -2308,17 +2336,12 @@ bool QoreNetworkSecurityManager::checkHostname(const char* hostname, int port, i
     // a numeric host is compared with the network fixture leases as checkConnect() compares the address (qore#8854);
     // a host name is not: a lease names an address, and a name is allowed or denied by the addresses it resolves to,
     // which checkConnect() then compares with the leases.  The host is parsed only when the rules hold a lease, in
-    // the read (inet_pton() does not allocate), so that a check without one costs nothing for them
+    // the read and out of line (see qore_net_lease_allows_host()), so that a check without one costs what it did
+    // before leases
     auto rules = priv->read();
-    if (rules->hasLeases() && hostname && port > 0) {
-        struct sockaddr_storage numeric;
-        if (qore_net_security_private::parseNumericAddr(hostname, numeric)) {
-            struct sockaddr_storage lease_storage;
-            if (rules->leaseAllows(qore_net_security_private::leaseAddr(
-                    reinterpret_cast<const struct sockaddr*>(&numeric), lease_storage), port, proto)) {
-                return true;
-            }
-        }
+    if (rules->hasLeases() && hostname && port > 0
+        && qore_net_lease_allows_host(rules.operator->(), hostname, port, proto)) [[unlikely]] {
+        return true;
     }
     if (port > 0 && !rules->isPortAllowed(port, proto)) {
         return false;
@@ -5041,7 +5064,7 @@ std::string qore_caller_program_isolation_domain() {
     std::string domain;
     try {
         // code that restricted code created or declared, which runs in another Program as restricted code does
-        // (qore#7202): decided as the code that it acts for, as for SandboxManager::checkSecretAccess()
+        // (qore#7202): decided as the code that it acts for
         const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
             || qore_calling_class_is_restricted();
         QoreProgram* pgm = from_restricted ? nullptr : qore_get_caller_program();
@@ -5376,6 +5399,16 @@ std::atomic<size_t> qore_dbg_registration_step_limit_val{0};
 //! Process-wide count of publication check walks (tests, qore#6947)
 std::atomic<int64> qore_dbg_publication_walk_count_val{0};
 #endif
+
+//! true if \a ctx, the provenance of an object or a call reference, records only the restrictions of the code that
+//! created it: no sandbox manager, no sandboxed or restricted creator, only origin restrictions or the restrictions
+//! for the creation of Programs that the creating thread carried (qore#8245: code with restricting parse options and
+//! no sandbox)
+static bool qore_provenance_records_restrictions_only(const QoreSandboxContext& ctx) {
+    return !ctx.manager && !ctx.policy_manager && !ctx.provenance_manager && !ctx.provenance_policy_manager
+        && !ctx.restricted && !ctx.origin_sandboxed && !ctx.capturer_sandboxed && ctx.program_ids.empty()
+        && (ctx.origin_restrictions || ctx.program_creation.carries());
+}
 
 //! the longest chain of references (a variable that holds a reference to a variable that holds one ...) that the
 //! walks follow from a reference that the value holds (qore#9043)
@@ -5814,6 +5847,7 @@ private:
 
     //! a value that fails: refused
     bool fail(const char* what) {
+        origin_restricted = false;
         if (desc) {
             *desc = what;
         }
@@ -5846,6 +5880,7 @@ private:
     }
 
     bool failObject(const QoreObject* obj, const char* suffix = nullptr) {
+        origin_restricted = false;
         if (desc) {
             *desc = "an object of class '";
             *desc += obj->getClassName();
@@ -5865,8 +5900,30 @@ private:
             return false;
         }
         collectObject(obj);
-        if (!objectPassesSelfTest(obj)) {
+        // the provenance of a sandbox, or the code of a class of a sandboxed Program, which that Program's sandbox
+        // governs whoever calls it; a provenance that records only the restrictions of the code that created it
+        // (restricting parse options, no sandbox), which it applies to its code for every later caller, and those
+        // restrictions alone, are reported as such (qore#8245)
+        const QoreSandboxContext* prov = qore_object_private::get(*obj)->sandbox_provenance;
+        if (qore_object_program_is_sandboxed(obj) || (prov && !qore_provenance_records_restrictions_only(*prov))) {
             return failObject(obj);
+        }
+        if (prov || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
+            failObject(obj);
+            origin_restricted = true;
+            return false;
+        }
+        // an object that describes a class (a reflection object of a class): the class's code, which a registry that
+        // creates objects of it runs for every later user; fails closed for one whose class is not known
+        if (q_sandbox_described_class_t fn = sandbox_class_descriptor_fn.load(std::memory_order_acquire)) {
+            qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
+            if (obj->getClass()->getClass(cid)) {
+                const QoreClass* described = fn(obj);
+                if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
+                        nullptr)) {
+                    return failObject(obj);
+                }
+            }
         }
         if (!deep) {
             return true;
@@ -6029,11 +6086,20 @@ public:
         return bound_hit;
     }
 
+    //! Returns true if the value was refused only because an object or a call reference records the restrictions
+    //! of the code that created it (its origin restrictions: restricting parse options of the creating Program), with
+    //! no sandbox provenance and no code of a sandboxed Program (qore#8245)
+    bool originRestricted() const {
+        return origin_restricted;
+    }
+
 private:
     //! the bound that refused the value, if any
     QoreWalkBound bound_hit = QWB_NONE;
     //! set when the value is refused for the private data of a builtin class that declares no rule
     bool private_data_not_walked = false;
+    //! see originRestricted()
+    bool origin_restricted = false;
 
     //! For a publication of host code: checks the storage that a reference that the value holds designates (one that
     //! a closure captured, an element of a list or a hash or a member of an object), as the marking walk follows it
@@ -6104,8 +6170,29 @@ private:
         if (!countNode()) {
             return false;
         }
-        if (!callReferencePassesSelfTest(v)) {
+        QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
+        // a provenance that records only the restrictions of the creating code (see originRestricted(), qore#8245)
+        bool creation_restrictions_only = false;
+        if (creation) {
+            // the host attestation's tag alone is not a provenance for this check (qore#8257)
+            if (creation->isAttestTagOnly()) {
+                creation->deref();
+                creation = nullptr;
+            } else {
+                creation_restrictions_only = qore_provenance_records_restrictions_only(*creation);
+                creation->deref();
+            }
+        }
+        // the code that the reference runs: a closure's, function's or method's Program
+        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
+        if ((creation && !creation_restrictions_only) || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+        }
+        // the restrictions of the code that created it alone (see originRestricted(), qore#8245)
+        if (creation || !qore_callable_origin_restrictions_po(v).empty()) {
+            fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
+            origin_restricted = true;
+            return false;
         }
         if (!deep) {
             return true;
@@ -7506,7 +7593,7 @@ bool qore_caller_under_isolation_domain() {
 //! The decision of the process-wide registration checks (qore#7745): 0 allowed, 1 refused to restricted code, 2
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
-//! qore#7882), 10 a value refused at a bound of the check, its depth, its graph nodes or the values that it visited
+//! qore#7882), 12 a value refused at a bound of the check, its depth, its graph nodes or the values that it visited
 //! (\a desc set, a description of its own for each bound; qore#6947); with \a publication
 //! (qore_freeze_published_objects(), qore#6945) the check of the values waits for no lock: 7 a lock held by another
 //! thread (\a desc set), 8 the check was stopped (\a desc set)
@@ -7552,7 +7639,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
                     return 8;
                 }
                 if (check->bound()) {
-                    return 10;
+                    return 12;
                 }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
@@ -8402,8 +8489,9 @@ struct QorePublication {
 };
 
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
-//! qore_process_wide_registration_decision() (3, 5, 7, 8, 10 or 4), with \a desc set; collects the objects that it
-//! visits in \a collect if not nullptr
+//! qore_process_wide_registration_decision() (3, 5, 7, 8, 12 or 4), or 10 for a value refused only for the
+//! restrictions of the code that created it (qore#8245), with \a desc set; collects the objects that it visits in
+//! \a collect if not nullptr
 int qore_publication_check(const QoreValue* values, size_t count, bool governed, QoreRegisteredObjectList* collect,
         std::string& desc) {
 #ifdef DEBUG
@@ -8422,6 +8510,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
                     return 8;
                 }
                 if (check->bound()) {
+                    return 12;
+                }
+                if (check->originRestricted()) {
                     return 10;
                 }
                 return check->privateDataNotWalked() ? 5 : 3;
@@ -8435,8 +8526,9 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
 
 //! Raises the exception of a refused registration or publication: \a rc is a code of
 //! qore_process_wide_registration_decision(), 6 for a value that kept changing, 9 for a governed publication of a
-//! detached object whose creator cannot be compared with the publisher (qore#8574), or 11 for a publication of host
-//! code that its marking walk refused (qore#9012)
+//! detached object whose creator cannot be compared with the publisher (qore#8574), 10 for a publication of a value
+//! that records the restrictions of the code that created it (qore#8245), or 11 for a publication of host code
+//! that its marking walk refused (qore#9012)
 void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
         ExceptionSink* xsink) {
     switch (rc) {
@@ -8485,7 +8577,7 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the check of the value was stopped: %s; "
                 "%s", what, desc.c_str(), publication ? "nothing was marked as shared" : "nothing was registered");
             return;
-        case 10:
+        case 12:
             // a bound of the check, which applies whatever the limits of the calling code are: the error names the
             // bound (qore#6947)
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s; %s", what, desc.c_str(),
@@ -8508,6 +8600,15 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "Program, or that cannot be checked: a published value is shared by the code of every Program in "
                 "the process; nothing was published or marked as shared, but the objects of the value that were "
                 "marked as registered before the refusal stay registered", what, desc.c_str());
+            return;
+        case 10:
+            // the cause and the remedy (qore#8245): the restrictions travel with the value, whoever publishes it
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the restrictions of "
+                "the code that created it (the parse options of its Program that restrict it, ex: PO_NO_FILESYSTEM): "
+                "a published value is shared by the code of every Program in the process, and its code would run "
+                "with those restrictions for every later user; create it in code whose Program has no restricting "
+                "parse options (such as the host's code) and give it to the restricted code; nothing was marked as "
+                "shared", what, desc.c_str());
             return;
         default:
             xsink->outOfMemory();
@@ -8567,7 +8668,7 @@ int qore_publication_host(const char* what, const QoreValue* values, size_t coun
             case QRMR_TOO_MANY_NODES:
             case QRMR_TOO_MANY_VALUES:
                 try {
-                    qore_registration_raise(10, what, qore_registered_mark_failure_desc(fail), true, xsink);
+                    qore_registration_raise(12, what, qore_registered_mark_failure_desc(fail), true, xsink);
                 } catch (...) {
                     xsink->outOfMemory();
                 }
@@ -8764,8 +8865,10 @@ struct DbgPublicationScope {
 #endif
 
 int qore_freeze_published_objects_intern(const QoreValue value, const qore_classid_t* cids, size_t count,
-        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink) {
+        bool trusted_build, bool governed_creator, const QoreSandboxContext* creator, ExceptionSink* xsink,
+        const char* what) {
     assert(xsink);
+    assert(what);
     assert(cids || !count);
 #ifdef DEBUG
     DbgPublicationScope dbg_scope;
@@ -8773,7 +8876,7 @@ int qore_freeze_published_objects_intern(const QoreValue value, const qore_class
     // code that a sandbox governs, unless this is the trusted commit of a lazy value, whose creator decides
     QorePublication pub(cids, count, trusted_build, trusted_build ? governed_creator : qore_caller_is_sandboxed(),
         trusted_build ? creator : nullptr);
-    if (qore_process_wide_registration_of_intern("publish a value", &value, 1, xsink, &pub)) {
+    if (qore_process_wide_registration_of_intern(what, &value, 1, xsink, &pub)) {
         return -1;
     }
     // everything succeeded: the shared marks are set last, so that a refused publication marks nothing as shared
@@ -9543,7 +9646,9 @@ int q_sandbox_pinned_access(QoreSandboxManager& sm, const char* name, int mode, 
             return -1;
         }
         acc &= QORE_OPEN_ACCESS_MODE;
-        if (((amode & R_OK) && acc == O_WRONLY) || ((amode & W_OK) && acc == O_RDONLY)) {
+        // a descriptor of the access mode 3 (O_WRONLY|O_RDWR) can neither be read nor written
+        if (((amode & R_OK) && acc != O_RDONLY && acc != O_RDWR)
+            || ((amode & W_OK) && acc != O_WRONLY && acc != O_RDWR)) {
             errno = EACCES;
             return -1;
         }

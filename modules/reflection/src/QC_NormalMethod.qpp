@@ -149,7 +149,7 @@ NormalMethod m(cls, "lock");
     @param cls the class for the method
     @param method the (non-static, non-special) method name
 
-    @throw UNKOWN-METHOD cannot find a normal (non-static) method with the given name
+    @throw UNKNOWN-METHOD cannot find a normal (non-static) method with the given name
     @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
  */
 NormalMethod::constructor(Class[QoreReflectionClass] cls, string method) {
@@ -192,7 +192,7 @@ NormalMethod m("Thread::Mutex", "lock");
     @param method the normal (non-static, non-special) method name
 
     @throw UNKNOWN-CLASS cannot find a class with the given name or path, or the class name contains a NUL character (since %Qore 3.0)
-    @throw UNKOWN-METHOD cannot find a normal (non-static, non-special) method with the given name
+    @throw UNKNOWN-METHOD cannot find a normal (non-static, non-special) method with the given name
     @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
  */
 NormalMethod::constructor(string class_name, string method) {

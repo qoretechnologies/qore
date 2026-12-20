@@ -56,17 +56,19 @@ class UncontrolledApiDeclaredClassRefsTest inherits QUnit::Test {
 
         #! the cases whose result is refused for the control module with a trusting sandbox: the uncontrolled API of a
         #! probe module that enforces no restriction class, called through a reference that the module's code created
-        const RefusedCases = ("method", "static", "thread", "module-later");
+        const RefusedCases = ("method", "static", "function", "thread", "module-later");
 
         #! the output of the driver: both modules give the same result in every case; a closure that the module
         #! returns runs its own code, which the host calls without restrictions, for both
         const ExpectedOutput = "method-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 static-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+function-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 closure-trusting: ctl=42 decl=42
 thread-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 module-later-trusting: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 method-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 static-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
+function-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 closure-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 thread-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
 module-later-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-ACCESS\"
@@ -113,8 +115,8 @@ module-later-refusing: ctl=\"INVALID-FUNCTION-ACCESS\" decl=\"INVALID-FUNCTION-A
     #! checks the output of the driver: each case gives the same result for both modules
     private checkOutput(string out, string label) {
         list<string> lines = select (out =~ x/^(.*)$/mg), $1 != "";
-        # 5 cases with 2 sandboxes
-        assertEq(10, lines.size(), label + ": cases: " + out);
+        # 6 cases with 2 sandboxes
+        assertEq(12, lines.size(), label + ": cases: " + out);
         hash<string, list<string>> res;
         foreach string line in (lines) {
             *list<*string> m = (line =~ x/^([a-z-]+): ctl=(.*) decl=(.*)$/);
@@ -172,6 +174,11 @@ public code sub method_ref(object o) {
 # a reference to an uncontrolled API static method
 public code sub static_ref() {
     return \\UncontrolledProbe::Probe::staticWithDefault();
+}
+
+# a reference to an uncontrolled API builtin function (qore#9212)
+public code sub function_ref() {
+    return \\UncontrolledProbe::call();
 }
 
 # a closure of the module that calls the uncontrolled API method of an object that the caller lends
@@ -233,6 +240,7 @@ foreach string sb in ((\"trusting\", \"refusing\")) {
 %requires RefCtl
 code sub method_ref(string m, object o) { return m == 'decl' ? RefDecl::method_ref(o) : RefCtl::method_ref(o); }
 code sub static_ref(string m) { return m == 'decl' ? RefDecl::static_ref() : RefCtl::static_ref(); }
+code sub function_ref(string m) { return m == 'decl' ? RefDecl::function_ref() : RefCtl::function_ref(); }
 code sub closure(string m, object o) { return m == 'decl' ? RefDecl::closure(o) : RefCtl::closure(o); }
 \", \"sandboxed-caller\");
 
@@ -240,6 +248,8 @@ code sub closure(string m, object o) { return m == 'decl' ? RefDecl::closure(o) 
         # the host calls the reference
         \"method\": auto sub (string m) { return run(p.callFunction(\"method_ref\", m, lent)); },
         \"static\": auto sub (string m) { return run(p.callFunction(\"static_ref\", m)); },
+        # the host calls a reference to a builtin function (qore#9212)
+        \"function\": auto sub (string m) { return run(p.callFunction(\"function_ref\", m)); },
         \"closure\": auto sub (string m) { return run(p.callFunction(\"closure\", m, lent)); },
         # the host calls the reference in another thread
         \"thread\": auto sub (string m) { return run_thread(p.callFunction(\"method_ref\", m, lent)); },

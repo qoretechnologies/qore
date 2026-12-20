@@ -26,6 +26,14 @@ class Calls {
 
         #! The thread of each call, per app/action, in call order
         static hash<string, list<int>> tids = {};
+
+        #! The time of the clock that the catalog's retries are measured by, in microseconds (see setClock())
+        static int clock_us = 1000000000;
+    }
+
+    #! Returns the time of the test clock
+    static int clock() {
+        return Calls::clock_us;
     }
 
     #! Returns the output-type callback of an action, which builds a new type on the thread that calls it
@@ -35,6 +43,19 @@ class Calls {
             ++Calls::count{key};
             Calls::sandboxed{key} += SandboxManager::isSandboxed();
             Calls::tids{key} += gettid();
+            return new HashDataType();
+        };
+    }
+
+    #! Returns an output-type callback that fails the first \a failures times and then builds a type
+    static code failFirst(string app, string action, int failures) {
+        string key = app + "/" + action;
+        return AbstractDataProviderType sub () {
+            ++Calls::count{key};
+            Calls::sandboxed{key} += SandboxManager::isSandboxed();
+            if (Calls::count{key} <= failures) {
+                throw "OUTPUT-TYPE-TEST-ERROR", "the output type cannot be built";
+            }
             return new HashDataType();
         };
     }
@@ -85,6 +106,12 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         addTestCase("a sandboxed reader of the actions of an application", \sandboxedAppActionsTest());
         addTestCase("a sandboxed reader of an action whose output type fails", \sandboxedFailureTest());
         addTestCase("a sandboxed reader does not attempt a failed callback again", \sandboxedNoRetryTest());
+        addTestCase("a sandboxed reader gets a callback that failed attempted again when its retry is due",
+            \retryRecoversTest());
+        addTestCase("the retry of a failed callback is bounded and backs off", \retryBoundTest());
+        addTestCase("sandboxed readers that ask together share one retry", \retryConcurrentTest());
+        addTestCase("a getter of every action does not retry a failed callback", \retryAllActionsTest());
+        addTestCase("a registration again resets the retry of a failed callback", \retryReregisterTest());
         addTestCase("a sandboxed reader of the other getters that resolve", \sandboxedOtherGettersTest());
         addTestCase("a sandboxed reader that is loading a module", \sandboxedModuleLoadTest());
         addTestCase("sandboxed readers of a callback that fails while they wait", \concurrentFailureTest());
@@ -101,6 +128,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
             \hostCodeForRestrictedProgramTest());
         addTestCase("host code called by a Program restricted with PO_NO_DATABASE",
             \hostCodeForOtherDomainProgramTest());
+        addTestCase("a callback registered by a Program restricted with PO_NO_UNCONTROLLED_APIS and no sandbox",
+            \restrictedRegistrarTest());
         set_return_value(main());
     }
 
@@ -160,6 +189,9 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
     }
 
     sandboxedNoRetryTest() {
+        # the time stands still: the retry of the catalog worker is not due (see retryBoundTest())
+        setClock(Calls::clock_us);
+        on_exit resetClock();
         string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
         registerApp(app);
         registerAction(app, Calls::fail(app, "act"));
@@ -184,6 +216,191 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "act"));
         assertEq(2, Calls::count{key});
         assertEq((False, False), Calls::sandboxed{key});
+    }
+
+    #! A callback that fails once and then builds the type, read only by a sandboxed reader
+    retryRecoversTest() {
+%ifdef QoreDebug
+        setClock(Calls::clock_us);
+        on_exit resetClock();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::failFirst(app, "act", 1));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        Program tenant = getTenant(False);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err, "the first read fails");
+        assertEq(1, Calls::count{key});
+        # not due yet: the retained failure, without an attempt
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err, "before the retry is due");
+        assertEq(1, Calls::count{key}, "no attempt before the retry is due");
+        advanceClock(DataProviderActionCatalog::OutputTypeRetryBaseUs - 1);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err, "one microsecond too early");
+        assertEq(1, Calls::count{key});
+        # due: the worker attempts it for the sandboxed reader, and it succeeds
+        advanceClock(1);
+        hash<auto> rv = tenant.callFunction("get_action", app);
+        assertTrue(rv.resolved, "the sandboxed reader gets the output type");
+        assertFalse(rv.callback);
+        assertEq(2, Calls::count{key}, "the callback was attempted again");
+        assertEq((False, False), Calls::sandboxed{key}, "both attempts ran where no sandbox governs");
+        assertPublishedByHost(app, 2);
+        # the failure is no longer retained
+        assertEq(0, (map $1, DataProviderActionCatalog::getInitializationFailures(), $1.app == app).size());
+%else
+        testSkip("the test needs the catalog's test clock, which only debug builds have");
+%endif
+    }
+
+    #! The attempts of a callback that keeps failing: one per time that doubles from one second to one minute
+    retryBoundTest() {
+%ifdef QoreDebug
+        setClock(Calls::clock_us);
+        on_exit resetClock();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::fail(app, "act"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        Program tenant = getTenant(False);
+        Program other = getTenant(True);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err);
+        int expected = 1;
+        assertEq(expected, Calls::count{key});
+        int delay = DataProviderActionCatalog::OutputTypeRetryBaseUs;
+        for (int failures = 1; failures <= 9; ++failures) {
+            # many reads by sandboxed readers before the retry is due attempt nothing
+            advanceClock(delay - 1);
+            for (int i = 0; i < 3; ++i) {
+                assertEq("ACTION-OUTPUT-TYPE-ERROR", (i % 2 ? tenant : other).callFunction("get_error", app).err);
+            }
+            assertEq(expected, Calls::count{key}, sprintf("failure %d: no attempt before the retry is due", failures));
+            # at the time that it is due, one attempt, however many readers ask
+            advanceClock(1);
+            for (int i = 0; i < 3; ++i) {
+                assertEq("ACTION-OUTPUT-TYPE-ERROR", (i % 2 ? tenant : other).callFunction("get_error", app).err);
+            }
+            assertEq(++expected, Calls::count{key}, sprintf("failure %d: one attempt when it is due", failures));
+            delay = min(delay * 2, DataProviderActionCatalog::OutputTypeRetryMaxUs);
+        }
+        assertEq(DataProviderActionCatalog::OutputTypeRetryMaxUs, delay, "the time between attempts has a maximum");
+        assertEq(expected, Calls::sandboxed{key}.size(), "every attempt was counted");
+        assertEq(0, (map $1, Calls::sandboxed{key}, $1).size(), "no attempt ran where a sandbox governs");
+%else
+        testSkip("the test needs the catalog's test clock, which only debug builds have");
+%endif
+    }
+
+    #! Readers in several threads that ask when the retry is due: one attempt
+    retryConcurrentTest() {
+%ifdef QoreDebug
+        setClock(Calls::clock_us);
+        on_exit resetClock();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::fail(app, "act"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        int Readers = 6;
+        list<Program> tenants = ();
+        for (int i = 0; i < Readers; ++i) {
+            tenants += getTenant(i % 2 == 1);
+        }
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenants[0].callFunction("get_error", app).err);
+        assertEq(1, Calls::count{key});
+        advanceClock(DataProviderActionCatalog::OutputTypeRetryBaseUs);
+        Queue results();
+        int started = 0;
+        on_exit {
+            while (started--) {
+                results.get(60s);
+            }
+        }
+        foreach Program t in (tenants) {
+            background results.push(t.callFunction("get_error", app));
+            ++started;
+        }
+        for (int i = 0; i < Readers; ++i) {
+            hash<auto> rv = results.get(60s);
+            --started;
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", rv.err, "each reader gets the failure");
+        }
+        assertEq(2, Calls::count{key}, "one attempt for all the readers");
+%else
+        testSkip("the test needs the catalog's test clock, which only debug builds have");
+%endif
+    }
+
+    #! A getter of every action never asks the worker for a callback that failed, also when its retry is due
+    retryAllActionsTest() {
+%ifdef QoreDebug
+        setClock(Calls::clock_us);
+        on_exit resetClock();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::failFirst(app, "act", 1));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        Program tenant = getTenant(False);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err);
+        advanceClock(DataProviderActionCatalog::OutputTypeRetryMaxUs);
+        assertTrue(tenant.callFunction("all_actions_unresolved", app), "the action is returned unresolved");
+        assertEq(1, Calls::count{key}, "no attempt for a getter of every action");
+        # a getter of the action does
+        assertTrue(tenant.callFunction("get_action", app).resolved);
+        assertEq(2, Calls::count{key});
+%else
+        testSkip("the test needs the catalog's test clock, which only debug builds have");
+%endif
+    }
+
+    #! A registration again of the action has no retry to wait for
+    retryReregisterTest() {
+%ifdef QoreDebug
+        setClock(Calls::clock_us);
+        on_exit resetClock();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::fail(app, "act"));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string key = app + "/act";
+
+        Program tenant = getTenant(False);
+        assertEq("ACTION-OUTPUT-TYPE-ERROR", tenant.callFunction("get_error", app).err);
+        assertEq(1, Calls::count{key});
+        # the time has not moved: a registration again with a callback that works is read at once
+        DataProviderActionCatalog::deregisterDynamicApp(app);
+        registerApp(app);
+        registerAction(app, Calls::get(app, "act"));
+        assertTrue(tenant.callFunction("get_action", app).resolved, "the new callback is attempted at once");
+        assertEq(2, Calls::count{key});
+%else
+        testSkip("the test needs the catalog's test clock, which only debug builds have");
+%endif
+    }
+
+    #! Sets the clock that the catalog's retries are measured by (debug builds only)
+    private setClock(int us) {
+%ifdef QoreDebug
+        Calls::clock_us = us;
+        DataProviderActionCatalog::setOutputTypeRetryClock(\Calls::clock());
+%endif
+    }
+
+    #! Gives the catalog its monotonic clock back
+    private resetClock() {
+%ifdef QoreDebug
+        DataProviderActionCatalog::setOutputTypeRetryClock();
+%endif
+    }
+
+    #! Moves the test clock forward
+    private advanceClock(int us) {
+        Calls::clock_us += us;
     }
 
     sandboxedOtherGettersTest() {
@@ -457,6 +674,100 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertTrue(Calls::tids{app + "/act"}[0] != gettid(), "the catalog worker ran the callback, not the reader");
     }
 
+    #! Checks the callback that a Program restricted with PO_NO_UNCONTROLLED_APIS and no sandbox registered
+    /** Its registration stays deferred as that of any code that no sandbox governs (see
+        DataProviderSandboxState::checkRegistrationOf()): the callback is a closure of the registrar's own Program, so
+        it runs restricted there whichever thread runs it, and what it builds records the registrar's restrictions;
+        a reader that may publish runs it and publishes the type, a reader that may not gets the catalog worker to run
+        it (qore#8853)
+    */
+    restrictedRegistrarTest() {
+        # a reader that may publish runs the callback on its own thread
+        Program r = getRestrictedRegistrar();
+        string app = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        r.callFunction("register_action", app);
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getActionsNoInit(app)[0];
+        assertTrue(exists info.get_output_type, "the registration is deferred");
+        assertNothing(info.output_type);
+        assertEq(0, r.callFunction("call_count"));
+
+        info = DataProviderActionCatalog::getAppActionEx(app, "act");
+        assertTrue(info.output_type instanceof HashDataType, "a trusted reader gets the output type");
+        assertNothing(info.get_output_type);
+        assertEq(1, r.callFunction("call_count"));
+        assertEq((gettid(),), r.callFunction("call_tids"), "a reader that may publish ran the callback");
+        assertEq((True,), r.callFunction("call_restricted"), "the callback ran restricted in its own Program");
+        # what the callback builds records the registrar's restrictions, as a type that the registrar registered itself
+        assertFalse(hostOwned(info.output_type), "the type records the registrar's restrictions");
+        assertEq(1, r.callFunction("call_count"));
+        # a later read gets the published type
+        assertTrue(DataProviderActionCatalog::getAppActionEx(app, "act").output_type instanceof HashDataType);
+        assertEq(1, r.callFunction("call_count"));
+
+        # a type that the restricted registrar registered directly
+        string app3 = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app3);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app3);
+        r.callFunction("register_direct", app3);
+        assertFalse(hostOwned(DataProviderActionCatalog::getAppActionEx(app3, "act").output_type),
+            "a type that the restricted registrar registered itself records its restrictions as well");
+
+        # a reader that may not publish gets the catalog worker to run it
+        Program r2 = getRestrictedRegistrar();
+        string app2 = sprintf("QoreTestDeferredOutputType%d", ++fixture_id);
+        registerApp(app2);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2);
+        r2.callFunction("register_action", app2);
+        Program reader = getRestrictedReader();
+        hash<auto> rv = reader.callFunction("get_action", app2);
+        assertTrue(rv.resolved, "the restricted reader gets the output type");
+        # whichever thread runs the callback, the type is the registrar's: the worker changes who runs it, not
+        # whose it is
+        assertFalse(hostOwned(DataProviderActionCatalog::getAppActionEx(app2, "act").output_type),
+            "the type records the registrar's restrictions, not the reader's");
+        assertEq(1, r2.callFunction("call_count"));
+        assertTrue(r2.callFunction("call_tids")[0] != gettid(), "the catalog worker ran the callback");
+        assertEq((True,), r2.callFunction("call_restricted"), "the callback ran restricted in its own Program");
+    }
+
+    #! Returns a Program restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, that registers an action
+    /** The output-type callback is its own closure; it records its calls
+    */
+    private Program getRestrictedRegistrar() {
+        Program r(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_UNCONTROLLED_APIS, True);
+        r.parse("%requires DataProvider\n"
+            "our int calls = 0;\n"
+            "our list<int> tids = ();\n"
+            "our list<bool> restricted = ();\n"
+            "sub register_direct(string app) {\n"
+            "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\n"
+            "        \"app\": app, \"action\": \"act\", \"path\": \"/act\", \"display_name\": \"Action\",\n"
+            "        \"short_desc\": \"Fixture action\", \"desc\": \"Fixture action\", \"action_code\": DPAT_API,\n"
+            "        \"output_type\": new HashDataType(),\n"
+            "    });\n"
+            "}\n"
+            "sub register_action(string app) {\n"
+            "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\n"
+            "        \"app\": app, \"action\": \"act\", \"path\": \"/act\", \"display_name\": \"Action\",\n"
+            "        \"short_desc\": \"Fixture action\", \"desc\": \"Fixture action\", \"action_code\": DPAT_API,\n"
+            "        \"get_output_type\": AbstractDataProviderType sub () {\n"
+            "            ++calls;\n"
+            "            tids += gettid();\n"
+            "            restricted += (get_parse_options() & PO_NO_UNCONTROLLED_APIS) != 0;\n"
+            "            return new HashDataType();\n"
+            "        },\n"
+            "    });\n"
+            "}\n"
+            "int sub call_count() { return calls; }\n"
+            "list<int> sub call_tids() { return tids; }\n"
+            "list<bool> sub call_restricted() { return restricted; }\n", "restricted-registrar");
+        # runs the top-level code, which initializes the globals
+        r.run();
+        return r;
+    }
+
     #! Checks that a reader restricted with another domain than uncontrolled APIs has the worker resolve the type
     /** What it builds on its thread would record any restriction of it, not only PO_NO_UNCONTROLLED_APIS
         (SandboxManager::recordsCreationProvenance()) (qore#8804)
@@ -612,13 +923,17 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
     }
 
     #! Checks that the callback ran once where no sandbox governs, and that every reader gets the host's type
-    private assertPublishedByHost(string app) {
-        assertEq((False,), Calls::sandboxed{app + "/act"}, "the callback ran where no sandbox governs");
+    private assertPublishedByHost(string app, int attempts = 1) {
+        list<bool> expected = ();
+        for (int i = 0; i < attempts; ++i) {
+            expected += False;
+        }
+        assertEq(expected, Calls::sandboxed{app + "/act"}, "the callback ran where no sandbox governs");
         hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act");
         assertTrue(info.output_type instanceof HashDataType);
         assertNothing(info.get_output_type);
         assertTrue(hostOwned(info.output_type), "the published type records no sandbox");
-        assertEq(1, Calls::count{app + "/act"});
+        assertEq(attempts, Calls::count{app + "/act"});
     }
 
     #! Returns True if trusted governed code may register the value: it records no sandbox

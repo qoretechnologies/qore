@@ -7,16 +7,14 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
-%requires FsUtil
 %requires Logger
 %requires ConnectionProvider
 %requires ServerSentEventClient
 %requires WebSocketClient
-%requires ../../TestInterpreter.qm
 
 %exec-class ConnectionPingStateOwnershipTest
 
-#! Minimal concrete AbstractConnection for testing handlePingFailed()/handlePingSuccess() ownership (qore#9213)
+#! Minimal concrete AbstractConnection for testing the ping state of handlePingFailed()/handlePingSuccess() (qore#9213)
 public class PingStateTestConnection inherits AbstractConnection {
     public {
         bool fail_ping = False;
@@ -177,35 +175,34 @@ class PingStateResultMonitor inherits PollingConnectionMonitor {
     }
 }
 
-#! Tests that restricted and tenant borrowers cannot directly mutate a lent connection's state via
-#! handlePingFailed() or handlePingSuccess(), including from callbacks during ping(), while the owner
-#! and the connection's own ping/poll paths still work (qore#9213)
+#! Tests the ping state of a connection: a borrower (sandboxed, tenant, PO_NO_NETWORK) that is lent a connection
+#! changes its state through the public handlePingFailed() and handlePingSuccess() like its owner (lending a connection
+#! authorizes the borrower to everything it holds), the private:hierarchy handlePing*Intern() methods stay unreachable,
+#! and the connection's own ping/poll paths work for every caller (qore#9213)
 public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
     constructor() : QUnit::Test("ConnectionPingStateOwnership", "1.0", \ARGV) {
-        addTestCase("sandboxed borrower cannot call handlePingFailed/Success on lent host connection",
+        addTestCase("sandboxed borrower changes the state of a lent host connection with handlePingFailed/Success",
             \sandboxedBorrowerTest());
-        addTestCase("tenant borrower cannot call handlePingFailed/Success on lent host connection",
+        addTestCase("tenant borrower changes the state of a lent host connection with handlePingFailed/Success",
             \tenantBorrowerTest());
-        addTestCase("PO_NO_NETWORK borrower cannot call handlePingFailed/Success on lent host connection",
+        addTestCase("PO_NO_NETWORK borrower changes the state of a lent host connection with handlePingFailed/Success",
             \poRestrictedBorrowerTest());
         addTestCase("owner (host, sandboxed, tenant) can call handlePingFailed/Success on own connection",
             \ownerAllowedTest());
-        addTestCase("cross-tenant borrower cannot mutate another tenant's connection state",
+        addTestCase("tenant borrower changes the state of another tenant's lent connection",
             \crossTenantBorrowerTest());
         addTestCase("connection's own ping() path works for host, sandboxed, tenant, and PO_NO_NETWORK callers",
             \pingPathWorksTest());
-        addTestCase("borrower callbacks during ping() (logger appender and update_options) cannot forge state",
-            \pingCallbackExploitBlockedTest());
+        addTestCase("borrower callbacks during ping() (logger appender and update_options) change the state",
+            \pingCallbackStateTest());
         addTestCase("subclass pingIntern() override and host PollingConnectionMonitor paths still work",
             \subclassAndMonitorPathTest());
         addTestCase("real ServerSentEventConnection and WebSocketConnection pingIntern() work for PO_NO_EXTERNAL_INFO borrower",
             \realSseAndWsPingInternTest());
-        addTestCase("PO_NO_NETWORK PollingConnectionMonitor on lent connection does not mutate state or hang stop()",
+        addTestCase("PO_NO_NETWORK PollingConnectionMonitor on lent connection updates its state and does not hang stop()",
             \poRestrictedPollingMonitorTest());
-        addTestCase("deserialized connection is owned by the deserializing Program and ignores forged creator_program_id",
+        addTestCase("deserialized connection works for the deserializing Program and ignores a forged creator_program_id",
             \deserializedOwnershipTest());
-        addTestCase("library-mode ConnectionProvider enforces handlePingFailed/Success ownership for sandboxed and tenant borrowers",
-            \libraryModeOwnershipTest());
         set_return_value(main());
     }
 
@@ -220,58 +217,38 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         return p;
     }
 
-    private assertPermissionDenied(code fn, list<auto> args, string label) {
-        *hash<ExceptionInfo> caught;
-        try {
-            call_function_args(fn, args);
-        } catch (hash<ExceptionInfo> ex) {
-            caught = ex;
-        }
-        assertTrue(exists caught, label + " must throw");
-        assertEq("PERMISSION-DENIED", caught.err, label + " error code");
-        assertTrue(caught.desc.find("cannot change the state of a connection") >= 0,
-            label + " error wording: " + caught.desc);
-        assertEq(-1, caught.desc.find("credentials"), label + " error wording must not mention credentials");
-    }
-
-    private assertBorrowerBlocked(Program p, AbstractConnection conn, string label) {
-        # Start UP so we verify handlePingFailed() cannot flip up -> False or set status
+    private assertBorrowerChangesState(Program p, AbstractConnection conn, string label) {
+        # start up, so that each failure is seen as a change
         conn.handlePingSuccess(0s);
         assertTrue(conn.up, label + " premise: conn starts up");
         assertEq("OK", conn.status, label + " premise: conn starts OK");
 
-        assertPermissionDenied(\p.callFunction(), ("tryFailStr", conn, "TENANT-SET: down"),
-            label + ": handlePingFailed(date, string) blocked");
-        assertTrue(conn.up, label + ": up unchanged after blocked handlePingFailed(string)");
-        assertEq("OK", conn.status, label + ": status unchanged after blocked handlePingFailed(string)");
+        p.callFunction("tryFailStr", conn, "TENANT-SET: down");
+        assertFalse(conn.up, label + ": handlePingFailed(date, string) marks the lent connection down");
+        assertEq("TENANT-SET: down", conn.status, label + ": handlePingFailed(date, string) sets its status");
 
-        assertPermissionDenied(\p.callFunction(), ("tryFailEx", conn),
-            label + ": handlePingFailed(date, hash<ExceptionInfo>) blocked");
-        assertTrue(conn.up, label + ": up unchanged after blocked handlePingFailed(ex)");
-        assertEq("OK", conn.status, label + ": status unchanged after blocked handlePingFailed(ex)");
+        p.callFunction("trySuccess", conn);
+        assertTrue(conn.up, label + ": handlePingSuccess(date) marks the lent connection up");
+        assertEq("OK", conn.status, label + ": handlePingSuccess(date) sets status OK");
 
-        assertPermissionDenied(\p.callFunction(), ("tryFailIndirect", conn, "INDIRECT-DOWN"),
-            label + ": indirect call_object_method handlePingFailed blocked");
-        assertTrue(conn.up, label + ": up unchanged after blocked indirect call");
-        assertEq("OK", conn.status, label + ": status unchanged after blocked indirect call");
+        p.callFunction("tryFailEx", conn);
+        assertFalse(conn.up, label + ": handlePingFailed(date, hash<ExceptionInfo>) marks the lent connection down");
+        assertEq("BORROWER-ERR: forged", conn.status, label + ": handlePingFailed(ex) sets its status");
 
-        # Now mark DOWN from host and verify handlePingSuccess() cannot flip up -> True
+        p.callFunction("trySuccess", conn);
+        assertTrue(conn.up, label + " premise: conn is up again");
+        p.callFunction("tryFailIndirect", conn, "INDIRECT-DOWN");
+        assertFalse(conn.up, label + ": indirect call_object_method handlePingFailed marks the lent connection down");
+        assertEq("INDIRECT-DOWN", conn.status, label + ": indirect handlePingFailed sets its status");
+
+        # the private:hierarchy handlePing*Intern() methods stay unreachable (access rule of the class)
         conn.handlePingFailed(0s, "HOST-DOWN: maintenance");
-        assertFalse(conn.up, label + " premise: conn is down");
-        assertEq("HOST-DOWN: maintenance", conn.status, label + " premise: host status set");
-
-        assertPermissionDenied(\p.callFunction(), ("trySuccess", conn),
-            label + ": handlePingSuccess(date) blocked");
-        assertFalse(conn.up, label + ": up unchanged after blocked handlePingSuccess");
-        assertEq("HOST-DOWN: maintenance", conn.status, label + ": status unchanged after blocked handlePingSuccess");
-
-        # S1: Borrower must not be able to reach private:hierarchy handlePing*Intern() methods either
         assertThrows("METHOD-IS-PRIVATE", \p.callFunction(), ("trySuccessIntern", conn),
             label + ": handlePingSuccessIntern() is private and unreachable by borrower");
         assertThrows("METHOD-IS-PRIVATE", \p.callFunction(), ("tryFailIntern", conn, "INTERN-FORGED"),
             label + ": handlePingFailedIntern() is private and unreachable by borrower");
-        assertFalse(conn.up, label + ": up unchanged after blocked Intern calls");
-        assertEq("HOST-DOWN: maintenance", conn.status, label + ": status unchanged after blocked Intern calls");
+        assertFalse(conn.up, label + ": up unchanged after refused Intern calls");
+        assertEq("HOST-DOWN: maintenance", conn.status, label + ": status unchanged after refused Intern calls");
     }
 
     private string borrowerHelpers() {
@@ -305,8 +282,8 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         HttpConnection hconn("host-http", "test", "http://127.0.0.1:1", {"monitor": False});
         SandboxManager sm();
         Program p = makeBorrower(PO_NEW_STYLE, sm, borrowerHelpers(), "sbx-borrower");
-        assertBorrowerBlocked(p, conn, "sandboxed borrower (custom conn)");
-        assertBorrowerBlocked(p, hconn, "sandboxed borrower (HttpConnection)");
+        assertBorrowerChangesState(p, conn, "sandboxed borrower (custom conn)");
+        assertBorrowerChangesState(p, hconn, "sandboxed borrower (HttpConnection)");
     }
 
     tenantBorrowerTest() {
@@ -315,14 +292,14 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setIsolationDomain("tenant-a");
         Program p = makeBorrower(PO_NEW_STYLE, sm, borrowerHelpers(), "tenant-borrower");
-        assertBorrowerBlocked(p, conn, "tenant borrower (custom conn)");
-        assertBorrowerBlocked(p, hconn, "tenant borrower (HttpConnection)");
+        assertBorrowerChangesState(p, conn, "tenant borrower (custom conn)");
+        assertBorrowerChangesState(p, hconn, "tenant borrower (HttpConnection)");
     }
 
     poRestrictedBorrowerTest() {
         PingStateTestConnection conn("host-ponet", "test", "pingstatetest://host.invalid", {"monitor": False});
         Program p = makeBorrower(PO_NEW_STYLE | PO_NO_NETWORK, NOTHING, borrowerHelpers(), "ponet-borrower");
-        assertBorrowerBlocked(p, conn, "PO_NO_NETWORK borrower");
+        assertBorrowerChangesState(p, conn, "PO_NO_NETWORK borrower");
     }
 
     ownerAllowedTest() {
@@ -382,7 +359,7 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
     }
 
     crossTenantBorrowerTest() {
-        # Tenant A creates a connection; Tenant B borrows it and must not be able to mutate its state
+        # Tenant A creates a connection; Tenant B is lent it and changes its state like its owner
         string mk_src = "
             class TenantAConn inherits AbstractConnection {
                 constructor() : AbstractConnection({\"name\": \"ta\", \"desc\": \"d\", \"url\": \"ta://x\"}, {\"monitor\": False}) {}
@@ -412,9 +389,11 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         SandboxManager smb();
         smb.setIsolationDomain("tenant-b");
         Program pb = makeBorrower(PO_NEW_STYLE, smb, borrowerHelpers(), "tenant-b");
-        assertPermissionDenied(\pb.callFunction(), ("tryFailStr", ta_conn, "TENANT-B-SET"),
-            "tenant-b blocked from handlePingFailed on tenant-a connection");
-        assertTrue(ta_conn.up);
+        pb.callFunction("tryFailStr", ta_conn, "TENANT-B-SET");
+        assertFalse(ta_conn.up, "tenant-b marks the lent tenant-a connection down");
+        assertEq("TENANT-B-SET", ta_conn.status, "tenant-b sets the status of the lent tenant-a connection");
+        pb.callFunction("trySuccess", ta_conn);
+        assertTrue(ta_conn.up, "tenant-b marks the lent tenant-a connection up");
         assertEq("OK", ta_conn.status);
     }
 
@@ -457,9 +436,9 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         }
     }
 
-    pingCallbackExploitBlockedTest() {
-        # B1 repros: borrower callbacks running synchronously on the pinging thread during ping() must NOT be able
-        # to call public handlePingFailed()/handlePingSuccess() to forge host connection state.
+    pingCallbackStateTest() {
+        # borrower callbacks that run synchronously on the pinging thread during ping() call the public
+        # handlePingFailed() like any code of the borrower: the change is made, in the order of the calls
         string exploit_src = "
             class AttackAppender inherits LoggerAppender {
                 public {
@@ -524,17 +503,18 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             }
         ";
 
-        # 1. Logger appender exploit after handlePingSuccessIntern() (PO_NO_NETWORK sets its own logger;
-        #    sandboxed and tenant get their logger attached to exercise callback during ping)
+        # 1. Logger appender that runs after handlePingSuccessIntern() (PO_NO_NETWORK sets its own logger;
+        #    sandboxed and tenant get their logger attached to exercise the callback during ping): its failure is the
+        #    last change
         {
             LoggingAfterSuccessPingConnection c("log-ponet", "test", "pingstatetest://host.invalid", {"monitor": False});
             Program p = makeBorrower(PO_NEW_STYLE | PO_NO_NETWORK, NOTHING, exploit_src, "log-ponet");
             hash<auto> r = p.callFunction("attackViaLogger", c, True);
             assertTrue(r.ok, "PO_NO_NETWORK logger-callback ping() itself succeeded");
             assertEq(1, r.calls, "PO_NO_NETWORK logger appender ran during ping()");
-            assertEq("PERMISSION-DENIED", r.cb_err, "PO_NO_NETWORK logger appender refused handlePingFailed()");
-            assertTrue(c.up, "PO_NO_NETWORK logger appender did not leave conn down");
-            assertEq("OK", c.status, "PO_NO_NETWORK logger appender did not forge status");
+            assertNothing(r.cb_err, "PO_NO_NETWORK logger appender called handlePingFailed()");
+            assertFalse(c.up, "PO_NO_NETWORK logger appender marked the conn down after the ping");
+            assertEq("TENANT-SET: down", c.status, "PO_NO_NETWORK logger appender set the status");
         }
         foreach hash<auto> cfg in ((
             {"label": "sandboxed", "sm": new SandboxManager()},
@@ -548,13 +528,14 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             hash<auto> pr = p.callFunction("attackViaLogger", c, False);
             assertTrue(pr.ok, cfg.label + " logger-callback borrower ping() succeeded");
             assertTrue(st.app.calls >= 1, cfg.label + " logger appender ran during ping()");
-            assertEq("PERMISSION-DENIED", st.app.cb_err, cfg.label + " logger appender refused handlePingFailed()");
-            assertTrue(c.up, cfg.label + " logger appender did not leave conn down");
-            assertEq("OK", c.status, cfg.label + " logger appender did not forge status");
+            assertNothing(st.app.cb_err, cfg.label + " logger appender called handlePingFailed()");
+            assertFalse(c.up, cfg.label + " logger appender marked the conn down after the ping");
+            assertEq("TENANT-SET: down", c.status, cfg.label + " logger appender set the status");
         }
 
-        # 2. UpdateOptionsInterface closure mid-ping across PO_NO_NETWORK, sandboxed, and tenant borrowers
-        #    (host installs the borrower's closure so this check is independent of #9220's setUpdateOptionsCode guard)
+        # 2. UpdateOptionsInterface closure mid-ping across PO_NO_NETWORK, sandboxed, and tenant borrowers (the host
+        #    installs the borrower's closure): the closure's change is seen mid-ping, and the ping's own success, which
+        #    follows it, marks the connection up again
         SandboxManager sm_sbx();
         SandboxManager sm_ten();
         sm_ten.setIsolationDomain("tenant-uo");
@@ -575,17 +556,17 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
             hash<auto> st = atk.getState();
             assertTrue(pr.ok, cfg.label + " update_options ping() succeeded");
             assertEq(1, st.calls, cfg.label + " update_options closure ran mid-ping");
-            assertEq("PERMISSION-DENIED", st.cb_err, cfg.label + " update_options closure refused handlePingFailed()");
-            assertTrue(st.mid_up, cfg.label + " mid-ping up remained True");
-            assertEq("OK", st.mid_status, cfg.label + " mid-ping status remained OK");
-            assertTrue(c.up, cfg.label + " post-ping up remained True");
-            assertEq("OK", c.status, cfg.label + " post-ping status remained OK");
+            assertNothing(st.cb_err, cfg.label + " update_options closure called handlePingFailed()");
+            assertFalse(st.mid_up, cfg.label + " mid-ping the closure marked the conn down");
+            assertEq("TENANT-SET: down", st.mid_status, cfg.label + " mid-ping the closure set the status");
+            assertTrue(c.up, cfg.label + " post-ping the ping's success marked the conn up");
+            assertEq("OK", c.status, cfg.label + " post-ping status is OK");
         }
     }
 
     subclassAndMonitorPathTest() {
         # 1. Subclass overriding pingIntern() (like ServerSentEventConnection / WebSocketConnection) works when
-        #    called by a tenant or PO_NO_NETWORK borrower, while direct handlePingFailed() is still blocked.
+        #    called by a tenant or PO_NO_NETWORK borrower, and a direct handlePingFailed() changes its state.
         PingInternOverrideConnection oconn("override-ping", "test", "pingstatetest://host.invalid", {"monitor": False});
         SandboxManager smt();
         smt.setIsolationDomain("tenant-override");
@@ -594,10 +575,9 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         assertTrue(pt.callFunction("doPing", oconn).ok, "tenant borrower ping() on pingIntern() override succeeds");
         assertTrue(oconn.up);
         assertEq("OK", oconn.status);
-        assertPermissionDenied(\pt.callFunction(), ("tryFailStr", oconn, "TENANT-SET: down"),
-            "direct handlePingFailed still blocked on pingIntern() override");
-        assertTrue(oconn.up);
-        assertEq("OK", oconn.status);
+        pt.callFunction("tryFailStr", oconn, "TENANT-SET: down");
+        assertFalse(oconn.up, "direct handlePingFailed on a pingIntern() override marks it down");
+        assertEq("TENANT-SET: down", oconn.status, "direct handlePingFailed on a pingIntern() override sets its status");
 
         Program ppo = makeBorrower(PO_NEW_STYLE | PO_NO_NETWORK, NOTHING, borrowerHelpers(), "ponet-override");
         oconn.fail_ping = True;
@@ -718,9 +698,9 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
     }
 
     poRestrictedPollingMonitorTest() {
-        # R1: A PO_NO_NETWORK program running PollingConnectionMonitor on a host-lent connection must NOT mutate
-        # the host connection's state, and must NOT skip releasePollOperation()/rescheduling or hang mon.stop().
-        # Asserts releasePollOperation() count and that cache{name}.spop is cleared after each refused update
+        # R1: A PO_NO_NETWORK program running PollingConnectionMonitor on a host-lent connection updates the lent
+        # connection's state, and does not skip releasePollOperation()/rescheduling or hang mon.stop().
+        # Asserts releasePollOperation() count and that cache{name}.spop is cleared after each update
         # (kills mutant removing on_exit { releasePollOperation(name); cache{name}.start = now_us(); }).
         string mon_src = "
             class PoMonitor inherits PollingConnectionMonitor {
@@ -758,7 +738,7 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
 
         Program p = makeBorrower(PO_NEW_STYLE | PO_NO_NETWORK, NOTHING, mon_src, "mon-ponet");
 
-        # Case A: host connection starts DOWN; PO_NO_NETWORK monitor runs two succeeding pings -> host stays DOWN
+        # Case A: host connection starts DOWN; PO_NO_NETWORK monitor runs two succeeding pings -> it is UP
         MonitorTestConnection c1("mon-lent-ok", "test", "pingstatetest://host.invalid", {"monitor": True});
         c1.handlePingFailed(0s, "HOST-DOWN: keep");
         c1.fail_ping = False;
@@ -766,13 +746,13 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         assertEq(("OK", "OK"), (r1[0].result, r1[1].result),
             "PO_NO_NETWORK monitor completed and rescheduled without dropping connection");
         assertTrue(r1[0].spop_cleared && r1[1].spop_cleared,
-            "PO_NO_NETWORK monitor cleared cache{name}.spop after refused handlePingSuccess()");
+            "PO_NO_NETWORK monitor cleared cache{name}.spop after handlePingSuccess()");
         assertEq((1, 2), (r1[0].releases, r1[1].releases),
-            "PO_NO_NETWORK monitor called releasePollOperation() on each refused handlePingSuccess()");
-        assertFalse(c1.up, "PO_NO_NETWORK monitor did not flip host conn up");
-        assertEq("HOST-DOWN: keep", c1.status, "PO_NO_NETWORK monitor did not overwrite host status");
+            "PO_NO_NETWORK monitor called releasePollOperation() on each handlePingSuccess()");
+        assertTrue(c1.up, "PO_NO_NETWORK monitor marked the lent conn up");
+        assertEq("OK", c1.status, "PO_NO_NETWORK monitor set the lent conn's status");
 
-        # Case B: host connection starts UP; PO_NO_NETWORK monitor runs two failing pings -> host stays UP
+        # Case B: host connection starts UP; PO_NO_NETWORK monitor runs two failing pings -> it is DOWN
         MonitorTestConnection c2("mon-lent-fail", "test", "pingstatetest://host.invalid", {"monitor": True});
         c2.handlePingSuccess(0s);
         c2.fail_ping = True;
@@ -780,25 +760,25 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         assertEq(("error", "error"), (r2[0].result, r2[1].result),
             "PO_NO_NETWORK monitor failure path completed and rescheduled");
         assertTrue(r2[0].spop_cleared && r2[1].spop_cleared,
-            "PO_NO_NETWORK monitor cleared cache{name}.spop after refused handlePingFailed()");
+            "PO_NO_NETWORK monitor cleared cache{name}.spop after handlePingFailed()");
         assertEq((1, 2), (r2[0].releases, r2[1].releases),
-            "PO_NO_NETWORK monitor called releasePollOperation() on each refused handlePingFailed()");
-        assertTrue(c2.up, "PO_NO_NETWORK monitor did not flip host conn down");
-        assertEq("OK", c2.status, "PO_NO_NETWORK monitor did not overwrite host OK status");
+            "PO_NO_NETWORK monitor called releasePollOperation() on each handlePingFailed()");
+        assertFalse(c2.up, "PO_NO_NETWORK monitor marked the lent conn down");
+        assertRegex("MONITOR-PING-FAIL", c2.status, "PO_NO_NETWORK monitor set the lent conn's error status");
     }
 
     deserializedOwnershipTest() {
-        # 1. A connection deserialized in the host Program belongs to the host; a tenant borrower cannot mutate it.
+        # 1. A connection deserialized in the host Program and lent to a tenant: the tenant changes its state.
         HttpConnection orig("ser-http", "test", "http://127.0.0.1:1", {"monitor": False});
         binary data = Serializable::serialize(orig);
         AbstractConnection restored = Serializable::deserialize(data);
         SandboxManager sm();
         sm.setIsolationDomain("tenant-deser");
         Program p = makeBorrower(PO_NEW_STYLE, sm, borrowerHelpers(), "tenant-deser");
-        assertBorrowerBlocked(p, restored, "tenant borrower on deserialized host connection");
+        assertBorrowerChangesState(p, restored, "tenant borrower on deserialized host connection");
 
-        # 2. A connection deserialized by a PO_NO_NETWORK program (even with a forged creator_program_id in serialized
-        #    data) belongs to the deserializing program, NOT the forged id (kills M11 and M12).
+        # 2. A connection deserialized by a PO_NO_EXTERNAL_INFO program from data with a forged creator_program_id
+        #    deserializes (the forged member is reset, not trusted) and works for the deserializing program.
         PingStateTestConnection orig2("ser-forged", "test", "pingstatetest://host.invalid", {"monitor": False});
         hash<SerializationInfo> sinfo = Serializable::serializeToData(orig2);
         # Inject a foreign creator_program_id into the serialized AbstractConnection members
@@ -829,75 +809,5 @@ public class ConnectionPingStateOwnershipTest inherits QUnit::Test {
         assertTrue(dr.u1, "deserializing Program owns connection despite forged creator_program_id (success)");
         assertFalse(dr.u2, "deserializing Program owns connection despite forged creator_program_id (failed)");
         assertEq("DESER-OWN-DOWN", dr.s2, "deserializing Program can set status on deserialized connection");
-    }
-
-    private static string shellQuote(string s) {
-        return "'" + replace(s, "'", "'\\''") + "'";
-    }
-
-    libraryModeOwnershipTest() {
-        # F1/N1: Run a child qore process WITHOUT %prepend-module-path and WITH QORE_MODULE_DIR=<repo>/qlib so that
-        # ConnectionProvider is loaded as trusted library code (the installed placement). Moving
-        # SandboxManager::checkSecretAccess() behind a helper method in AbstractConnection would then see the
-        # library-module frame and fail open — this test catches that regression even in CI's default prepend setup.
-        FsUtil::TmpDir tmp("qore-9213-lib-");
-        string child_path = tmp.path + "/child.qr";
-        File f();
-        f.open2(child_path, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write("%modern\n"
-            "%no-child-restrictions\n"
-            "%requires ConnectionProvider\n"
-            "const BorrowerSrc = \"%modern\n"
-            "%requires ConnectionProvider\n"
-            "string sub tryFailStr(AbstractConnection c) {\n"
-            "    try { c.handlePingFailed(0s, \\\"FORGED\\\"); return \\\"ALLOWED\\\"; }\n"
-            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
-            "}\n"
-            "string sub tryFailEx(AbstractConnection c) {\n"
-            "    try { c.handlePingFailed(0s, <ExceptionInfo>{\\\"err\\\": \\\"E\\\", \\\"desc\\\": \\\"D\\\"}); return \\\"ALLOWED\\\"; }\n"
-            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
-            "}\n"
-            "string sub trySuccess(AbstractConnection c) {\n"
-            "    try { c.handlePingSuccess(0s); return \\\"ALLOWED\\\"; }\n"
-            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
-            "}\n"
-            "\";\n"
-            "HttpConnection hc(\"lib-http\", \"test\", \"http://127.0.0.1:1\", {\"monitor\": False});\n"
-            "SandboxManager sm_sbx();\n"
-            "Program ps(PO_NEW_STYLE);\n"
-            "ps.setSandboxManager(sm_sbx);\n"
-            "ps.parse(BorrowerSrc, \"sbx-lib\");\n"
-            "SandboxManager sm_ten();\n"
-            "sm_ten.setIsolationDomain(\"tenant-lib\");\n"
-            "Program pt(PO_NEW_STYLE);\n"
-            "pt.setSandboxManager(sm_ten);\n"
-            "pt.parse(BorrowerSrc, \"ten-lib\");\n"
-            "foreach hash<auto> row in (({\"lbl\": \"sbx\", \"p\": ps}, {\"lbl\": \"ten\", \"p\": pt})) {\n"
-            "    hc.handlePingSuccess(0s);\n"
-            "    string e1 = row.p.callFunction(\"tryFailStr\", hc);\n"
-            "    string e2 = row.p.callFunction(\"tryFailEx\", hc);\n"
-            "    bool u_after_fail = hc.up;\n"
-            "    string s_after_fail = hc.status;\n"
-            "    hc.handlePingFailed(0s, \"HOST-DOWN\");\n"
-            "    string e3 = row.p.callFunction(\"trySuccess\", hc);\n"
-            "    bool u_after_ok = hc.up;\n"
-            "    string s_after_ok = hc.status;\n"
-            "    printf(\"%s:%s:%s:%y:%s:%s:%y:%s\\n\", row.lbl, e1, e2, u_after_fail, s_after_fail,\n"
-            "        e3, u_after_ok, s_after_ok);\n"
-            "}\n");
-        f.close();
-
-        string qore_bin = TestInterpreter::qore_interpreter();
-        string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
-        string mod_path = qlib + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
-        int rc;
-        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
-            "%s -b --enable-debug %s", shellQuote(libdir), shellQuote(libdir), shellQuote(libdir),
-            shellQuote(mod_path), shellQuote(qore_bin), shellQuote(child_path)), \rc);
-        assertEq(0, rc, "library-mode child exited cleanly: " + out);
-        string expected = "sbx:PERMISSION-DENIED:PERMISSION-DENIED:True:OK:PERMISSION-DENIED:False:HOST-DOWN\n"
-            "ten:PERMISSION-DENIED:PERMISSION-DENIED:True:OK:PERMISSION-DENIED:False:HOST-DOWN\n";
-        assertEq(expected, out, "library-mode ConnectionProvider refuses handlePingFailed/Success for sandboxed and tenant borrowers");
     }
 }

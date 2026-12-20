@@ -868,17 +868,6 @@ DLLLOCAL bool qore_builtin_call_has_restricted_program();
 */
 DLLLOCAL QoreProgram* qore_builtin_caller_program();
 
-//! Returns true if the code that called the method that is calling this builtin is the code of a library module
-//! (qore#7863)
-/** For a check that a module's own method makes for its caller (SandboxManager::checkSecretAccess()): the innermost
-    frame is the builtin's, whose Program is that of the method (library code), and the next frame is the call of the
-    method, which records the Program of its call site: the code that called the method, which must be a library
-    module's.  Fails closed: false if the frames are not these (a thread entry, a compiled frame that records no
-    Program), or the code that called the method is not library code (qore_program_is_library_module(): a module that
-    restricted code loaded is not), or it is code that restricted code created or declared
-*/
-DLLLOCAL bool qore_caller_of_builtin_caller_is_library_code();
-
 //! Returns true if the code that is calling this builtin is the code of a library module (qore#9135)
 /** For a check that a builtin makes for its own caller: the innermost frame is the builtin's, whose Program is that of
     the code that called it, which must be a library module's (qore_program_is_library_module(): a module of a trusted
@@ -1786,6 +1775,20 @@ DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
     qore_object_private::capability_origin in a process where a Program had a restriction
 */
 DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_pgm);
+
+//! Records a call into the host Program \a target for a caller restricted from external information (qore#7678)
+/** Decided in the context of the calling code, before the call switches to \a target; see QoreLentProgramInfoHelper.
+    The record is removed with ThreadData::lent_program_info.pop_back() when the call ends
+
+    @param dedupe true if a record that names the same target and the same borrower is already the innermost one (the
+    Program API made it before the call entered the Program's context): none is pushed; a record of another borrower
+    is not the same, as the caller that re-enters the Program is another one (qore#8703)
+
+    @return 1 if a record was pushed, 0 if none was needed, -1 if it could not be made (an exception was raised in
+    \a xsink and the call must not be made)
+*/
+DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink,
+        bool dedupe = false);
 
 class QoreLentProgramInfoHelper {
 public:
@@ -4417,6 +4420,9 @@ struct QoreThreadProgramMarker {
     //! the number of the class frames that the thread had recorded in its open update scopes when the marker was
     //! taken (qore#7795)
     size_t class_frames = 0;
+    //! the thread's count of the entries of restricted code in open update scopes when the marker was taken
+    //! (qore#8245; see qore_thread_restricted_entered_since())
+    uint64_t restricted_entries = 0;
 };
 
 //! Returns the current point of the calling thread's Program context stack
@@ -4457,6 +4463,37 @@ DLLLOCAL size_t qore_thread_scope_class_frame_count();
     objects that a process-wide registration accepted (qore#7882), instead of restricted code only
 */
 DLLLOCAL bool qore_thread_sandboxed_entered_since(const QoreThreadProgramMarker& marker, bool governed = false);
+
+//! Returns true if restricted code was entered on the calling thread since \a marker was taken in an open update
+//! scope, also if that code has returned since (qore#8245)
+/** Restricted code is counted as qore_thread_sandboxed_entered_since() counts it while it runs: a restricted Program,
+    the code of a class that restricted code declared, code of a restricted Program that runs in another Program, a
+    sandbox context or a sandboxed caller that records restricted code.  Only valid for a marker taken while an update
+    scope was open (the entries are counted only then); fails closed for a thread with no data
+*/
+DLLLOCAL bool qore_thread_restricted_entered_since(const QoreThreadProgramMarker& marker);
+
+//! Raises \c SHARED-OBJECT-ERROR if restricted code submits work to a shared object, except in an update scope of the
+//! object's own Program that no restricted code was entered in (qore#8245)
+/** For ThreadPool::submit(): a host object that an update scope changes for restricted code (a logger appender that
+    processes a tenant's event) may hand work to a pool of its own that the same publication froze; the work runs under
+    the sandbox that it captures when it is submitted.  Any other restricted caller is refused, as by
+    qore_check_shared_object_change(); fails closed
+
+    @return 0 if the submission is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_shared_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink);
+
+//! Raises an exception if the calling code may not submit work to \a obj, which a process-wide registration accepted
+//! (qore#8245)
+/** As qore_check_registered_object_change() with QRCK_DATA and no values, except that the shared-object rule that the
+    registered-object rule applies first allows the submission in an update scope of the object's own Program that no
+    restricted code was entered in, as qore_check_shared_object_submit() does: the pool of a published logger is both
+    shared and registered.  The registration rule (code under an isolation domain) is unchanged; fails closed
+
+    @return 0 if the submission is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_registered_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink);
 
 //! Returns true if restricted code is on the calling thread's call stack (qore#7635)
 /** Code of a Program that qore_program_is_restricted() reports restricted (a sandbox that does not trust its code
@@ -4573,8 +4610,8 @@ DLLLOCAL bool qore_program_is_library_module(const QoreProgram* pgm);
 //! Makes \a frame the innermost frame of the thread of a call that library code made for a call reference that the
 //! code of a library module did not create; returns the previous one, which qore_leave_foreign_call_reference_frame()
 //! restores when the frame is popped (qore#9172)
-/** The frame of Qore code or of a builtin; qore_caller_of_builtin_caller_is_library_code() and
-    qore_builtin_caller_is_library_code() do not count such a call as one that library code made (qore#9135)
+/** The frame of Qore code or of a builtin; qore_builtin_caller_is_library_code() does not count such a call as one
+    that library code made (qore#9135)
 */
 DLLLOCAL const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame);
 
@@ -5547,7 +5584,7 @@ public:
 
 #ifdef DEBUG
 DLLLOCAL void qore_dbg_call_stack_filter_hold_arm();
-DLLLOCAL bool qore_dbg_call_stack_filter_wait_held();
+DLLLOCAL bool qore_dbg_call_stack_filter_wait_held(int64 timeout_ms = 10000);
 DLLLOCAL void qore_dbg_call_stack_filter_release();
 #endif
 
@@ -6684,6 +6721,21 @@ DLLLOCAL unsigned qore_type_unsafe_frames();
 //! Returns true if the current thread has thread data and publishes no epoch of type retirement (issue #6419)
 DLLLOCAL bool qore_thread_has_no_type_epoch();
 
+//! Temporarily clears the calling thread's published type retirement epoch without entering a quiescent wait
+//! (debug builds only, for dbg_type_delete_quiescent() simulating deletion from a thread outside Qore code;
+//! issue #8442, qore#8758)
+class QoreDbgNoTypeEpochHelper {
+public:
+    DLLLOCAL QoreDbgNoTypeEpochHelper() noexcept;
+    DLLLOCAL ~QoreDbgNoTypeEpochHelper() noexcept;
+
+    QoreDbgNoTypeEpochHelper(const QoreDbgNoTypeEpochHelper&) = delete;
+    QoreDbgNoTypeEpochHelper& operator=(const QoreDbgNoTypeEpochHelper&) = delete;
+
+private:
+    std::atomic<uint64_t>* slot = nullptr;
+};
+
 //! Waits until the thread \a tid has entered \a count builtin waits (QoreTypeQuiescentWaitHelper) or the timeout
 //! has passed; returns true in the first case (debug builds, for the tests of issue #6419)
 DLLLOCAL bool qore_type_dbg_wait_entered(int tid, int64 count, int64 timeout_ms);
@@ -6938,6 +6990,9 @@ protected:
     //! exit_work: the context entered a sandboxed Program: the cancellation scopes linked while it runs are released
     //! when it is left (see ThreadData::cancel_scope_call_depth)
     static constexpr uint8_t EXIT_SCOPE_BARRIER = 4;
+    //! exit_work: the context pushed the record of a lent Program call (ThreadData::lent_program_info) when it entered
+    //! a Program that module code created (see qore_program_private_base::module_created; qore#8703)
+    static constexpr uint8_t EXIT_LENT_RECORD = 8;
 
     //! set() raised an exception; see enterFailed()
     bool failed = false;
@@ -7676,7 +7731,9 @@ DLLLOCAL QoreListNode* get_thread_list(ExceptionSink* xsink);
 //! sandboxed code (qore#6750)
 DLLLOCAL unsigned qore_get_visible_thread_count(ExceptionSink* xsink);
 DLLLOCAL QoreHashNode* getAllCallStacks(ExceptionSink* xsink);
-DLLLOCAL QoreListNode* qore_get_thread_call_stack();
+//! Returns the call stack of the current thread as the calling code sees it (see QoreCallStackLocationView), or
+//! nullptr if an exception was raised in \a xsink (out of memory; qore#9255)
+DLLLOCAL QoreListNode* qore_get_thread_call_stack(ExceptionSink* xsink);
 
 #if defined(HAVE_PTHREAD_GET_STACKSIZE_NP) || (defined(QORE_HAVE_PTHREAD_GETATTR_NP) && defined(HAVE_PTHREAD_ATTR_GETSTACKSIZE))
 #define QORE_HAVE_GET_STACK_SIZE

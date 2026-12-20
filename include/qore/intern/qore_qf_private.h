@@ -33,6 +33,7 @@
 #define _QORE_INTERN_QORE_QF_PRIVATE_H
 
 #include "qore/intern/QC_Queue.h"
+#include "qore/intern/QoreAllocFailure.h"
 #ifdef HAVE_TERMIOS_H
 #include "qore/intern/QC_TermIOS.h"
 #endif
@@ -2785,9 +2786,15 @@ struct qore_qf_private {
             if (event_queue) {
                 // close the file before the delete message is put on the queue
                 // the file would be closed anyway in the destructor
-                close_intern();
-
-                event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                // the queue is released also when an event cannot be allocated (std::bad_alloc), which close_intern()
+                // posts once the file is closed: this runs when the object is destroyed, which cannot fail with an
+                // exception of C++, so the failure is raised in the sink instead (qore#8772)
+                try {
+                    close_intern();
+                    event_queue->pushAndTakeRef(getEvent(QORE_EVENT_DELETED));
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "the events of the close and deletion of a file");
+                }
 
                 // remove the event queue and arg, which are released with no lock held
                 AutoLocker el(event_m);

@@ -24,6 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.3
+%requires Logger >= 1.3
 
 # requires the binary yaml module
 %requires yaml
@@ -40,7 +41,7 @@
 %modern
 
 module YamlRpcHandler {
-    version = "1.6";
+    version = "1.7";
     desc = "YamlRpcHandler module for use with the HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +97,11 @@ http.waitStop();
     @endcode
 
     @section yamlrpchandler_relnotes YamlRpcHandler Release Notes
+
+    @subsection yamlrpchandler_v1_7 YamlRpcHandler v1.7
+    - the error log text that the handler gives to the server is masked with maskData() and the masking functions of
+      the \c Logger module, as it can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection yamlrpchandler_v1_6 YamlRpcHandler v1.6
     - the method and the log message callback of a restricted %Program get the parameters of a \c GET request
@@ -272,6 +278,47 @@ public namespace YamlRpcHandler {
             });
         }
 
+        #! returns the description of an exception for the log, masked with maskData() and the Logger module
+        /** The description is masked with maskData() if it is a string, and then with
+            @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()" (qore#9272)
+
+            @param ex the exception
+
+            @return the masked description of the exception; this method does not throw exceptions
+        */
+        private string getMaskedExceptionDesc(hash<auto> ex) {
+            try {
+                hash<auto> h = ex;
+                if (h.desc.typeCode() == NT_STRING) {
+                    h.desc = maskData(h.desc);
+                }
+                return log_get_masked_exception_desc(h);
+            } catch () {
+                return "<masked>";
+            }
+        }
+
+        #! returns the string of an exception for the log, masked with maskData() and log_get_masked_exception_string()
+        /** The description is masked with maskData() if it is a string, and then the exception, with its argument,
+            with @ref Logger::log_get_masked_exception_string() "log_get_masked_exception_string()" (qore#9272)
+
+            @param ex the exception
+
+            @return the masked string of the exception; this method does not throw exceptions
+        */
+        private string getMaskedExceptionString(hash<auto> ex) {
+            try {
+                hash<auto> h = ex;
+                if (h.desc.typeCode() == NT_STRING) {
+                    h.desc = maskData(h.desc);
+                }
+                return log_get_masked_exception_string(h);
+            } catch () {
+                return sprintf("<masked exception: %s>", ex.err.typeCode() == NT_STRING ? log_mask_data(ex.err)
+                    : "unknown");
+            }
+        }
+
         #! turns on or off debugging; when debugging is enabled more verbose error messages are reported
         setDebug(bool dbg = True) {
             debug = dbg;
@@ -376,7 +423,8 @@ public namespace YamlRpcHandler {
                     string estr = sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
                     return {
                         "code": 500,
-                        "errlog": estr,
+                        # the server logs it: the request data that the error can carry is masked (qore#9272)
+                        "errlog": sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, getMaskedExceptionDesc(ex)),
                         # the location of the exception in the server's code only with debugging enabled (qore#6780)
                         "body": debug ? estr : sprintf("%s: %s", ex.err, ex.desc),
                     };
@@ -402,7 +450,10 @@ public namespace YamlRpcHandler {
                 # debugging enabled (qore#6780)
                 return {
                     "code"   : 200,
-                    "errlog" : str,
+                    # the server logs it: the credentials that the exception can carry are masked (qore#9272)
+                    "errlog" : !debug
+                        ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, getMaskedExceptionDesc(ex))
+                        : getMaskedExceptionString(ex),
                     "hdr"    : {"Content-Type": MimeTypeYamlRpc},
                     "body"   : debug
                         ? YamlRpcHandler::makeErrorResponse(104, str, ex.arg)

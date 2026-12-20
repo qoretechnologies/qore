@@ -76,7 +76,7 @@ LoggerAppenderWithLayout::setLayout(LoggerLayout layout) {
     // the layout of an appender that a process-wide registration accepted: a registered layout only, for code that a
     // sandbox governs; one that host code sets is marked (qore#7882)
     QoreValue lv(const_cast<QoreObject*>(layout));
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, &lv, 1, "change the layout of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_ATTACH, &lv, 1, "change the layout of", xsink)) {
         return QoreValue();
     }
     a->setLayout(xsink, layout);

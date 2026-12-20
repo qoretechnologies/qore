@@ -173,6 +173,7 @@ static void cppapiuser_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, Ex
 
 static void cppapiuser_module_delete() {
     cppapiuser_callctx_module_delete();
+    cppapiuser_ext_data_module_delete();
 }
 
 // the class of the objects that the commands "pending-error" and "pending-const" create in the Program that the

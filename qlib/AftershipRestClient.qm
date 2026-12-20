@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module AftershipRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Aftership REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -81,6 +81,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section AftershipRestClientRelnotes Release Notes
+
+    @subsection AftershipRestClientv1_1 AftershipRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection AftershipRestClientv1_0 AftershipRestClient v1.0
     - initial release
@@ -236,10 +240,14 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultUrl, NOTHING, name), attributes, options) {
     }
 
     #! creates the AftershipRestConnection object
@@ -261,7 +269,7 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr)
-            : RestConnection(config + (exists config.url ? {} : {"url": DefaultUrl}), attr) {
+            : RestConnection(RestConnection::endpointConfig(config, DefaultUrl), attr) {
     }
 
     #! returns \c "aftership"
@@ -302,12 +310,12 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
         @return an @ref AftershipRestClient object
     */
     private AftershipRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AftershipRestClient(getConnectionOptions(rtopts), !connect);
+        return new AftershipRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new AftershipRestClientIo(getConnectionOptions(rtopts));
+        return new AftershipRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
@@ -320,8 +328,10 @@ public class AftershipRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != AftershipRestClientBase::DefaultUrl) {
-                update.url = AftershipRestClientBase::DefaultUrl;
+            string selected_url = RestConnection::selectEndpointUrl(url, AftershipRestClientBase::DefaultUrl,
+                (DefaultUrl,), getName());
+            if (url != selected_url) {
+                update.url = selected_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);

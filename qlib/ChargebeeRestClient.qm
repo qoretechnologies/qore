@@ -29,13 +29,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires DataProvider
 
 module ChargebeeRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Chargebee REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -79,6 +79,10 @@ printf("Subscriptions: %Y\n", result.body);
     @endcode
 
     @section chargebeerestclientrelnotes Release Notes
+
+    @subsection chargebeerestclientv1_1 ChargebeeRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection chargebeerestclientv1_0 ChargebeeRestClient v1.0
     - initial release
@@ -175,6 +179,7 @@ public class ChargebeeRestClientBase {
         @return the API URL for the given site name (ex: \c "https://acme.chargebee.com/api/v2")
     */
     static string getApiUrl(string site) {
+        RestConnection::endpointLabel(site);
         return sprintf("https://%s.chargebee.com/api/v2", site);
     }
 }
@@ -382,12 +387,16 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url == DefaultConnectionUrl
-                ? ChargebeeRestConnection::getConnectionUrl(options)
-                : url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, ChargebeeRestConnection::getConnectionUrl(options),
+                    (DefaultConnectionUrl,), name),
+                attributes, options) {
     }
 
     #! creates the ChargebeeRestConnection object
@@ -398,7 +407,8 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
     #! returns config for the constructor - builds URL from site option
     private static hash<auto> getConfig(hash<auto> config) {
         return config + {
-            "url": ChargebeeRestConnection::getConnectionUrl(config.opts),
+            "url": RestConnection::selectEndpointUrl(config.url,
+                ChargebeeRestConnection::getConnectionUrl(config.opts), (DefaultConnectionUrl,), config.name),
         };
     }
 
@@ -450,9 +460,11 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options && opts.site) {
             string expected_url = getConnectionUrl(opts);
-            if (url != expected_url) {
+            string selected_url = RestConnection::selectEndpointUrl(url, expected_url, (DefaultConnectionUrl,),
+                getName());
+            if (url != selected_url) {
                 doUpdateOptions(self, {
-                    "url": expected_url,
+                    "url": selected_url,
                 });
             }
         }
@@ -460,14 +472,14 @@ public class ChargebeeRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref ChargebeeRestClient object
     private ChargebeeRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ChargebeeRestClient(getConnectionOptions(rtopts), !connect);
+        return new ChargebeeRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since ChargebeeRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ChargebeeRestClientIo(getConnectionOptions(rtopts));
+        return new ChargebeeRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

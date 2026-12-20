@@ -147,6 +147,10 @@ RestHandler handler(NOTHING, swagger);
 
 
     @section swagger_2_8 Swagger v2.8
+    - the type caches of a schema are keyed by the engine's identity of a schema object or type
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
+      subclass can declare, so that one object cannot take the cached type of another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
       and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
@@ -1471,7 +1475,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # outside a type build of a shared document: the document's cache is read, never written; the unique
             # hash of a schema object that the document did not build is the caller's, so its id is not looked up
             # there
-            id = sprintf("%s-%s-%s-%s", path, typestr, format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x");
+            id = sprintf("%s-%s-%s-%s", path, typestr, format ?? "x",
+                arrayItems ? get_object_unique_hash(arrayItems) : "x");
             if (!arrayItems || SandboxManager::isSharedObject(arrayItems)) {
                 if (*AbstractDataProviderType rv = getBuiltCachedType(id, required)) {
                     return rv;
@@ -1574,7 +1579,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     private AbstractDataProviderType getTenantType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required) {
         string key = getTenantCacheKey(sprintf("type-%s-%s-%s-%s-%s", required ? "Y" : "N", path, typestr,
-            format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x"));
+            format ?? "x", arrayItems ? get_object_unique_hash(arrayItems) : "x"));
         if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
             return rv;
         }
@@ -1600,7 +1605,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
 
     private *AbstractDataProviderType checkType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required = True, reference<string> id) {
-        id = sprintf("%s-%s-%s-%s", path, typestr, format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x");
+        id = sprintf("%s-%s-%s-%s", path, typestr, format ?? "x",
+            arrayItems ? get_object_unique_hash(arrayItems) : "x");
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
@@ -1724,7 +1730,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
                 on_exit if (build_lock) {
                     build_lock.unlock();
                 }
-                rv = response_types{type.uniqueHash()};
+                rv = response_types{get_object_unique_hash(type)};
             }
             if (rv) {
                 return rv;
@@ -1737,7 +1743,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             # outside of the tenant build scope of a build in a document that a tenant owns, which reached this
             # document, and frozen (qore#8966)
             bool tenant = AbstractDataProviderType::buildsForCallerTenant();
-            string key = "response-" + type.uniqueHash();
+            string key = "response-" + get_object_unique_hash(type);
             if (tenant) {
                 key = getTenantCacheKey(key);
             }
@@ -1814,7 +1820,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
     */
     private AbstractDataProviderType getTenantResponseDataType(AbstractDataProviderType type) {
         if (!isTypeBuildActive()) {
-            string key = getTenantCacheKey("response-" + type.uniqueHash());
+            string key = getTenantCacheKey("response-" + get_object_unique_hash(type));
             if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
                 return rv;
             }
@@ -2406,6 +2412,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         the request
 
         @throws SERIALIZATION-ERROR unsupported path, message body MIME type requested, or missing serialization module
+        @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
     */
     private:internal hash<RestSchemaValidator::RestRequestClientInfo> processRequestIntern(string method, string path,
             auto body, *hash<auto> headers, *softlist<string> content_types, bool compact_serialization) {
@@ -2517,6 +2524,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         @throw ACCEPT-ERROR the response body could not be serialized because the client does not accept a supported
         type
         @throw SERIALIZATION-ERROR the response body could not be serialized due to an error
+        @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
 
         @note <a href="http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html">RFC 2616 section 14</a>: If an Accept
         header field is present, and if the server cannot send a response which is acceptable according to the
@@ -3501,6 +3509,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
     }
 
     #! Processes a generated request
+    /** @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
+    */
     *data getRequestBody(RestSchemaValidator::AbstractPathItemObject abstract_pio, auto body,
             reference<hash<auto>> headers, *bool freeform) {
         PathItemObject pio = cast<PathItemObject>(abstract_pio);
@@ -4735,7 +4745,7 @@ public class SwaggerHashDataType inherits HashDataType {
 
     private static AbstractDataProviderType copyResponse(AbstractDataProviderType type,
             reference<hash<string, AbstractDataProviderType>> copies) {
-        string id = type.uniqueHash();
+        string id = get_object_unique_hash(type);
         if (copies{id}) {
             return copies{id};
         }

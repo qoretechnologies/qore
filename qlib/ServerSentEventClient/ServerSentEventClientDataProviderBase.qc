@@ -298,9 +298,8 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
         @since ServerSentEventClient 1.1
     */
     static ServerSentEventClientIo getAsyncClient(ServerSentEventClient client) {
-        return new ServerSentEventClientIo(client.getConstructorOptions() + {
-            "data": client.getSerialization(),
-        });
+        # with the logger of the client, which getConstructorOptions() does not give to code that was lent the client
+        return client.createAsyncClient();
     }
 
     destructor() {

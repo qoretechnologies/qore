@@ -1572,16 +1572,16 @@ int ConstantList::parseCommitRuntimeInit() {
 }
 
 QoreHashNode* ConstantList::getInfo() {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
-    qore_hash_private* hp = qore_hash_private::get(*h);
+    qore_hash_private* hp = qore_hash_private::get(**h);
     for (auto& entry : cnemap) {
         if (entry.second->runtimeAllowsDomain()) {
             hp->setKeyValueIntern(entry.first, entry.second->val.refSelf());
         }
     }
 
-    return h;
+    return h.release();
 }
 
 void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {

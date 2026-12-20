@@ -108,7 +108,7 @@ public class OpenSearchRestConnection inherits RestClient::RestConnection {
         @return a @ref RestClient::RestClient "RestClient" object
     */
     private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new RestClient(getConnectionOptions(), !connect);
+        return new RestClient(getClientCreationOptions(), !connect);
     }
 
     #! Returns the connection scheme info

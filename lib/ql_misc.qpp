@@ -36,6 +36,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreNamespaceIntern.h"
+#include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QC_Program.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QC_QoreParseOptions.h"
@@ -134,7 +135,7 @@ static QoreStringNode* q_module_context_path_for_caller(const char* path) {
 
 // the hardening options of the compilation of the library, from the macros that the compiler defined for it
 static QoreHashNode* qore_get_library_hardening_info() {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 #if defined(__SSP_EXPLICIT__)
     int64 ssp = 4;
 #elif defined(__SSP_ALL__)
@@ -165,7 +166,7 @@ static QoreHashNode* qore_get_library_hardening_info() {
     h->setKeyValue("fortify_source", fortify, nullptr);
     h->setKeyValue("cet", cet, nullptr);
     h->setKeyValue("glibcxx_assertions", glibcxx_assertions, nullptr);
-    return h;
+    return h.release();
 }
 
 static const QoreFunction* get_builtin_func(const QoreStringNode* str, ExceptionSink* xsink) {
@@ -1046,14 +1047,35 @@ set_async_io_logger(logger);
     logger, which is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs cannot set a
     logger that records the provenance of a sandbox (create it in @ref Qore::SandboxManager::callDetached()
     "SandboxManager::callDetached()")
+    @throw SANDBOX-REGISTRATION-ERROR the logger cannot be published: it reaches an object or code that records the
+    provenance of a sandbox (such as an appender that restricted code created), or the restrictions of the code that
+    created it (such as an appender that a %Program with restricting @ref parse_options "parse options", for example
+    \c PO_NO_TERMINAL_IO, created: create it in code whose %Program has no such options, such as the host's, and give
+    it to that %Program), whoever sets it, as its code would run with that sandbox or those restrictions for every
+    caller (see @ref sandbox_published_objects); the logger was not set.  A logger that was set before is not checked
+    again when it is set again
+    @throw SANDBOX-REGISTRATION-BUSY the logger could not be frozen, as a lock of an object that it reaches is held by
+    another thread (the publication waits for no lock); the logger was not set: set a logger before other code uses
+    it (a logger written in %Qore that holds its own lock while it logs makes the setter fail so while it logs)
+
+    @note the logger's own configuration is frozen when it is first set (see @ref sandbox_published_objects): the
+    logger and the appenders, layouts and filters of the logger module that it reaches then.  Code that is restricted
+    or acts for restricted code and is given them can log through them, but cannot change, copy, serialize or delete
+    them; other code still configures them.  An object of another class that the logger reaches (such as one that a
+    user appender holds in a member) is registered process-wide (see @ref sandbox_process_wide_registries) but not
+    frozen.  Code that a sandbox governs freezes only what its own sandbox created detached, and registers the
+    objects of the host (see @ref Qore::SandboxManager::freezePublishedObjects()
+    "SandboxManager::freezePublishedObjects()"); the logger is frozen in full when code that no sandbox governs sets
+    it.  A logger that is replaced stays frozen, and setting it again does not freeze it again: what other code adds to
+    it later is not frozen
 
     @since %Qore 3.0
 */
 nothing set_async_io_logger(*LoggerInterfaceBase logger) [dom=PROCESS;flags=NAMED_ARGS] {
     // the logger is process-wide: refused to restricted code (issue #6743, qore#7745)
-    // the logger is used for every later caller: it must not record the provenance of a sandbox (qore#7745)
-    QoreValue registered(const_cast<QoreObject*>(logger));
-    if (qore_check_process_wide_registration_of("set the async I/O logger", &registered, 1, xsink)) {
+    // the logger is used for every later caller: it must not record the provenance of a sandbox (qore#7745), and it
+    // is frozen before it is set, so that code that it is given to cannot change it (qore#8245)
+    if (qore_publish_async_io_logger("set the async I/O logger", const_cast<QoreObject*>(logger), xsink)) {
         return QoreValue();
     }
     qore_set_async_io_logger(const_cast<QoreObject*>(logger), xsink);
@@ -1687,6 +1709,71 @@ string get_class_name(object object_value) [flags=CONSTANT,NAMED_ARGS] {
     return new QoreStringNode(object_value->getClass()->getName());
 }
 
+//! Returns a unique string for the object, independent of its class
+/** The string is the one that <object>::uniqueHash() returns, but this function does not call any method of the
+    object: a class that declares its own \c uniqueHash() method cannot change the result, so code that keys a table
+    of objects of a class it does not control (ex: a server's table of handler objects that classes of other
+    programs implement) uses this function.
+
+    @param object_value the object to get the unique string of
+
+    @return a unique string for the object; an SHA1 hash is created with a random salt created when the %Qore library
+    is initialized and the internal pointer address
+
+    @par Example:
+    @code{.py}
+string key = get_object_unique_hash(obj);
+    @endcode
+
+    @note does not call any method of the object
+
+    @see
+    - <object>::uniqueHash()
+    - get_class_name()
+    - has_callable_method()
+
+    @since %Qore 3.0
+*/
+string get_object_unique_hash(object object_value) [flags=CONSTANT,NAMED_ARGS] {
+    return object_value->getUniqueHash();
+}
+
+//! Returns @ref True "True" if the class of the object has a method with the given name that the calling code can call
+/** The answer is the one that <object>::hasCallableMethod() gives, but this function does not call any method of
+    the object: a class that declares its own \c hasCallableMethod() method cannot change the result.
+
+    @param object_value the object to check
+    @param method the method name to check (can be the name of a non-static or of a static method)
+
+    @return @ref True "True" if the given method exists (non-static or static) and is callable from the current
+    context; a name with a NUL character names nothing, so @ref False "False" is returned and
+    @ref Qore::errno() "errno()" returns \c EINVAL
+
+    @par Example:
+    @code{.py}
+bool b = has_callable_method(obj, "getStatus");
+    @endcode
+
+    @note
+    - does not call any method of the object
+    - returns @ref False "False" if the method does not exist or is not callable due to being private, for example
+    - a @ref methodGate_methods "methodGate() method" counts as for <object>::hasCallableMethod()
+
+    @see
+    - <object>::hasCallableMethod()
+    - get_object_unique_hash()
+    - get_class_name()
+
+    @since %Qore 3.0
+*/
+bool has_callable_method(object object_value, string method) [flags=CONSTANT,NAMED_ARGS] {
+    // the name is looked up as a C string, which would be cut at a NUL character and name something else
+    if (q_check_no_nul(method->c_str(), method->size())) {
+        return false;
+    }
+    return qore_class_private::runtimeHasCallableMethod(*(object_value->getClass()), method->getBuffer());
+}
+
 //! Parses a URL string and returns a hash of the components
 /** Throws an exception if the string cannot be parsed as a URL; does not perform percent decoding
 
@@ -1818,7 +1905,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
@@ -1836,7 +1926,12 @@ hash<UrlInfo> h = parse_url(url_string, True);
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
     given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
     scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
-    that text was returned as the \c protocol
+    that text was returned as the \c protocol; a raw backslash or ASCII control character in user information, or in the
+    host of a URL with a non-\c file scheme, user information, or a port (including after percent-decoding with
+    @ref QURL_DECODE or @ref QURL_DECODE_PATH), raises \c PARSE-URL-ERROR with a message that gives no text of the URL
+    (percent-encode them in user information, ex: \c "%5C"); a bare URL without a scheme, user information, or a port
+    is not checked, and unlike WHATWG URL parsing this parser does not strip leading or trailing ASCII control or space
+    characters or tabs and newlines inside the scheme
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -1911,7 +2006,10 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
@@ -1929,7 +2027,12 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
     given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
     scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
-    that text was returned as the \c protocol
+    that text was returned as the \c protocol; a raw backslash or ASCII control character in user information, or in the
+    host of a URL with a non-\c file scheme, user information, or a port (including after percent-decoding with
+    @ref QURL_DECODE or @ref QURL_DECODE_PATH), raises \c PARSE-URL-ERROR with a message that gives no text of the URL
+    (percent-encode them in user information, ex: \c "%5C"); a bare URL without a scheme, user information, or a port
+    is not checked, and unlike WHATWG URL parsing this parser does not strip leading or trailing ASCII control or space
+    characters or tabs and newlines inside the scheme
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);
@@ -4674,18 +4777,18 @@ list<hash<auto>> l = get_qore_option_list();
     @see get_qore_option_hash()
 */
 list<hash<auto>> get_qore_option_list() [flags=CONSTANT] {
-    QoreListNode* l = new QoreListNode(autoHashTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoHashTypeInfo), xsink);
 
     for (unsigned j = 0; j < qore_option_list_size; ++j) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        qore_hash_private* hh = qore_hash_private::get(*h);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_hash_private* hh = qore_hash_private::get(**h);
         hh->setKeyValueIntern("option", new QoreStringNode(qore_option_list[j].option));
         hh->setKeyValueIntern("constant", new QoreStringNode(qore_option_list[j].constant));
         hh->setKeyValueIntern("type", new QoreStringNode(tlist[qore_option_list[j].type]));
         hh->setKeyValueIntern("value", qore_option_runtime_value(qore_option_list[j]));
-        l->push(h, xsink);
+        l->push(h.release(), xsink);
     }
-    return l;
+    return l.release();
 }
 
 //! Returns a hash of hashes giving information about %Qore library options for the current build
@@ -4707,18 +4810,18 @@ hash<string, hash<auto>> h = get_qore_option_hash();
     @since %Qore 0.8.4
 */
 hash<string, hash<auto>> get_qore_option_hash() [flags=CONSTANT] {
-    QoreHashNode* rv = new QoreHashNode(autoHashTypeInfo);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoHashTypeInfo), xsink);
 
     for (unsigned j = 0; j < qore_option_list_size; ++j) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
         h->setKeyValue("option", new QoreStringNode(qore_option_list[j].option), xsink);
         h->setKeyValue("constant", new QoreStringNode(qore_option_list[j].constant), xsink);
         h->setKeyValue("type", new QoreStringNode(tlist[qore_option_list[j].type]), xsink);
         h->setKeyValue("value", qore_option_runtime_value(qore_option_list[j]), xsink);
 
-        rv->setKeyValue(qore_option_list[j].constant, h, 0);
+        rv->setKeyValue(qore_option_list[j].constant, h.release(), 0);
     }
-    return rv;
+    return rv.release();
 }
 
 //! Returns a hash of library build and version info
@@ -4778,7 +4881,7 @@ hash<auto> h = get_qore_library_info();
     code of the module after its declaration has the options of the module's own %Program
 */
 hash<auto> get_qore_library_info() [flags=CONSTANT;dom=EXTERNAL_INFO] {
-   QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+   ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
 
    h->setKeyValue("PlatformOS", new QoreStringNode(qore_target_os), xsink);
    h->setKeyValue("PlatformCPU", new QoreStringNode(qore_target_arch), xsink);
@@ -4808,7 +4911,7 @@ hash<auto> get_qore_library_info() [flags=CONSTANT;dom=EXTERNAL_INFO] {
    h->setKeyValue("TlsDescriptors", (bool)QORE_LIB_TLS_DESCRIPTORS, xsink);
    h->setKeyValue("Hardening", qore_get_library_hardening_info(), xsink);
 
-   return h;
+   return h.release();
 }
 
 //! returns the current @ref parse_options "parse options" for the current @ref Qore::Program "Program" object

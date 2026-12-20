@@ -1222,7 +1222,8 @@ authenticate();
     - exit hooks: @ref Qore::register_exit_hook() "register_exit_hook()", which raises \c EXIT-HOOK-ERROR
     - the async I/O loggers and callbacks: @ref Qore::set_async_io_logger() "set_async_io_logger()",
       @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()" and
-      @ref Qore::AsyncIoController::setTimerCallback() "AsyncIoController::setTimerCallback()"
+      @ref Qore::AsyncIoController::setTimerCallback() "AsyncIoController::setTimerCallback()"; the loggers are
+      published, which freezes their configuration (see @ref sandbox_published_objects)
     - the settings of the process-wide async I/O controller, which apply to the operations of every caller:
       @ref Qore::AsyncIoController::setAutostop() "AsyncIoController::setAutostop()",
       @ref Qore::AsyncIoController::setMaxCallbackWorkers() "AsyncIoController::setMaxCallbackWorkers()" and
@@ -1267,7 +1268,8 @@ authenticate();
     the client identity providers, server host key providers and host key stores of the \c sshutil module's
     \c SshUtilRegistry, which also refuses to give its providers to sandboxed code, as they can hold credentials;
     the entries of the process-wide type cache of \c DataProvider refuse changes with
-    \c DATA-PROVIDER-REGISTRATION-DENIED.  The storage of these registries is \c private:internal, so a subclass
+    \c DATA-PROVIDER-REGISTRATION-DENIED, and its factories and types are published (see
+    @ref sandbox_published_objects).  The storage of these registries is \c private:internal, so a subclass
     cannot change it either.  A module that keeps a
     registry of its own calls
     @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()"
@@ -2145,6 +2147,95 @@ authenticate();
     @ref sandbox_lazy_shared_values).  C++ code uses \c qore_freeze_published_objects()
     (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_FREEZE_PUBLISHED_OBJECTS).
 
+    The setters of the process-wide async I/O loggers (@ref Qore::set_async_io_logger() "set_async_io_logger()" and
+    @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()", which
+    \c AsyncSocketIo::AsyncSocketIoController and \c HttpServer call) publish the logger that they are given, with the
+    classes \c LoggerInterfaceBase and the \c Logger module's \c LoggerAppender, \c LoggerAppenderQueue, \c LoggerLayout
+    and \c LoggerFilter, and @ref Qore::Thread::ThreadPool "ThreadPool" (every thread pool that the logger reaches, such
+    as the pool of a \c LoggerAppenderQueueThreadPool: a pool that the host also lends to other code then takes no tasks
+    from restricted code), before they set it: the logger's own configuration is frozen, so that restricted code that is
+    given the logger (or reaches it) logs through it, but cannot change its level, appenders, the queues of its
+    appenders, layouts or filters, nor copy, serialize or delete them, nor stop the thread pool of a queue, submit tasks
+    to it or set its callbacks. The module's classes are found in the module's own namespace, which the declarations of
+    a %Program cannot shadow. An object of another class that the logger reaches (such as an object that a user appender
+    holds in a member) is registered, not frozen. Code that a sandbox governs publishes the logger as it publishes any
+    value: it freezes only what its own sandbox created detached, and the objects of the host are registered; the logger
+    is frozen in full when code that no sandbox governs sets it. A logger that reaches an object or code that records
+    the provenance of a sandbox (an appender that restricted code created, for example), or the restrictions of the code
+    that created it (an appender that a %Program with restricting @ref parse_options "parse options", such as
+    \c PO_NO_TERMINAL_IO, and no sandbox created, whose code would run with those restrictions for every caller), cannot
+    be published, whoever sets it: the setters refuse it with \c SANDBOX-REGISTRATION-ERROR, which names the cause, and
+    the objects that set their logger on the controller as well (\c AsyncSocketIo::AsyncSocketIoController and
+    \c HttpServer) use it only for themselves, as for a logger that the calling code may not register. Such a %Program
+    sets a logger that the host's code (or other code whose %Program has no restricting parse options) created and gave
+    it. A logger is published only the first time that code that no sandbox governs sets it: a logger that is set again
+    (a server that restores the logger that it replaced when it stops) is neither published nor checked again, so what
+    other code attached to it since is not frozen, and the code that attaches it answers for it. Parse options alone do
+    not make code restricted for a shared object: code of a %Program with restricting parse options and no sandbox still
+    configures a frozen logger, and an appender that it attaches records its restrictions, which apply to that
+    appender's own code. An appender of the \c Logger module processes each event of restricted code in an update scope
+    for itself (see @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that
+    restricted code that logs through a frozen logger does not stop an appender, also one written in %Qore, from keeping
+    state in its own members (a buffer of events, for example). The scope runs no code of the caller: the event's
+    message, whose parameters (\c LoggerEventParameter) run code that the caller gives, is rendered first, in the
+    caller's context, where a call that changes the appender is refused. What the appender's code keeps in its members,
+    also an event of restricted code and the objects that it holds, is the appender's choice: an appender of a frozen
+    logger that keeps events gives every user of it the events of every other user. The filters of a frozen appender,
+    its own serialization (\c serializeImpl()) and its layout run in update scopes for themselves in the same way, so
+    that a filter, a layout or an appender written in %Qore that counts or buffers what it sees keeps working when
+    restricted code logs; code of an isolation domain, which changes no object that a process-wide registration
+    accepted, logs through such a logger in the same way. What an appender writes to is protected as the appender is:
+    restricted code cannot call the event processing of the appenders that write to files and streams or call the host's
+    code (\c processEventImpl() of \c LoggerAppenderFile and its subclasses, \c LoggerAppenderStream and the
+    \c HttpServer callback appender, which check their caller with
+    @ref Qore::SandboxManager::checkSharedObjectUpdate() "SandboxManager::checkSharedObjectUpdate()"), push an event to
+    an appender (\c rotate() and \c reopen() of the rotating file appenders, \c LoggerAppenderFileArchive::archive()),
+    nor get what it writes to
+    (\c LoggerAppenderFile::getFile(), \c LoggerAppenderStream::getStreamWriter(), the REST client of the
+    \c ElasticSearchLoggerAppender and \c OpenSearchLoggerAppender), so that it can neither forge, rename, truncate or
+    close the host's log files and streams nor get the client of the host's appender. The logger classes' methods that
+    change state kept outside the object's members (the level, appenders, filters, layout and pattern, the queue of an
+    appender and the events that it holds, the file and its lifecycle markers) refuse restricted code for an object that
+    is shared also when only @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" shared it. A
+    thread pool that the logger reaches takes no task from restricted code, also from the code of an appender that
+    processes an event of restricted code in its update scope, which is for the appender only. This holds for every pool
+    that the logger reaches, also one that the host's code uses for other work (the pool of an object that an appender
+    holds in a member), and, for a pool that a process-wide registration accepted, for code of an isolation domain. An
+    appender written in %Qore that writes to what it holds outside its members checks its caller in its
+    \c processEventImpl() with
+    @ref Qore::SandboxManager::checkSharedObjectUpdate() "SandboxManager::checkSharedObjectUpdate()": only that check
+    refuses restricted code that calls the method itself. If no update scope can be opened for an appender (restricted
+    code that logs again from code that the logging of an event ran), the appenders that check their caller refuse the
+    event with \c SHARED-OBJECT-ERROR. The message of an event is rendered first for an appender that is shared or that
+    the caller cannot change: a filter or a layout that the host also attaches to an appender that the caller can change
+    runs the caller's code in its update scope then, where that code acts for the caller and changes nothing. Processing
+    the queued events of a frozen appender (\c LoggerAppenderQueue::process() and the \c getEvent() of its subclasses,
+    such as \c LoggerAppenderQueueThreadPool, and \c LoggerAppender::processEvent()) is a change of it that restricted
+    code cannot make; it is refused before an event is taken, and the queued events stay queued. Code of an isolation
+    domain cannot process the events of a queue that a process-wide registration accepted either. A logger that only
+    code that a sandbox governs set is published in full by the next set of other code, also by a server that restores
+    it. A refused publication marks nothing as shared. As for any publication, a lock of an object that the logger
+    reaches that another thread holds refuses the setter with \c SANDBOX-REGISTRATION-BUSY, and the previous logger
+    stays set: set a logger before other code uses it (a logger written in %Qore that holds its own lock while it logs
+    makes the setter fail so while it logs).
+
+    The registries of \c DataProvider publish what they store: a factory that
+    @ref DataProvider::DataProvider::registerFactory() "DataProvider::registerFactory()" registers, and every type
+    that the process-wide type cache stores (with the free-form information of its entry), are published before they
+    are stored, and a refused publication, also \c SANDBOX-REGISTRATION-BUSY, fails the registration with
+    \c DATA-PROVIDER-REGISTRATION-DENIED and stores nothing.  The type cache and its entries, which trusted code
+    keeps changing, are not frozen, but get the shared mark when trusted code creates them, so that restricted code
+    cannot change, delete, copy or serialize them, also through their own methods.  A module that is not library code
+    takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if restricted code loads it
+    first, its classes are declared by restricted code, which a publication refuses, so its factories and types cannot
+    be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in
+    a directory of library code, or load it first from code that is not restricted.  This also applies to a module
+    that an entry of \c QORE_DATA_PROVIDERS given as a path names, which the code that reads the environment variable
+    loads.  A deferred registration that trusted code made (see
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()") never runs on the thread
+    of a sandboxed or restricted reader, also one that only parse options restrict: the catalog's worker runs it as
+    trusted code while the reader waits, so that what it registers is published with the provenance of trusted code.
+
     @subsubsection sandbox_published_objects_3_0_limits 3.0 State and Limits (Publication Model)
 
     In %Qore 3.0, a registry that publishes values provides defence in depth for governed code running host-provided
@@ -2164,7 +2255,9 @@ authenticate();
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
       deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
-      non-governed deferred callbacks for routed readers on its worker.  Migration of \c qlib registries to
+      non-governed deferred callbacks for routed readers on its worker.  The \c DataProvider factory and type
+      registries and the setters of the process-wide async I/O loggers publish what they store (see above);
+      migration of the other \c qlib registries to
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>.
 
@@ -2272,7 +2365,8 @@ authenticate();
     %Program.  The domain cannot change afterwards, and only trusted code can set it.  A sandbox that sandboxed code
     creates, also with a preset (@ref Qore::SandboxManager::createLockdown() "createLockdown()" or
     @ref Qore::SandboxManager::createWebSafe() "createWebSafe()"), or copies belongs to the domain of the sandbox that
-    governs that code.
+    governs that code, also a copy of a sandbox of another domain (a copy made by code whose sandbox has no domain has
+    none); a copy that trusted code makes keeps the domain of the sandbox that it copies.
 
     The code of one domain never runs for another: a trusted build
     (@ref Qore::SandboxManager::createTrustedBuildCall() "createTrustedBuildCall()") that sandboxed code of one domain
@@ -2352,16 +2446,45 @@ authenticate();
       frame's compiled code owner belong to the tenant (otherwise redacted to \c <builtin>:-1); a thread that serves
       every caller, such as a worker of a
       @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
-    - a thread that runs code compiled by its own %Program at the time (a thread of the host that calls into the
-      tenant's code, for example), whose call stack it gets with the frames compiled by that %Program only (with
-      call-site locations redacted to \c <builtin>:-1 unless both the recorded call-site %Program and the next outer
-      frame's compiled code owner are that %Program), without those of the code that called it or that it calls.
+    - a thread that has a call frame of code compiled by its own %Program at the time (a thread of the host that calls
+      into the tenant's code, for example), whose call stack it gets with the frames compiled by that %Program only
+      (with call-site locations redacted to \c <builtin>:-1 unless both the recorded call-site %Program and the next
+      outer frame's compiled code owner are that %Program), without those of the code that called it or that it calls.
+
+    The visibility of a thread through code of the caller's own %Program (the third case above) is decided per call
+    frame, by the %Program that compiled the code of the frame, and the same rule serves
+    @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()",
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()",
+    @ref Qore::get_thread_name() "get_thread_name()", @ref Qore::thread_join() "thread_join()" and
+    @ref Qore::cancel_thread() "cancel_thread()", so that they always agree.  The top-level code of a %Program has no
+    call frame of its own: a host thread that runs a tenant's top-level code
+    (@ref Qore::Program::run() "Program::run()") and is parked in an imported host function has no frame of code
+    compiled by the tenant, so it is not visible to the tenant: it is left out of the lists, \c get_thread_name()
+    returns @ref nothing "NOTHING" for it, and \c thread_join() returns @ref True "True" at once, although the thread
+    is still running.
 
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (including through a lent host %Program)
     receives this same restricted call-stack view in
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" (without altering
     @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()", or
-    @ref Qore::thread_join() "thread_join()").
+    @ref Qore::thread_join() "thread_join()").  The view is that of the nearest %Program, other than a module's, that
+    runs the call: host %Program code (not a module) that a non-sandboxed \c PO_NO_EXTERNAL_INFO %Program calls, such
+    as an imported function or a host closure, keeps the full, unrestricted view, as it always had, while library module
+    code that acts for such a %Program takes its caller's restricted view.  Code reached through a sandbox, or through
+    a lent host %Program, is restricted as described above.
+
+    Such code gets its own call stack with the same rule wherever it reads it:
+    @ref Qore::get_thread_call_stack() "get_thread_call_stack()",
+    @ref Qore::get_parent_caller_location() "get_parent_caller_location()", and the location and the \c callstack
+    of each exception that it receives (the @ref Qore::ExceptionInfo "ExceptionInfo" hash of a \c catch block or of
+    an @ref on_error "on_error" handler, also for the exceptions in \c next and after a @ref rethrow "rethrow") keep
+    every frame, so that the offsets of the frames are those that
+    @ref Qore::get_caller_program_id() "get_caller_program_id()" uses, but give a location in code of a %Program that
+    it does not see (its scope %Program and the %Programs of its tenant) as \c <builtin>:-1, with a \c programid only
+    if the %Program of the frame's code is visible.  The location of an exception is in the code that raised it; the
+    locations of an exception chain that code sets with @ref Qore::set_exception_chain() "set_exception_chain()" are
+    in the code that sets it.  Code that sees every location, such as the host that catches an exception raised in
+    restricted code, gets them all.
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request
@@ -2532,39 +2655,29 @@ authenticate();
     it: code that may not receive the host's secrets (sandboxed code, and code restricted from external information)
     gets connections by name only from the modules that resolve names for it
     (<a href="https://github.com/qoretechnologies/qore/issues/6844">issue 6844</a>; in Qorus, the connections of its
-    own group), and the other restricted code is trusted with the host's registered connections.  A borrower sees
-    exactly what it is lent, so a lent object's configuration or credentials that reach the code that it was lent to
-    do not cross from one owner to another: a report of such a case is a security issue only with a concrete scenario
-    that names who owns the object, which restricted code borrows it, and why that code must not read it.
+    own group), and the other restricted code is trusted with the host's registered connections.
 
-    A lent object lends what its methods and members give, and a connection object generally gives its configuration
-    (see @ref sandbox_lent_connections), except where a method explicitly enforces connection ownership:
-    @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" (and its subclass
-    overrides) and @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
-    "AbstractRestConnection::processOAuth2TokenResponse()" refuse non-owner callers that are sandboxed, belong to a
-    tenant, or are restricted from external information (\c PO_NO_EXTERNAL_INFO; \c PERMISSION-DENIED; trusted library
-    code is allowed; <a href="https://github.com/qoretechnologies/qore/issues/9206">issue 9206</a>,
-    <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>; see
-    @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" and
-    @ref sandbox_ambient_host_data; direct access to \c real_opts,
-    \c getConnectionOptions(), \c getRealOptions(), and \c get(False) is covered by
-    <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Code that may not receive the
-    host's secrets (sandboxed code, and code restricted
-    from external information) gets connection objects from the lookup functions of the \c ConnectionProvider module
-    only from modules that resolve names for the calling code (see @ref connectionprovider_caller_scoped "Connection
-    Provider Modules and Restricted Callers"), and other connection objects only when trusted code lends or grants them
-    or when it creates them itself; other restricted code can look up the host's registered connections itself.  A host
-    that wants restricted code to use a connection without its credentials lends it a data provider or a client created
-    from the connection instead: a data provider does not give restricted code that it is lent the connection object
-    that it was created from, nor credentials that it keeps itself, while restricted code that created the data provider
-    itself, from a connection of its own or one that it was lent, gets them
-    (@ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-    "AbstractConnection::checkCallerMayReceiveConnection()"), and a client, also the client that a data provider uses
-    and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
-    returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends
-    them with it (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>).
+    Lending an object gives the code that it is lent to (the borrower) everything that the object holds: a connection,
+    a client, a connection manager, a data provider, and a table, database, mapper, bulk operation or schema object of
+    \c SqlUtil and the modules that use it give the code that holds them their secrets (tokens, headers, passwords,
+    the URLs that carry credentials, OAuth2 options), their connection options and information (without the
+    \c update_options callback and the logger; see below), their datasource and the other information that their
+    methods give the host; a
+    client or data provider that a lent object creates or returns gives them too.  No library method refuses such a
+    borrower what the object holds because it does not own the object, so a lent object's configuration or
+    credentials that reach the code that it was lent to do not cross from one owner to another.  A host that must keep
+    a credential from restricted code does not lend it an object that holds the credential, and runs the operation for
+    it instead.  The rules that still apply to the borrower are listed in @ref sandbox_lending_policy.
 
-    The \c SqlUtil and \c DbDataProvider modules refuse a connection string or datasource configuration this way: the
+    Code that may not receive the host's secrets (sandboxed code, and code restricted from external information) gets
+    connection objects from the lookup functions of the \c ConnectionProvider module only from modules that resolve
+    names for the calling code (see @ref connectionprovider_caller_scoped "Connection Provider Modules and Restricted
+    Callers"), and other connection objects only when trusted code lends or grants them or when it creates them
+    itself; other restricted code can look up the host's registered connections itself
+    (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>).
+
+    The \c SqlUtil and \c DbDataProvider modules check the code that gives a connection string or datasource
+    configuration: the
     variants of @ref SqlUtil::AbstractTable::getTable() "AbstractTable::getTable()",
     @ref SqlUtil::AbstractDatabase::getDatabase() "AbstractDatabase::getDatabase()" and the constructors of
     @ref SqlUtil::Table "Table" and @ref SqlUtil::Database "Database" that take one are in the \c DATABASE domain and
@@ -2609,114 +2722,92 @@ authenticate();
     paths of its callers to a directory in the same way runs the operation with
     @ref Qore::SandboxManager::callWithFilesystemRoot() "SandboxManager::callWithFilesystemRoot()".
 
-    @subsubsection sandbox_owner_model_3_0_limits 3.0 State and Limits (Owner Model)
+    @subsubsection sandbox_lending_policy Lending Authorizes the Borrower
 
-    In %Qore 3.0, the owner model is defence in depth for host-provided code, not a security boundary against code the
-    host does not trust.  Hosts must not lend objects that hold credentials to code they do not trust.  The issues
-    linked below are open at the time of writing.
+    %Qore 3.0 has no owner model for what a lent object holds: lending an object authorizes the borrower to everything
+    that the object holds (see @ref sandbox_lent_ownership), and a host that does not trust code with an object's
+    credentials or datasource does not lend it the object.  No library method refuses the code that holds
+    an object because another %Program created it.  The rules that still apply to that code are not rules of
+    ownership:
+    - functional domains, when the code is parsed and when it runs: a lent object lends only the domains described in
+      @ref sandbox_lent_objects, and the builtin methods that a lent object's class inherits are refused at run time
+      to code restricted from their functional domain, also for untyped receivers,
+      @ref Qore::call_object_method() "call_object_method()" and method call references, as a typed call is when the
+      code is parsed; a method that a class of the host declares in Qore (an override of such a method) is checked
+      only against the domains that it declares, at run time as at parse time, and what it calls runs for the code of
+      the class: a host that lends an object of such a class decides what its overrides give the restricted code
+    - the policy of the sandbox that governs the code: its file-system and network policy, also for the paths and
+      targets that the host configured a lent object with, and its SQL text policy (see @ref sandbox_raw_sql)
+    - the binding of a lent connection's clients to the target, proxy and files that the connection's creator gave,
+      for code restricted from the domain that the clients use (see @ref sandbox_lent_connections)
+    - the host's ambient credentials: the secrets of a lent object are lent with it, the host's environment,
+      metadata endpoints and default credentials are not (see @ref sandbox_ambient_host_data); restricting code from
+      external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") keeps the host's ambient
+      credentials from it, but no longer withholds the secrets of an object that the host lends it
+    - the execution context: the code that a lent %Program runs answers for the code that it is lent to (see
+      @ref sandbox_lent_program_information), and a callback that the borrower gives runs as its own code (see
+      @ref sandbox_immediate_caller)
+    - masking: secrets are kept out of logs, user interfaces and exception text (see
+      @ref sandbox_credential_masking), and a secret that a class seals is returned to no caller
+      (@ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials" uses its client secret only for its own
+      token requests)
+    - certificate pinning: a copy of a lent client keeps the pinned certificate (\c ssl_pinned_cert) of the original
+    - the mutation and lifetime of objects: only the code that owns an object deletes it, takes it over or changes it
+      where its class requires the owner
+      (@ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()"; see
+      @ref sandbox_object_ownership), and the non-public state of a lent object of a trusted class stays hidden (see
+      @ref sandbox_lent_object_private_access).  For lent connections, clients and SqlUtil objects themselves, lending
+      grants mutation of the lent object's own mutable state: a borrower can change a lent connection's target (unless
+      restricted from the \c NETWORK functional domain) and ping state, and a lent SqlUtil table's name, description
+      and SQL callback, and every other holder of that same object sees the change.  Hosts must therefore lend each
+      tenant an object of its own (a copy, or a wrapper that exposes only what that tenant needs), never one object
+      shared between tenants or with the host's own later use.  By contrast, code that did not create a REST connection
+      and that is sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK
+      functional domain cannot update the options that its creator stores for it, nor replace the
+      \c update_options callback that persists them, of the connection or of a REST client
+      (@ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() raise
+      \c PERMISSION-DENIED), nor get that callback or the logger of the object: \c getConnectionOptions() of a REST
+      connection and \c getConstructorOptions() of a REST client do not give it the \c update_options and \c logger
+      options, and provider \c getAsyncClient() helpers strip both before constructing an asynchronous client for a
+      borrower (noting that @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()"
+      already covers every sandboxed, tenant and \c PO_NO_EXTERNAL_INFO caller regardless of other domain restrictions,
+      while \c DOM_NETWORK additionally covers an unsandboxed \c PO_NO_NETWORK borrower; an unsandboxed caller
+      restricted only from an unrelated domain such as \c FILESYSTEM is intentionally not treated as a network
+      borrower)
+    - the integrity of shared pool and authenticator state: the connections, leases and streams of a shared
+      \c HttpClientIo connection pool are not taken from the request that uses them by another caller, its cookie jar
+      and authenticators are changed only by its owner (restricted code that does not own the manager gets copies of
+      the jar, of the proxy authenticator and of the authenticators of its origins, see
+      @ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()"),
+      and code that a sandbox restricts cannot change the authenticator of an \c HttpServer handler; an
+      \c HttpServer is not lent to restricted code at all (a host runs the handlers of restricted code in its own
+      server); this protects shared pool mechanics, not the mutable state of a lent connection or SqlUtil table itself
+      (lend each tenant its own object, as above)
 
-    What 3.0 enforces:
-    - Credential getters and connection-access methods that explicitly call
-      @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" refuse non-owner borrowers
-      that are sandboxed, belong to a tenant, or are restricted from external information (\c PO_NO_EXTERNAL_INFO):
-      the \c qlib REST clients and connections (\c RestClient, \c RestClientIo, \c SalesforceRestClient,
-      \c StripeRestClient, \c BillwerkRestClient, \c CdsRestClient, \c NetSuiteRestClient, \c Sap4HanaRestClient,
-      \c ServiceNowRestClient), \c ConnectionProvider::AbstractConnection ping handlers, \c SqlUtil /
-      \c PgsqlSqlUtilBase / \c BulkSqlUtil / \c Schema / \c SchemaReverse / \c TableMapper / \c QoreRagUtils
-      (including \c SqlUtil DDL, schema, metadata, and datasource-access methods on lent tables and databases; see
-      <a href="https://github.com/qoretechnologies/qore/issues/9322">issue 9322</a> for the \c PO_NO_EXTERNAL_INFO
-      owner-shortcut gap), and the \c *DataProviderBase classes that guard their connections.  Tracked bypasses on
-      these same classes are listed below.
-    - Ambient host-secret lookups check
-      @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()"
-      (\c qore_caller_may_receive_host_secrets() in C++; see @ref sandbox_ambient_host_data).
-    - @ref Logger::LoggerWrapper "Logger::LoggerWrapper" applies the owner rule
-      (@ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()") to
-      \c setLogger(), \c setLevel(), \c decLevel(), and \c incLevel(), and
-      @ref Logger::MaskingLoggerWrapper "Logger::MaskingLoggerWrapper" applies it to \c setMasks() (for sandboxed
-      callers only; extending the check to parse-option-restricted borrowers without a sandbox is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9222">issue 9222</a>).  Plain
-      @ref Qore::Logger::Logger "Qore::Logger::Logger" and
-      @ref Qore::Logger::LoggerAppender "Qore::Logger::LoggerAppender" enforce registered-object checks on registered
-      instances (applying owner checks to state changes and \c getAppenders() on lent instances is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>).
+    @anchor sandbox_host_wide_objects
+    An object that can make changes that reach the whole host (a @ref Qore::Logger::Logger "Logger" or a
+    @ref Qore::Logger::LoggerAppender "LoggerAppender", an event queue, a model or pipeline of the \c ml module) is not
+    given to restricted code as it is: the host gives it a wrapper that holds the object in a \c private:internal
+    member and offers only the methods that the restricted code may use, so that the restricted code never holds the
+    object itself.  An owner check on a method of the object itself (such as the checks of
+    @ref Logger::LoggerWrapper "Logger::LoggerWrapper" on \c setLogger(), \c setLevel(), \c decLevel() and
+    \c incLevel(), and of @ref Logger::MaskingLoggerWrapper "Logger::MaskingLoggerWrapper" on \c setMasks()) is
+    defence in depth, not the boundary.  Wrappers for the objects of this kind that %Qore's modules give restricted
+    code are tracked in <a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a> (\c Logger and
+    \c LoggerAppender), <a href="https://github.com/qoretechnologies/qore/issues/9059">issue 9059</a> (event queues and
+    appender accessors) and <a href="https://github.com/qoretechnologies/qore/issues/9139">issue 9139</a> (\c ml
+    classes).
 
-    Open gaps at the time of writing (the linked issue records the current state of each):
-    - Checking the requesting caller rather than trusting the innermost %Program frame in owner and secret checks
-      (so a host-declared forwarding subclass cannot let borrowers through) is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9275">issue 9275</a>.
-    - Owner checks on the credential and URL getters of @ref Qore::HTTPClient "HTTPClient" (\c getURL(),
-      \c getPassword(), \c getProxyURL(), \c getProxyUsername(), \c getProxyPassword()) are tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9258">issue 9258</a>, and on those of
-      @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" (\c getPassword(),
-      \c getConfigHash(), \c getConfigString()) in
-      <a href="https://github.com/qoretechnologies/qore/issues/9173">issue 9173</a>;
-      @ref Qore::FtpClient "FtpClient" (\c getPassword(), \c getURL()) performs no owner check.
-    - Origin-retargeting owner checks on lent REST clients: although \c RestClient refuses origin-bound client
-      certificate retargeting to server-given origins (\c REST-ORIGIN-TLS-ERROR) and \c RestClientIo does not mutate
-      its URL in place, owner checks on \c RestClientIo::copyWithUrl() (copying a lent client with saved host headers
-      and credentials to a borrower-chosen origin) are tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9214">issue 9214</a>, and owner checks on
-      \c RestClient::setURL() and \c RestClient::copyWithUrl() (retargeting a lent client to a borrower-chosen server)
-      are tracked in <a href="https://github.com/qoretechnologies/qore/issues/9260">issue 9260</a> (see
-      @ref sandbox_lent_objects "Objects That the Host Lends").
-    - Tracked credential and owner bypasses on \c RestClient, \c SqlUtil, mail/telnet, and logger classes: owner
-      checks on \c RestClient proxy credential getters (\c getProxyUsername() and \c getProxyPassword()) are tracked
-      in <a href="https://github.com/qoretechnologies/qore/issues/9198">issue 9198</a>; preventing reflection method
-      calls on a lent object from invoking base-class getters directly and bypassing subclass owner overrides is
-      tracked in <a href="https://github.com/qoretechnologies/qore/issues/9208">issue 9208</a>; masking the owner's
-      \c Authorization header in a borrower's event queue on a lent \c RestClient is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9204">issue 9204</a>; masking authentication exchanges
-      (usernames, passwords, and \c AUTH tokens) in raw data events emitted by \c SmtpClient, \c Pop3Client, and
-      \c TelnetClient is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9245">issue 9245</a>;
-      owner checks on \c UpdateOptionsInterface::setUpdateOptionsCode() (preventing a borrower's closure on a lent
-      REST connection from receiving freshly issued OAuth2 access tokens) are tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9220">issue 9220</a>; closing the \c SqlUtil owner
-      shortcut for a \c PO_NO_EXTERNAL_INFO caller without a sandbox on a lent table is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9322">issue 9322</a>; extending
-      @ref Logger::LoggerWrapper "LoggerWrapper" owner checks to parse-option-restricted borrowers without a sandbox
-      is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9222">issue 9222</a>; and applying owner
-      checks to @ref Qore::Logger::Logger "Qore::Logger::Logger" and
-      @ref Qore::Logger::LoggerAppender "Qore::Logger::LoggerAppender" state changes and \c getAppenders() on lent
-      objects is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>.
-    - The builtin methods that a lent object's class inherits are refused at run time to code restricted from their
-      functional domain, also for untyped receivers, @ref Qore::call_object_method() "call_object_method()" and
-      method call references, as a typed call is when the code is parsed.  A method that a class of the host declares
-      in Qore (an override of such a method) is checked only against the domains that it declares, at run time as at
-      parse time, and what it calls runs for the code of the class: a host that lends an object of such a class
-      decides what its overrides give the restricted code.
+    Other open issues at the time of writing (the linked issue records the current state of each):
+    - Whether an override of a builtin method of a functional domain that a class of the host declares in Qore is
+      also refused at run time to a borrower restricted from that domain is tracked in
+      <a href="https://github.com/qoretechnologies/qore/issues/9276">issue 9276</a>.
     - Snapshotting URL, credentials, and TLS settings per @ref Qore::HTTPClient "HTTPClient" request so a concurrent
       \c setURL() cannot combine one URL's target with the other URL's credentials is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>.
-    - Changing a lent connection's public state members and other mutators
-      (<a href="https://github.com/qoretechnologies/qore/issues/9221">issue 9221</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9238">issue 9238</a>), changing its proxy and TLS
-      verification settings (<a href="https://github.com/qoretechnologies/qore/issues/9209">issue 9209</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9280">issue 9280</a>), and reaching credentials through
-      option hashes, request info, derived clients, and ping operations
-      (<a href="https://github.com/qoretechnologies/qore/issues/9235">issue 9235</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9242">issue 9242</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9261">issue 9261</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9309">issue 9309</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/9339">issue 9339</a>).
-    - \c qlib wrappers returning gated URLs
-      (<a href="https://github.com/qoretechnologies/qore/issues/9205">issue 9205</a>).
-    - Dropping, truncating, or clearing lent \c SqlUtil tables
-      (<a href="https://github.com/qoretechnologies/qore/issues/9340">issue 9340</a>), \c sqlutil_lend_datasource()
-      handing out live table description objects that outlive the lend
-      (<a href="https://github.com/qoretechnologies/qore/issues/9347">issue 9347</a>), and sandbox-declared
-      \c SqlUtil \c AbstractTable subclasses altering the SQL generated for a host-owned table
-      (<a href="https://github.com/qoretechnologies/qore/issues/9355">issue 9355</a>).
-    - \c ml classes skipping the owner rule
-      (<a href="https://github.com/qoretechnologies/qore/issues/9139">issue 9139</a>).
-    - Lent objects and exceptions exposing host paths
-      (<a href="https://github.com/qoretechnologies/qore/issues/9162">issue 9162</a>), and a restricted borrower using
-      a lent host \c HttpServer subclass to add a TLS listener with host certificate or key files
-      (<a href="https://github.com/qoretechnologies/qore/issues/9311">issue 9311</a>).
     - Call references and builtin timers created in a lent %Program call running outside the lent-%Program rule
       (<a href="https://github.com/qoretechnologies/qore/issues/8690">issue 8690</a>).
-    - A directly lent SSH auth provider working outside its server
-      (<a href="https://github.com/qoretechnologies/qore/issues/8797">issue 8797</a>).
 
     Note: as a separate fail-closed usability limitation (not a missing security check), carried call references
     wrapped in \c SandboxBoundCallReference are over-refused to their borrower
@@ -2815,11 +2906,8 @@ authenticate();
     raises \c PERMISSION-DENIED if the code changed them, also for runtime options and data provider options that can
     change the target (any other than the options for logging, threads and timeouts), and creates the client from a
     private copy of the connection with its creator's members, so that a change that the code makes while the
-    client is created (from another thread) does not reach it.  Except for methods that explicitly enforce ownership
-    (such as @ref RestClient::RestConnection::getOAuth2Options() "RestConnection::getOAuth2Options()" and
-    @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
-    "AbstractRestConnection::processOAuth2TokenResponse()"), lending a connection object lends its configuration (see
-    @ref sandbox_lent_ownership).
+    client is created (from another thread) does not reach it.  Lending a connection object lends its configuration
+    and credentials (see @ref sandbox_lent_ownership).
 
     Code restricted from the \c FILESYSTEM domain that is lent a connection whose options or URL can name files that
     the connection's module code reads (TLS certificate, key and CA files, Kerberos keytabs and credential caches,
@@ -2882,35 +2970,17 @@ authenticate();
     the data provider does not get the token
     (<a href="https://github.com/qoretechnologies/qore/issues/7887">issue 7887</a>).
 
-    A table, database, mapper, bulk operation or schema object of \c SqlUtil and the modules that use it, which the
-    host creates on a datasource of its own and hands to other code, gives that code the connection (the datasource,
-    whose credentials are the host's, statements and SQL text on it) only if the code may take the connection of an
-    object that it does not own: code that only sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY
-    "QSEL_CODE_SAFETY" govern and that is not restricted from external information keeps using the host's
-    connections, as trusted code without a sandbox does, while such code restricted from external information
-    (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN"), with or without a
-    sandbox, code of a sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION", and
-    any tenant, also one that a trusted build hides (see @ref Qore::SandboxManager::createTrustedBuildCall()
-    "SandboxManager::createTrustedBuildCall()"), are refused (\c PERMISSION-DENIED; see
-    @ref sqlutil_sandbox_connection_host_secrets; <a href="https://github.com/qoretechnologies/qore/issues/9322">issue
-    9322</a>).  A datasource that the host lends to the code's %Program with @ref SqlUtil::sqlutil_lend_datasource()
-    "sqlutil_lend_datasource()" is the code's own until the host returns it, so the objects on it give the code the
-    connection, unless it is restricted from database access.  A tenant at the enforcement level
-    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (a sandbox with an isolation domain) gets no connection of an object
-    that other code, such as the host, created on a datasource that the tenant opened itself, as no creator of the
-    datasource is recorded at that level (it fails closed); the objects that the tenant creates on its own datasource
-    still give it the connection.
-
-    The exception for code-safety code is decided by the sandbox and isolation domain of the code that runs, not by
-    restricted code that calls it (for which @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"
-    is @ref True), which is a known limit: a closure that code governed only by sandboxes at the enforcement level
-    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" and not restricted from external information created gets the
-    connection of the host's objects also when a tenant calls it, as the closure's own %Program and sandbox govern its
-    code, which has no isolation domain; such a closure gives the tenant what it returns, and acts on the objects that
-    the tenant passes it, also a table that the host lent the tenant: the host's datasource, its password, statements
-    and the other routes above, while SQL text that the closure gives through a lent
-    @ref DbDataProvider::DbDataProvider "DbDataProvider" is refused (\c DB-SANDBOX-ERROR, see
-    @ref sqlutil_sandbox_sql_text).
+    A table, database, mapper, bulk operation or schema object of \c SqlUtil and the modules that use it, and a
+    \c DbDataProvider data provider, that the host creates on a datasource of its own and hands to other code, gives
+    that code its connection (the datasource, whose credentials are the host's, and statements on it), as lending an
+    object lends everything that it holds (see @ref sandbox_lent_ownership).  Code restricted from the \c DATABASE
+    domain still gets no datasource and runs no SQL through such an object, and SQL text is decided by the sandbox SQL
+    text policy of the code that gives it, not by who owns the connection: a borrower whose sandbox refuses SQL text
+    (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") gets
+    \c DB-SANDBOX-ERROR for it on the lent object's datasource as on its own (see @ref sandbox_raw_sql and
+    @ref sqlutil_sandbox_sql_text).  A host that must keep SQL text or the datasource's credentials from a tenant
+    therefore refuses SQL text in the tenant's sandbox and lends it no object on that datasource, or runs the
+    operations for it.
 
     @since %Qore 3.0
 
@@ -2930,12 +3000,8 @@ authenticate();
       (\c qore_caller_may_receive_host_secrets()) returns @ref False in addition if the calling code is sandboxed
       (a sandboxed %Program on the way, a sandbox that governs the code, or an object or callback that sandboxed code
       created)
-    - @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" applies the same host-secrets
-      rule to non-owner callers (refusing sandboxed callers, tenants, and callers restricted from external information
-      via \c PO_NO_EXTERNAL_INFO, while allowing owners, unrestricted callers, trusted library code, and callers
-      restricted only from other domains; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>)
 
-    All three fail closed: a method of an object that the host lent (see @ref sandbox_lent_objects) lends nothing here,
+    Both fail closed: a method of an object that the host lent (see @ref sandbox_lent_objects) lends nothing here,
     so a restricted borrower gets no ambient data through it, also for the work that a lent client continues on a thread
     of the async I/O controller; the host grants access through a policy barrier
     (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") or a capability
@@ -2968,13 +3034,17 @@ authenticate();
       identity endpoint) are protected from sandboxed code only as far as the network policy of its sandbox blocks
       them, as such code can request them itself if it may connect to them
     - the process's default Kerberos credential, the default credential cache and keytab and their names, the listing
-      of the host's credential caches, the credential stores that are not files (KCM, KEYRING, API, MSLSA) and the
-      credentials and datasources that the host's SqlUtil credential resolver and deserializer give are refused
-      regardless: they are a boundary also for sandboxed code that is not restricted from external information, as
-      such code reaches them only through the library; a file-backed credential cache or keytab that the caller names
-      (\c FILE:, \c DIR:, for example \c FILE:/tmp/krb5cc_<uid> or \c /etc/krb5.keytab) is protected only as far as
-      the file system policy of its sandboxes (and a restriction from the file system) is, as such code could read the
-      file itself
+      of the host's credential caches and the credential stores that are not files (KCM, KEYRING, API, MSLSA) are
+      refused regardless, and the credentials and datasources that the host's SqlUtil credential resolver and
+      deserializer give are refused to restricted code, tenants and code that a sandbox at the enforcement level
+      @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs (SqlUtil gives them to trusted code that only
+      sandboxes that allow uncontrolled APIs govern at the enforcement level
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", as to code with no sandbox; see
+      @ref sqlutil_sandbox_connection_host_secrets): they are a boundary also for sandboxed code that is not restricted
+      from external information, as such code reaches them only through the library; a file-backed credential cache
+      or keytab that the caller names (\c FILE:, \c DIR:, for example \c FILE:/tmp/krb5cc_<uid> or
+      \c /etc/krb5.keytab) is protected only as far as the file system policy of its sandboxes (and a restriction from
+      the file system) is, as such code could read the file itself
 
     Each module has a function or method that answers for its credentials
     (@ref AwsRestClient::AwsRestClientBase::hostCredentialsAllowed() "AwsRestClientBase::hostCredentialsAllowed()",
@@ -3002,9 +3072,14 @@ authenticate();
     - \c SqlUtil restores no datasource with the credentials that the host's credential resolver
       (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()") gives,
       nor with the datasource that the host's deserializer
-      (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()") gives
-      (\c PERMISSION-DENIED), and @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()"
-      is @ref False, so data providers take no options (passwords and client secrets) from the environment
+      (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()") gives, for restricted
+      code, tenants and code that a sandbox at the enforcement level
+      @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs (\c PERMISSION-DENIED); it gives them to
+      trusted code that only sandboxes that allow uncontrolled APIs govern at the enforcement level
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", as to code with no sandbox (see
+      @ref sqlutil_sandbox_connection_host_secrets), and
+      @ref DataProvider::DataProvider::getAutoConfig() "DataProvider::getAutoConfig()" is @ref False, so data providers
+      take no options (passwords and client secrets) from the environment
     - the proxy of the environment is given without its user name and password
       (@ref HttpClientIo::get_proxy_url_from_environment() "get_proxy_url_from_environment()", also for
       @ref UrlDownloader::UrlDownloader "UrlDownloader")
@@ -3119,44 +3194,17 @@ authenticate();
       file location handlers use to reach the file, and the @ref Qore::Dir "Dir" object of its
       @ref ConnectionProvider::AbstractConnection::get() "get()"
 
-    @subsubsection sandbox_sensitive_members_3_0_limits 3.0 State and Limits (Sensitive Members)
+    @subsubsection sandbox_credential_masking 3.0 State and Limits (Credential Masking)
 
-    There is no \c sensitive member modifier in %Qore 3.0
-    (<a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  For borrowers restricted when
-    their code is parsed, non-public members of a lent object of a trusted class are already hidden (they are not
-    formatted, serialized, or set by deserialization, and a borrower's subclass cannot reach them; see
-    @ref sandbox_lent_object_private_access "private access to lent objects" and
-    @ref sandbox_lent_objects "Objects That the Host Lends"); applying the same reflection member-access
-    check when restrictions are added to a %Program after parsing with
+    The secrets that a lent object holds are given to the code that holds it (see @ref sandbox_lent_ownership); what
+    keeps them from the people and code that read logs, user interfaces, events and exception text is masking: library
+    code masks the credentials of the connection URLs and the connection options declared \c sensitive that it writes
+    there, also when the code that a connection is lent to writes them.  The non-public members of a lent object of a
+    trusted class are not reached by restricted code, as encapsulation of the class rather than a rule of ownership
+    (see @ref sandbox_lent_object_private_access "private access to lent objects"); applying the same reflection
+    member-access check when restrictions are added to a %Program after parsing with
     @ref Qore::Program::setParseOptions() "Program::setParseOptions()" (where reflection can otherwise return the
-    private member) is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9366">issue 9366</a>.  The
-    gap in 3.0 is that the language has no parser keyword or member-level access control that hides secrets stored in
-    public members (such as \c ConnectionProvider::AbstractConnection's public \c url, \c urlh, \c real_url, \c opts,
-    and \c orig_opts), public getters (such as \c getConfigHash(), <tt>getInfo({"with_passwords": True})</tt>, and
-    \c getUrl()), or string formatting of the object (\c %%y and \c %%N) from borrowers.  The gap issues linked in
-    this section are open at the time of writing.
-
-    Secret reads on lent objects are refused only where a class explicitly enforces an owner or secret check (such as
-    the \c qlib classes calling @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()"
-    described in @ref sandbox_owner_model_3_0_limits).  Owner checks on core C++ credential and URL getters are
-    tracked for @ref Qore::HTTPClient "HTTPClient" in
-    <a href="https://github.com/qoretechnologies/qore/issues/9258">issue 9258</a> and for
-    @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" in
-    <a href="https://github.com/qoretechnologies/qore/issues/9173">issue 9173</a>, while
-    @ref Qore::FtpClient "FtpClient" (\c getPassword(), \c getURL()) performs no owner check.  Among external binary
-    modules audited at the time of writing, credential, key, or URL/configuration getters without an explicit owner
-    check were found in \c ssh2 (\c SSH2Base::getPassword()), \c ssh (\c SshKey::getPrivateKeyString(),
-    \c VirtualSshAuthProvider::getOptions(), \c AbstractSshServerConnection::getServerConfig()), \c zmq
-    (\c ZSocket::getOption() for \c ZMQ_PLAIN_PASSWORD and \c ZMQ_CURVE_SECRETKEY), \c jni (Java \c HTTPClient and
-    \c AbstractDatasource wrappers), \c oracle (\c OracleExtensions datasource getters), \c xml (\c XmlRpcClient,
-    \c SoapClient, and \c WebDavClient inheriting @ref Qore::HTTPClient "HTTPClient"), \c grpc
-    (\c SalesforcePubSubClient), \c v8 (\c TypeScriptAppRestConnection / \c TypeScriptAppRestClient), \c nats
-    (\c NatsConnection::getConnectedUrl(), \c getServers(), \c getConnectionInfo()), and \c git
-    (\c GitRepository::configGet()); \c amqp's C++ \c AmqpConnection stores credentials in private state with no
-    public getter (though \c ConnectionProvider subclasses across external modules still inherit
-    \c AbstractConnection's public \c url and \c opts members under
-    <a href="https://github.com/qoretechnologies/qore/issues/8544">issue 8544</a>).  Other external modules have not
-    been audited for borrower access to stored credentials.
+    private member) is tracked in <a href="https://github.com/qoretechnologies/qore/issues/9366">issue 9366</a>.
 
     Open credential-masking and sensitive-data gaps at the time of writing (the linked issue records the current state
     of each):
@@ -3169,18 +3217,12 @@ authenticate();
       @ref HttpServer::http_mask_value() "http_mask_value()" / @ref HttpServer::http_mask_url() "http_mask_url()" to
       additional sensitive key names and scheme-less connection strings is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/9193">issue 9193</a>.
-    - Redacting sensitive option values from \c SalesforceRestClient option validation errors (which can otherwise
-      echo configured and supplied credentials into exception text and logs) is tracked in
-      <a href="https://github.com/qoretechnologies/qore/issues/9187">issue 9187</a>.
     - Removing Salesforce session IDs and login request bodies containing credentials from \c module-xml client logs
       (\c SalesforceSoapClient and \c SoapClient) is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/9302">issue 9302</a>.
     - Masking remaining \c qlib log sites that write unmasked exception strings carrying request URLs, headers, or
       credentials is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>.
-
-    See @ref sandbox_owner_model_3_0_limits for the guidance against lending credential-holding objects to untrusted
-    code.
 
     @since %Qore 3.0
 
@@ -3265,13 +3307,36 @@ pgm.setTempDir(tmp);
     of the external-information domain that it uses itself are not refused.  A call made where no %Program of the
     borrower is on the stack (from a thread of module code that runs for it) gives no %Program's information.  The
     rule also applies in nested calls into other lent %Programs; every other check of the %Program's code (its file
-    system and network access, for example) and the host's own calls into the %Program are unchanged.
+    system and network access, for example) and the host's own calls into the %Program are unchanged, except for a
+    %Program that module code created, whose own sandbox adds to the caller's (see below).
+
+    A %Program that module code creates (with <tt>new Program</tt> or a child %Program, also one that such a %Program
+    creates) is lent to every caller of the module in the same way, without a call of the %Program object's methods:
+    the methods, closures and destructors of its objects, and its call references, answer for the code that uses them
+    when that code is restricted from external information, also when the module keeps and hands them out.  The module's
+    own privileges do not follow such a %Program (it does not inherit \c PO_IN_MODULE), and a sandbox of its own (a
+    @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of the caller instead of replacing it, whatever the
+    caller is (a caller without a sandbox changes nothing): the file system and network access of its code stay within
+    what the caller's own sandbox allows.  When code of a caller that is restricted from external information calls the
+    module again from inside such a call, as an event dispatcher that runs the callback of another tenant does, the
+    call answers for the caller that makes it, not for the one that started the first call.  The global variable
+    initializers and the top-level code of such a %Program answer for the %Program itself, as the host's code does, but
+    restricted code cannot make them run: a %Program that module code creates while it serves restricted code takes its
+    restrictions, and module code that adds code to its %Program for such a caller is refused
+    (\c SANDBOX-ACCESS-ERROR).
+    A %Program that C++ code of a binary module creates with the constructors of the
+    <tt>QoreProgram</tt> class (<tt>QoreProgram()</tt>, <tt>QoreProgram(int64)</tt>) has no creator and is not
+    recognized, whichever code calls it; one that module code creates through the %Program class is.  While such a call
+    runs for a sandboxed caller whose sandbox governs the call alone, the threads that
+    \c cancel_thread() called by the %Program's code may cancel are those of the caller's scope, not those of the
+    %Program.
 
     Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
     reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
     the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
-    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    returns.  A %Program that module code created (above) is the exception: all calls of its objects, closures and call
+    references answer for the code that makes them.  A value that the borrower fetches by name from a global variable of the %Program
     (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
     @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
     @ref Qore::ProgramControl "ProgramControl", and

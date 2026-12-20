@@ -1277,7 +1277,7 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                     on_event(event_type, data);
                     dispatchCallbacks(event_type, data);
                 } catch (hash<ExceptionInfo> ex) {
-                    logDebug("Error parsing SSE event: %s: %s", ex.err, ex.desc);
+                    logDebug("Error parsing SSE event: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -1317,7 +1317,8 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                 cb(event_type, data);
             } catch (hash<ExceptionInfo> ex) {
                 # one bad handler must not tear down a subscription the caller relies on
-                logDebug("A2A event callback for %y threw: %s: %s", event_type, ex.err, ex.desc);
+                logDebug("A2A event callback for %y threw: %s: %s", event_type, ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }

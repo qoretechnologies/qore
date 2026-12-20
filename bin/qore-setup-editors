@@ -1,0 +1,391 @@
+#!/bin/bash
+# qore-setup-editors — Configure Qore syntax highlighting and QLS (LSP) for local editors
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: qore-setup-editors [OPTIONS]
+
+Configure Qore filetype detection, syntax highlighting, and QLS (LSP) support
+for your installed editors (Emacs 29+, Neovim, Classic Vim, Helix, Kate, Zed).
+
+Options:
+  --all        Configure all detected installed editors (default)
+  --emacs      Configure Emacs 29+ (qore-ts-mode + tree-sitter + eglot/qls)
+  --neovim     Configure Neovim (tree-sitter + native qls LSP)
+  --vim        Configure Classic Vim (syntax, ftdetect, indent, ftplugin)
+  --helix      Configure Helix (tree-sitter + qls)
+  --kate       Configure KDE Kate (KSyntaxHighlighting + LSP Client with qls)
+  --zed        Stage a ready-to-install Zed dev extension in ~/.local/share/qore/zed-qore
+  --dry-run    Show what would be done without modifying any files
+  -h, --help   Show this help message
+
+Environment overrides:
+  QORE_EDITORS_DIR      Path to Qore editor integrations (default: auto-detected)
+  QORE_TREESITTER_DIR   Path to tree-sitter-qore grammar (default: auto-detected)
+  CC                    C compiler for building the tree-sitter grammar (default: cc)
+EOF
+}
+
+DRY_RUN=0
+WANT_ALL=1
+WANT_EMACS=0
+WANT_NEOVIM=0
+WANT_VIM=0
+WANT_HELIX=0
+WANT_KATE=0
+WANT_ZED=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --all)     WANT_ALL=1 ;;
+        --emacs)   WANT_ALL=0; WANT_EMACS=1 ;;
+        --neovim)  WANT_ALL=0; WANT_NEOVIM=1 ;;
+        --vim)     WANT_ALL=0; WANT_VIM=1 ;;
+        --helix)   WANT_ALL=0; WANT_HELIX=1 ;;
+        --kate)    WANT_ALL=0; WANT_KATE=1 ;;
+        --zed)     WANT_ALL=0; WANT_ZED=1 ;;
+        --dry-run) DRY_RUN=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *)
+            echo "qore-setup-editors: unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
+
+if [ "$WANT_ALL" -eq 1 ]; then
+    command -v emacs >/dev/null 2>&1 && WANT_EMACS=1
+    command -v nvim  >/dev/null 2>&1 && WANT_NEOVIM=1
+    command -v vim   >/dev/null 2>&1 && WANT_VIM=1
+    command -v hx    >/dev/null 2>&1 && WANT_HELIX=1
+    command -v kate  >/dev/null 2>&1 && WANT_KATE=1
+    (command -v zed >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/zed" ]) && WANT_ZED=1
+fi
+
+if [ $((WANT_EMACS + WANT_NEOVIM + WANT_VIM + WANT_HELIX + WANT_KATE + WANT_ZED)) -eq 0 ]; then
+    echo "No supported editors (emacs, nvim, vim, hx, kate, zed) found on PATH."
+    echo "Pass --emacs, --neovim, --vim, --helix, --kate, or --zed to configure explicitly."
+    exit 0
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+find_dir() {
+    local override="$1"
+    shift
+    if [ -n "$override" ] && [ -d "$override" ]; then
+        echo "$override"
+        return 0
+    fi
+    for candidate in "$@"; do
+        if [ -d "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+EDITORS_DIR="$(find_dir "${QORE_EDITORS_DIR:-}" \
+    "${SCRIPT_DIR}/../contrib/editors" \
+    "${SCRIPT_DIR}/../share/qore/editors" \
+    "/usr/share/qore/editors" \
+    "/usr/local/share/qore/editors")" || {
+    echo "qore-setup-editors: could not find Qore editors directory (set QORE_EDITORS_DIR)" >&2
+    exit 1
+}
+
+GRAMMAR_DIR=""
+if [ $((WANT_EMACS + WANT_NEOVIM + WANT_HELIX + WANT_ZED)) -gt 0 ]; then
+    GRAMMAR_DIR="$(find_dir "${QORE_TREESITTER_DIR:-}" \
+        "${SCRIPT_DIR}/../modules/astparser/grammars/tree-sitter-qore" \
+        "${SCRIPT_DIR}/../share/qore/treesitter/tree-sitter-qore" \
+        "/usr/share/qore/treesitter/tree-sitter-qore" \
+        "/usr/local/share/qore/treesitter/tree-sitter-qore")" || {
+        echo "qore-setup-editors: could not find tree-sitter-qore grammar directory." >&2
+        echo "Install libqore-dev (Debian/Ubuntu) or qore-devel (Fedora/openSUSE), or set QORE_TREESITTER_DIR." >&2
+        exit 1
+    }
+fi
+
+run_cmd() {
+    if [ "$DRY_RUN" -eq 1 ]; then
+        printf '[dry-run] %s\n' "$*"
+    else
+        "$@"
+    fi
+}
+
+# Replace or append a marked block in a config file idempotently
+upsert_block() {
+    local file="$1"
+    local begin_marker="$2"
+    local end_marker="$3"
+    local content="$4"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[dry-run] update ${file} (${begin_marker} ... ${end_marker})"
+        return 0
+    fi
+
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "qore-setup-editors: python3 is required to update ${file}" >&2
+        exit 1
+    fi
+
+    mkdir -p "$(dirname "$file")"
+    python3 - "$file" "$begin_marker" "$end_marker" "$content" <<'PY'
+import os, sys
+
+path, begin, end, block = sys.argv[1:5]
+new_section = f"{begin}\n{block.rstrip()}\n{end}\n"
+
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+else:
+    text = ""
+
+start_idx = text.find(begin)
+end_idx = text.find(end)
+if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+    after_end = end_idx + len(end)
+    if after_end < len(text) and text[after_end] == "\n":
+        after_end += 1
+    updated = text[:start_idx] + new_section + text[after_end:]
+else:
+    sep = "\n" if text and not text.endswith("\n") else ""
+    if text and not text.endswith("\n\n"):
+        sep += "\n"
+    updated = text + sep + new_section
+
+with open(path, "w", encoding="utf-8") as f:
+    f.write(updated)
+PY
+}
+
+# Build tree-sitter-qore shared library once if any tree-sitter editor is selected
+TS_LIB=""
+TMP_DIR=""
+cleanup() {
+    if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then
+        rm -rf "$TMP_DIR"
+    fi
+}
+trap cleanup EXIT
+
+case "$(uname -s)" in
+    Darwin) SHLIB_EXT="dylib"; SHLIB_FLAGS="-dynamiclib" ;;
+    *)      SHLIB_EXT="so";    SHLIB_FLAGS="-shared" ;;
+esac
+
+if [ $((WANT_EMACS + WANT_NEOVIM + WANT_HELIX)) -gt 0 ]; then
+    CC_BIN="${CC:-cc}"
+    if ! command -v "$CC_BIN" >/dev/null 2>&1; then
+        echo "qore-setup-editors: C compiler '$CC_BIN' not found (required to build tree-sitter-qore)" >&2
+        exit 1
+    fi
+    TMP_DIR="$(mktemp -d)"
+    TS_LIB="${TMP_DIR}/libtree-sitter-qore.${SHLIB_EXT}"
+    echo "Building tree-sitter-qore grammar from ${GRAMMAR_DIR}..."
+    run_cmd "$CC_BIN" $SHLIB_FLAGS -fPIC -O2 \
+        -I"${GRAMMAR_DIR}/src" \
+        "${GRAMMAR_DIR}/src/parser.c" \
+        "${GRAMMAR_DIR}/src/scanner.c" \
+        -o "$TS_LIB"
+fi
+
+if [ "$WANT_EMACS" -eq 1 ]; then
+    echo "Configuring Emacs (qore-ts-mode + tree-sitter + eglot/qls)..."
+    EMACS_DIR="${HOME}/.emacs.d"
+    run_cmd mkdir -p "${EMACS_DIR}/lisp" "${EMACS_DIR}/tree-sitter"
+    run_cmd cp "${EDITORS_DIR}/emacs/qore-ts-mode.el" "${EMACS_DIR}/lisp/qore-ts-mode.el"
+    run_cmd cp "$TS_LIB" "${EMACS_DIR}/tree-sitter/libtree-sitter-qore.${SHLIB_EXT}"
+
+    if [ -f "${HOME}/.emacs" ] && [ ! -f "${EMACS_DIR}/init.el" ]; then
+        EMACS_INIT="${HOME}/.emacs"
+    else
+        EMACS_INIT="${EMACS_DIR}/init.el"
+    fi
+    upsert_block "$EMACS_INIT" \
+        ";; >>> qore-ts-mode >>>" \
+        ";; <<< qore-ts-mode <<<" \
+        "(add-to-list 'load-path (expand-file-name \"lisp\" user-emacs-directory))
+(require 'qore-ts-mode)"
+    echo "  Installed qore-ts-mode.el, libtree-sitter-qore.${SHLIB_EXT}, and updated ${EMACS_INIT}"
+fi
+
+if [ "$WANT_NEOVIM" -eq 1 ]; then
+    echo "Configuring Neovim (tree-sitter + native qls LSP)..."
+    NVIM_CFG="${XDG_CONFIG_HOME:-${HOME}/.config}/nvim"
+    NVIM_PACK="${NVIM_CFG}/pack/qore/start/qore"
+    run_cmd mkdir -p "${NVIM_PACK}" "${NVIM_CFG}/parser" "${NVIM_CFG}/queries/qore"
+    run_cmd cp -R "${EDITORS_DIR}/neovim/ftdetect" "${NVIM_PACK}/"
+    run_cmd cp -R "${EDITORS_DIR}/neovim/lua" "${NVIM_PACK}/"
+    run_cmd cp -R "${EDITORS_DIR}/neovim/plugin" "${NVIM_PACK}/"
+    run_cmd cp "$TS_LIB" "${NVIM_CFG}/parser/qore.${SHLIB_EXT}"
+    run_cmd cp "${GRAMMAR_DIR}/queries/"*.scm "${NVIM_CFG}/queries/qore/"
+    echo "  Installed Neovim package in ${NVIM_PACK}, parser/qore.${SHLIB_EXT}, and queries/qore/"
+fi
+
+if [ "$WANT_VIM" -eq 1 ]; then
+    echo "Configuring Classic Vim (syntax, ftdetect, indent, ftplugin)..."
+    VIM_PACK="${HOME}/.vim/pack/qore/start/qore"
+    run_cmd mkdir -p "${VIM_PACK}"
+    run_cmd cp -R "${EDITORS_DIR}/vim/ftdetect" "${VIM_PACK}/"
+    run_cmd cp -R "${EDITORS_DIR}/vim/ftplugin" "${VIM_PACK}/"
+    run_cmd cp -R "${EDITORS_DIR}/vim/syntax" "${VIM_PACK}/"
+    run_cmd cp -R "${EDITORS_DIR}/vim/indent" "${VIM_PACK}/"
+    upsert_block "${HOME}/.vimrc" \
+        "\" >>> qore >>>" \
+        "\" <<< qore <<<" \
+        "filetype plugin indent on
+syntax enable"
+    echo "  Installed Vim package in ${VIM_PACK} and updated ${HOME}/.vimrc"
+fi
+
+if [ "$WANT_HELIX" -eq 1 ]; then
+    echo "Configuring Helix (tree-sitter + qls)..."
+    HX_CFG="${XDG_CONFIG_HOME:-${HOME}/.config}/helix"
+    run_cmd mkdir -p "${HX_CFG}/runtime/grammars" "${HX_CFG}/runtime/queries/qore"
+    run_cmd cp "$TS_LIB" "${HX_CFG}/runtime/grammars/qore.${SHLIB_EXT}"
+    run_cmd cp "${GRAMMAR_DIR}/queries/"*.scm "${HX_CFG}/runtime/queries/qore/"
+    HX_LANG_CONTENT="$(cat "${EDITORS_DIR}/helix/languages.toml")"
+    upsert_block "${HX_CFG}/languages.toml" \
+        "# >>> qore >>>" \
+        "# <<< qore <<<" \
+        "${HX_LANG_CONTENT}"
+    echo "  Installed Helix grammar, queries/qore/, and updated ${HX_CFG}/languages.toml"
+fi
+
+if [ "$WANT_KATE" -eq 1 ]; then
+    echo "Configuring KDE Kate (KSyntaxHighlighting + LSP Client with qls)..."
+    KATE_SYNTAX_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/org.kde.syntax-highlighting/syntax"
+    run_cmd mkdir -p "${KATE_SYNTAX_DIR}"
+    run_cmd cp "${EDITORS_DIR}/kate/qore.xml" "${KATE_SYNTAX_DIR}/qore.xml"
+    echo "  Installed KSyntaxHighlighting grammar to ${KATE_SYNTAX_DIR}/qore.xml"
+    KATE_LSP_CFG="${XDG_CONFIG_HOME:-${HOME}/.config}/kate/lspclient/settings.json"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[dry-run] merge ${EDITORS_DIR}/kate/lspclient-settings.json into ${KATE_LSP_CFG}"
+    else
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "qore-setup-editors: python3 is required to update ${KATE_LSP_CFG}" >&2
+            exit 1
+        fi
+        mkdir -p "$(dirname "$KATE_LSP_CFG")"
+        python3 - "$KATE_LSP_CFG" "${EDITORS_DIR}/kate/lspclient-settings.json" <<'PY'
+import json, os, sys
+
+dest_path, src_path = sys.argv[1:3]
+with open(src_path, "r", encoding="utf-8") as f:
+    src = json.load(f)
+
+if os.path.exists(dest_path):
+    with open(dest_path, "r", encoding="utf-8") as f:
+        dest = json.load(f)
+else:
+    dest = {}
+
+servers = dest.setdefault("servers", {})
+for name, srv_cfg in src.get("servers", {}).items():
+    existing = servers.get(name)
+    if isinstance(existing, dict) and isinstance(srv_cfg, dict):
+        # Preserve any user-customized keys inside servers.<name>
+        merged = dict(srv_cfg)
+        merged.update(existing)
+        servers[name] = merged
+    else:
+        servers[name] = srv_cfg
+
+with open(dest_path, "w", encoding="utf-8") as f:
+    json.dump(dest, f, indent=2)
+    f.write("\n")
+PY
+    fi
+    echo "  Merged QLS server config into ${KATE_LSP_CFG}"
+    KATERC="${XDG_CONFIG_HOME:-${HOME}/.config}/katerc"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[dry-run] enable lspclientplugin=true in ${KATERC}"
+    else
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "qore-setup-editors: python3 is required to update ${KATERC}" >&2
+            exit 1
+        fi
+        mkdir -p "$(dirname "$KATERC")"
+        python3 - "$KATERC" <<'PY'
+import os, re, sys
+
+path = sys.argv[1]
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines(keepends=True)
+else:
+    lines = []
+
+# Edit [Plugins] in-place while preserving all comments, blank lines, and other sections
+in_plugins = False
+found_section = False
+found_key = False
+insert_idx = None
+
+for idx, line in enumerate(lines):
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        if in_plugins and not found_key:
+            insert_idx = idx
+            break
+        if stripped == "[Plugins]":
+            in_plugins = True
+            found_section = True
+        else:
+            in_plugins = False
+    elif in_plugins and re.match(r"^lspclientplugin\s*=", stripped):
+        lines[idx] = "lspclientplugin=true\n"
+        found_key = True
+        break
+
+if not found_key:
+    if found_section:
+        if insert_idx is None:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append("lspclientplugin=true\n")
+        else:
+            lines.insert(insert_idx, "lspclientplugin=true\n")
+    else:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        if lines and lines[-1].strip() != "":
+            lines.append("\n")
+        lines.append("[Plugins]\n")
+        lines.append("lspclientplugin=true\n")
+
+with open(path, "w", encoding="utf-8") as f:
+    f.writelines(lines)
+PY
+    fi
+    echo "  Enabled lspclientplugin in ${KATERC}"
+fi
+
+if [ "$WANT_ZED" -eq 1 ]; then
+    echo "Staging Zed dev extension (tree-sitter-qore + qls)..."
+    ZED_EXT="${XDG_DATA_HOME:-${HOME}/.local/share}/qore/zed-qore"
+    run_cmd mkdir -p "${ZED_EXT}/languages/qore" "${ZED_EXT}/src"
+    run_cmd cp "${EDITORS_DIR}/zed/extension.toml" "${ZED_EXT}/extension.toml"
+    run_cmd cp "${EDITORS_DIR}/zed/Cargo.toml" "${ZED_EXT}/Cargo.toml"
+    run_cmd cp "${EDITORS_DIR}/zed/src/lib.rs" "${ZED_EXT}/src/lib.rs"
+    run_cmd cp "${EDITORS_DIR}/zed/languages/qore/config.toml" "${ZED_EXT}/languages/qore/config.toml"
+    run_cmd cp "${GRAMMAR_DIR}/queries/"*.scm "${ZED_EXT}/languages/qore/"
+    echo "  Staged Zed dev extension in ${ZED_EXT}"
+    echo "  In Zed, run 'zed: install dev extension' and select ${ZED_EXT}"
+fi
+
+if ! command -v qls >/dev/null 2>&1; then
+    echo "Note: 'qls' was not found on PATH; install Qore 3.0+ (qore-misc-tools) for LSP features."
+fi
+echo "Done."

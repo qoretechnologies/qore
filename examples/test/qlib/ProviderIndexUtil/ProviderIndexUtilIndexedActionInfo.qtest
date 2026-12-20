@@ -1,0 +1,152 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires json
+%requires yaml
+%requires DataProvider
+%requires CsvUtil
+%requires ProviderIndex
+%requires ProviderIndexUtil
+%requires Mime
+%requires ../../ProviderIndexTestHelper.qm
+
+%exec-class ProviderIndexUtilIndexedActionInfoTest
+
+#! a string type that records whether its description was read as static metadata
+class GuardType inherits QoreStringDataType {
+    public {
+        static list<bool> static_reads = ();
+    }
+
+    hash<DataTypeInfo> getInfo(*bool simple) {
+        push static_reads, DataProviderStaticMetadataHelper::get();
+        return QoreStringDataType::getInfo(simple);
+    }
+}
+
+#! ProviderIndexUtil::getIndexedActionInfo() gives registered actions in the form of indexed actions (qore#9560)
+public class ProviderIndexUtilIndexedActionInfoTest inherits QUnit::Test {
+    constructor() : Test("ProviderIndexUtilIndexedActionInfoTest", "1.0", \ARGV) {
+        addTestCase("the Csv actions in their indexed form", \csvTest());
+        addTestCase("no actions", \emptyTest());
+        addTestCase("the order of the actions is kept", \orderTest());
+        addTestCase("code restricted from loading modules or from reflection", \restrictedTest());
+        addTestCase("dynamic callbacks are not run", \staticMetadataTest());
+        set_return_value(main());
+    }
+
+    #! returns a value without its members that have no value and without the unique keys of types
+    private static auto normalize(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: normalize($1.value)}, v.pairIterator(),
+                    exists $1.value && $1.key != "unique_key";
+            case NT_LIST:
+                return map normalize($1), v;
+        }
+        return v;
+    }
+
+    #! returns a value with its hash members sorted, as their order is not part of the content
+    private static auto sortKeys(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1: sortKeys(v{$1})}, sort(keys v);
+            case NT_LIST:
+                return map sortKeys($1), v;
+        }
+        return v;
+    }
+
+    csvTest() {
+        list<hash<auto>> converted = ProviderIndexUtil::getIndexedActionInfo(
+            DataProviderActionCatalog::getActions("Csv"));
+        assertEq(5, converted.size());
+        # plain data: no type objects or callbacks
+        list<hash<auto>> from_json = parse_json(make_json(converted));
+        assertEq(converted.size(), from_json.size());
+        assertEq(converted.size(), parse_yaml(make_yaml(converted)).size());
+        foreach hash<auto> action in (converted) {
+            assertFalse(action.hasKey("get_dynamic_options"), action.action);
+            assertFalse(action.hasKey("output_type"), action.action);
+            foreach hash<auto> option in (action.options.pairIterator()) {
+                assertFalse(option.value.hasKey("type"), action.action + "/" + option.key + ": no type object");
+                assertEq(NT_HASH, option.value.type_info.typeCode(), action.action + "/" + option.key);
+            }
+        }
+        # the same content as the indexed actions of the app
+        TmpDir dir("indexed-action-info-");
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir.path, True);
+        on_exit restore_index_dir();
+        ProviderIndex::createDataProviderIndex(NOTHING, dir.path, <ProviderIndexCreateOptions>{
+            "load_known_factories": False,
+            "load_typescript_actions": False,
+            "workers": 0,
+            "apps": ("Csv",),
+        });
+        ProviderIndexUtil::reloadIndex();
+        *list<hash<auto>> indexed = ProviderIndexUtil::tryGetActionMetadataForApp("Csv");
+        assertEq(5, indexed.size(), "the index has the Csv actions");
+        hash<string, hash<auto>> by_name = map {$1.action: $1}, indexed;
+        foreach hash<auto> action in (converted) {
+            assertEq(sortKeys(normalize(by_name{action.action})), sortKeys(normalize(action)), action.action);
+        }
+    }
+
+    emptyTest() {
+        assertEq((), ProviderIndexUtil::getIndexedActionInfo());
+        assertEq((), ProviderIndexUtil::getIndexedActionInfo(()));
+    }
+
+    orderTest() {
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions("Csv");
+        list<string> order = map $1.action, actions;
+        assertEq(order, map $1.action, ProviderIndexUtil::getIndexedActionInfo(actions));
+        assertEq(reverse(order), map $1.action, ProviderIndexUtil::getIndexedActionInfo(reverse(actions)));
+    }
+
+    restrictedTest() {
+        foreach string directive in (("%no-modules", "%no-reflection")) {
+            Program pgm(PO_NEW_STYLE);
+            pgm.parse("%modern\n%requires ProviderIndexUtil\n" + directive + "\n"
+                "string sub t() { try { "
+                "ProviderIndexUtil::getIndexedActionInfo(({\"app\": \"a\", \"action\": \"b\"},)); "
+                "return \"converted\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", "restricted");
+            assertEq("PERMISSION-DENIED", pgm.callFunction("t"), directive);
+        }
+    }
+
+    #! the option types are read as static metadata, as when the index is created, and only during the conversion
+    staticMetadataTest() {
+        string app = "IndexedActionInfoGuard" + get_random_string(8);
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": "Indexed action info guard",
+            "short_desc": "Indexed action info guard fixture",
+            "desc": "Indexed action info guard fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "guard.svg",
+        });
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app, "action": "guarded", "path": "/guarded", "display_name": "Guarded",
+            "short_desc": "Guarded", "desc": "Guarded", "action_code": DPAT_API,
+            "options": DataProviderActionCatalog::getActionOptionFromFields({
+                "value": new QoreDataField({"name": "value", "type": new GuardType()}),
+            }),
+        });
+        GuardType::static_reads = ();
+        list<hash<auto>> converted = ProviderIndexUtil::getIndexedActionInfo(
+            DataProviderActionCatalog::getActions(app));
+        assertEq(("guarded",), map $1.action, converted);
+        assertEq("string", converted[0].options.value.type_info.name, "the option's type is described");
+        assertTrue(GuardType::static_reads.size() > 0, "the option's type was read");
+        assertEq((), (select GuardType::static_reads, !$1), "every read was static metadata");
+        assertFalse(DataProviderStaticMetadataHelper::get(), "the thread is not marked afterwards");
+    }
+}

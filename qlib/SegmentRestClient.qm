@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module SegmentRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Twilio Segment REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -64,6 +64,10 @@ module SegmentRestClient {
     - @ref SegmentRestClient::SegmentRestConnection "SegmentRestConnection"
 
     @section segmentrestclientrelnotes Release Notes
+
+    @subsection segmentrestclientv1_1 SegmentRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection segmentrestclientv1_0 SegmentRestClient v1.0
     - initial release
@@ -136,7 +140,7 @@ public class SegmentRestClientBase {
         }
 
         # Build API URL from region
-        rv.url = getApiUrl(region);
+        rv.url = RestConnection::selectEndpointUrl(opts.url, getApiUrl(region), (getApiUrl(DefaultRegion),));
 
         # Set Bearer token authentication
         if (rv.apikey) {
@@ -306,9 +310,14 @@ public class SegmentRestConnection inherits RestClient::RestConnection {
     }
 
     #! creates the SegmentRestConnection object
+    /** The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
+    */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                SegmentRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes, options) {
     }
 
     #! creates the SegmentRestConnection object
@@ -323,7 +332,7 @@ public class SegmentRestConnection inherits RestClient::RestConnection {
             ? "segment://eu1.api.segmentapis.com"
             : "segment://api.segmentapis.com";
         return config + {
-            "url": url,
+            "url": RestConnection::selectEndpointUrl(config.url, url, (DefaultConnectionUrl,), config.name),
         };
     }
 
@@ -365,8 +374,10 @@ public class SegmentRestConnection inherits RestClient::RestConnection {
                 ? "segment://eu1.api.segmentapis.com"
                 : "segment://api.segmentapis.com";
             hash<auto> updates;
-            if (url != correct_url) {
-                updates.url = correct_url;
+            string selected_url = RestConnection::selectEndpointUrl(url, correct_url, (DefaultConnectionUrl,),
+                getName());
+            if (url != selected_url) {
+                updates.url = selected_url;
             }
             # Fix ping_path if it has a leading slash
             if (opts.ping_path =~ /^\//) {
@@ -380,14 +391,14 @@ public class SegmentRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref SegmentRestClient object
     private SegmentRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SegmentRestClient(getConnectionOptions(rtopts), !connect);
+        return new SegmentRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since SegmentRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new SegmentRestClientIo(getConnectionOptions(rtopts));
+        return new SegmentRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -117,7 +117,7 @@ public class ListDataType inherits QoreDataType {
         # entirely; the element type carries no information in that case
         AbstractDataProviderType base_soft = QoreDataType::getSoftType();
         # the element type is not guaranteed to be set; getDesc() allows for it as well
-        if (!element_type || base_soft.uniqueHash() != self.uniqueHash()) {
+        if (!element_type || get_object_unique_hash(base_soft) != get_object_unique_hash(self)) {
             return base_soft;
         }
         # hold a conversion scope and publish this type before converting the element type, so that a type shared
@@ -195,7 +195,7 @@ public class ListDataType inherits QoreDataType {
     */
     private setElementTypeIntern(AbstractDataProviderType element_type, *bool keep_name) {
         # the element type is not guaranteed to be set; getDesc() allows for it as well
-        if (self.element_type && self.element_type.uniqueHash() == element_type.uniqueHash()) {
+        if (self.element_type && get_object_unique_hash(self.element_type) == get_object_unique_hash(element_type)) {
             return;
         }
         # the name was generated either from the %Qore type or from the element type's name; regenerate it the

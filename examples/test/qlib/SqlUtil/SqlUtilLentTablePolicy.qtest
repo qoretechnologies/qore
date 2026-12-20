@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Lending a table authorizes the borrower to everything that the table holds: the code of a tenant (with and without
+# uncontrolled APIs) that the host lends a table object or a Table wrapper of the host's datasource gets the datasource,
+# the description objects and the description hash of the table, inserts, updates and deletes its rows, resolves the
+# other tables of the connection by name and gives SQL text on the connection, through the table (tryExecRaw()) and
+# through an exec-sql provider of the host's database object.  The rules that still refuse a borrower: code restricted
+# from database access (PO_NO_DATABASE) gets neither the datasource nor the description objects of a table that it did
+# not create, gives no SQL text on its connection (PERMISSION-DENIED) and resolves no other table name
+# (TABLE-ACCESS-DENIED), and a sandbox that refuses SQL text (SandboxManager::setRawSqlAllowed(False)) refuses its code
+# SQL text on every connection (DB-SANDBOX-ERROR); both still read the rows of the lent table with the structured
+# operations of the library.  Runs on SQLite.
+
+%modern
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires DbDataProvider
+
+%exec-class SqlUtilLentTablePolicyTest
+
+class SqlUtilLentTablePolicyTest inherits QUnit::Test {
+    public {
+        #! the code of the borrowers (single-quoted: no escapes)
+        const Source = '%requires SqlUtil
+%requires DbDataProvider
+
+# the value that the call gives, or the code of its error
+hash<auto> sub result(code c) {
+    try {
+        return {"value": c()};
+    } catch (hash<ExceptionInfo> ex) {
+        return {"err": ex.err, "desc": ex.desc};
+    }
+}
+
+# the datasource of the lent table
+hash<auto> sub datasource(AbstractTable t) {
+    return result(auto sub () { return t.getDatasource(); });
+}
+
+# the datasource of the lent Table wrapper
+hash<auto> sub wrapper_datasource(Table t) {
+    return result(auto sub () { return t.getDatasource(); });
+}
+
+# the names of the column objects of the lent table
+hash<auto> sub columns(AbstractTable t) {
+    return result(auto sub () { return sort(t.describe().keys()); });
+}
+
+# the names of the columns of the description hash of the lent table
+hash<auto> sub description_hash(AbstractTable t) {
+    return result(auto sub () { return sort(keys t.getDescriptionHash().columns); });
+}
+
+# an insert, an update and a delete of a row of the lent table, and its rows afterwards
+hash<auto> sub dml(AbstractTable t) {
+    return result(auto sub () {
+        t.insert({"id": 10, "name": "ten"});
+        int updated = t.update({"name": "TEN"}, {"id": 10});
+        string name = t.selectRow({"where": {"id": 10}}).name;
+        int deleted = t.del({"id": 10});
+        return {
+            "updated": updated,
+            "name": name,
+            "deleted": deleted,
+            "rows": t.select({"columns": "id", "orderby": "id"}).id,
+        };
+    });
+}
+
+# the ids of the rows of the lent table, with a structured select
+hash<auto> sub select_ids(AbstractTable t) {
+    return result(auto sub () { return t.select({"columns": "id", "orderby": "id"}).id; });
+}
+
+# SQL text on the connection of the lent table: the number of rows of another table
+hash<auto> sub sql_text(AbstractTable t) {
+    return result(auto sub () { return t.tryExecRaw("select count(1) as c from secret_t").c[0]; });
+}
+
+# SQL text through a lent exec-sql provider: the ids of the rows of another table
+hash<auto> sub exec_sql(AbstractDataProvider prov) {
+    return result(auto sub () {
+        return prov.doRequest({"sql": "select id from secret_t order by id"}).result.id;
+    });
+}
+
+# the name of another table of the connection that the lent table resolves
+hash<auto> sub other_table(AbstractTable t) {
+    return result(auto sub () { return t.getSubtableFromString("secret_t").getName(); });
+}
+';
+    }
+
+    private {
+        #! the host's datasource
+        *Datasource ds;
+        string dir;
+        int seq = 0;
+    }
+
+    constructor() : Test("SqlUtil tables lent to a borrower", "1.0") {
+        addTestCase("a tenant uses everything that a lent table holds", \borrowerTest());
+        addTestCase("code restricted from database access", \noDatabaseTest());
+        addTestCase("a sandbox that refuses SQL text", \rawSqlRefusedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the checks need the modules to be library code, which a sandbox lets act for the code that calls it
+        # (qore#7860): run the test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR
+        foreach string m in ("SqlUtil", "DbDataProvider") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh, or with the module's directory in QORE_MODULE_DIR", m,
+                    get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+%ifndef NoSqlite
+        ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        ds.exec("create table pub_t (id integer primary key, name varchar(20))");
+        ds.exec("insert into pub_t values (1, 'one')");
+        ds.exec("insert into pub_t values (2, 'two')");
+        ds.exec("create table secret_t (id integer)");
+        ds.exec("insert into secret_t values (1)");
+        ds.exec("insert into secret_t values (2)");
+        ds.commit();
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+            ds.close();
+        }
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private skipNoDb() {
+        if (!ds) {
+            testSkip("the sqlite3 module is not available");
+        }
+    }
+
+    #! a Program of a tenant: a sandbox with an isolation domain, with or without the uncontrolled APIs, that allows or
+    #! refuses SQL text
+    private Program tenant(string label, bool uncontrolled, bool raw_sql = True) {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(uncontrolled);
+        sm.setFilesystemSandboxRoot(dir);
+        sm.setIsolationDomain(sprintf("lent-table-%s-%d", label, ++seq));
+        if (!raw_sql) {
+            sm.setRawSqlAllowed(False);
+        }
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(Source, label);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! a new table object of the host, which the host lends
+    private AbstractTable pub() {
+        return (new Table(ds, "pub_t")).getTable();
+    }
+
+    #! an exec-sql provider of the host's database object, which the host lends
+    private AbstractDataProvider execSql() {
+        return (new DbDataProvider(ds)).getChildProviderEx("exec-sql");
+    }
+
+    #! asserts that the result is the value
+    private assertValue(auto expected, hash<auto> res, string label) {
+        assertNothing(res.err, label + ": " + (res.desc ?? ""));
+        assertEq(expected, res.value, label);
+    }
+
+    #! asserts that the result is the error
+    private assertError(string err, hash<auto> res, string label) {
+        assertEq(err, res.err, label);
+        assertFalse(res.hasKey("value"), label);
+    }
+
+    #! asserts that the host's rows are unchanged after the borrower's transaction was rolled back
+    private assertHostRows(string label) {
+        ds.rollback();
+        assertEq((1, 2), ds.select("select id from pub_t order by id").id, label + ": the host's rows");
+    }
+
+    borrowerTest() {
+        skipNoDb();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = uncontrolled ? "tenant with uncontrolled APIs" : "strict tenant";
+            Program p = tenant(uncontrolled ? "open" : "strict", uncontrolled);
+
+            # the datasource of the lent table and of a lent Table wrapper is the host's
+            hash<auto> res = p.callFunction("datasource", pub());
+            assertNothing(res.err, label + ": getDatasource(): " + (res.desc ?? ""));
+            assertTrue(res.value == ds, label + ": getDatasource()");
+            res = p.callFunction("wrapper_datasource", new Table(ds, "pub_t"));
+            assertNothing(res.err, label + ": Table::getDatasource(): " + (res.desc ?? ""));
+            assertTrue(res.value == ds, label + ": Table::getDatasource()");
+
+            # its description objects and its description hash
+            assertValue(("id", "name"), p.callFunction("columns", pub()), label + ": describe()");
+            assertValue(("id", "name"), p.callFunction("description_hash", pub()), label + ": getDescriptionHash()");
+
+            # DML on the lent table
+            assertValue({"updated": 1, "name": "TEN", "deleted": 1, "rows": (1, 2)}, p.callFunction("dml", pub()),
+                label + ": insert, update and delete");
+            assertHostRows(label + ": DML");
+
+            # the other tables of the connection, by name
+            assertValue("secret_t", p.callFunction("other_table", pub()), label + ": getSubtableFromString()");
+
+            # SQL text on the connection of the lent table and through the lent exec-sql provider
+            assertValue(2, p.callFunction("sql_text", pub()), label + ": tryExecRaw()");
+            assertValue((1, 2), p.callFunction("exec_sql", execSql()), label + ": exec-sql");
+            assertHostRows(label + ": SQL text");
+        }
+    }
+
+    noDatabaseTest() {
+        skipNoDb();
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("Sqlite3SqlUtil");
+        p.parse(Source, "no-database");
+        string label = "PO_NO_DATABASE";
+
+        # the functional domain refuses direct datasource extraction and raw SQL on a table that it did not create,
+        # while Option C (qore#9562) allows borrowers of a lent Table to read its description (describe())
+        assertError("PERMISSION-DENIED", p.callFunction("datasource", pub()), label + ": getDatasource()");
+        assertError("PERMISSION-DENIED", p.callFunction("wrapper_datasource", new Table(ds, "pub_t")),
+            label + ": Table::getDatasource()");
+        assertValue(("id", "name"), p.callFunction("columns", pub()), label + ": describe()");
+        # and SQL text on its connection
+        assertError("PERMISSION-DENIED", p.callFunction("sql_text", pub()), label + ": tryExecRaw()");
+        assertError("PERMISSION-DENIED", p.callFunction("exec_sql", execSql()), label + ": exec-sql");
+        # and the other tables of the connection
+        assertError("TABLE-ACCESS-DENIED", p.callFunction("other_table", pub()), label + ": getSubtableFromString()");
+        # it still reads the rows of the lent table
+        assertValue((1, 2), p.callFunction("select_ids", pub()), label + ": select");
+        assertHostRows(label);
+
+        # a tenant that the host lends the same objects to gets what the domain refuses this code
+        Program t = tenant("contrast", False);
+        assertValue(("id", "name"), t.callFunction("columns", pub()), "tenant: describe()");
+        assertValue(2, t.callFunction("sql_text", pub()), "tenant: tryExecRaw()");
+        assertHostRows("tenant");
+    }
+
+    rawSqlRefusedTest() {
+        skipNoDb();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("%s, SQL text refused", uncontrolled ? "tenant with uncontrolled APIs"
+                : "strict tenant");
+            Program p = tenant(uncontrolled ? "nosql-open" : "nosql-strict", uncontrolled, False);
+
+            # the sandbox refuses SQL text on the connection of the lent table and through the lent provider
+            assertError("DB-SANDBOX-ERROR", p.callFunction("sql_text", pub()), label + ": tryExecRaw()");
+            assertError("DB-SANDBOX-ERROR", p.callFunction("exec_sql", execSql()), label + ": exec-sql");
+            assertHostRows(label + ": SQL text");
+
+            # the lent table still gives its datasource, its description and its rows, and takes structured DML
+            hash<auto> res = p.callFunction("datasource", pub());
+            assertNothing(res.err, label + ": getDatasource(): " + (res.desc ?? ""));
+            assertTrue(res.value == ds, label + ": getDatasource()");
+            assertValue(("id", "name"), p.callFunction("columns", pub()), label + ": describe()");
+            assertValue((1, 2), p.callFunction("select_ids", pub()), label + ": select");
+            assertValue({"updated": 1, "name": "TEN", "deleted": 1, "rows": (1, 2)}, p.callFunction("dml", pub()),
+                label + ": insert, update and delete");
+            assertHostRows(label + ": DML");
+        }
+    }
+}

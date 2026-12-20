@@ -58,9 +58,14 @@ public class GroundingRule inherits AbstractGuardrailRule {
             - \c min_grounding_score (float): default 0.7
             - \c min_citation_coverage (float): default 0.0
         @param llm_config optional LlmBackendConfig for the verifier
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, or a \c min_grounding_score or \c min_citation_coverage
+        out of its range (0.0 to 1.0)
     */
     constructor(string severity = GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema(), "sources_ctx_key", getParamRanges());
         hash<auto> p = params ?? {};
         sources_ctx_key = p.sources_key ?? p.sources_ctx_key ?? "sources";
         require_sources = p.require_sources ?? False;
@@ -81,6 +86,18 @@ public class GroundingRule inherits AbstractGuardrailRule {
     #! Grounding is an output-side concern by default
     string getDirection() {
         return direction_override ?? GD_OUTPUT;
+    }
+
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A value outside its range is rejected: a grounding score and the citation coverage are from 0.0 to 1.0
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {
+            "min_grounding_score": <GuardrailParamRange>{"min": 0.0, "max": 1.0},
+            "min_citation_coverage": <GuardrailParamRange>{"min": 0.0, "max": 1.0},
+        };
     }
 
     #! Returns the DataProvider-option schema for this rule's \c params hash

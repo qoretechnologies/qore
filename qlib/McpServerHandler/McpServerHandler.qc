@@ -677,13 +677,69 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     }
 
     private:internal {
+%ifdef QoreDebug
+        #! @cond nodoc
+        #! the test hook of getMaskedClientError() (see dbgSetMaskHook()); a debug build of the library only
+        static *code<nothing()> mask_hook;
+        #! @endcond
+%endif
+
+        #! the summary of a REST error response that throwClientError() made, by thread ID (see getRestResponseSummary())
+        static hash<string, string> own_summaries;
+
+        #! protects \a own_summaries
+        static Mutex own_summaries_m();
+
         #! The cancel handlers of the requests in progress; see @ref addCallCancelHandler()
         McpCallCancelRegistry cancel_registry();
 
         #! The client error code of the error of application code that throwClientError() logged in the request
         #! that each thread runs (see enterClientErrorScope()), by thread ID; a key with no value is a request
-        #! that has logged none
-        hash<string, *string> logged_client_errors;
+        #! that has logged none; an error code can have any type, such as an integer (qore#9390)
+        hash<string, auto> logged_client_errors;
+
+        #! The most characters of upstream response data that an error given to the client has (qore#9390)
+        /** See @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientResponseExcerptSize = 1024;
+
+        #! The most characters of an error code or a description of an exception that the client gets, after masking
+        #! (qore#9390)
+        /** See @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientErrorTextSize = 2048;
+
+        #! The keys of an exception argument whose values are message bodies, as the REST and HTTP clients give them
+        #! (qore#9390)
+        /** The text of a body is not given to the client; see @ref mcpserverhandler_upstream_errors
+        */
+        const ClientBodyKeys = {
+            "body": True,
+            "deserialized_body": True,
+            "decoded_body": True,
+            "response_body_raw": True,
+            "response-body": True,
+            "response-body-raw": True,
+            "request_body": True,
+            "request-body": True,
+        };
+
+        #! The deepest level of an exception argument whose message bodies are replaced (qore#9390)
+        /** A hash or a list below it is given by its shape only; see @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientArgDepth = 8;
+
+        #! The most elements of an exception argument whose message bodies are replaced (qore#9390)
+        /** The elements after them are not given; see @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientArgElements = 1000;
+
+        #! The description that the client gets when the error of an exception cannot be made safe (qore#9390)
+        const ClientErrorFallbackDesc = "the error could not be given to the client; see the server log";
+
+        #! The error code that the client gets when the error of an exception cannot be made safe and its error code
+        #! is not a string (qore#9390)
+        const ClientErrorFallbackCode = "MCP-SERVER-ERROR";
     }
 
     #! Registers a list of JSON-RPC methods with this handler
@@ -1413,7 +1469,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                     # an invalid annotation is a server-side defect, not a client error: do not
                     # reject the call over headers the client could not have known to send
                     error("tool %y has invalid %s annotations, not validating %s* headers: %s",
-                        params.name, McpHeaderAnnotation, McpParamHeaderPrefix, ex.desc);
+                        params.name, McpHeaderAnnotation, McpParamHeaderPrefix, log_get_masked_exception_desc(ex));
                     return;
                 }
             }
@@ -1914,7 +1970,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         ServerSentEventHandler::registerNewConnectionIntern(cid, conn);
         if (conn instanceof McpSubscriptionStream) {
             McpSubscriptionStream stream = cast<McpSubscriptionStream>(conn);
-            submap{stream.uniqueHash()} = stream;
+            submap{get_object_unique_hash(stream)} = stream;
             return;
         }
         # Safety net: a subscription stream is claimed in createConnectionIntern(), so a
@@ -1929,7 +1985,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 conn.className());
         }
         McpServerConnection mcp_conn = cast<McpServerConnection>(conn);
-        smap{mcp_conn.getSession()}.ssemap{mcp_conn.uniqueHash()} = mcp_conn;
+        smap{mcp_conn.getSession()}.ssemap{get_object_unique_hash(mcp_conn)} = mcp_conn;
     }
 
     #! Called while holding the write lock to remove a terminated connection
@@ -1957,10 +2013,10 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             return;
         }
         if (conn instanceof McpSubscriptionStream) {
-            remove submap{cast<McpSubscriptionStream>(conn).uniqueHash()};
+            remove submap{get_object_unique_hash(conn)};
         } else if (conn instanceof McpServerConnection) {
             McpServerConnection mcp_conn = cast<McpServerConnection>(conn);
-            remove smap{mcp_conn.getSession()}.ssemap{mcp_conn.uniqueHash()};
+            remove smap{mcp_conn.getSession()}.ssemap{get_object_unique_hash(mcp_conn)};
         }
         return conn;
     }
@@ -2158,10 +2214,19 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             throw ex.err, ex.desc, ex.arg;
         }
         error("Error %s: %s", what, http_get_masked_exception_string(ex));
+        # the description of a REST error response becomes its summary before formatToolError() sees it, as an
+        # application can give the description to the client without the argument that the summary needs
+        *string summary = McpServerHandler::getRestResponseSummary(ex);
+        if (summary) {
+            ex.desc = summary;
+            McpServerHandler::setOwnSummary(summary);
+        }
         hash<auto> cex = getClientError(ex);
         string tid = gettid().toString();
         if (logged_client_errors.hasKey(tid)) {
-            logged_client_errors{tid} = cex.err;
+            # a mark that exists says that the error was logged, whatever its code is: an error without a code is
+            # marked too (qore#9390)
+            logged_client_errors{tid} = {"err": cex.err};
         }
         throw cex.err, cex.desc, cex.arg;
     }
@@ -2174,7 +2239,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         hash<auto> outer = {
             "tid": tid,
             "active": logged_client_errors.hasKey(tid),
-            "err": logged_client_errors{tid},
+            "mark": logged_client_errors{tid},
         };
         logged_client_errors{tid} = NOTHING;
         return outer;
@@ -2182,16 +2247,41 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
     #! Ends a scope that @ref enterClientErrorScope() started, and restores the enclosing one
     private:internal nothing exitClientErrorScope(hash<auto> outer) {
+        McpServerHandler::clearOwnSummary();
         if (outer.active) {
-            logged_client_errors{outer.tid} = outer.err;
+            logged_client_errors{outer.tid} = outer.mark;
         } else {
             remove logged_client_errors{outer.tid};
         }
     }
 
+    #! Notes the summary of a REST error response that throwClientError() made, for the current thread
+    private:internal static nothing setOwnSummary(string summary) {
+        AutoLock al(own_summaries_m);
+        own_summaries{gettid().toString()} = summary;
+    }
+
+    #! Forgets the summary that setOwnSummary() noted for the current thread
+    private:internal static nothing clearOwnSummary() {
+        AutoLock al(own_summaries_m);
+        remove own_summaries{gettid().toString()};
+    }
+
+    #! Returns @ref True if the text is the summary that throwClientError() made on the current thread
+    /** The text is compared with the summary itself, not recognized by its form, so text from upstream cannot take
+        its place
+    */
+    private:internal static bool isOwnSummary(string text) {
+        AutoLock al(own_summaries_m);
+        return own_summaries{gettid().toString()} === text;
+    }
+
     #! Returns @ref True if the error is the client form of an error that throwClientError() logged in the scope
     private:internal bool clientErrorLogged(hash<auto> scope, hash<ExceptionInfo> ex) {
-        return logged_client_errors{scope.tid} === ex.err;
+        # the scope has a mark only if throwClientError() logged an error in it; the mark holds the error code, which
+        # can be nothing (qore#9390)
+        *hash<auto> mark = logged_client_errors{scope.tid};
+        return exists mark && mark.err === ex.err;
     }
 
     private *hash<auto> toolsCall(hash<auto> cx, *hash<auto> params) {
@@ -2209,8 +2299,11 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             # A rejected task augmentation and a missing session are protocol errors for the
             # same reason: the tool never ran, and a client that asked for a task cannot read
             # an isError result as an answer to the request it actually made
+            # every exception text that the client gets is masked and bounded (qore#9390)
             if (inlist(ex.err, ProtocolErrorCodes)) {
-                rethrow;
+                # the client gets a new exception: the original, with its location, is in the server log
+                logClientError("tools/call", params.name, ex);
+                McpServerHandler::throwForClient(ex);
             }
             # only the shape of the arguments: they are data that can hold a credential (qore#9192); an error of the
             # tool that makeToolCall() logged is not logged again
@@ -2222,7 +2315,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             return {
                 "content": ({
                     "type": "text",
-                    "text": make_json(ex{"err", "desc"}),
+                    "text": make_json(McpServerHandler::getSafeClientError(ex)),
                 },),
                 "isError": True,
             };
@@ -2245,6 +2338,9 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     }
 
     private *hash<auto> resourcesRead(hash<auto> cx, *hash<auto> params) {
+        # an error of the reader is logged where it is raised (see resourcesReadIntern()), and not again here
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             # tracked so that a cancel of the session's requests reaches it too
             *string active_rid = beginActiveRequest(cx);
@@ -2256,7 +2352,14 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             if (ex.err == InputRequiredException) {
                 return makeInputRequiredResult(cx, "resources/read", params, ex.arg);
             }
-            rethrow;
+            # the JSON-RPC error that the client gets gives the error code, the description and the argument of the
+            # exception: a reader's upstream HTTP error has the response body and headers there, so they are masked
+            # and bounded; an integer argument is the JSON-RPC error code (qore#9390).  The client gets a new
+            # exception: the original, with its location, is in the server log, logged once (qore#9312)
+            if (!clientErrorLogged(scope, ex)) {
+                logClientError("resources/read", params.uri, ex);
+            }
+            McpServerHandler::throwForClient(ex);
         }
     }
 
@@ -2379,8 +2482,11 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             if (ex.err == InputRequiredException) {
                 return makeInputRequiredResult(cx, "prompts/get", params, ex.arg);
             }
+            # every exception text that the client gets is masked and bounded (qore#9390)
             if (ex.err == "MCP-CAPABILITY-ERROR" || ex.err == "MCP-REQUEST-STATE-ERROR") {
-                rethrow;
+                # the client gets a new exception: the original, with its location, is in the server log
+                logClientError("prompts/get", params.name, ex);
+                McpServerHandler::throwForClient(ex);
             }
             # only the shape of the arguments: they are data that can hold a credential (qore#9192); an error of the
             # prompt handler that promptsGetIntern() logged is not logged again
@@ -2388,8 +2494,10 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
                 error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
                     http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
             }
-            # an error of the prompt handler is as formatToolError() gives it (see promptsGetIntern())
-            throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ex.err, ex.desc);
+            # an error of the prompt handler is as formatToolError() gives it (see promptsGetIntern()), and every
+            # exception text that the client gets is then masked and bounded (qore#9390)
+            hash<auto> ce = McpServerHandler::getSafeClientError(ex);
+            throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ce.err, ce.desc);
         }
     }
 
@@ -2839,12 +2947,24 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         try {
             rv = info.needs_map ? info.tool(params.arguments."data") : info.tool(params.arguments);
         } catch (hash<ExceptionInfo> ex) {
-            # put any response body data in the exception description, which formatToolError() gets
+            # put any response body data in the exception description, which formatToolError() gets, as the client
+            # gets for the body: a structured body masked and bounded, the text of a body by its size only, as an
+            # upstream body can hold credentials (qore#9390)
             if (ex.arg.typeCode() == NT_HASH) {
-                if (ex.arg.hasKey("response-body")) {
-                    ex.desc = sprintf("%s (%y)", ex.desc, ex.arg."response-body");
-                } else if (ex.arg.hasKey("response_body_raw")) {
-                    ex.desc = sprintf("%s (%y)", ex.desc, ex.arg.response_body_raw);
+                # a description that is not a string (an upstream JSON error can give any type) as the client gets
+                # it: masked and bounded
+                auto desc = ex.desc.typeCode() == NT_STRING ? ex.desc : getClientResponseExcerpt(ex.desc);
+                # a hash without a type: reading a key that the hashdecl of an argument (such as
+                # RestClient::RestResponseInfo) does not declare raises an exception
+                hash<auto> arg = {} + ex.arg;
+                if (exists arg."response-body") {
+                    ex.desc = sprintf("%s (%s)", desc, getClientBody(arg."response-body"));
+                } else if (exists arg.response_body_raw) {
+                    # the deserialized body beside the raw octets (as RestClientIo gives it), if it is structured
+                    auto body = (arg.body.typeCode() == NT_HASH || arg.body.typeCode() == NT_LIST)
+                        ? arg.body
+                        : arg.response_body_raw;
+                    ex.desc = sprintf("%s (%s)", desc, getClientBody(body));
                 }
             }
             # the client gets the error as formatToolError() gives it, in every mode (qore#9312)
@@ -2865,6 +2985,272 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
                 "text": rv.typeCode() == NT_STRING ? rv : make_json(rv),
             },),
         };
+    }
+
+    #! Returns the text of upstream response data for an error that is given to the client (qore#9390)
+    /** The value is masked and cut down with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()",
+        and its text is cut to @ref MaxClientResponseExcerptSize characters, followed by a marker giving the number of
+        characters omitted; see @ref mcpserverhandler_upstream_errors
+    */
+    private:internal static string getClientResponseExcerpt(auto value) {
+        return McpServerHandler::cutClientText(sprintf("%y", http_get_masked_excerpt(value)),
+            MaxClientResponseExcerptSize);
+    }
+
+    #! Returns the text of an upstream message body for the client (qore#9390)
+    /** A structured body (a hash or a list, as a deserialized body is) is masked and bounded as with
+        @ref getClientResponseExcerpt(); the text of any other body, which can hold a credential that no masking
+        finds, is not given: only its type and size, as with
+        @ref HttpServer::http_get_value_summary() "http_get_value_summary()"
+    */
+    private:internal static string getClientBody(auto body) {
+        if (body.typeCode() == NT_HASH || body.typeCode() == NT_LIST) {
+            return McpServerHandler::getClientResponseExcerpt(body);
+        }
+        return http_get_value_summary(body);
+    }
+
+    #! Returns a text cut to the given number of characters, followed by a marker giving the number omitted
+    private:internal static string cutClientText(string str, int max) {
+        int len = str.length();
+        if (len > max) {
+            str = str.substr(0, max) + sprintf("... <%d characters omitted>", len - max);
+        }
+        return str;
+    }
+
+    #! Returns an exception text (an error code or a description) for the client: masked, then bounded (qore#9390)
+    /** The text is masked with @ref HttpServer::http_mask_data() "http_mask_data()" and then cut to
+        @ref MaxClientErrorTextSize characters; keyword masking can change a text that only mentions a credential word
+    */
+    private:internal static string getClientErrorText(string text) {
+        return McpServerHandler::cutClientText(http_mask_data(text), MaxClientErrorTextSize);
+    }
+
+    #! Returns the error code and the description of an exception that the client may get (qore#9390)
+    /** The description of a \c REST-RESPONSE-ERROR exception with a hash argument, which can be the whole body of
+        the response, is replaced by a summary of the response that gives none of its body
+        (see @ref getRestResponseSummary()); any other error code and description are masked and bounded
+        (see @ref getClientErrorText()).  An integer error code is given as it is; any other error code, such as the
+        hash or the list that an upstream JSON error can give, is given as a masked and bounded text (see
+        @ref getClientResponseExcerpt()).  See @ref mcpserverhandler_upstream_errors
+
+        @return a hash with the \c err and \c desc keys
+
+        @see getSafeClientError(), which never throws
+    */
+    private:internal static hash<auto> getMaskedClientError(hash<auto> ex) {
+%ifdef QoreDebug
+        # test hook (debug build of the library only): makes the masking fail, to test the fallback (qore#9390); it is
+        # given no part of the exception, which is not masked yet
+        if (McpServerHandler::mask_hook) {
+            McpServerHandler::mask_hook();
+        }
+%endif
+        # a hash without a type: the error code and the description can have any type (qore#9390)
+        hash<auto> rv = {};
+        if (ex.err.typeCode() == NT_STRING) {
+            rv.err = McpServerHandler::getClientErrorText(ex.err);
+        } else if (ex.err.typeCode() == NT_INT || !exists ex.err) {
+            rv.err = ex.err;
+        } else {
+            rv.err = McpServerHandler::getClientResponseExcerpt(ex.err);
+        }
+        rv.desc = NOTHING;
+        *string summary = McpServerHandler::getRestResponseSummary(ex);
+        if (summary) {
+            rv.desc = summary;
+        } else if (ex.desc.typeCode() == NT_STRING) {
+            rv.desc = McpServerHandler::getClientErrorText(ex.desc);
+        } else if (exists ex.desc) {
+            rv.desc = McpServerHandler::getClientResponseExcerpt(ex.desc);
+        }
+        return rv;
+    }
+
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that getMaskedClientError() calls before it masks an exception; a debug build of the library
+    #! only
+    /** For tests (qore#9390): an exception that the hook raises makes the masking fail, so that the error that the
+        client gets is the fallback error (see @ref getFallbackClientError()).  The hook is process-wide (it is called
+        for every error that the handlers of the process mask) and is given no part of the exception, so only trusted
+        code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetMaskHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the masking hook of McpServerHandler", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the masking hook of McpServerHandler from a context with "
+                "restricted process control";
+        }
+        mask_hook = hook;
+    }
+    #! @endcond
+%endif
+
+    #! Returns a summary of an HTTP error response for a \c REST-RESPONSE-ERROR exception, without its body
+    /** The REST client gives the body of an error response that it cannot deserialize, or a description with the
+        body, as the description of a \c REST-RESPONSE-ERROR exception; its text can hold a credential that no
+        masking finds (such as \c "Session \<id\> expired"), so the client gets the status code, the status message
+        (masked), the content type and the size of the description instead (qore#9390)
+
+        @return the summary, or nothing if the exception is not a \c REST-RESPONSE-ERROR with a hash argument
+    */
+    private:internal static *string getRestResponseSummary(hash<auto> ex) {
+        if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH) {
+            return;
+        }
+        # the description of an error that throwClientError() already summarized is that summary: another summary of it
+        # would give the size of the first one, not the size of the body of the response (qore#9390)
+        if (ex.desc.typeCode() == NT_STRING && McpServerHandler::isOwnSummary(ex.desc)) {
+            return McpServerHandler::getClientErrorText(ex.desc);
+        }
+        hash<auto> arg = {} + ex.arg;
+        *hash<auto> rhdr = arg."response-headers".typeCode() == NT_HASH ? arg."response-headers" : NOTHING;
+        auto code = arg.status_code ?? arg."status-code" ?? arg."response-code" ?? rhdr.status_code;
+        auto msg = arg.status_message ?? arg."status-message" ?? rhdr.status_message;
+        *hash<auto> hdr = arg.headers.typeCode() == NT_HASH ? arg.headers : (rhdr ?? arg);
+        *string ct;
+        foreach hash<auto> i in (hdr.pairIterator()) {
+            if (i.key.lwr() == "content-type" && i.value.typeCode() == NT_STRING) {
+                ct = i.value;
+                break;
+            }
+        }
+        string str = "HTTP";
+        if (code.intp() && code.toInt() > 0) {
+            str += sprintf(" %d", code.toInt());
+        }
+        if (msg.typeCode() == NT_STRING && msg.val()) {
+            str += " " + McpServerHandler::cutClientText(http_mask_data(msg), 100);
+        }
+        str += " response received; its body is not given";
+        list<string> info = ();
+        if (ct) {
+            push info, McpServerHandler::cutClientText(http_mask_data(ct), 100);
+        }
+        push info, http_get_value_summary(ex.desc);
+        return str + " (" + info.join(", ") + ")";
+    }
+
+    #! Returns an exception argument for the client (qore#9390)
+    /** An integer argument (a JSON-RPC error code) is given as it is; in a hash or a list argument, at any level,
+        the text of a message body (a value of a key in @ref ClientBodyKeys that is not a hash or a list) is replaced
+        by its type and size (see @ref replaceClientBodies()); then the argument is masked and cut down with
+        @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()": a hash or a list whose text has at
+        most @ref MaxClientResponseExcerptSize characters is given as a hash or list, any other value as a text cut
+        to that size (see @ref getClientResponseExcerpt())
+    */
+    private:internal static auto getClientArg(auto arg) {
+        if (!exists arg || arg.typeCode() == NT_INT) {
+            return arg;
+        }
+        int count = 0;
+        arg = McpServerHandler::replaceClientBodies(arg, 0, \count);
+        auto v = http_get_masked_excerpt(arg);
+        if ((v.typeCode() == NT_HASH || v.typeCode() == NT_LIST)
+                && sprintf("%y", v).length() <= MaxClientResponseExcerptSize) {
+            return v;
+        }
+        return McpServerHandler::getClientResponseExcerpt(arg);
+    }
+
+    #! Returns a value with the text of every message body in it replaced by its type and size (qore#9390)
+    /** The text of a message body (a value of a key in @ref ClientBodyKeys, in any case, that is not a hash or a
+        list) is given by its size only (see @ref getClientBody()), in hashes and lists at any level down to
+        @ref MaxClientArgDepth; a hash or a list below that level is given by its shape only, and the elements after
+        the first @ref MaxClientArgElements are not given
+    */
+    private:internal static auto replaceClientBodies(auto v, int depth, reference<int> count) {
+        if (v.typeCode() != NT_HASH && v.typeCode() != NT_LIST) {
+            return v;
+        }
+        if (depth >= MaxClientArgDepth) {
+            return http_get_value_summary(v);
+        }
+        if (v.typeCode() == NT_LIST) {
+            list<auto> rv = ();
+            foreach auto e in (v) {
+                if (++count > MaxClientArgElements) {
+                    break;
+                }
+                push rv, McpServerHandler::replaceClientBodies(e, depth + 1, \count);
+            }
+            return rv;
+        }
+        # a hash without a type: the value can be a hash of a hashdecl
+        hash<auto> rv = {};
+        foreach hash<auto> i in (({} + v).pairIterator()) {
+            if (++count > MaxClientArgElements) {
+                break;
+            }
+            rv{i.key} = (ClientBodyKeys{i.key.lwr()} && i.value.typeCode() != NT_HASH
+                    && i.value.typeCode() != NT_LIST)
+                ? http_get_value_summary(i.value)
+                : McpServerHandler::replaceClientBodies(i.value, depth + 1, \count);
+        }
+        return rv;
+    }
+
+    #! Returns the error code and the description of an exception that the client may get; never throws (qore#9390)
+    /** As @ref getMaskedClientError(); if the error cannot be made safe, the error code (masked) if it is a string, or
+        @ref ClientErrorFallbackCode, and @ref ClientErrorFallbackDesc
+    */
+    private:internal static hash<auto> getSafeClientError(hash<auto> ex) {
+        try {
+            return McpServerHandler::getMaskedClientError(ex);
+        } catch () {
+            return McpServerHandler::getFallbackClientError(ex);
+        }
+    }
+
+    #! Returns the fixed error that the client gets when the error of an exception cannot be made safe (qore#9390)
+    private:internal static hash<auto> getFallbackClientError(hash<auto> ex) {
+        hash<auto> rv = {};
+        rv.err = ClientErrorFallbackCode;
+        if (ex.err.typeCode() == NT_STRING) {
+            try {
+                rv.err = McpServerHandler::getClientErrorText(ex.err);
+            } catch () {
+            }
+        }
+        rv.desc = ClientErrorFallbackDesc;
+        return rv;
+    }
+
+    #! Logs the exception of a request that the client gets as a new exception, masked as the server log may be read
+    #! too (qore#9390)
+    private:internal logClientError(string method, auto name, hash<auto> ex) {
+        try {
+            error("%s %y failed: %s", method, http_mask_value(name), http_get_masked_exception_string(ex));
+        } catch () {
+            error("%s failed; its exception cannot be logged", method);
+        }
+    }
+
+    #! Throws an exception for the client: a new exception, without the chained exceptions and the location of the
+    #! original, with its error code, description and argument made safe for the client (qore#9390)
+    /** If they cannot be made safe, the exception has the error of @ref getFallbackClientError() and no argument
+    */
+    private:internal static throwForClient(hash<auto> ex) {
+        hash<auto> ce;
+        auto arg;
+        try {
+            ce = McpServerHandler::getMaskedClientError(ex);
+            arg = McpServerHandler::getClientArg(ex.arg);
+        } catch () {
+            ce = McpServerHandler::getFallbackClientError(ex);
+            remove arg;
+        }
+        throw ce.err, ce.desc, arg;
     }
 
     #! Enforces the MCP Apps graceful-degradation rule on a tool result
@@ -3257,7 +3643,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             remove _mcp_tdmap;
             remove _mcp_tdtrunc;
         }
-        string ck = t.uniqueHash() + "-" + name;
+        string ck = get_object_unique_hash(t) + "-" + name;
         if (*hash<auto!> cached = _mcp_tdmap{ck}) {
             return cached.value;
         }
@@ -3275,7 +3661,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     private *hash<auto> getTypeDescriptionImpl(string name, AbstractDataProviderType t,
             *AbstractDataProvider prov, *hash<string, bool> tmap) {
         if (*hash<string, AbstractDataField> fields = t.getFields()) {
-            string uh = t.uniqueHash();
+            string uh = get_object_unique_hash(t);
             # a type that the input type refers to more than once, including recursively, is described once in the
             # schema's "$defs" and referred to with "$ref"
             if (_mcp_tddefs.counts{uh} > 1) {
@@ -3456,7 +3842,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     */
     private static countTypeReferences(AbstractDataProviderType t, reference<hash<string, int>> counts) {
         if (t.getFields()) {
-            string uh = t.uniqueHash();
+            string uh = get_object_unique_hash(t);
             if (counts{uh}++) {
                 return;
             }
@@ -5737,6 +6123,9 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!task || task.cancelled) {
             return;
         }
+        # an error of the tool is logged where it is raised (see makeToolCall()), and not again here
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             hash<McpToolCallContext> call_info = <McpToolCallContext>{
                 "name": info.name,
@@ -5760,10 +6149,16 @@ hash<auto> sub myTool(*hash<auto> args) {
                 setModernTaskInputRequired(taskId, ex.arg);
                 return;
             }
-            # an error of the tool is as formatToolError() gives it (see makeToolCall())
+            # an error of the tool is as formatToolError() gives it (see makeToolCall()); the client gets it with
+            # tasks/get masked and bounded; the original, with its location, is in the server log, logged once
+            # (qore#9312, qore#9390)
+            if (!clientErrorLogged(scope, ex)) {
+                logClientError("tasks/get", info.name, ex);
+            }
+            hash<auto> ce = McpServerHandler::getSafeClientError(ex);
             setModernTaskResult(taskId, McpTaskStatus::Failed, NOTHING, {
                 "code": JRE_InternalError,
-                "message": sprintf("%s: %s", ex.err, ex.desc),
+                "message": sprintf("%s: %s", ce.err, ce.desc),
             });
         }
     }
@@ -6145,6 +6540,9 @@ hash<auto> sub myTool(*hash<auto> args) {
         *auto requestId = cx.jsonid;
         # the task's cancel state for its request ID ends with it
         on_exit clearRequestCancellation(sessionId, requestId);
+        # an error of the tool is logged where it is raised (see makeToolCall()), and not again here
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             hash<McpToolCallContext> call_info = <McpToolCallContext>{
                 "name": info.name,
@@ -6171,8 +6569,13 @@ hash<auto> sub myTool(*hash<auto> args) {
             hash<auto> result = makeToolCall(info, params, call_info);
             reportTaskResult(sessionId, taskId, result);
         } catch (hash<ExceptionInfo> ex) {
-            # an error of the tool is as formatToolError() gives it (see makeToolCall())
-            reportTaskResult(sessionId, taskId, NOTHING, ex{"err", "desc"});
+            # an error of the tool is as formatToolError() gives it (see makeToolCall()); the client gets it with
+            # tasks/result masked and bounded; the original, with its location, is in the server log, logged once
+            # (qore#9312, qore#9390)
+            if (!clientErrorLogged(scope, ex)) {
+                logClientError("tasks/result", info.name, ex);
+            }
+            reportTaskResult(sessionId, taskId, NOTHING, McpServerHandler::getSafeClientError(ex));
         }
     }
 

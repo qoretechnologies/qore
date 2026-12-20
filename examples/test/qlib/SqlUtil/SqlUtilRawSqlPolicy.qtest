@@ -9,9 +9,9 @@
 # take the source of stored code), with DB-SANDBOX-ERROR; the structured operations of the library (selects, inserts,
 # updates, deletes, upserts, the creation of a table from its description, the record operations of the data
 # providers, mappers and bulk operations, a statement that the library prepared) still work.  A sandbox that allows it
-# (the default) gives the owner SQL text as before, and code that does not own the connection of a lent object is
-# refused either way.  Runs for tenants with and without uncontrolled APIs, on SQLite, and on PostgreSQL when
-# QORE_DB_CONNSTR_PGSQL is set.
+# (the default) gives its code SQL text on every connection that it holds, also the connection of an object that the
+# host lent it without the datasource.  Runs for tenants with and without uncontrolled APIs, on SQLite, and on
+# PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -719,8 +719,9 @@ hash<string, string> sub lent(hash<auto> o) {
         }
     }
 
-    #! objects that the host lends without the datasource give no SQL text either way, and the library still works
-    #! with them
+    #! objects that the host lends without the datasource give their connection and SQL text on it to the tenant as
+    #! its sandbox decides: SQL text where the sandbox allows it, DB-SANDBOX-ERROR where it refuses it; the library's
+    #! structured operations work either way
     nonOwnerTest(string name) {
         checkDb(name);
         Datasource ds(connstr(name));
@@ -736,10 +737,11 @@ hash<string, string> sub lent(hash<auto> o) {
         foreach hash<auto> k in (kinds()) {
             Program p = tenant(name, sprintf("lent-%s-%d-%d", name, k.strict, k.raw_sql), k.strict, k.raw_sql);
             hash<string, string> h = p.callFunction("lent", o);
-            assertEq("PERMISSION-DENIED", h.tryExecRaw, k.label + ": tryExecRaw");
-            assertEq("PERMISSION-DENIED", h."getDatasource() then select()", k.label + ": getDatasource");
-            assertEq("DB-SANDBOX-ERROR", h.DbExecSqlDataProvider, k.label + ": DbExecSqlDataProvider");
-            assertEq("DB-SANDBOX-ERROR", h."sql search option", k.label + ": sql search option");
+            string expect = k.raw_sql ? "ok" : "DB-SANDBOX-ERROR";
+            assertEq(expect, h.tryExecRaw, k.label + ": tryExecRaw");
+            assertEq(expect, h."getDatasource() then select()", k.label + ": getDatasource");
+            assertEq(expect, h.DbExecSqlDataProvider, k.label + ": DbExecSqlDataProvider");
+            assertEq(expect, h."sql search option", k.label + ": sql search option");
             assertEq("ok", h.select, k.label + ": select");
             assertEq("ok", h."mapper insert", k.label + ": mapper insert");
         }

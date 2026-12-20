@@ -12,8 +12,8 @@
           "message": "GitLab REST 接続"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
-          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nThis is the connection's defining option: the target URL and both OAuth2 endpoints are derived from it, and a stored URL that disagrees with it is ignored rather than allowed to decide where requests go.\n\nA bare host is given `https`.",
-          "message": "この接続が対象とするGitLabインストールのベースURLです。例: `https://gitlab.com` または `https://gitlab.example.com`。\n\nこれは接続の定義オプションです。ターゲットURLおよび両方のOAuth2エンドポイントは、このURLから導出されます。保存されたURLがこのURLと一致しない場合、リクエストの送信先を決定するためには無視されます。\n\nホスト名のみの指定は `https` とします。"
+          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nIt supplies both OAuth2 endpoints and the default API endpoint. A bare host is given `https`.",
+          "message": "この接続が対象とするGitLabインストールのベースURLです。例: `https://gitlab.com` または `https://gitlab.example.com`。\n\n両方の OAuth2 エンドポイントと既定の API エンドポイントを提供します。ホスト名のみの指定は `https` とします。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
           "source": "GitLab hostname",

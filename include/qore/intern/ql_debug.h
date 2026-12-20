@@ -72,6 +72,7 @@ private:
     QoreThreadLock& lck;
 };
 
+class AbstractQoreFunctionVariant;
 class AbstractSmartLock;
 class QoreProgram;
 
@@ -96,6 +97,45 @@ DLLLOCAL void qore_set_flag_violation_mode(int mode);
 
 //! returns the number of code flag violations detected since process start
 DLLLOCAL int64 qore_get_flag_violations();
+
+//! reports a variant that raised an exception after declaring QCF_NO_DOMAIN_THROW (from ~CodeEvaluationHelper() and
+//! ~QoreBuiltinCallFrame())
+DLLLOCAL void qore_report_flag_violation(const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink,
+        const char* name);
+
+//! returns the number of the calls of builtin pseudo-methods without arguments made without CodeEvaluationHelper
+//! (NormalMethodFunction::evalPseudoMethodNoArgs(), qore#7936)
+DLLLOCAL int64 qore_dbg_pseudo_no_args_calls();
+
+//! returns whether NormalMethodFunction::initPseudoNoArgsCall() marks each method of builtin classes made for the
+//! check, by method name (qore#7936)
+DLLLOCAL QoreHashNode* qore_dbg_pseudo_no_args_eligibility();
+
+//! calls the pseudo-method \a method of \a v without arguments with a call site, the mark of a call reference's call
+//! and \a caller as the Program of a callback's caller pending, by the ordinary path if \a ordinary, in the \a state
+//! of the thread: \c "" (none), \c "closed-stack" (the stack closed), \c "pending-exception" (an exception raised
+//! before the call), \c "pending-entry" (a Program entry of a dynamic method lookup of \a caller pending) or
+//! \c "foreign-call-ref" (the call reference's call marked as one that library code makes for a reference that other
+//! code created, inside an outer foreign call reference frame) or \c "foreign-closed-stack" (both the mark and the
+//! closed stack); returns which of them the call took, whether it took the path without CodeEvaluationHelper,
+//! whether it entered a foreign call reference frame and restored the previous one, its value and the error in the
+//! sink after the call (qore#7936)
+DLLLOCAL QoreHashNode* qore_dbg_pseudo_no_args_handoffs(const QoreValue v, const char* method, bool ordinary,
+        const char* state, const QoreProgram* caller, ExceptionSink* xsink);
+
+//! returns the number of foreign call reference frames that the thread entered
+//! (qore_enter_foreign_call_reference_frame(), qore#9135, qore#9172)
+DLLLOCAL int64 qore_dbg_foreign_call_reference_frames();
+
+//! returns the thread's current foreign call reference frame
+DLLLOCAL const QoreStackLocation* qore_dbg_foreign_call_reference_frame();
+
+#ifdef QORE_MANAGE_STACK
+//! closes the stack of the thread: its next stack check fails; returns the limit for qore_dbg_restore_stack()
+DLLLOCAL size_t qore_dbg_close_stack();
+//! restores the stack limit that qore_dbg_close_stack() returned
+DLLLOCAL void qore_dbg_restore_stack(size_t limit);
+#endif
 
 //! called by ConstantEntry::setRuntimeValue() at the point where a thread copying the entry can run
 //! concurrently with the store; set by dbg_hold_constant_store()
@@ -829,6 +869,19 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! Http1ClientPollOperationPriv::startBufferedFullDuplex() armed req_recv_start_us via markRecvStart() while the
     //! buffered request body is still sending, before entering handleFullDuplex() (I/O thread, no lock held; qore#9399)
     Http1AfterDuplexRecvArmed,
+    //! a QUIC client poll operation sent datagrams of its batch and has not removed them from the batch yet (the thread
+    //! that sends them, with the operation's poll lock and the socket's lock held when it is the thread that drives
+    //! the operation; armed for the operation's socket; qore#9552)
+    QuicClientSent,
+    //! a QUIC client poll operation's abort() is about to take the lock that serializes it with the thread that drives
+    //! the operation (the aborting thread, with no lock held; armed for the operation's socket; qore#9552)
+    QuicClientAbortLock,
+    //! a QUIC client poll operation's getOutput() took the session to report a completed response and has not read
+    //! it yet (the thread that takes the output, with no lock held; armed for the operation's socket; qore#9552)
+    QuicClientOutput,
+    //! a request of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a
+    //! request that makes one; qore#9509)
+    ConnMgr,
     //! the number of hold points
     Count,
 };
@@ -888,6 +941,18 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
     path takes no lock while the point is not armed (qore#9267)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::QuicClientSent and no thread has reached it yet
+/** Read before the hold point, which is on the path of every send of datagrams of a QUIC client poll operation, so
+    that the path takes no lock while the point is not armed (qore#9552)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_client_sent_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::QuicClientOutput and no thread has reached it yet
+/** Read before the hold point, which is on the path of every completed response of a QUIC client poll operation, so
+    that the path takes no lock while the point is not armed (qore#9552)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_client_output_hold_armed;
 
 //! the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a QUIC
 //! session that was already closed (dbg_h3_client_closed_sends(); qore#9267)

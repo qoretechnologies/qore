@@ -67,6 +67,62 @@ public:
     */
     std::atomic<int> replace_manager_before_hop{-1};
 
+    //! A URL that the next request of an HTTPClient sets on its client right after it copied the client's URL, set by
+    //! dbg_http_client_set_url_after_snapshot(); empty: none (qore#9291)
+    /** The request must go on with the copy: a request that read the client's URL again afterwards would combine the
+        target of the old URL with the credentials of the new one, as when another thread calls setURL() meanwhile
+    */
+    std::string set_url_after_snapshot;
+    //! Protects \a set_url_after_snapshot
+    QoreThreadLock set_url_lock;
+
+    //! Takes the armed URL (empty if none)
+    DLLLOCAL std::string takeSetUrlAfterSnapshot() {
+        AutoLocker al(set_url_lock);
+        std::string rv;
+        rv.swap(set_url_after_snapshot);
+        return rv;
+    }
+
+    //! The points of a request of an HTTPClient at which dbg_http_client_set_proxy_url_at() sets a proxy URL on its
+    //! client (qore#9509)
+    enum ProxyPoint : int {
+        //! between the proxy URL and the Proxy-Authorization value of the request's connection manager
+        PROXY_POINT_CONN_MGR = 0,
+        //! before the credentials that answer a 407 challenge of the proxy are chosen
+        PROXY_POINT_AUTH_CHALLENGE = 1,
+        //! right after the request copied the client's URL and proxy URL; the proxy URL is set there as
+        //! setProxyURL() sets it, with the client's connection manager detached and closed
+        PROXY_POINT_AFTER_SNAPSHOT = 2,
+        //! the number of points
+        PROXY_POINT_COUNT = 3,
+    };
+
+    //! The value of dbg_http_client_set_proxy_url_at() that clears the proxy URL at PROXY_POINT_AFTER_SNAPSHOT, as
+    //! clearProxyURL() does, instead of setting one (qore#9509)
+    static constexpr const char* PROXY_CLEAR = "-";
+
+    //! The proxy URL that the next request of an HTTPClient sets on its client at each ProxyPoint, set by
+    //! dbg_http_client_set_proxy_url_at(); empty: none (qore#9509)
+    /** At PROXY_POINT_CONN_MGR and PROXY_POINT_AUTH_CHALLENGE, the proxy URL and its credentials are written as
+        another thread's setProxyURL() writes them, before it replaces the client's connection manager; at
+        PROXY_POINT_AFTER_SNAPSHOT, setProxyURL() is completed there, or clearProxyURL() for PROXY_CLEAR.  The
+        request must go on with its own copy of the proxy URL: a request that read the client's proxy settings again
+        afterwards would send the credentials of the new proxy to the old one
+    */
+    std::string set_proxy_url_at[PROXY_POINT_COUNT];
+    //! Protects \a set_proxy_url_at
+    QoreThreadLock set_proxy_url_lock;
+
+    //! Takes the proxy URL armed for the given point (empty if none)
+    DLLLOCAL std::string takeSetProxyUrlAt(int point) {
+        assert(point >= 0 && point < PROXY_POINT_COUNT);
+        AutoLocker al(set_proxy_url_lock);
+        std::string rv;
+        rv.swap(set_proxy_url_at[point]);
+        return rv;
+    }
+
     //! The streaming batch set by dbg_http2_client_streaming_batch(); 0: the batch of the operation
     std::atomic<int> streaming_batch{0};
 

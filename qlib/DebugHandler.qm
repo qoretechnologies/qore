@@ -32,6 +32,7 @@
 %requires DebugUtil
 %requires DebugProgramControl
 %requires Mime
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 # enable all warnings
@@ -40,7 +41,7 @@
 %allow-debugger
 
 module DebugHandler {
-    version = "0.2.1";
+    version = "0.3.0";
     desc = "user module for providing debug server via WebSocket server services";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -59,6 +60,11 @@ module DebugHandler {
 
     @see
     - @ref DebugProgramControl::DebugProgramControl "DebugProgramControl"
+
+    @subsection debughandler_v0_3_0 DebugHandler Version 0.3.0
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection debughandler_v0_2_1 DebugHandler Version 0.2.1
     - the debug log gives the size of the responses sent to the debugger client, not their data, which has the
@@ -264,7 +270,7 @@ public namespace DebugHandler {
                     sendData(cx, sd);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("exception: %y", ex);
+                logDebug("exception: %y", log_mask_value(ex));
                 sd.type = DebugResponseType::Error;
                 sd.result.err = ex.err;
                 sd.result.desc = ex.desc;

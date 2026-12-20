@@ -1078,7 +1078,7 @@ public namespace Hl7v2Util {
                 case NT_INT:
                     return sprintf("%d", val);
                 case NT_FLOAT:
-                    return sprintf("%.25g", val);
+                    return Util::serialize_to_string(val);
                 case NT_BOOLEAN:
                     return val ? "true" : "false";
                 case NT_LIST:

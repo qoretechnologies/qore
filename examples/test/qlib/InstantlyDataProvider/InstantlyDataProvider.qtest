@@ -384,10 +384,10 @@ public class InstantlyDataProviderTest inherits QUnit::Test {
         assertEq("https://proxy.example.com/api/v2", conn.get(False).getUrl());
         assertEq("https://proxy.example.com/api/v2", conn.getAsync(False).getUrl());
 
-        # the stored URL is updated to the API URL
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": InstantlyRestClient::InstantlyRestConnection::DefaultConnectionUrl},), updates);
+        assertEq((), updates);
     }
 
     #! Requests against a local server

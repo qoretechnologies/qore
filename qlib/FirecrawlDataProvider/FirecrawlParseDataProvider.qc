@@ -31,7 +31,7 @@ public namespace FirecrawlDataProvider {
     - <tt>options</tt> — a JSON-encoded object holding the parse options
 
     The provider handles base64→binary conversion of <tt>req.file.content</tt>,
-    builds the multipart envelope manually, and invokes the connection
+    builds the multipart envelope with the Mime module, and invokes the connection
     manager directly so that the high-level REST encoding machinery does
     not interfere with the binary body.
 */
@@ -78,6 +78,8 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
     }
 
     #! Performs the parse request as a multipart upload
+    /** @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
         # its request through the connection manager rather than through the request methods of the client
@@ -97,10 +99,7 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         options = map {$1.key: $1.value}, options.pairIterator(), exists $1.value;
 
         string filename = file.name ?? "upload";
-        *string ext;
-        if (filename =~ /\.[^.\/]+$/) {
-            ext = (filename =~ x/\.([^.\/]+)$/)[0].lwr();
-        }
+        *string ext = FirecrawlParseDataProvider::getExtension(filename);
         if (!ext.val() || !inlist(ext, SupportedExtensions)) {
             throw "FIRECRAWL-UNSUPPORTED-FILE",
                 sprintf("file %y has unsupported extension %y; Firecrawl /parse supports: %y",
@@ -108,28 +107,25 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         }
         string mime_type = (file.mime_type.val() && file.mime_type != "auto")
             ? file.mime_type
-            : (filename.val() ? get_mime_type_from_ext(filename) : NOTHING)
-                ?? "application/octet-stream";
+            : get_mime_type_from_ext(filename, MimeTypeOctetStream);
         binary content = file.content.typeCode() == NT_BINARY
             ? file.content
             : binary(parse_base64_string(file.content));
 
-        string boundary = MultiPartMessage::getBoundary();
-        binary body = binary();
-        body += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"file\"; "
-            "filename=\"%s\"\r\nContent-Type: %s\r\n\r\n",
-            boundary, filename, mime_type));
-        body += content;
+        # the part headers are written by the Mime module, which refuses a filename or content type with a NUL, CR
+        # or LF character (PART-ERROR) and escapes the filename, so they cannot add a part header or a parameter,
+        # also when the filename ends with a supported extension (qore#9094)
+        Mime::MultiPartFormDataMessage msg();
+        msg.addPart(content, "file", filename, mime_type);
         if (options) {
-            body += binary(sprintf("\r\n--%s\r\nContent-Disposition: form-data; "
-                "name=\"options\"\r\nContent-Type: %s\r\n\r\n%s",
-                boundary, MimeTypeJson, make_json(options)));
+            msg.addPart(binary(make_json(options)), "options", {"Content-Type": MimeTypeJson});
         }
-        body += binary(sprintf("\r\n--%s--\r\n", boundary));
+        hash<MessageInfo> mh = msg.getMsgAndHeaders();
+        binary body = mh.body;
 
         # Lower-case the default headers (Authorization etc.) and override Content-Type
         hash<auto> hdr = map {$1.key.lwr(): $1.value}, rest.getDefaultHeaders().pairIterator();
-        hdr."content-type" = sprintf("%s; boundary=\"%s\"", MimeTypeMultipartFormData, boundary);
+        hdr."content-type" = mh.hdr."Content-Type";
         hdr."accept" = MimeTypeJson;
 
         # Build path with API base prefix (typically "/v2")
@@ -179,6 +175,20 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
                 rethrow;
             }
         }
+    }
+
+    #! Returns the extension of the last component of a filename in lower case
+    /** @param filename the filename; nothing is trimmed from it, so a filename that ends with a line break or a
+        space has no supported extension (a line break elsewhere in it is refused by the Mime module when the part
+        is built)
+
+        @return the lower-case text after the last \c "." of the last component of the filename (after the last
+        \c "/" or \c "\\"), or @ref NOTHING if the component has no \c "." or ends with one; no character is
+        trimmed or removed, so that the extension checked is the one of the filename sent
+    */
+    static *string getExtension(string filename) {
+        *string ext = (filename =~ x/\.([^.\/\\]+)\z/)[0];
+        return ext ? ext.lwr() : NOTHING;
     }
 
     #! Returns static provider info

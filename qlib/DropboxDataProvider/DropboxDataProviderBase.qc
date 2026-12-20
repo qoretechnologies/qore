@@ -176,7 +176,8 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 body = doRpc("/2/files/list_folder/continue", {"cursor": body.cursor});
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceItems(tag: %y): %s: %s", tag, ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceItems(tag: %y): %s: %s", tag, ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }

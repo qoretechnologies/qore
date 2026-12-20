@@ -409,7 +409,7 @@ auto v = t.getDefaultValue();
     bool isAssignableFrom(AbstractDataProviderType t) {
         # a recursive type compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
-        string pair = self.uniqueHash() + ":" + t.uniqueHash();
+        string pair = get_object_unique_hash(self) + ":" + get_object_unique_hash(t);
         if (assignable_pairs{pair}) {
             return True;
         }

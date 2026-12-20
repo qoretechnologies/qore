@@ -241,19 +241,6 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     }
 
     ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), xsink);
-    // an empty subject has no pieces, also when the separator matches it, as with <string>::split()
-    if (!t->size()) {
-        return l.release();
-    }
-    PCRE2_SIZE offset = 0;
-    auto make_piece = [&](size_t end) {
-        if (!offset && end == t->size()) {
-            return new QoreStringNode(target);
-        }
-        return qore_regex_capture(t->c_str() + offset, end - offset, target.getEncoding(), xsink);
-    };
-    int split_count = 0;
-
     pcre2_match_data* md = pcre2_match_data_create_from_pattern(p, nullptr);
     ON_BLOCK_EXIT(pcre2_match_data_free, md);
 
@@ -261,49 +248,23 @@ QoreListNode* QoreRegex::extractWithPattern(const QoreString& target, bool inclu
     // the subject for valid UTF-8, and the others do not check it again
     QoreRegexGlobalMatch matches(p, t->c_str(), t->size(), md);
     while (true) {
-        // a split over a large subject can iterate many times; stay cancellable
         if (qore_check_cancel(xsink, "regular expression split")) {
             return nullptr;
         }
-
-        // if limit is reached, add the remainder and stop
-        if (limit > 0 && split_count >= limit - 1) {
-            break;
-        }
-
-        int rc = matches.next(xsink);
-        printd(5, "QoreRegex::extractWithPattern('%s') = %d\n", t->c_str() + offset, rc);
+        size_t offset, len;
+        int rc = matches.nextPiece(offset, len, include_pattern, xsink, limit > 0 && l->size() >= size_t(limit - 1));
         if (rc < 0) {
-            assert(*xsink);
             return nullptr;
         }
         if (!rc) {
             break;
         }
-
-        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
-        // a separator that ends at the end of the subject ends the last piece, and there is no empty piece after it
-        // (as with a separator that cannot match an empty string); the empty match that the global match loop then
-        // finds at the end of the subject is not another separator (qore#8957)
-        if (split_count && offset == t->size() && ovector[0] == offset && ovector[1] == offset) {
-            break;
-        }
-        PCRE2_SIZE piece_end = ovector[include_pattern ? 1 : 0];
-        auto* piece = make_piece(piece_end);
+        auto* piece = !offset && len == t->size() ? new QoreStringNode(target)
+            : qore_regex_capture(t->c_str() + offset, len, target.getEncoding(), xsink);
         if (!piece) {
             return nullptr;
         }
         l->push(piece, xsink);
-        offset = ovector[1];
-        ++split_count;
-    }
-
-    if (offset < t->size()) {
-        auto* tail = make_piece(t->size());
-        if (!tail) {
-            return nullptr;
-        }
-        l->push(tail, xsink);
     }
     return l.release();
 }

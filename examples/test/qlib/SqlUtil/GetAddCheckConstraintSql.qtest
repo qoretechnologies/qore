@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires SqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class GetAddCheckConstraintSqlTest
+
+#! AbstractTable::getAddCheckConstraintSql() gives the SQL and runs none
+/** getAddCheckConstraintSql() created the constraint with the method that also runs its SQL when the table is in the
+    database, and added it to the table object even without \c sql_callback_executed: the constraint was created and
+    committed in the database, unlike with the other \c get*Sql() methods, which only give the SQL and change the
+    object only with \c sql_callback_executed; runs on PostgreSQL when \c QORE_DB_CONNSTR_PGSQL is set (SQLite has
+    no check constraints: the method raises an error there and changes nothing)
+*/
+class GetAddCheckConstraintSqlTest inherits QUnit::Test {
+    private {
+        hash<string, Datasource> dbs;
+        hash<string, string> skips = {
+            "pgsql": "QORE_DB_CONNSTR_PGSQL is not set",
+        };
+    }
+
+    constructor() : Test("GetAddCheckConstraintSql", "1.0", \ARGV) {
+        addTestCase("SQLite", \sqliteTest());
+        addTestCase("PostgreSQL", \pgsqlTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoPgsql
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "GetAddCheckConstraintSql");
+            dbs.pgsql = new Datasource(ENV.QORE_DB_CONNSTR_PGSQL);
+        }
+%else
+        skips.pgsql = "no pgsql module";
+%endif
+    }
+
+    globalTearDown() {
+        foreach string k in (keys dbs) {
+            dbs{k}.rollback();
+        }
+        remove dbs;
+        if (ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::teardown();
+        }
+    }
+
+    sqliteTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%endif
+        Datasource ds("sqlite3:x@:memory:");
+        ds.exec("create table t_ck (id integer)");
+        ds.commit();
+        AbstractTable t = (new Table(ds, "t_ck")).getTable();
+        t.cache();
+        assertThrows("SQLITE3-CHECK-CONSTRAINT-ERROR", \t.getAddCheckConstraintSql(), ("ck_x", "id > 0"),
+            "SQLite has no check constraints");
+        assertFalse(t.getConstraints().hasKey("ck_x"), "sqlite: the object has no new constraint");
+        assertEq((), dbCheckConstraints(ds, "sqlite", "t_ck"), "sqlite: the database has no new constraint");
+    }
+
+    pgsqlTest() {
+        if (!dbs.pgsql) {
+            testSkip(skips.pgsql);
+        }
+        check(dbs.pgsql, "pgsql");
+    }
+
+    #! the names of the check constraints of the table in the database
+    private static list<string> dbCheckConstraints(Datasource ds, string name, string table) {
+        if (name == "pgsql") {
+            return ds.select("select conname from pg_constraint where contype = 'c' and conrelid = %v::regclass "
+                "order by conname", table).conname ?? ();
+        }
+        # SQLite keeps the constraints in the DDL of the table
+        string sql = ds.selectRow("select sql from sqlite_master where type = 'table' and name = %v", table).sql;
+        return (sql =~ /\bck_x\b/) ? ("ck_x",) : ();
+    }
+
+    private check(Datasource ds, string name) {
+        ds.exec("create table t_ck (id integer)");
+        ds.commit();
+        on_exit {
+            ds.rollback();
+            ds.exec("drop table t_ck");
+            ds.commit();
+        }
+
+        # the SQL, without the option: the table object is not changed and the database is not changed
+        {
+            AbstractTable t = (new Table(ds, "t_ck")).getTable();
+            t.cache();
+            assertTrue(t.inDb(), name + ": the table is in the database");
+            string sql = t.getAddCheckConstraintSql("ck_x", "id > 0");
+            assertRegex("ck_x", sql, name + ": the SQL");
+            assertRegex("id > 0", sql, name + ": the source in the SQL");
+            assertFalse(t.getConstraints().hasKey("ck_x"), name + ": the object has no new constraint");
+            ds.rollback();
+            assertEq((), dbCheckConstraints(ds, name, "t_ck"), name + ": the database has no new constraint");
+            # a row that the constraint would refuse is still inserted
+            ds.exec("insert into t_ck values (-1)");
+            ds.rollback();
+            # the SQL is given again: no constraint of that name was recorded
+            assertRegex("ck_x", t.getAddCheckConstraintSql("ck_x", "id > 0"), name + ": the SQL again");
+        }
+
+        # with sql_callback_executed: the callback gets the SQL and the object gets the constraint, the database is
+        # changed only by the callback (which runs nothing here)
+        {
+            AbstractTable t = (new Table(ds, "t_ck")).getTable();
+            t.cache();
+            list<string> sqls;
+            string sql = t.getAddCheckConstraintSql("ck_x", "id > 0", NOTHING, {
+                "sql_callback": sub (string s) { sqls += s; },
+                "sql_callback_executed": True,
+            });
+            assertEq((sql,), sqls, name + ": the callback got the SQL");
+            assertTrue(t.getConstraints().hasKey("ck_x"), name + ": the object has the constraint");
+            ds.rollback();
+            assertEq((), dbCheckConstraints(ds, name, "t_ck"), name + ": the callback ran nothing");
+            # the constraint is known to the object now
+            assertThrows("CHECK-CONSTRAINT-ERROR", \t.getAddCheckConstraintSql(), ("ck_x", "id > 0"),
+                name + ": the name is taken");
+        }
+
+        # addCheckConstraint() still runs the SQL on a table in the database (PostgreSQL; SQLite cannot add a
+        # constraint to an existing table)
+        if (name == "pgsql") {
+            AbstractTable t = (new Table(ds, "t_ck")).getTable();
+            t.cache();
+            t.addCheckConstraint("ck_x", "id > 0");
+            ds.commit();
+            assertEq(("ck_x",), dbCheckConstraints(ds, name, "t_ck"), name + ": addCheckConstraint() created it");
+        }
+    }
+}

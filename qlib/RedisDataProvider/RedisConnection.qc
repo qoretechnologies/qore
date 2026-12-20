@@ -233,14 +233,14 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
 
         # Handle username - URL takes precedence, then options
         if (urlh.username) {
-            client_opts.username = urlh.username;
+            client_opts.username = decode_url_userinfo(urlh.username, False, "REDIS-URL-ERROR");
         } else if (opts.username) {
             client_opts.username = opts.username;
         }
 
         # Handle password - URL takes precedence, then options
         if (urlh.password) {
-            client_opts.password = urlh.password;
+            client_opts.password = decode_url_userinfo(urlh.password, True, "REDIS-URL-ERROR");
         } else if (opts.password) {
             client_opts.password = opts.password;
         }

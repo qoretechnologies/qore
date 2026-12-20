@@ -6354,9 +6354,14 @@ void LValueHelper::keepFailedInput(QoreValue& n) noexcept {
     }
 }
 
-__attribute__((cold, noinline)) void LValueHelper::rethrowKeepingInput(QoreValue& n) {
+__attribute__((cold, noinline)) int LValueHelper::failAllocationKeepingInput(QoreValue& n, const char* context) {
     keepFailedInput(n);
-    throw;
+    rollbackVivification();
+    if (!vl.xsink) {
+        throw std::bad_alloc();
+    }
+    qore_raise_allocation_failure(vl.xsink, context);
+    return -1;
 }
 
 __attribute__((cold, noinline)) void LValueHelper::growTempsKeeping(QoreValue n) {
@@ -6474,7 +6479,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
             try {
                 lockWeakAssignmentSource(n);
             } catch (std::bad_alloc&) {
-                rethrowKeepingInput(n);
+                return failAllocationKeepingInput(n, "a weak assignment");
             }
         }
     }
@@ -6577,7 +6582,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
             }
         }
     } catch (std::bad_alloc&) {
-        rethrowKeepingInput(n);
+        return failAllocationKeepingInput(n, "the conversion of a value for an assignment");
     }
 
     // a weakly designated container is assigned as a copy of its own (qore#7342): to a local variable while another
@@ -6585,10 +6590,15 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     // it, and an opaque one keeps the reference
     if constexpr (!WeakOrOpaque) {
         if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))) [[unlikely]] {
+            // qore_weak_share_copy() takes ownership of n and releases it if copying throws std::bad_alloc;
+            // roll back any vivified container entries and report via vl.xsink so compiled code never aborts
+            // across extern "C" frames and AST does not keep a vivified list extension (qore#9538, qore#9557)
             try {
                 n = qore_weak_share_copy(n, vl.xsink);
             } catch (std::bad_alloc&) {
-                rethrowKeepingInput(n);
+                rollbackVivification();
+                qore_raise_allocation_failure(vl.xsink, "the copy of a container for an assignment");
+                return -1;
             }
         }
     }
@@ -6612,7 +6622,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
         try {
             QoreTypeInfo::applyNoNarrowCoercion(typeInfo, n, vl.xsink, this);
         } catch (std::bad_alloc&) {
-            rethrowKeepingInput(n);
+            return failAllocationKeepingInput(n, "the conversion of a value for an assignment");
         }
     }
 
@@ -6639,7 +6649,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                 }
             }
         } catch (std::bad_alloc&) {
-            rethrowKeepingInput(n);
+            return failAllocationKeepingInput(n, "a weak assignment");
         }
     }
 
@@ -6686,14 +6696,23 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                 }
             }
         } catch (std::bad_alloc&) {
-            rethrowKeepingInput(n);
+            return failAllocationKeepingInput(n, "a weak assignment");
         }
     }
 
     // perform assignment; room for the save of the value replaced first, if it holds a node (the value that
     // takeIfNode() gives), so that a failure changes nothing (qore#8081); an immediate value needs none; tested inline
     if (val ? val->getInternalNode() != nullptr : qv->isPointer()) {
-        reserveTempKeeping(n);
+        try {
+            reserveTempKeeping(n);
+        } catch (std::bad_alloc&) {
+            rollbackVivification();
+            if (!vl.xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(vl.xsink, "an assignment");
+            return -1;
+        }
     }
     if (val) {
         saveTemp(val->assignAssume(n));
@@ -8640,15 +8659,18 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 AbstractQoreNode* v;
                 switch (t) {
                     case NT_LIST: {
-                        v = new QoreListNode(autoTypeInfo);
                         if (broken_list_range) {
-                            int d = stop - start;
-                            if (d < 0)
-                                d = -d;
-                            ++d;
-                            while (d--) {
-                                static_cast<QoreListNode*>(v)->push(QoreValue(), xsink);
+                            uint64_t diff = (stop >= start)
+                                ? (static_cast<uint64_t>(stop) - static_cast<uint64_t>(start))
+                                : (static_cast<uint64_t>(start) - static_cast<uint64_t>(stop));
+                            if (diff >= qore_list_private::MaxListEntries) {
+                                qore_throw_bad_alloc();
                             }
+                            ReferenceHolder<QoreListNode> nl(new QoreListNode(autoTypeInfo), xsink);
+                            qore_list_private::get(**nl)->resize(static_cast<size_t>(diff) + 1);
+                            v = nl.release();
+                        } else {
+                            v = new QoreListNode(autoTypeInfo);
                         }
                         break;
                     }
@@ -8689,25 +8711,29 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 return;
             }
             assert(weak_list || l->reference_count() == 1);
+            assert(start >= 0 && stop >= start);
             size_t orig_size = l->size();
             // the list of a weak reference is shared with its owners
-            QoreListNode* nl = qore_list_private::get(*l)->extract(start, stop - start + 1);
-            // add additional elements if necessary
-            //printd(5, "l->size: %d start: %d stop: %d\n", (int)orig_size, (int)start, (int)stop);
-            if (stop >= (int64)orig_size) {
-                // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
-                // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
-                qore_list_private* npriv = qore_list_private::get(*nl);
-                npriv->resize(nl->size() + stop - orig_size + 1);
-                npriv->setOrNothingElementType();
+            size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
+            size_t count = (diff == std::numeric_limits<size_t>::max())
+                ? std::numeric_limits<size_t>::max()
+                : (diff + 1);
+            size_t pad = 0;
+            if (stop >= static_cast<int64>(orig_size)) {
+                size_t extra_diff = static_cast<size_t>(stop) - orig_size;
+                if (extra_diff >= qore_list_private::MaxListEntries) {
+                    qore_throw_bad_alloc();
+                }
+                pad = extra_diff + 1;
             }
-            v = nl;
-            if (*xsink)
+            // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
+            ReferenceHolder<QoreListNode> nl(
+                qore_list_private::get(*l)->extractRange(static_cast<size_t>(start), count, pad, reverse),
+                xsink);
+            if (*xsink) {
                 return;
-            if (reverse) {
-                nl = nl->reverse();
-                v = nl;
             }
+            v = nl.release();
             break;
         }
         case NT_STRING: {

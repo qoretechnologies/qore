@@ -3,20 +3,19 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # SQL text that a tenant gives through the library (DbExecSqlDataProvider, the "sql" search option of DbDataProvider,
-# DbSelectRecordIterator and DbSelectBulkRecordInterface) follows the owner rule of the connection (qore#8977,
-# qore#9135): a tenant, also one whose sandbox does not allow uncontrolled APIs, gives it on a connection that it owns
-# or was given: a datasource of its own, one that the host transferred to its Program
-# (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created) or to
-# it while it served it (SandboxManager::transferObjectToCaller()), one that the host lent to its Program
-# (sqlutil_lend_datasource(), until it is returned), and one that the host only passed to it (the host's, a host
-# Program's or another tenant's: giving a tenant a datasource gives it the connection).  An object that the host lent
-# the tenant without its datasource takes no SQL text of it (DB-SANDBOX-ERROR; its other connection methods raise
-# PERMISSION-DENIED).  Host code that a tenant calls is the host's code, which gives SQL text as before.  A Program
-# that the sandboxes of two tenants govern is decided as the code of a tenant whose domain is not known (fail
-# closed): SQL text on a datasource that it was given, none through objects that the host lent it, also when they
-# are lent to one of the tenants.  Restricted code that is not a tenant gives no SQL text (qore#6578), and the host
-# gives it anywhere.  A sandbox that refuses SQL text (SandboxManager::setRawSqlAllowed(False)) refuses it on every
-# connection; see SqlUtilRawSqlPolicy.qtest.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# DbSelectRecordIterator and DbSelectBulkRecordInterface) runs on every connection that the tenant holds (qore#9135),
+# also when its sandbox does not allow uncontrolled APIs: a datasource of its own, one that the host transferred to its
+# Program (SandboxManager::transferObjectToProgram(), also a datasource pool that a helper Program of the host created)
+# or to it while it served it (SandboxManager::transferObjectToCaller()), one that the host lent to its Program
+# (sqlutil_lend_datasource()) or only passed to it (the host's, a host Program's or another tenant's), and the
+# connection of every object that the host lent it without its datasource: lending an object authorizes the borrower
+# to everything that it holds.  A Program that the sandboxes of two tenants govern is decided as the code of a tenant
+# whose domain is not known, and it holds the connections of the objects that it was lent as well.  Host code that a
+# tenant calls is the host's code, which gives SQL text as before unless it serves a tenant whose sandbox does not
+# allow uncontrolled APIs.  Restricted code that is not a tenant gives no SQL text (qore#6578), code restricted from
+# database access gives none through an object that it did not create, and the host gives it anywhere.  A sandbox that
+# refuses SQL text (SandboxManager::setRawSqlAllowed(False)) refuses it on every connection; see
+# SqlUtilRawSqlPolicy.qtest.  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -275,6 +274,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             addTestCase(db_name + ": objects that the host lent", \lentObjectsTest(), name);
             addTestCase(db_name + ": the host and restricted code", \notTenantTest(), name);
             addTestCase(db_name + ": a Program of several tenants", \mixedProgramTest(), name);
+            addTestCase(db_name + ": lent Table borrower Option C (qore#9562)", \lentTableBorrowerOptionCTest(), name);
         }
         set_return_value(main());
     }
@@ -550,8 +550,8 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             };
             assertEq(strict ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("invoke", host_sql),
                 kind + ": host code that the tenant calls");
-            # host code that the tenant calls may give SQL text, but not through an object of the tenant on the
-            # host's datasource, whose connection it may not use while it serves the tenant (qore#8977)
+            # host code that the tenant calls gives SQL text through an object of the tenant on the host's datasource as
+            # well, unless it serves a tenant whose sandbox does not allow uncontrolled APIs (qore#6578)
             DbExecSqlDataProvider tenant_prov = p.callFunction("exec_provider", ds);
             code tenant_obj_sql = string sub () {
                 on_exit ds.rollback();
@@ -561,7 +561,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                     return ex.err;
                 }
             };
-            assertEq(strict ? "DB-SANDBOX-ERROR" : "PERMISSION-DENIED", p.callFunction("invoke", tenant_obj_sql),
+            assertEq(strict ? "DB-SANDBOX-ERROR" : "ok", p.callFunction("invoke", tenant_obj_sql),
                 kind + ": the tenant's object in host code that the tenant calls");
         }
     }
@@ -589,19 +589,18 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
         return o;
     }
 
-    #! the results of use_host() for code that may not use the connection of the objects
-    private static hash<string, string> hostRefused(bool wrappers = True) {
-        hash<string, string> rv = map {$1: "PERMISSION-DENIED"}, HatchUses;
-        rv += map {$1: "DB-SANDBOX-ERROR"}, ("exec-sql", "sql search", "bulk sql search");
-        rv."may give sql" = "no";
+    #! the results of use_host() for code that holds the objects and may give SQL text: every use gives the data
+    private static hash<string, string> hostAllowed(bool wrappers = True) {
+        hash<string, string> rv = map {$1: "ok"}, HatchUses + ("exec-sql", "sql search", "bulk sql search");
+        rv."may give sql" = "ok";
         if (wrappers) {
-            rv += map {$1: "PERMISSION-DENIED"}, WrapperHatchUses;
+            rv += map {$1: "ok"}, WrapperHatchUses;
         }
         return rv;
     }
 
-    #! objects that the host lends without the datasource give the tenant neither SQL text nor the connection, while
-    #! the libraries still do their work with them for it (qore#8977, qore#9135)
+    #! objects that the host lends without the datasource give the tenant the connection and SQL text on it, and the
+    #! libraries do their work with them for it (qore#9135)
     lentObjectsTest(string name) {
         Datasource ds = db(name);
         on_exit ds.rollback();
@@ -616,7 +615,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                     o.bulk.discard();
                     ds.rollback();
                 }
-                assertEq(hostRefused(), p.callFunction("use_host", o), kind + ": the host's objects");
+                assertEq(hostAllowed(), p.callFunction("use_host", o), kind + ": the host's objects");
                 assertEq((map {$1: "ok"}, LentLibUses), p.callFunction("use_lent", o),
                     kind + ": the libraries with the host's objects");
                 # a data provider commits the record that it creates
@@ -625,22 +624,17 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                 ds.commit();
             }
 
-            # objects on a database object that the host gave another tenant (setDatasourceOwner()), which that
-            # tenant uses fully
+            # objects on a database object that the host lends two tenants, which both use fully
             {
                 Program q = tenant(name, "lent-objects-other-" + kind + "-" + name, strict);
-                AbstractDatabase gdb = AbstractDatabase::getDatabase(ds);
-                assertTrue(gdb.setDatasourceOwner(q.getProgramId()), kind + ": setDatasourceOwner()");
-                hash<auto> o = hostObjects(gdb, ds, False);
+                hash<auto> o = hostObjects(AbstractDatabase::getDatabase(ds), ds, False);
                 on_exit {
                     o.bulk.discard();
                     ds.rollback();
                 }
-                assertEq(hostRefused(False), p.callFunction("use_host", o), kind + ": given to another tenant");
+                assertEq(hostAllowed(False), p.callFunction("use_host", o), kind + ": lent to two tenants");
                 ds.rollback();
-                hash<string, string> ok = map {$1: "ok"}, HatchUses + ("exec-sql", "sql search", "bulk sql search");
-                ok."may give sql" = "ok";
-                assertEq(ok, q.callFunction("use_host", o), kind + ": the tenant that it was given to");
+                assertEq(hostAllowed(False), q.callFunction("use_host", o), kind + ": the other tenant");
             }
 
             # a connection that the host lent: it gives the tenant the datasource, and SQL text on it
@@ -654,8 +648,8 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
     }
 
     #! a Program that one tenant created and the host put under the sandbox of another: its domain is not known, and
-    #! it is decided as the code of a tenant (fails closed): SQL text through its own objects on a datasource that it
-    #! was given, none through objects that the host lent it, whether or not its sandboxes allow uncontrolled APIs
+    #! it is decided as the code of a tenant: SQL text through its own objects on a datasource that it was given, and
+    #! through objects that the host lent it, whether or not its sandboxes allow uncontrolled APIs
     mixedProgramTest(string name) {
         Datasource ds = db(name);
         on_exit ds.rollback();
@@ -671,18 +665,15 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
                 o.bulk.discard();
                 ds.rollback();
             }
-            assertEq(hostRefused(), c.callFunction("use_host", o), kind + ": the host's objects");
+            assertEq(hostAllowed(), c.callFunction("use_host", o), kind + ": the host's objects");
             ds.rollback();
-            # a datasource lent to A: a lend to the Program that created it is not a lend to it
+            # a datasource lent to A: the same for both
             sqlutil_lend_datasource(ds, a);
             {
                 on_exit sqlutil_return_datasource(ds, a);
-                assertEq(hostRefused(), c.callFunction("use_host", o), kind + ": the host's objects, lent to A");
+                assertEq(hostAllowed(), c.callFunction("use_host", o), kind + ": the host's objects, lent to A");
                 ds.rollback();
-                hash<string, string> ok = map {$1: "ok"}, HatchUses + WrapperHatchUses
-                    + ("exec-sql", "sql search", "bulk sql search");
-                ok."may give sql" = "ok";
-                assertEq(ok, a.callFunction("use_host", o), kind + ": A on the host's objects, lent to it");
+                assertEq(hostAllowed(), a.callFunction("use_host", o), kind + ": A on the host's objects, lent to it");
             }
         }
     }
@@ -708,8 +699,8 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             assertEq(results("DB-SANDBOX-ERROR"), r.callFunction("use_sql", ds), "restricted: the host's datasource");
         }
         # code that is restricted from database access (PO_NO_DATABASE) and that no sandbox governs gives no SQL text
-        # through the host's provider, whose connection it may not use (qore#8977), also without a sandbox (the
-        # library's check of SQL text skips the sandbox tests only for code that may use every connection)
+        # through the host's provider, whose connection it may not use (a functional domain), also without a sandbox
+        # (the library's check of SQL text skips the sandbox tests only for code that may use every connection)
         {
             DbExecSqlDataProvider prov(ds);
             Program nodb(PO_NO_DATABASE | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
@@ -718,6 +709,146 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             assertEq("PERMISSION-DENIED", nodb.callFunction("run", prov), "PO_NO_DATABASE code: the host's provider");
             ds.rollback();
             assertEq((1,), prov.doRequest({"sql": "select id from t_data"}).result.id, "host: its own provider");
+            ds.rollback();
+        }
+    }
+
+    #! Option C (qore#9562): borrowers of a host-lent Table (both PO_NO_DATABASE and sandboxed tenant) can call
+    #! getRowIterator*()/getStatement*() and describe() + sibling description getters on both AbstractTable and Table
+    #! wrapper, while PO_NO_DATABASE still cannot extract getDatasource() or run raw SQL via tryExecRaw()
+    lentTableBorrowerOptionCTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        string probe_src = "
+%modern
+%requires SqlUtil
+hash<string, string> sub probe(auto t, bool iterate) {
+    auto run = string sub (code fn) {
+        try {
+            fn();
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
+    return {
+        \"getRowIterator\": run(sub () {
+            AbstractSQLStatement st = t.getRowIterator({\"columns\": \"id\"});
+            if (iterate && (!st.next() || st.getValue().id != 1)) {
+                throw \"UNEXPECTED-ROW\", \"missing row 1\";
+            }
+        }),
+        \"getRowIteratorNoExec\": run(sub () {
+            AbstractSQLStatement st = t.getRowIteratorNoExec({\"columns\": \"id\"});
+            if (iterate) {
+                st.exec();
+                if (!st.next() || st.getValue().id != 1) {
+                    throw \"UNEXPECTED-ROW\", \"missing row 1\";
+                }
+            }
+        }),
+        \"getStatement\": run(sub () {
+            AbstractSQLStatement st = t.getStatement({\"columns\": \"id\"});
+            if (iterate && (!st.next() || st.getValue().id != 1)) {
+                throw \"UNEXPECTED-ROW\", \"missing row 1\";
+            }
+        }),
+        \"getStatementWithInfo\": run(sub () {
+            hash<SqlResultInfo> info = t.getStatementWithInfo({\"columns\": \"id\"});
+            if (!(info.result instanceof AbstractSQLStatement)) {
+                throw \"UNEXPECTED-STMT\", \"not a statement\";
+            }
+            if (iterate && (!info.result.next() || info.result.getValue().id != 1)) {
+                throw \"UNEXPECTED-ROW\", \"missing row 1\";
+            }
+        }),
+        \"getStatementNoExec\": run(sub () {
+            AbstractSQLStatement st = t.getStatementNoExec({\"columns\": \"id\"});
+            if (iterate) {
+                st.exec();
+                if (!st.next() || st.getValue().id != 1) {
+                    throw \"UNEXPECTED-ROW\", \"missing row 1\";
+                }
+            }
+        }),
+        \"getStatementNoExecWithInfo\": run(sub () {
+            hash<SqlResultInfo> info = t.getStatementNoExecWithInfo({\"columns\": \"id\"});
+            if (!(info.result instanceof AbstractSQLStatement)) {
+                throw \"UNEXPECTED-STMT\", \"not a statement\";
+            }
+            if (iterate) {
+                info.result.exec();
+                if (!info.result.next() || info.result.getValue().id != 1) {
+                    throw \"UNEXPECTED-ROW\", \"missing row 1\";
+                }
+            }
+        }),
+        \"describe\": run(sub () {
+            Columns cols = t.describe();
+            if (!cols.hasKey(\"id\")) {
+                throw \"UNEXPECTED-DESC\", \"missing id column\";
+            }
+        }),
+        \"getPrimaryKey\": run(sub () { t.getPrimaryKey(); }),
+        \"findUniqueConstraint\": run(sub () { t.findUniqueConstraint(\"no_such_uk\"); }),
+        \"matchAnyUnique\": run(sub () { t.matchAnyUnique(\"id\"); }),
+        \"getIndexes\": run(sub () { t.getIndexes(); }),
+        \"getForeignConstraints\": run(sub () { t.getForeignConstraints(); }),
+        \"getConstraints\": run(sub () { t.getConstraints(); }),
+        \"getTriggers\": run(sub () { t.getTriggers(); }),
+        \"getUniqueConstraintIterator\": run(sub () {
+            Qore::AbstractIterator i = t.getUniqueConstraintIterator();
+            while (i.next()) {}
+        }),
+        \"getDatasource\": run(sub () { t.getDatasource(); }),
+        \"tryExecRaw\": run(sub () { t.tryExecRaw(\"select id from t_data\"); }),
+    };
+}
+";
+        hash<string, string> expected_opened = {
+            "getRowIterator": "ok",
+            "getRowIteratorNoExec": "ok",
+            "getStatement": "ok",
+            "getStatementWithInfo": "ok",
+            "getStatementNoExec": "ok",
+            "getStatementNoExecWithInfo": "ok",
+            "describe": "ok",
+            "getPrimaryKey": "ok",
+            "findUniqueConstraint": "ok",
+            "matchAnyUnique": "ok",
+            "getIndexes": "ok",
+            "getForeignConstraints": "ok",
+            "getConstraints": "ok",
+            "getTriggers": "ok",
+            "getUniqueConstraintIterator": "ok",
+        };
+        # 1. PO_NO_DATABASE borrower (no sandbox)
+        {
+            Program nodb(PO_NO_DATABASE | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            nodb.parse(probe_src, "nodb-optc");
+            hash<string, string> exp = expected_opened + {
+                "getDatasource": "PERMISSION-DENIED",
+                "tryExecRaw": "PERMISSION-DENIED",
+            };
+            Table tw(ds, "t_data");
+            assertEq(exp, nodb.callFunction("probe", tw.getTable(), False), name + ": PO_NO_DATABASE AbstractTable");
+            ds.rollback();
+            assertEq(exp, nodb.callFunction("probe", tw, False), name + ": PO_NO_DATABASE Table wrapper");
+            ds.rollback();
+        }
+        # 2. Sandboxed tenant borrower
+        {
+            Program tp(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            tp.setSandboxManager(tenantSandbox(name, "tenant-optc-" + name, True));
+            tp.parse(probe_src, "tenant-optc");
+            hash<string, string> exp = expected_opened + {
+                "getDatasource": "ok",
+                "tryExecRaw": "ok",
+            };
+            Table tw(ds, "t_data");
+            assertEq(exp, tp.callFunction("probe", tw.getTable(), True), name + ": tenant AbstractTable");
+            ds.rollback();
+            assertEq(exp, tp.callFunction("probe", tw, True), name + ": tenant Table wrapper");
             ds.rollback();
         }
     }

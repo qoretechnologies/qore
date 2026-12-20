@@ -2206,8 +2206,11 @@ class QdpCmd {
             if (!known_apps) {
                 known_apps = map $1.name, DataProviderActionCatalog::getAllApps();
             }
-            error("Application %y is unknown; known applications: %y", app, known_apps);
+            error("Application %y is unknown; known applications: %y", app, known_apps ? sort(known_apps) : ());
         }
+        # the actions are listed sorted whether their names come from the provider index or from the registration
+        # of the app, so that the output does not depend on the index
+        action_names = sort(action_names);
         printf("Application %y:\n", app);
         printf("- actions: %y\n", action_names);
         if (opts.verbose) {
@@ -2480,6 +2483,14 @@ class QdpCmd {
         }
     }
 
+    #! Returns the hashes of a list sorted by the string value of a key, so that a listing does not depend on its source
+    static *list<hash<auto>> sortByKey(*list<hash<auto>> l, string key) {
+        if (!l) {
+            return l;
+        }
+        return sort(l, int sub (hash<auto> a, hash<auto> b) { return (a{key} ?? "") <=> (b{key} ?? ""); });
+    }
+
     static listApps() {
         bool use_index = False;
         *list<hash<auto>> l;
@@ -2493,13 +2504,21 @@ class QdpCmd {
             DataProvider::registerKnownFactories();
             l = DataProviderActionCatalog::getAllApps();
         }
+        # apps and their actions are listed sorted by name whether they come from the provider index or from the
+        # registration of the apps, so that the output does not depend on the index
+        l = QdpCmd::sortByKey(l, "name");
 
         if (opts.json || opts.yaml) {
             list<hash<auto>> result = ();
             foreach hash<auto> app in (l) {
-                *list<hash<auto>> actions = use_index
+                # without an index, the actions are given in the serializable form of indexed actions, so that the
+                # output has the same content with and without an index (see
+                # ProviderIndexUtil::getIndexedActionInfo(): without an index, the unique_key of a type is the key
+                # of the type in this process, and a member that a type description does not have is left out)
+                *list<hash<auto>> actions = QdpCmd::sortByKey(use_index
                     ? ProviderIndexUtil::tryGetActionMetadataForApp(app.name)
-                    : DataProviderActionCatalog::getActions(app.name);
+                    : ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions(app.name)),
+                    "action");
                 push result, app + {"actions": actions};
             }
             output(result);
@@ -2508,9 +2527,9 @@ class QdpCmd {
 
         foreach hash<auto> app in (l) {
             # get actions for app
-            *list<hash<auto>> actions = use_index
+            *list<hash<auto>> actions = QdpCmd::sortByKey(use_index
                 ? ProviderIndexUtil::tryGetActionSummariesForApp(app.name)
-                : DataProviderActionCatalog::getActions(app.name);
+                : DataProviderActionCatalog::getActions(app.name), "action");
             printf("%s: scheme %y, %d action%s: %s\n", color.bold(app.name), app.scheme, actions.size(),
                 actions.size() == 1 ? "" : "s", app.desc);
             if (opts.verbose) {
@@ -2559,6 +2578,8 @@ class QdpCmd {
             DataProvider::loadProvidersFromEnvironment();
             flist = DataProvider::listFactories();
         }
+        # the factories are listed sorted whether they come from the provider index or from their registration
+        flist = flist ? sort(flist) : ();
 
         if (opts.json || opts.yaml) {
             if (opts.verbose) {
@@ -2640,6 +2661,7 @@ class QdpCmd {
         printf("%s\n", color.bold("PROVIDER FORMATS"));
         printHelpLine(color.key("<connection>"), "Use a named connection", key_width);
         printHelpLine(color.key("<factory>{options}"), "Use a factory with options", key_width);
+        printHelpLine(color.key("@<app>"), "Use an app; @<app> list lists its actions, sorted by name", key_width);
         printHelpLine(color.key("@<app>/<action>"), "Use an app action", key_width);
         printHelpLine(color.key("@<app>/<action>{...}"), "Use an app action with options, ex: connection=<name>",
             key_width);
@@ -2741,9 +2763,9 @@ class QdpCmd {
 
         printf("%s\n", color.bold("INFORMATIONAL"));
         printHelpLine(color.key("-c, --list-connections"), "List known connections", key_width);
-        printHelpLine(color.key("-f, --list-factories"), "List known factories", key_width);
+        printHelpLine(color.key("-f, --list-factories"), "List known factories, sorted by name", key_width);
         printHelpLine(color.key("-t, --list-types"), "List known types", key_width);
-        printHelpLine(color.key("-a, --list-apps"), "List applications", key_width);
+        printHelpLine(color.key("-a, --list-apps"), "List applications and their actions, sorted by name", key_width);
         printHelpLine(color.key("-I, --create-index"), "Create provider indices", key_width);
         printHelpLine(color.key("-P, --pipeline-help"), "Show pipeline help and examples", key_width);
         printHelpLine(color.key("-V, --version"), "Show version info", key_width);

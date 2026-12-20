@@ -1,0 +1,230 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Verifies that the A2A and MCP server handlers key the server-sent event connections of a session, and the MCP handler
+# its subscription streams, by the engine's identity of the connection object (get_object_unique_hash()), not by the
+# object's uniqueHash() method, which the class of a connection can declare (a method of the class wins over the
+# pseudo-method of the same name) (qore#9517): two connections of one session whose class returns the same
+# uniqueHash() stay registered apart, the removal of one of them leaves the other one, and the handlers never call the
+# connection's uniqueHash() method.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires A2aServerHandler
+%requires McpServerHandler
+
+%exec-class SseConnectionIdentityKeysTest
+
+#! the state that the test classes share (%exec-class allows no top-level statements, as a global's initializer is)
+class Shared {
+    public {
+        #! the number of calls of the overriding uniqueHash() methods
+        static int uniqueHashCalls = 0;
+    }
+}
+
+#! an A2A connection of a given session whose class returns the same uniqueHash() for every object
+class SameHashA2aConnection inherits A2aServerConnection {
+    constructor(A2aServerHandler handler, string cid, string sid)
+            : A2aServerConnection(handler, new Socket(), {"id": cid}, {}, cid) {
+        session = sid;
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+}
+
+#! an A2A handler that registers connections directly
+#! a hash type whose class returns the same uniqueHash() for every object
+class SameHashType inherits HashDataType {
+    constructor(string name) : HashDataType(name) {
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+}
+
+class TestA2aHandler inherits A2aServerHandler {
+    constructor() : A2aServerHandler(new Logger("a2a"), {
+        "name": "TestAgent",
+        "description": "Test A2A agent",
+        "url": "http://localhost",
+        "version": "1.0",
+        "capabilities": <A2aAgentCapabilities>{},
+        "defaultInputModes": ("text/plain",),
+        "defaultOutputModes": ("text/plain",),
+        "skills": (<A2aAgentSkill>{
+            "id": "echo",
+            "name": "Echo",
+            "description": "Echoes messages back",
+            "tags": ("test",),
+        },),
+    }) {
+    }
+
+    register(string cid, ServerSentEventConnection conn) {
+        registerNewConnectionIntern(cid, conn);
+    }
+
+    int getConnectionCount(string sid) {
+        return (smap{sid}.ssemap ?? {}).size();
+    }
+
+    list<auto> getConnections(string sid) {
+        return (smap{sid}.ssemap ?? {}).values();
+    }
+
+    *ServerSentEventConnection removeConnection(string cid) {
+        AutoWriteLock al(rwl);
+        return removeConnectionLocked(cid);
+    }
+}
+
+#! an MCP connection of a given session whose class returns the same uniqueHash() for every object
+class SameHashMcpConnection inherits McpServerConnection {
+    constructor(McpServerHandler handler, string cid, string sid)
+            : McpServerConnection(handler, new Socket(), {"id": cid}, {}, cid) {
+        session = sid;
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+}
+
+#! an MCP subscription stream whose class returns the same uniqueHash() for every object
+class SameHashMcpStream inherits McpSubscriptionStream {
+    constructor(McpServerHandler handler, string cid, int id)
+            : McpSubscriptionStream(handler, new Socket(), {"id": cid, "mcp_subscription": {"id": id}}, {}, cid) {
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+}
+
+#! an MCP handler that registers and removes connections directly
+class TestMcpHandler inherits McpServerHandler {
+    constructor() : McpServerHandler(new Logger("mcp", LoggerLevel::getLevelInfo()), new AbstractAuthenticator()) {
+    }
+
+    *hash<auto> getInputSchema(AbstractDataProviderType input) {
+        return getTool("test", "test tool", input, auto sub (auto x) {}).input;
+    }
+
+    register(string cid, ServerSentEventConnection conn) {
+        AutoWriteLock al(rwl);
+        registerNewConnectionIntern(cid, conn);
+    }
+
+    *ServerSentEventConnection removeConnection(string cid) {
+        AutoWriteLock al(rwl);
+        return removeConnectionLocked(cid);
+    }
+
+    int getConnectionCount(string sid) {
+        return (smap{sid}.ssemap ?? {}).size();
+    }
+
+    int getStreamCount() {
+        return (submap ?? {}).size();
+    }
+}
+
+public class SseConnectionIdentityKeysTest inherits QUnit::Test {
+    constructor() : Test("SseConnectionIdentityKeysTest", "1.0", \ARGV) {
+        addTestCase("A2A: connections of a session with the same uniqueHash() stay registered apart", \a2aTest());
+        addTestCase("MCP: connections of a session with the same uniqueHash() stay registered apart", \mcpTest());
+        addTestCase("MCP: subscription streams with the same uniqueHash() stay registered apart", \mcpStreamTest());
+        addTestCase("MCP: types with the same uniqueHash() are described apart in a tool's schema",
+            \mcpToolSchemaTest());
+        set_return_value(main());
+    }
+
+    a2aTest() {
+        Shared::uniqueHashCalls = 0;
+        TestA2aHandler h();
+        string sid = h.getSessionId({});
+        SameHashA2aConnection c1(h, "c1", sid);
+        SameHashA2aConnection c2(h, "c2", sid);
+        h.register("c1", c1);
+        h.register("c2", c2);
+        assertEq(2, h.getConnectionCount(sid), "both connections of the session are registered");
+        list<auto> conns = h.getConnections(sid);
+        assertEq(1, (select conns, $1 == c1).size(), "the first connection is registered");
+        assertEq(1, (select conns, $1 == c2).size(), "the second connection is registered");
+        # an ended connection leaves its session (qore#9539)
+        assertEq(c2, h.removeConnection("c2"), "the second connection is removed");
+        assertEq(1, h.getConnectionCount(sid), "the first connection is still registered");
+        assertEq(c1, h.removeConnection("c1"), "the first connection is removed");
+        assertEq(0, h.getConnectionCount(sid), "no connection is left in the session");
+        assertEq(0, Shared::uniqueHashCalls, "the connections' uniqueHash() is never called");
+    }
+
+    mcpTest() {
+        Shared::uniqueHashCalls = 0;
+        TestMcpHandler h();
+        string sid = h.getSessionId({});
+        SameHashMcpConnection c1(h, "c1", sid);
+        SameHashMcpConnection c2(h, "c2", sid);
+        h.register("c1", c1);
+        h.register("c2", c2);
+        assertEq(2, h.getConnectionCount(sid), "both connections of the session are registered");
+        assertEq(c2, h.removeConnection("c2"), "the second connection is removed");
+        assertEq(1, h.getConnectionCount(sid), "the first connection is still registered");
+        assertEq(c1, h.removeConnection("c1"), "the first connection is removed");
+        assertEq(0, h.getConnectionCount(sid), "no connection is left");
+        assertEq(0, Shared::uniqueHashCalls, "the connections' uniqueHash() is never called");
+    }
+
+    mcpStreamTest() {
+        Shared::uniqueHashCalls = 0;
+        TestMcpHandler h();
+        SameHashMcpStream s1(h, "s1", 1);
+        SameHashMcpStream s2(h, "s2", 2);
+        h.register("s1", s1);
+        h.register("s2", s2);
+        assertEq(2, h.getStreamCount(), "both subscription streams are registered");
+        assertEq(s1, h.removeConnection("s1"), "the first stream is removed");
+        assertEq(1, h.getStreamCount(), "the second stream is still registered");
+        assertEq(0, Shared::uniqueHashCalls, "the streams' uniqueHash() is never called");
+    }
+
+    mcpToolSchemaTest() {
+        Shared::uniqueHashCalls = 0;
+        TestMcpHandler h();
+        SameHashType b("b");
+        b.addField(new QoreDataField("y", "a string", StringType));
+        SameHashType c("c");
+        c.addField(new QoreDataField("z", "an int", IntType));
+
+        # a child type is not taken for its parent: it is described, not referred to as a definition of the parent
+        SameHashType a("a");
+        a.addField(new QoreDataField("child", "the child", b));
+        *hash<auto> schema = h.getInputSchema(a);
+        assertNothing(schema."$defs", "no type is described as a definition");
+        assertEq(("y",), keys schema.properties.child.properties, "the child's fields are described");
+
+        # two sibling types are described each with its own fields
+        SameHashType top("top");
+        top.addField(new QoreDataField("b", "the first", b));
+        top.addField(new QoreDataField("c", "the second", c));
+        schema = h.getInputSchema(top);
+        assertNothing(schema."$defs", "no type is described as a definition");
+        assertEq(("y",), keys schema.properties.b.properties, "the first type's fields are described");
+        assertEq(("z",), keys schema.properties.c.properties, "the second type's fields are described");
+        assertEq(0, Shared::uniqueHashCalls, "the types' uniqueHash() is never called");
+    }
+}

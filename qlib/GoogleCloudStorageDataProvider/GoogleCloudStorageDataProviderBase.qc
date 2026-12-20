@@ -274,25 +274,15 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
 
     private:internal {
         #! The program of the code that created the provider (qore#7945)
-        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
-            that created it gets them (see
-            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
-            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
-            deserializes it, which holds what was serialized
+        /** A copy keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it; lending the provider lends its connection and credentials with it (see
+            @ref sandbox_lent_ownership)
         */
         transient *int secret_owner = SandboxManager::getCallerProgramId();
     }
 
     #! Returns the GCP credential context
-    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
-        not give restricted code that it is lent the credentials of the connection that it was created from (see
-        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
-    */
     hash<GcsAuthContext> getAuthContext() {
-        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner,
-                "credential context")) {
-            SandboxManager::checkSecretAccess(secret_owner, "credential context");
-        }
         return auth;
     }
 
@@ -349,7 +339,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceBuckets: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceBuckets: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -559,7 +549,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         if (ex.err != "REST-RESPONSE-ERROR") {

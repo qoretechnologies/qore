@@ -33,12 +33,12 @@
 %requires(reexport) DataProvider >= 3.14
 %requires FileLocationHandler
 %requires(reexport) HttpClientIo
-%requires HttpServerUtil >= 1.8
+%requires HttpServerUtil >= 1.12
 
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for HTTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,6 +120,12 @@ module HttpClientDataProvider {
     unless the \c pre_encoded_urls option is set.
 
     @section httpclientdataprovider_relnotes Release Notes
+
+    @subsection httpclientdataprovider_v1_4 HttpClientDataProvider v1.4
+    - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the masked response headers under \c headers if
+      they cannot be masked as a hash, and the status message has the user information of its URLs masked, in the
+      description and in the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @subsection httpclientdataprovider_v1_3 HttpClientDataProvider v1.3
     - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked with

@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in a child process with an explicit execution mode or in qcc
+# test-platform: macos - qcc code generation, linking and loading of modules whose default values use functional operators over a lazy source
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class AOTFunctionalOperatorSourceTest
+
+#! qore#9489: the functional operators of an AOT module read a lazy source one element at a time, as in the source
+/** The streaming operators (\c first, \c any, \c all, \c takewhile and the others) and the \c map, \c select and
+    \c foldl operators read a source that is itself a functional operator (\c map, \c select) one element at a time:
+    a streaming operator stops at the element that decides its result, and the calls of the source and of the
+    operator alternate.  An AOT module serializes the expressions that it does not compile to native code (the
+    default values of arguments, of the members of a class and a hashdecl and of the arguments of a closure) and
+    rebuilds them when it is loaded; the rebuilt operators read their source in the same way, so the calls that the
+    module logs are those of the source module in every execution mode.
+*/
+class AOTFunctionalOperatorSourceTest inherits QUnit::Test {
+    public {
+        #! the output of the driver: each value with the calls of the module made to compute it
+        const Expected = "arg first: 2 [m1 m2]\n"
+            "arg any: True [s1 s2]\n"
+            "arg all: False [m1 m2]\n"
+            "arg takewhile: [1, 2] [m1 m2 m3]\n"
+            "arg foldl: 6 [m1 m2 f2 m3 f3]\n"
+            "arg map: [1, 2, 3] [s1 m1 s2 m2 s3 m3]\n"
+            "arg select: [1, 2, 3] [m1 s1 m2 s2 m3 s3]\n"
+            "arg mapselect: [10, 20, 30] [m10 m10 m20 m20 m30 m30]\n"
+            "members: 2 6 [m1 m2 m1 m2 f2 m3 f3]\n"
+            "hashdecl members: True [1, 2, 3] [s1 s2 s1 m1 s2 m2 s3 m3]\n"
+            "closure arg first: 2 [m1 m2]\n"
+            "closure arg takewhile: [1, 2] [m1 m2 m3]\n";
+
+        const Module = "%modern
+module FunctionalSourceFixture {
+    version = \"1.0\";
+    desc = \"functional operators over a lazy source in serialized expressions (qore#9489)\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace FunctionalSourceFixture {
+    class Log {
+        public {
+            static list<string> l = ();
+        }
+    }
+
+    public int sub m(int i) {
+        Log::l += \"m\" + i;
+        return i;
+    }
+
+    public bool sub s(int i) {
+        Log::l += \"s\" + i;
+        return True;
+    }
+
+    public int sub f(int a, int b) {
+        Log::l += \"f\" + b;
+        return a + b;
+    }
+
+    #! returns the calls made since the last call and forgets them
+    public string sub take() {
+        string rv = Log::l.join(\" \");
+        Log::l = ();
+        return rv;
+    }
+
+    public string sub arg_first(auto v = first ($1 > 1), map m($1), (1, 2, 3, 4)) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_any(auto v = any ($1 == 2), select (1, 2, 3, 4), s($1)) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_all(auto v = all ($1 < 2), map m($1), (1, 2, 3, 4), True) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_takewhile(auto v = takewhile ($1 < 3), map m($1), (1, 2, 3, 4)) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_foldl(auto v = foldl f($1, $2), map m($1), (1, 2, 3)) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_map(auto v = map m($1), select (1, 2, 3), s($1)) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_select(auto v = select (map m($1), (1, 2, 3)), s($1)) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public string sub arg_mapselect(auto v = map m($1), (map m($1 * 10), (1, 2, 3)), True) {
+        return sprintf(\"%y [%s]\", v, take());
+    }
+
+    public class Holder {
+        public {
+            auto first_map = first ($1 > 1), map m($1), (1, 2, 3, 4);
+            auto foldl_map = foldl f($1, $2), map m($1), (1, 2, 3);
+        }
+    }
+
+    public hashdecl Values {
+        auto any_select = any ($1 == 2), select (1, 2, 3, 4), s($1);
+        auto map_select = map m($1), select (1, 2, 3), s($1);
+    }
+
+    public list<code> sub closures() {
+        return (
+            string sub (auto v = first ($1 > 1), map m($1), (1, 2, 3, 4)) { return sprintf(\"%y [%s]\", v, take()); },
+            string sub (auto v = takewhile ($1 < 3), map m($1), (1, 2, 3, 4)) {
+                return sprintf(\"%y [%s]\", v, take());
+            },
+        );
+    }
+}
+";
+
+        const Driver = "%modern
+%requires FunctionalSourceFixture
+printf(\"arg first: %s\\n\", FunctionalSourceFixture::arg_first());
+printf(\"arg any: %s\\n\", FunctionalSourceFixture::arg_any());
+printf(\"arg all: %s\\n\", FunctionalSourceFixture::arg_all());
+printf(\"arg takewhile: %s\\n\", FunctionalSourceFixture::arg_takewhile());
+printf(\"arg foldl: %s\\n\", FunctionalSourceFixture::arg_foldl());
+printf(\"arg map: %s\\n\", FunctionalSourceFixture::arg_map());
+printf(\"arg select: %s\\n\", FunctionalSourceFixture::arg_select());
+printf(\"arg mapselect: %s\\n\", FunctionalSourceFixture::arg_mapselect());
+FunctionalSourceFixture::Holder h();
+printf(\"members: %y %y [%s]\\n\", h.first_map, h.foldl_map, FunctionalSourceFixture::take());
+hash<FunctionalSourceFixture::Values> v();
+printf(\"hashdecl members: %y %y [%s]\\n\", v.any_select, v.map_select, FunctionalSourceFixture::take());
+list<code> c = FunctionalSourceFixture::closures();
+printf(\"closure arg first: %s\\n\", c[0]());
+printf(\"closure arg takewhile: %s\\n\", c[1]());
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string lib_dir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("AOT functional operators over a lazy source", "1.0", \ARGV) {
+        lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", shellQuote(lib_dir),
+            shellQuote(lib_dir), shellQuote(lib_dir));
+        addTestCase("the source module in every execution mode", \sourceTest());
+        addTestCase("the AOT module in every execution mode", \aotTest());
+        set_return_value(main());
+    }
+
+    sourceTest() {
+        TmpDir tmp("aot-functional-source-source-");
+        writeFixture(tmp.path);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runDriver(tmp.path, tmp.path, mode);
+            assertEq(0, r.rc, mode + ": " + r.stdout + r.stderr);
+            assertEq(Expected, r.stdout, mode);
+        }
+    }
+
+    aotTest() {
+        foreach string level in ("-O0", "-O3") {
+            TmpDir tmp("aot-functional-source-aot-");
+            string mod_dir = compileModule(tmp.path, level);
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = runDriver(tmp.path, mod_dir, mode);
+                string label = sprintf("%s %s", level, mode);
+                assertEq(0, r.rc, label + ": " + r.stdout + r.stderr);
+                assertEq(Expected, r.stdout, label);
+            }
+        }
+    }
+
+    #! writes the module and the driver to the directory
+    private writeFixture(string dir) {
+        write(dir + "/FunctionalSourceFixture.qm", Module);
+        write(dir + "/driver.q", Driver);
+    }
+
+    #! compiles the module with qcc in a directory of its own and returns that directory
+    private string compileModule(string dir, string level) {
+        writeFixture(dir);
+        string mod_dir = dir + "/aot";
+        mkdir(mod_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -m -o %s %s", env,
+            shellQuote(qcc_bin), level, shellQuote(mod_dir + "/FunctionalSourceFixture.qmod"),
+            shellQuote(dir + "/FunctionalSourceFixture.qm")));
+        assertEq(0, r.rc, "qcc: " + r.stdout + r.stderr);
+        return mod_dir;
+    }
+
+    #! runs the driver with the module from the given directory in the given execution mode
+    private hash<ExecModeHarness::ModeRunResult> runDriver(string dir, string mod_dir, string mode) {
+        return ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s", env,
+            shellQuote(mod_dir), shellQuote(qore_bin), mode, shellQuote(dir + "/driver.q")));
+    }
+
+    private static write(string path, string value) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        on_exit f.close();
+        f.write(value);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+}

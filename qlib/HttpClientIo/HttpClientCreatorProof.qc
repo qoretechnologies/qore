@@ -130,7 +130,7 @@ public final class HttpClientCreatorProof {
         ca_path = opts.ssl_ca_path;
         reg = registry;
         AutoLock al(reg.lock);
-        reg.issued{self.uniqueHash()} = True;
+        reg.issued{get_object_unique_hash(self)} = True;
     }
 
     #! Returns the ID of the Program of the code that took the proof, if known (qore#7544)
@@ -149,7 +149,7 @@ public final class HttpClientCreatorProof {
     */
     destructor() {
         AutoLock al(reg.lock);
-        remove reg.issued{self.uniqueHash()};
+        remove reg.issued{get_object_unique_hash(self)};
     }
 
     #! A copy of a proof is not a proof
@@ -249,7 +249,7 @@ public final class HttpClientCreatorProof {
     static bool genuine(object proof) {
         HttpClientCreatorProofRegistry r = registry;
         AutoLock al(r.lock);
-        return r.issued{proof.uniqueHash()} ?? False;
+        return r.issued{get_object_unique_hash(proof)} ?? False;
     }
 
 
@@ -347,7 +347,7 @@ public final class HttpClientCreatorProof {
             return grant;
         }
         AutoLock al(reg.lock);
-        hash<auto> entry = {"id": grant.uniqueHash(), "proof": self, "frame": caller.frame};
+        hash<auto> entry = {"id": get_object_unique_hash(grant), "proof": self, "frame": caller.frame};
         reg.grants{string(gettid())} += (entry,);
         return grant;
     }
@@ -544,7 +544,7 @@ public final class HttpClientCreatorProofGrant {
 
     #! Removes the grant if it was not taken
     destructor() {
-        proof.revokeGrant(self.uniqueHash());
+        proof.revokeGrant(get_object_unique_hash(self));
     }
 }
 }

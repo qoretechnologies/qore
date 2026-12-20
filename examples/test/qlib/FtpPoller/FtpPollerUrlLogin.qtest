@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - FTP login over a loopback socket
+%modern
+%no-child-restrictions
+%include ../../qore/classes/FtpServer.qc
+%requires QUnit
+%requires FsUtil
+%requires FtpPoller
+%exec-class FtpPollerUrlLogin
+
+class LoginPoller inherits FtpPoller {
+    constructor(hash<auto> opts) : FtpPoller(opts) {
+    }
+    singleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+    postSingleFileEvent(hash<FtpPollerFileEventInfo> event) {
+    }
+}
+
+class FtpPollerUrlLogin inherits QUnit::Test {
+    private {
+        const User = "fixture%40";
+        const Pass = "sample%2F";
+        FtpServer serv;
+        TmpDir dir();
+    }
+
+    constructor() : QUnit::Test("FtpPollerUrlLogin", "1.0") {
+        serv = new FtpServer(0, 0, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setDirect();
+        serv.setLogin(User, Pass);
+        addTestCase("URL fields decode once", \urlTest());
+        addTestCase("literal options", \optionsTest());
+        addTestCase("log omits login", \logTest());
+        set_return_value(main());
+    }
+
+    private string target() {
+        return sprintf("127.0.0.1:%d%s", serv.getPort(), dir.path);
+    }
+
+    urlTest() {
+        FtpDelayedPollerDataProvider dp({"url": "ftp://" + encode_url(User, True) + ":"
+            + encode_url(Pass, True) + "@" + target()});
+        assertTrue(exists dp);
+    }
+
+    optionsTest() {
+        FtpDelayedPollerDataProvider dp({"url": "ftp://" + target(), "username": User, "password": Pass});
+        assertTrue(exists dp);
+    }
+
+    logTest() {
+        list<string> messages = ();
+        code record = sub (string msg) { messages += msg; };
+        LoginPoller poller({"host": "127.0.0.1", "port": serv.getPort(), "user": User, "pass": Pass,
+            "path": dir.path, "log_info": record, "log_detail": record});
+        assertTrue(messages.size() > 0);
+        foreach string msg in (messages) {
+            assertFalse(msg =~ /fixture|sample/);
+        }
+    }
+}

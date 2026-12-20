@@ -157,16 +157,13 @@ public namespace Schema {
         }
 
         #! returns the datasource used for the schema
-        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), did not create
-            this object or its datasource and is not library code: the connection is not given to code that was only
-            lent the object (see
-            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        /** @throw PERMISSION-DENIED the calling code is restricted from database access, did not create this object and
+            is not library code (see @ref SqlUtil::AbstractSqlUtilBase::getDatasource()
+            "AbstractSqlUtilBase::getDatasource()")
         */
         Qore::SQL::AbstractDatasource getDatasource() {
             # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
             *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, ds);
-            SandboxManager::checkSecretAccess(owner, "datasource");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());

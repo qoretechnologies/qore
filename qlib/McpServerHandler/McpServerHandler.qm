@@ -34,7 +34,7 @@
 # type to resolve when this module is loaded from source
 %requires HttpServerAsyncIo
 %requires JsonRpcHandler
-%requires Logger
+%requires Logger >= 1.3
 %requires DataProvider
 %requires(reexport) McpClient
 %try-module uuid
@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.1";
+    version = "1.3";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -349,7 +349,95 @@ hash<auto> sub myTool(*hash<auto> args) {
     The opt-in is the handler's, not that of one consumer: it gives the \c Authorization field to every code of a
     restricted %Program that the handler calls with the request.
 
+    @subsection mcpserverhandler_upstream_errors Upstream HTTP Errors in Errors for the Client
+    The client gets the error code and the description of the exception of a failed tool call (in its \c isError
+    result, and in the result of a failed task), resource read, prompt request or protocol error (in the JSON-RPC
+    error, which for a resource read and a protocol error also gives the argument of the exception).  An error of
+    application code is given as @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()"
+    returns it (see @ref mcpserverhandler_tool_errors), which by default gives only its error code.  The code that
+    the handler calls often fails with the error of an upstream HTTP request, whose texts can hold credentials, such
+    as a token that a service echoes in an error, so every exception text, also one that a reimplemented
+    @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()" returns, is made safe for the
+    client first:
+    - the error code and the description are masked with @ref HttpServer::http_mask_data() "http_mask_data()" and
+      then cut to 2048 characters, followed by <tt>... \<N characters omitted\></tt>.  Keyword masking can change a
+      description that only mentions a credential word: a tool's own <tt>token expired</tt> is given as
+      <tt>token \<masked\></tt>
+    - an integer error code is given as it is; an error code that is neither a string nor an integer, such as the
+      hash or the list that an upstream JSON error can give, is given as a masked and bounded text, as a structured
+      body is (below)
+    - the description of a \c REST-RESPONSE-ERROR exception with a hash argument is replaced by a summary of the
+      response, such as
+      <tt>HTTP 401 Unauthorized response received; its body is not given (text/plain, string of 52 bytes)</tt>,
+      where the size is that of the description:
+      the REST client gives the body of an error response that it cannot deserialize as the description, and a
+      credential in free text, such as \c "Session \<id\> expired", has no form that masking can find; the status
+      message and the content type are masked
+    - the text of an upstream message body is never given, for the same reason: only its type and size, as with
+      @ref HttpServer::http_get_value_summary() "http_get_value_summary()" (such as <tt>string of 52 bytes</tt>);
+      a structured body (a hash or a list, as a deserialized JSON, YAML or XML body is) is given masked and cut down
+      with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()" (the values of sensitive keys,
+      such as \c password, \c token and \c authorization, the credentials that http_mask_data() finds in its
+      strings, and each string cut to its first 100 characters) and then cut to 1024 characters with the same
+      marker
+    - when the argument of a tool's exception has the response body of an upstream HTTP request (the
+      \c response-body or \c response_body_raw key, as the REST and HTTP clients and data providers give it), the
+      description is followed by the body in parentheses, as above (for \c response_body_raw, the structured
+      \c body beside it, if any)
+    - the argument of an exception that the JSON-RPC error gives has the text of each message body in it
+      (\c body, \c deserialized_body, \c decoded_body, \c response-body, \c response_body_raw,
+      \c response-body-raw, \c request_body and \c request-body, in any case), in hashes and lists at any level
+      down to 8, replaced by its type and size (a hash or a list below that level by its shape only, and the
+      elements after the first 1000 not at all), and is then masked and cut down in the same way, and given as a hash
+      or a list if its text has at most 1024 characters, or else as a text cut to that size; an integer argument,
+      which is the JSON-RPC error code, is given as it is
+    - the exception is thrown again as a new exception, without the chained exceptions of the original, so a
+      handler with debugging enabled, which gives the whole exception, gives only the safe texts; the original
+      exception, with its location, is logged (masked) by the handler first
+    - if the error cannot be made safe, the client gets a fixed error instead: the error code (masked) if it is a
+      string, or else \c MCP-SERVER-ERROR, with a description that refers to the server log, and a failed task
+      always ends as failed
+
+    Masking by keyword and by the forms of known credentials cannot find every credential, so these are given as
+    masking leaves them:
+    - the error code, the description and the argument of an error that an upstream service gives in its own error
+      body, which the REST client raises with the service's error code, description and argument (a JSON \c err /
+      \c desc / \c arg body), are free text and data masked only by the forms that http_mask_data() finds and by
+      the names of sensitive keys: a credential in them with no such form is given
+    - the string values in a structured body are masked by the names of their keys and by the forms that
+      http_mask_data() finds: a credential under a neutral key, such as an OAuth \c error_description of
+      \c "token \<id\> was revoked" with an unlabelled token, is given (only its first 100 characters)
+    - response headers with neutral names in an argument are given as they are
+    - the names of the keys of a structured argument or body are given as they are, and so is a binary value of at
+      most 100 bytes under a key that is not one of the body keys above
+    - a message body under a key that is not one of the body keys above is masked only by keyword
+
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_3 McpServerHandler v1.3
+    - the server-sent event connections and subscription streams, and the types of the generated tool schemas, are
+      keyed by the identity of the object (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by
+      its \c uniqueHash() method, which their class can declare, so that one cannot replace another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - an error without an error code that the handler logs is no longer taken for one that it logged already, and a
+      \c REST-RESPONSE-ERROR description that @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()"
+      keeps with its argument is summarized once, with the size of the response
+      (<a href="https://github.com/qoretechnologies/qore/issues/9390">issue 9390</a>)
+
+    @subsection McpServerHandler_1_2 McpServerHandler v1.2
+    - fixed giving credentials to the client: the error code, description and argument of the exception of a failed
+      tool call, task, resource read, prompt request or protocol error, and the upstream HTTP response body that a
+      tool error gives, are masked by keyword and limited in size, the text of an upstream message body is given by
+      its size only, under the body keys of an argument at any level, the description of a
+      \c REST-RESPONSE-ERROR, which can be the body of the response, is replaced by a summary of the response, also
+      before an application's @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()" sees
+      it, and an error whose code is not a string or an
+      integer is given as a text; upstream error texts and structured bodies are masked by keyword only (see
+      @ref mcpserverhandler_upstream_errors;
+      <a href="https://github.com/qoretechnologies/qore/issues/9390">issue 9390</a>)
 
     @subsection McpServerHandler_1_1 McpServerHandler v1.1
     - the resource readers, prompt handlers and methods of a restricted %Program that the handler calls, and restricted

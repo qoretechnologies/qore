@@ -5672,9 +5672,11 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 if (representation == QoreIRValueRepresentation::NativeInt) {
                     switch (operation) {
                         case LVCompoundOp::AddAssign:
+                        case LVCompoundOp::AddAssignTimeout:
                             opcode = QoreIROpcode::AddAssignInt;
                             return true;
                         case LVCompoundOp::SubAssign:
+                        case LVCompoundOp::SubAssignTimeout:
                             opcode = QoreIROpcode::SubAssignInt;
                             return true;
                         case LVCompoundOp::MulAssign:
@@ -5706,9 +5708,11 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 if (representation == QoreIRValueRepresentation::NativeFloat) {
                     switch (operation) {
                         case LVCompoundOp::AddAssign:
+                        case LVCompoundOp::AddAssignTimeout:
                             opcode = QoreIROpcode::AddAssignFloat;
                             return true;
                         case LVCompoundOp::SubAssign:
+                        case LVCompoundOp::SubAssignTimeout:
                             opcode = QoreIROpcode::SubAssignFloat;
                             return true;
                         case LVCompoundOp::MulAssign:

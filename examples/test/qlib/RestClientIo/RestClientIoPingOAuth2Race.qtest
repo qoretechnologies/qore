@@ -383,7 +383,7 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
         # connection 1 is the HTTP/2 candidate of the race; HTTP/3 does not connect over TCP
         token_server.hold(1);
 
-        # the token expires soon, so the ping refreshes it before the first request
+        # the token has expired, so the ping refreshes it before the first request
         TestPingOp op(newConnection(token_server, ping_port), {"ping_method": "GET", "ping_path": "/ping"});
         on_exit op.abort();
 
@@ -480,7 +480,7 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
         assertEq(("Bearer " + TokenServer::AccessToken,), ping_handler.authorizations);
     }
 
-    #! Returns a REST connection to the ping target whose token expires soon, so that the ping refreshes it first
+    #! Returns a REST connection to the ping target whose token has expired, so that the ping refreshes it first
     private RestConnection newConnection(TokenServer token_server, int ping_port) {
         return new RestConnection("ping-oauth2-race", "ping-oauth2-race", sprintf("http://127.0.0.1:%d", ping_port),
             {}, {
@@ -494,7 +494,7 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
             "token": "initial-access-token",
             "token_type": "Bearer",
             "oauth2_refresh_token": "initial-refresh-token",
-            "oauth2_token_expiry": now_us() + 5s,
+            "oauth2_token_expiry": now_us() - 1s,
             # the token endpoint's certificate is self-signed: it is trusted, as a verification opt-out applies
             # only to the connection's own origin, not to the token endpoint (qore#8721, qore#9124)
             "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),

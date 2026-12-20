@@ -114,8 +114,9 @@ AstParseResult* AstParser::parse(const std::string& source, CSTCancelCheck& canc
     // Clear previous errors
     clear();
 
-    // Preprocess conditional directives
-    std::string preprocessed = preprocessConditionals(source, cancel);
+    // Preprocess conditional directives; without conditional parsing, the code of every branch is parsed, and the
+    // directives are extras of the grammar
+    std::string preprocessed = conditionalParsing ? preprocessConditionals(source, cancel) : source;
     if (cancel.failed()) {
         return nullptr;
     }

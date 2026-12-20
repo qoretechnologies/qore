@@ -943,7 +943,10 @@ SandboxManager sm();
     @endcode
 
     @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
-    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps); a sandbox that sandboxed code
+    creates belongs to the isolation domain of the sandbox that governs that code (see setIsolationDomain())
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different isolation domains govern the calling code together
 */
 SandboxManager::constructor() {
     // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
@@ -972,6 +975,11 @@ SandboxManager::destructor() {
 
     @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
     sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
+    @note a copy that sandboxed code makes belongs to the isolation domain of the sandbox that governs that code, not
+    to the domain of the sandbox that it copies: a copy made by code whose sandbox has no isolation domain has none;
+    a copy that trusted code makes keeps the domain of the sandbox that it copies (see setIsolationDomain())
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different isolation domains govern the calling code together
 */
 SandboxManager::copy() {
     // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
@@ -1045,7 +1053,9 @@ int SandboxManager::getMaxThreads() {
     exception; see @ref sandbox_isolation_domains.
 
     A sandbox that sandboxed code creates (also with createLockdown() or createWebSafe()) or copies belongs to the
-    domain of the sandbox that governs that code.
+    domain of the sandbox that governs that code, also a copy of a sandbox of another domain (a copy made by code
+    whose sandbox has no domain has none); a copy that trusted code makes keeps the domain of the sandbox that it
+    copies.
     A sandbox without a domain belongs to none: no code is refused for it, as for every sandbox of a host that does
     not set domains.
 
@@ -1286,12 +1296,12 @@ nothing SandboxManager::setTimeZonePathLimits(int max_zones, int max_bytes) [fla
 */
 hash<SandboxTimeZonePathInfo> SandboxManager::getTimeZonePathLimits() [flags=CONSTANT] {
     QoreSandboxMemoryAccount* account = sm->getMemoryAccount();
-    QoreHashNode* rv = new QoreHashNode(hashdeclSandboxTimeZonePathInfo, xsink);
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(hashdeclSandboxTimeZonePathInfo, xsink), xsink);
     rv->setKeyValue("max_zones", account->tz_max_zones.load(), xsink);
     rv->setKeyValue("max_bytes", account->tz_max_bytes.load(), xsink);
     rv->setKeyValue("zones", account->tz_zones.load(), xsink);
     rv->setKeyValue("bytes", account->tz_bytes.load(), xsink);
-    return rv;
+    return rv.release();
 }
 
 //! Gets the memory limit of the sandbox
@@ -3469,7 +3479,7 @@ static *string SandboxManager::getCallerIsolationDomain() {
     (its own sandbox manager, combined with the sandbox of the code that created it): host code that a tenant calls
     (a closure or a function of the host that the tenant was given) is the host's code, with no domain, while the
     tenant's own code, also when the host calls it, has the tenant's domain.  Library code that decides by the
-    %Program of its caller (as getCallerProgramId() and checkSecretAccess() do), such as the rule of the SQL text that
+    %Program of its caller (as getCallerProgramId() does), such as the rule of the SQL text that
     a tenant gives (see @ref sqlutil_sandbox_sql_text), uses it to tell the host's code that serves a tenant from the
     tenant's code.
 
@@ -4005,7 +4015,7 @@ setLogger(*LoggerInterface logger) {
 
     @see
     - isObjectOwnedByCaller()
-    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
+    - @ref sandbox_host_wide_objects "Host-Wide Objects"
 
     @since %Qore 3.0
 */
@@ -4451,6 +4461,50 @@ static nothing SandboxManager::checkSharedObjectChange(object obj, string what) 
         return QoreValue();
     }
     qore_object_private::get(*const_cast<QoreObject*>(obj))->checkSharedMethodChange(str->c_str(), xsink);
+}
+
+//! Raises an exception if sandboxed code changes a shared object outside the object's own update scope
+/** As checkSharedObjectChange(), for a method that both the object's callers and the object's own code call while
+    it updates the object in an update scope (as an appender of a published logger processes an event of restricted
+    code that it accepted): the change is allowed there, as a change of a member of the object is (the code of the
+    %Program that opened the scope, with no sandboxed code entered since).  Use it for a change of something that the
+    object holds outside its members (a file, a stream, a connection), or that hands it out, which the members'
+    protection does not cover.
+
+    It decides as isProcessWideRegistrationAllowed() does: if the sandbox that governs the code cannot be resolved,
+    the change is refused.  For an object that a process-wide registration accepted (as the publication of a logger
+    does), it then decides as for any change of such an object: code that a sandbox with an isolation domain governs
+    cannot change it either, outside the object's own update scope.
+
+    @param obj the object that the caller changes
+    @param what what is changed, phrased for an object (ex: \c "write to the stream of"), for the exception
+
+    @throw SHARED-OBJECT-ERROR the object is shared (see shareObject()), and code that is sandboxed or acts for
+    sandboxed code tried to change it outside the object's own update scope
+    @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the object, and code that a sandbox with an
+    isolation domain governs tried to change it outside the object's own update scope
+
+    @par Example:
+    @code{.py}
+public processEventImpl(int type, auto params) {
+    SandboxManager::checkSharedObjectUpdate(self, "process an event of");
+    writer.print(params);
+}
+    @endcode
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::checkSharedObjectUpdate(object obj, string what) {
+    TempEncodingHelper str(what, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    if (qore_object_private::get(*const_cast<QoreObject*>(obj))->checkSharedUpdateChange(str->c_str(), xsink)) {
+        return QoreValue();
+    }
+    // code that a sandbox governs, as for any change of an object that a process-wide registration accepted (the
+    // object's own update scope is allowed there too)
+    qore_check_registered_object_change(obj, QRCK_DATA, nullptr, 0, str->c_str(), xsink);
 }
 
 //! Returns the ID of the caller %Program: the %Program whose code called the running code
@@ -5022,10 +5076,12 @@ static bool SandboxManager::callerMayReadExternalInfo() [flags=RET_VALUE_ONLY] {
     such code itself (getenv()), and the metadata endpoints of the clouds are protected only by the network policy of
     its sandbox; an embedder that runs untrusted code restricts its Programs from
     @ref Qore::DOM_EXTERNAL_INFO "DOM_EXTERNAL_INFO" to protect the environment (a sandbox does not by default); the
-    default Kerberos credential, cache and keytab, the non-file Kerberos credential stores and SqlUtil's resolved
-    credentials are refused regardless, while a file-backed Kerberos store that the caller names is protected only as
-    far as its file system policy is (see
-    @ref sandbox_ambient_host_data).
+    default Kerberos credential, cache and keytab and the non-file Kerberos credential stores are refused regardless,
+    while a file-backed Kerberos store that the caller names is protected only as far as its file system policy is
+    (see @ref sandbox_ambient_host_data).  SqlUtil decides who gets its resolved credentials with a rule of its own
+    (see @ref sqlutil_sandbox_connection_host_secrets): it also gives them to trusted code that only sandboxes that
+    allow uncontrolled APIs govern at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", for which
+    this method returns @ref False.
 
     The host's own code (not a module's) that restricted code calls answers for itself, as a policy barrier does:
     the restrictions of its caller do not count for it, so a host must not expose code of its own that resolves the
@@ -5038,11 +5094,6 @@ static bool SandboxManager::callerMayReadExternalInfo() [flags=RET_VALUE_ONLY] {
     @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") may receive them, and this method returns @ref True for it.
 
     It reveals only whether the calling code is sandboxed or restricted, so it is not restricted itself.
-
-    @note Lent-object ownership checks for connections (such as
-    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-    "AbstractConnection::checkCallerMayReceiveConnection()") apply a different rule that also checks connection
-    functional domains (\c NETWORK, \c FILESYSTEM, \c DATABASE).
 
     @return @ref True if the calling code may receive the host's secrets, or the host granted it; @ref False if not
 
@@ -5063,107 +5114,6 @@ if (!SandboxManager::callerMayReceiveHostSecrets()) {
 */
 static bool SandboxManager::callerMayReceiveHostSecrets() [flags=RET_VALUE_ONLY] {
     return qore_caller_may_receive_host_secrets();
-}
-
-//! Refuses sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO non-owners requesting an object's secrets
-/** A library class that lends its objects to restricted code, and that gives a secret that an object holds (a token, a
-    header with credentials, a URL with a password) to its callers through a method, calls this method first, with
-    the owner of the object (see getCallerProgramId()), so that a borrower of the object cannot read the secret that
-    the object's host gave it, while the library's own code that acts for the borrower can (a data provider that
-    signs a request with the token of a client that it was given).
-
-    The method raises \c PERMISSION-DENIED unless one of these holds, checked in this order, and it fails closed:
-    - the code that calls the method that calls this one is the owner: its @ref getCallerProgramId() is \a owner
-    - the code may receive the host's secrets (@ref callerMayReceiveHostSecrets(), i.e. neither sandboxed nor
-      restricted from external information via @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") and is not a
-      tenant: no sandbox that has an @ref sandbox_isolation_domains "isolation domain", or more than one, governs it;
-      code restricted only from other domains (such as @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK",
-      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE",
-      @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL",
-      or @ref Qore::PO_NO_GLOBAL_VARS "PO_NO_GLOBAL_VARS") is not refused here
-    - the method's own caller is the code of a library module (a module that restricted code loaded itself is not
-      library code): the module acts for its caller; not when library code calls the method through a call reference
-      that code other than library code created (a callback that its caller gave it, also one that builtin code made
-      for its caller, such as \c getCallReference()), and not when the method's call starts the stack of its thread
-      (the code that call_async(), a thread pool or the async I/O controller runs), which has no caller
-
-    An owner that calls the method through a class that it declared itself (a subclass of the library class) is
-    refused, as code that a class of restricted code or of a tenant runs: the owner calls it through the library class.
-
-    The method that gives the secret must call this method itself: the decision reads the frame of the method that calls
-    it, so a helper method in between (a "check" method that the getters call) makes the check see the getter, which is
-    library code, as the caller, and it allows everything.
-
-    The method's own caller is decided from the call stack, never from file names: it is the code that called the
-    method that called this method, on the thread's call stack (a call through call_object_method(), call_function()
-    or with_call_context(), or of a call reference or closure of the borrower, is the borrower's code, so it is
-    refused, also when library code makes the call of the borrower's reference).
-
-    @note The check cannot see that library code forwards a call that a borrower chose, with arguments that a borrower
-    chose, through code of its own to the method (call_object_method() with a method name that the borrower gave, for
-    example): library code must not do that in a way that reaches a protected value, and must not give a closure or
-    call reference of its own that reaches the method to its caller, as the closure is library code when the borrower
-    calls it (see design/module-sandboxing-audit-guide.md).
-
-    @param owner the program id of the code that owns the object (see getCallerProgramId()), or @ref nothing if it has
-    none, in which case only the second and third conditions allow
-    @param what what the caller asks for, for the exception text (ex: \c "token")
-
-    @throw PERMISSION-DENIED the calling code is sandboxed, restricted from external information
-    (\c PO_NO_EXTERNAL_INFO), or a tenant, does not own the object, and the method's own caller is not the code of a
-    library module
-
-    @par Example:
-    @code{.py}
-class Client {
-    private:internal *int owner;
-    constructor() {
-        owner = SandboxManager::getCallerProgramId();
-    }
-    string getToken() {
-        SandboxManager::checkSecretAccess(owner, "token");
-        return token;
-    }
-}
-    @endcode
-
-    @see
-    - callerMayReceiveHostSecrets()
-    - getCallerProgramId()
-    - @ref sandbox_owner_model_3_0_limits "Owner Model: 3.0 State and Limits"
-    - @ref sandbox_sensitive_members_3_0_limits "Sensitive Members: 3.0 State and Limits"
-
-    @since %Qore 3.0
-*/
-static nothing SandboxManager::checkSecretAccess(*int owner, string what) {
-    // code that restricted code created or declared, which runs in another Program (such as the owner's) as restricted
-    // code does: neither the owner nor code that is not restricted, and not library code either (qore#7202)
-    const bool from_restricted = qore_program_is_restricted(qore_foreign_calling_code_program())
-        || qore_calling_class_is_restricted();
-    if (!from_restricted) {
-        // the owner: the code that called the method that calls this one (a module is not a program on the stack
-        // for it)
-        qore_program_id_t id;
-        if (owner && !qore_get_caller_program_id(id) && static_cast<int64>(id) == owner) {
-            return QoreValue();
-        }
-        // code that may receive host secrets (neither sandboxed nor restricted from external information) and is not
-        // a tenant (or governed by multiple isolation domains) gives and takes as it likes; the !tenant term is kept
-        // fail-closed for a trusted build entered by a tenant (qore_sandbox_build_caller_domain()), where the build
-        // barrier hides the sandbox (qore#9224)
-        const bool tenant = !qore_caller_isolation_domain().empty();
-        if (qore_caller_may_receive_host_secrets() && !tenant) {
-            return QoreValue();
-        }
-        // the code of a library module acts for its caller
-        if (qore_caller_of_builtin_caller_is_library_code()) {
-            return QoreValue();
-        }
-    }
-    xsink->raiseException("PERMISSION-DENIED", "code that a sandbox restricts, that is restricted from external "
-        "information, or that belongs to a tenant, cannot take the %s of an object that it does not own",
-        what->c_str());
-    return QoreValue();
 }
 
 //! Returns the temporary directory of the %Program of the calling code, if the host gave it one

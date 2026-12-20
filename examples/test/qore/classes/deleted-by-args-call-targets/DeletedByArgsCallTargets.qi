@@ -20,6 +20,7 @@ class GateClass {
     }
 }
 
+# inherits the methodGate() of GateClass (qore#9375)
 class GateChild inherits GateClass {
 }
 

@@ -46,9 +46,9 @@ hashdecl DirectiveInfo {
 
     The names are checked as follows (qore#6986):
     - a write is not a read: the variable assigned in <tt>ENV{x} = ...</tt> or <tt>ENV.X = ...</tt>, removed in a
-      <tt>remove ENV{x};</tt> statement or deleted with <tt>delete ENV{x}</tt> is not read (\c setenv() and
-      \c unsetenv() are not reads either); a save of the value before a case (<tt>*string old = ENV{x};</tt>) is a
-      read, checked as any other
+      <tt>remove ENV{x};</tt> or <tt>remove ENV.X;</tt> statement or deleted with <tt>delete ENV{x}</tt> or
+      <tt>delete ENV.X</tt> is not read (\c setenv() and \c unsetenv() are not reads either); a save of the value
+      before a case (<tt>*string old = ENV{x};</tt>) is a read, checked as any other
     - a literal name between escaped quotes in embedded source (the argument of \c getenv() or the key of \c ENV
       in a string that a test parses or compiles) is checked as that literal name
     - a name given by a constant (<tt>ENV{X}</tt>, <tt>getenv(Class::X)</tt>) that is declared with a literal name
@@ -272,6 +272,10 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "if (exists old) ENV{name} = old; else remove ENV{name};",
             "if (!had) { remove ENV{name}; }",
             "delete ENV{name};",
+            "remove ENV.AWS_SECRET_ACCESS_KEY;",
+            "    remove ENV . QORE_DATA_PROVIDERS ;",
+            "if (!had) { remove ENV.SLACK_TOKEN; } else remove ENV.OPENAI_API_KEY;",
+            "delete ENV.AWS_SECRET_ACCESS_KEY;",
             "setenv(name, \"fake\");",
             "unsetenv(name);",
         )));
@@ -290,6 +294,9 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "11: reads a variable whose name is computed",
             "12: reads ENV.SLACK_TOKEN",
             "13: reads ENV.SLACK_TOKEN",
+            "14: reads ENV.AWS_SECRET_ACCESS_KEY",
+            "15: reads ENV.SLACK_TOKEN",
+            "16: reads ENV.SLACK_TOKEN",
         ), scanResult((
             "*string old = remove ENV{name};",
             "ENV{name} = ENV{other};",
@@ -305,6 +312,9 @@ class LiveProviderOptInTest inherits QUnit::Test {
             "ENV{getenv(\"SLACK_TOKEN\")} = \"x\";",
             "delete ENV{ENV.SLACK_TOKEN};",
             "for (int i = 0; remove ENV{\"SLACK_TOKEN\"}; ++i) {",
+            "*string old = remove ENV.AWS_SECRET_ACCESS_KEY;",
+            "f(remove ENV.SLACK_TOKEN);",
+            "for (int i = 0; remove ENV.SLACK_TOKEN; ++i) {",
         )));
     }
 
@@ -1888,12 +1898,14 @@ class LiveProviderOptInTest inherits QUnit::Test {
         # a write is not a read: the variable assigned, a remove statement and delete, with a key that is a literal
         # name or a variable or constant (a key that is an expression can read a variable)
         string key = "\\{\\s*(?:(?![A-Za-z0-9_:.]*\\bENV\\b)[A-Za-z_:][A-Za-z0-9_:.]*|(?<b>\\\\*)(?<q>[\"'])[A-Za-z0-9_]*\\k<b>\\k<q>)\\s*\\}";
-        code = regex_subst(code, "\\bENV\\s*(?:" + key + "|\\.\\s*[A-Za-z_][A-Za-z0-9_]*)\\s*=(?![=~>])", " ", RE_Global);
+        # a key with ENV{} or a literal name with ENV.NAME
+        string target = "(?:" + key + "|\\.\\s*[A-Za-z_][A-Za-z0-9_]*)";
+        code = regex_subst(code, "\\bENV\\s*" + target + "\\s*=(?![=~>])", " ", RE_Global);
         # a remove statement (not the condition of a for loop, which is not a statement)
         if (code !~ /\bfor\s*\(/) {
-            code = regex_subst(code, "(?:^|(?<=[;{})])|(?<=\\belse))(\\s*)remove\\s+ENV\\s*" + key + "\\s*;", "$1;", RE_Global);
+            code = regex_subst(code, "(?:^|(?<=[;{})])|(?<=\\belse))(\\s*)remove\\s+ENV\\s*" + target + "\\s*;", "$1;", RE_Global);
         }
-        code = regex_subst(code, "\\bdelete\\s+ENV\\s*" + key, " ", RE_Global);
+        code = regex_subst(code, "\\bdelete\\s+ENV\\s*" + target, " ", RE_Global);
 
         # the names read with a literal name
         list<*string> names = ();

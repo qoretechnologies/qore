@@ -1,0 +1,345 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PseudoMethodNoArgCalls
+
+#! the line of the call of <string>::length() in PseudoMethodNoArgCalls::exceptionFrame()
+const LengthCallLine = 101;
+
+#! the source of a Program that calls pseudo-methods without arguments on untyped values with its own parse options
+/** without %modern, which does not allow %strict-bool-eval
+*/
+const PolicySource = "bool sub untyped_to_bool(auto v) {
+    return v.toBool();
+}
+bool sub typed_to_bool(string v) {
+    return v.toBool();
+}
+";
+
+#! The calls of builtin pseudo-methods without arguments that are made without CodeEvaluationHelper (qore#7936)
+/** A call of a builtin pseudo-method without arguments whose variant without parameters is the one that a call
+    without arguments selects gives what the ordinary call gives: its value, the frame of its exception, the native
+    semantic policy of the caller's options, and the stack check; and it takes the one-shot handoffs of the thread (the
+    call site, the mark of a call reference's call and the Program of a callback's caller) as the ordinary call does.
+    With a debug library, the variants that such calls are made with are checked, and each call is compared with the
+    ordinary one (dbg_pseudo_no_args_handoffs()).
+*/
+class PseudoMethodNoArgCalls inherits QUnit::Test {
+    constructor() : QUnit::Test("PseudoMethodNoArgCalls", "1.0") {
+        addTestCase("values", \values());
+        addTestCase("excess arguments", \excessArgs());
+        addTestCase("exception frame", \exceptionFrame());
+        addTestCase("call reference", \callReference());
+        addTestCase("semantic policy", \semanticPolicy());
+        addTestCase("eligibility", \eligibility());
+        addTestCase("handoffs", \handoffs());
+        addTestCase("refused Program entry", \refusedProgramEntry());
+        set_return_value(main());
+    }
+
+    values() {
+        auto s = "abc";
+        auto e = "";
+        auto h = {"a": 1};
+        auto l = (1, 2, 3);
+        auto i = 1;
+        auto b = <0102>;
+        auto d = 2026-12-06;
+        auto n = NOTHING;
+%ifdef QoreDebug
+        int calls = dbg_pseudo_no_args_calls();
+%endif
+        # 20 calls without arguments, and no other call until they are counted
+        list<auto> r = (
+            s.size(), s.strlen(), s.isEncodingValid(), s.val(), e.val(), e.empty(), s.typeCode(), h.empty(),
+            h.size(), h.typeCode(), l.size(), l.first(), l.last(), i.typeCode(), i.toBool(), b.size(), d.typeCode(),
+            n.typeCode(), s.upr(), l.iterator(),
+        );
+%ifdef QoreDebug
+        int fast_calls = dbg_pseudo_no_args_calls() - calls;
+        assertEq(20, fast_calls);
+%endif
+        assertEq((3, 3, True, True, False, True, NT_STRING, False, 1, NT_HASH, 3, 1, 3, NT_INT, True, 2, NT_DATE,
+            NT_NOTHING, "ABC"), r[0..18]);
+        # an iterator, which is created with the Program of the call
+        list<auto> vals = ();
+        AbstractIterator it = r[19];
+        while (it.next()) {
+            push vals, it.getValue();
+        }
+        assertEq((1, 2, 3), vals);
+%ifdef QoreDebug
+        # a call with arguments is the ordinary call
+        calls = dbg_pseudo_no_args_calls();
+        string sub_str = s.substr(1);
+        assertEq(calls, dbg_pseudo_no_args_calls());
+        assertEq("bc", sub_str);
+%endif
+    }
+
+    #! a call with arguments of a pseudo-method without parameters raises the error of the ordinary call
+    excessArgs() {
+        auto s = "abc";
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { s.size(1); });
+        auto h = {};
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { h.empty(1); });
+    }
+
+    exceptionFrame() {
+        # a string with an invalid UTF-8 encoding: <string>::length() raises INVALID-ENCODING
+        auto s = binary_to_string(<ff41>, "UTF-8");
+        try {
+            # the call's line is the exception's
+            s.length();
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-ENCODING", ex.err);
+            # the frame of the builtin is on top of the call stack, with the location of the call
+            assertEq("<string>::length", ex.callstack[0].function);
+            assertEq("builtin", ex.callstack[0].type);
+            assertEq(get_script_path(), ex.callstack[0].file);
+            assertEq(ex.line, ex.callstack[0].line);
+            assertEq(get_script_path(), ex.file);
+            assertEq("PseudoMethodNoArgCalls::exceptionFrame", ex.callstack[1].function);
+            assertEq("user", ex.callstack[1].type);
+            # the line of the call: the line after the "try"
+            assertEq(LengthCallLine, ex.line);
+        }
+    }
+
+    callReference() {
+        auto s = "abcd";
+        code c = \s.size();
+        assertEq(4, c());
+        auto bad = binary_to_string(<ff41>, "UTF-8");
+        code bc = \bad.length();
+        try {
+            bc();
+            fail();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("INVALID-ENCODING", ex.err);
+            assertEq("<string>::length", ex.callstack[0].function);
+            assertEq("builtin", ex.callstack[0].type);
+        }
+    }
+
+    semanticPolicy() {
+        # %strict-bool-eval: a string that is not empty is False unless it converts to a number other than 0
+        Program strict(PO_NEW_STYLE | PO_STRICT_BOOLEAN_EVAL);
+        strict.parse(PolicySource, "strict");
+        assertFalse(strict.callFunction("untyped_to_bool", "abc"));
+        assertFalse(strict.callFunction("typed_to_bool", "abc"));
+        Program lax(PO_NEW_STYLE);
+        lax.parse(PolicySource, "lax");
+        assertTrue(lax.callFunction("untyped_to_bool", "abc"));
+        assertTrue(lax.callFunction("typed_to_bool", "abc"));
+    }
+
+    eligibility() {
+%ifdef QoreDebug
+        # the methods of builtin classes made for the check: only the variants without parameters that no flag, domain,
+        # access or other variant keeps on the ordinary path are called without CodeEvaluationHelper
+        assertEq({
+            "plain": True,
+            "domain": False,
+            "deprecated": False,
+            "extra": False,
+            "noop": False,
+            "conditional": False,
+            "private": False,
+            "args": False,
+            "overloaded": True,
+            # a call without arguments with a variant given takes the path with the marked variant only
+            "overloaded_marked_variant_fast": True,
+            "overloaded_other_variant_fast": False,
+            "class_domain": False,
+        }, dbg_pseudo_no_args_eligibility());
+%else
+        testSkip("needs a debug library");
+%endif
+    }
+
+    handoffs() {
+%ifdef QoreDebug
+        Program caller();
+        foreach list<auto> c in (
+                ("abc", "size"),
+                ("abc", "isEncodingValid"),
+                ({"a": 1}, "empty"),
+                (1, "typeCode"),
+                ((1, 2), "size"),
+                (binary_to_string(<ff41>, "UTF-8"), "length"),
+            ) {
+            # a call without arguments takes each handoff as the ordinary call does, and gives what it gives
+            hash<auto> fast = dbg_pseudo_no_args_handoffs(c[0], c[1], False, "", caller);
+            hash<auto> ordinary = dbg_pseudo_no_args_handoffs(c[0], c[1], True, "", caller);
+            assertTrue(fast.fast, c[1]);
+            assertFalse(ordinary.fast, c[1]);
+            assertEq(ordinary - "fast", fast - "fast", c[1]);
+            assertTrue(fast.call_site, c[1]);
+            assertTrue(fast.call_ref, c[1]);
+            assertTrue(fast.callback_caller, c[1]);
+            assertTrue(fast.call_site_restored, c[1]);
+            # no foreign call reference frame without the mark
+            assertFalse(fast.foreign_frame, c[1]);
+            assertTrue(fast.foreign_frame_restored, c[1]);
+            # a call that library code makes for a call reference that other code created: the frame is recorded as
+            # the ordinary call records it, and the previous one is restored (qore#9135, qore#9172)
+            hash<auto> fast_foreign = dbg_pseudo_no_args_handoffs(c[0], c[1], False, "foreign-call-ref", caller);
+            hash<auto> ordinary_foreign = dbg_pseudo_no_args_handoffs(c[0], c[1], True, "foreign-call-ref", caller);
+            assertTrue(fast_foreign.fast, c[1]);
+            assertFalse(ordinary_foreign.fast, c[1]);
+            assertTrue(ordinary_foreign.foreign_frame, c[1]);
+            assertTrue(ordinary_foreign.foreign_frame_restored, c[1]);
+            assertTrue(fast_foreign.foreign_frame, c[1]);
+            assertTrue(fast_foreign.foreign_frame_restored, c[1]);
+            assertTrue(fast_foreign.call_ref, c[1]);
+            assertEq(ordinary_foreign - "fast", fast_foreign - "fast", c[1]);
+            # with the stack closed, the call raises the error of the ordinary call; a build without stack guard
+            # support has no stack limit to close
+            if (HAVE_STACK_GUARD) {
+                hash<auto> fast_closed = dbg_pseudo_no_args_handoffs(c[0], c[1], False, "closed-stack", caller);
+                hash<auto> ordinary_closed = dbg_pseudo_no_args_handoffs(c[0], c[1], True, "closed-stack", caller);
+                assertEq("STACK-LIMIT-EXCEEDED", ordinary_closed.err, c[1]);
+                assertTrue(fast_closed.call_site_restored, c[1]);
+                assertEq(ordinary_closed - "fast", fast_closed - "fast", c[1]);
+                # refused for a call reference that other code created: no frame is recorded, and the outer one is
+                # kept
+                hash<auto> fast_foreign_closed = dbg_pseudo_no_args_handoffs(c[0], c[1], False,
+                    "foreign-closed-stack", caller);
+                hash<auto> ordinary_foreign_closed = dbg_pseudo_no_args_handoffs(c[0], c[1], True,
+                    "foreign-closed-stack", caller);
+                assertEq("STACK-LIMIT-EXCEEDED", ordinary_foreign_closed.err, c[1]);
+                assertFalse(fast_foreign_closed.foreign_frame, c[1]);
+                assertTrue(fast_foreign_closed.foreign_frame_restored, c[1]);
+                assertEq(ordinary_foreign_closed - "fast", fast_foreign_closed - "fast", c[1]);
+            }
+            # with an exception pending, the call is the ordinary one, which does not run the builtin
+            hash<auto> fast_ex = dbg_pseudo_no_args_handoffs(c[0], c[1], False, "pending-exception", caller);
+            hash<auto> ordinary_ex = dbg_pseudo_no_args_handoffs(c[0], c[1], True, "pending-exception", caller);
+            assertEq("DBG-PENDING-EXCEPTION", ordinary_ex.err, c[1]);
+            assertEq(NOTHING, ordinary_ex.value, c[1]);
+            assertTrue(fast_ex.call_site_restored, c[1]);
+            assertEq(ordinary_ex, fast_ex, c[1]);
+            # with a Program entry of a dynamic method lookup pending, the call is the ordinary one, which releases it
+            hash<auto> fast_entry = dbg_pseudo_no_args_handoffs(c[0], c[1], False, "pending-entry", caller);
+            hash<auto> ordinary_entry = dbg_pseudo_no_args_handoffs(c[0], c[1], True, "pending-entry", caller);
+            assertFalse(ordinary_entry.entry_pending, c[1]);
+            assertTrue(fast_entry.call_site_restored, c[1]);
+            assertEq(ordinary_entry, fast_entry, c[1]);
+        }
+        # the hook reads its string arguments also when they are inline short strings
+        string method = dbg_make_short_string("size");
+        string state = dbg_make_short_string("");
+        assertTrue(dbg_is_short_string(method));
+        assertTrue(dbg_is_short_string(state));
+        hash<auto> short_args = dbg_pseudo_no_args_handoffs("abc", method, False, state, caller);
+        assertTrue(short_args.fast);
+        assertEq(dbg_pseudo_no_args_handoffs("abc", "size", False, "", caller), short_args);
+%else
+        testSkip("needs a debug library");
+%endif
+    }
+
+    #! a refused Program entry in dbg_pseudo_no_args_handoffs() restores the thread call site and returns the error
+    refusedProgramEntry() {
+%ifdef QoreDebug
+        string tenant_src = "%modern\nauto sub call(code c, *softlist<auto> args) { return call_function_args(c, args); }\n";
+        code make_tenant = Program sub (string domain) {
+            SandboxManager m();
+            m.setUncontrolledApiPolicy(True);
+            m.setIsolationDomain(domain);
+            Program p(PO_MODERN);
+            p.setSandboxManager(m);
+            p.parse(tenant_src, "tenant-" + domain);
+            return p;
+        };
+        Program a = make_tenant("a");
+        Program b = make_tenant("b");
+        code build = SandboxManager::createTrustedBuildCall(auto sub (code f, *softlist<auto> args) {
+            return call_function_args(f, args);
+        });
+
+        # In a trusted build called by sandboxed code of isolation domain "a", entering a Program of domain "b" is
+        # refused by QoreProgramLookupEntry::enter() with SANDBOX-ISOLATION-ERROR before any pseudo-method call is
+        # made (regardless of the ordinary flag): the error is returned, no handoff is consumed, no entry_pending key
+        # is recorded, and the previous thread call site is restored. Entering domain "a" in the same trusted build is
+        # accepted and exercises ordinary-path pending-entry release parity.
+        hash<auto> res = a.callFunction("call", build, (hash<auto> sub () {
+            hash<auto> fast = dbg_pseudo_no_args_handoffs("abc", "size", False, "pending-entry", b);
+            hash<auto> ordinary = dbg_pseudo_no_args_handoffs("abc", "size", True, "pending-entry", b);
+            hash<auto> accepted_fast = dbg_pseudo_no_args_handoffs("abc", "size", False, "pending-entry", a);
+            hash<auto> accepted_ordinary = dbg_pseudo_no_args_handoffs("abc", "size", True, "pending-entry", a);
+            hash<auto> after_in = dbg_pseudo_no_args_handoffs("abc", "size", False, "", a);
+            return {
+                "fast": fast,
+                "ordinary": ordinary,
+                "accepted_fast": accepted_fast,
+                "accepted_ordinary": accepted_ordinary,
+                "after_in": after_in,
+            };
+        },));
+
+        hash<auto> expected_refused = {
+            "call_site": False,
+            "call_ref": False,
+            "callback_caller": False,
+            "call_site_restored": True,
+            "fast": False,
+            "err": "SANDBOX-ISOLATION-ERROR",
+            "value": NOTHING,
+            "foreign_frame": False,
+            "foreign_frame_restored": True,
+        };
+        hash<auto> fast = res.fast;
+        hash<auto> ordinary = res.ordinary;
+        assertEq(expected_refused, fast);
+        assertEq(expected_refused, ordinary);
+        assertFalse(fast.hasKey("entry_pending"));
+
+        # Accepted pending-entry in the same trusted build (same domain "a") takes the ordinary path and releases it
+        hash<auto> expected_accepted = {
+            "entry_pending": False,
+            "call_site": True,
+            "call_ref": True,
+            "callback_caller": True,
+            "call_site_restored": True,
+            "fast": False,
+            "value": 3,
+            "foreign_frame": False,
+            "foreign_frame_restored": True,
+        };
+        assertEq(expected_accepted, res.accepted_fast);
+        assertEq(expected_accepted, res.accepted_ordinary);
+
+        # No call site or handoff state is left pending inside the build or outside it
+        hash<auto> after_in = res.after_in;
+        assertTrue(after_in.fast);
+        assertTrue(after_in.call_site);
+        assertTrue(after_in.call_ref);
+        assertTrue(after_in.callback_caller);
+        assertTrue(after_in.call_site_restored);
+        assertEq(3, after_in.value);
+        assertNothing(after_in.err);
+
+        hash<auto> after_out = dbg_pseudo_no_args_handoffs("abc", "size", False, "", new Program());
+        assertTrue(after_out.fast);
+        assertTrue(after_out.call_site);
+        assertTrue(after_out.call_ref);
+        assertTrue(after_out.callback_caller);
+        assertTrue(after_out.call_site_restored);
+        assertEq(3, after_out.value);
+        assertNothing(after_out.err);
+%else
+        testSkip("needs a debug library");
+%endif
+    }
+}

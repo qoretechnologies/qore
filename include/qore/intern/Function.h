@@ -908,6 +908,10 @@ class RuntimeConfig;
 */
 DLLLOCAL extern thread_local constinit bool qore_dbg_runtime_chosen_variant;
 
+//! set on a thread whose calls of builtin pseudo-methods without arguments take the ordinary path
+//! (dbg_pseudo_no_args_handoffs(); read by NormalMethodFunction::evalPseudoMethod(), qore#7936)
+DLLLOCAL extern thread_local constinit bool qore_dbg_pseudo_no_args_ordinary;
+
 class QoreDbgRuntimeChosenVariantHelper {
 public:
     DLLLOCAL QoreDbgRuntimeChosenVariantHelper() {
@@ -2412,6 +2416,18 @@ public:
     //! Sets the functional domains declared on this variant; must be called before the variant is added to its function
     DLLLOCAL void setDeclaredDomain(int64 dom) {
         declared_domain = dom;
+    }
+
+    //! Returns true if the variant reads the implicit arguments of its own call (see reads_implicit_args)
+    DLLLOCAL bool readsImplicitArgs() const {
+        return reads_implicit_args;
+    }
+
+    //! Marks a variant read from an AOT image as one that reads the implicit arguments of its own call, as the parse of
+    //! its source does (qore#8601); must be called before the variant is first called, as the call paths that it
+    //! keeps the variant off are chosen at its first call
+    DLLLOCAL void setReadsImplicitArgs() {
+        reads_implicit_args = true;
     }
 
     //! Returns the message of the \c deprecated("...") modifier of this variant, or nullptr if none was given

@@ -928,11 +928,18 @@ struct qore_ftp_private {
             }
         }
 
+        std::string username, password;
+        if (q_decode_url_userinfo(url.getUserName(), url_str->getEncoding(), username, false, "FTP-URL-ERROR", xsink)
+                || q_decode_url_userinfo(url.getPassword(), url_str->getEncoding(), password, true, "FTP-URL-ERROR",
+                    xsink)) {
+            return;
+        }
+
         // A rejected URL must leave the previous settings intact.
         AutoLocker fields(url_lock);
         freeUrlFields();
-        user = url.take_username();
-        pass = url.take_password();
+        user = url.getUserName() ? strdup(username.c_str()) : nullptr;
+        pass = url.getPassword() ? strdup(password.c_str()) : nullptr;
         host = url.take_host();
         url_path = url.take_path();
         // set port
@@ -2265,8 +2272,8 @@ struct qore_ftp_private {
 
     DLLLOCAL QoreHashNode* getUsageInfo() const {
         AutoLocker al(m);
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        qore_socket_private::getUsageInfo(control, *h, data);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_socket_private::getUsageInfo(control, **h, data);
         int64 bs = h->getKeyValue("bytes_sent").getAsBigInt() + acc_bytes_sent.load(std::memory_order_relaxed);
         int64 br = h->getKeyValue("bytes_recv").getAsBigInt() + acc_bytes_recv.load(std::memory_order_relaxed);
         int64 us = h->getKeyValue("us_sent").getAsBigInt() + acc_us_sent.load(std::memory_order_relaxed);
@@ -2286,7 +2293,7 @@ struct qore_ftp_private {
         h->setKeyValue("bytes_recv", br, nullptr);
         h->setKeyValue("us_sent", us, nullptr);
         h->setKeyValue("us_recv", ur, nullptr);
-        return h;
+        return h.release();
     }
 
     DLLLOCAL void clearStats() {
@@ -2917,9 +2924,11 @@ QoreStringNode* QoreFtpClient::getURL() const {
         url->concat('s');
     url->concat("://");
     if (priv->user) {
-        url->concat(priv->user);
-        if (priv->pass)
-            url->sprintf(":%s", priv->pass);
+        q_concat_url_userinfo(*url, priv->user, false);
+        if (priv->pass) {
+            url->concat(':');
+            q_concat_url_userinfo(*url, priv->pass, true);
+        }
         url->concat('@');
     }
     if (priv->host) {

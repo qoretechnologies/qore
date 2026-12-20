@@ -309,8 +309,8 @@ class StringTest inherits QUnit::Test {
         StringRegexSplitIterator je("x", ",");
         assertThrows("INVALID-ITERATOR", \je.getValue());
 
-        # trailing separator yields a trailing empty piece
-        assertEq(("a", "b", ""), (map $1, "a,b,".splitLinesRegex(",")));
+        # a terminal separator ends the last piece, as in splitRegex()
+        assertEq(("a", "b"), (map $1, "a,b,".splitLinesRegex(",")));
 
         # no match yields whole string
         assertEq(("abc",), (map $1, "abc".splitLinesRegex("x")));

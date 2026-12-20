@@ -1,0 +1,38 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%exec-class ProgramDerefNoSinkTest
+
+# qore#8902: a Program released with QoreProgram::deref() (without an exception sink) without being cleared stays
+# allocated while its namespaces refer to it; the cases are in the native test program-deref-no-sink/
+# program_deref_no_sink.cpp, which embeds the library
+class ProgramDerefNoSinkTest inherits QUnit::Test {
+    constructor() : Test("Program released without an exception sink", "1.0") {
+        addTestCase("C++ embedding API: Program released without being cleared", \nativeRelease());
+        set_return_value(main());
+    }
+
+    private nativeRelease() {
+        string qore = TestInterpreter::qore_interpreter();
+        string native = ENV.QORE_PROGRAM_DEREF_NO_SINK_TEST ?? dirname(qore) + "/qore-program-deref-no-sink-test";
+        if (!is_file(native)) {
+            testSkip("the native test executable qore-program-deref-no-sink-test is not available");
+            return;
+        }
+        int rc;
+        string output = backquote("'" + replace(native, "'", "'\\''") + "' 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertTrue(output.startsWith("PASS:"), output);
+        # a debug build checks that the Programs are destroyed only when nothing refers to them
+        if (output =~ /not a debug build/) {
+            assertFalse(Option::HAVE_LIBRARY_DEBUGGING, "a debug library skipped the Program destruction checks");
+        }
+        if (output =~ /child Program case was skipped/) {
+            assertFalse(Option::HAVE_LIBRARY_DEBUGGING, "a debug library skipped the child Program case");
+        }
+    }
+}

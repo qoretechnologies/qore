@@ -28,12 +28,13 @@
 %requires Util
 %requires yaml
 %requires json
+%requires Logger >= 1.3
 
 %modern
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.1.3";
+    version = "0.2.0";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -47,6 +48,11 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_0 v0.2.0
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection dcl_v0_1_3 v0.1.3
     - the debug log gives the command and the type of the response, not their data, which has the values of the
@@ -2147,7 +2153,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     doCommand({"cmd": "thread/go/run", "tid": int(other), "wait": False}, False);
                 } catch (hash<ExceptionInfo> ex) {
                     # a thread that is no longer stopped
-                    debug("thread %s not resumed: %s: %s", other, ex.err, ex.desc);
+                    debug("thread %s not resumed: %s: %s", other, ex.err, log_get_masked_exception_desc(ex));
                     AutoLock al(stopAllLock);
                     remove resumingThreads{pid}{other};
                 }
@@ -2441,7 +2447,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             try {
                 doCommand({"cmd": "thread/go/run", "tid": tid, "wait": False}, False);
             } catch (hash<ExceptionInfo> ex) {
-                debug("thread %d not resumed: %s: %s", tid, ex.err, ex.desc);
+                debug("thread %d not resumed: %s: %s", tid, ex.err, log_get_masked_exception_desc(ex));
             }
         }
 
@@ -2478,7 +2484,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                debug("the threads of program %s not stopped: %s: %s", pid, ex.err, ex.desc);
+                debug("the threads of program %s not stopped: %s: %s", pid, ex.err, log_get_masked_exception_desc(ex));
             }
         }
 
@@ -3775,6 +3781,8 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                     break;
 
                 case DebugResponseType::Error:
+                    # the terminal of the debugger shows the error of the server unmasked, as the description that
+                    # follows; it is the output of the interactive command, not a log
                     if (data.result.ex) {
                         outs = sprintf("cmd %y %s: %s\n", data.cmd, tc.error("server-side error"),
                             get_exception_string(data.result.ex));

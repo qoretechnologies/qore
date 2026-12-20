@@ -32,6 +32,16 @@ of `qore_update_shared_object()`, and `@ref sandbox_shared_objects` / `@ref sand
   (for the registered rule: no code that a sandbox governs) has been entered since the scope opened, and only for the
   code of the scope's Program; a thread that the scope starts does not inherit it
 
+A builtin method that changes what a shared object holds outside its members (a file, a stream, a client), or hands
+it out, is called both by the object's callers and by the object's own code in a scope (an appender of a published
+logger that processes an event of restricted code calls `LoggerAppenderFile::processEventImpl()` and `getFile()`).
+It checks its caller with `qore_check_shared_object_update()` in C++ or `SandboxManager::checkSharedObjectUpdate()` in
+Qore (`qore_object_private::checkSharedUpdateChange()`): restricted code is refused as by
+`qore_check_shared_object_change()`, except in a scope for the object under the same conditions as a member write
+there (`qore_object_private::inOwnUpdateScope()`).  `qore_check_shared_object_change()` and
+`SandboxManager::checkSharedObjectChange()` have no such exemption: they are for the changes that the object's own
+code never makes for a caller.
+
 ## The rule that the core does not enforce
 
 What the update writes is not checked: **an update computes the new state from the object itself (its members and

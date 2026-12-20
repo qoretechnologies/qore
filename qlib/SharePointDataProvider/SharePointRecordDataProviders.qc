@@ -466,7 +466,8 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                 lists = getAllPages("sites/" + SharePointDataProviderBase::getSitePathSegment(site.id, True) + "/lists?"
                     + ListSelect + "&$top=" + MaxPageSize);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "getTableMap: site %y: %s: %s", site.id, ex.err, ex.desc);
+                log(LoggerLevel::DEBUG, "getTableMap: site %y: %s: %s", site.id, ex.err,
+                    log_get_masked_exception_desc(ex));
                 continue;
             }
             foreach hash<auto> l in (lists) {
@@ -506,7 +507,7 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
             if (ex.err == "SHAREPOINT-SITE-ERROR" || ex.err == "VALUE-ERROR") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "getRecordSites: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getRecordSites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

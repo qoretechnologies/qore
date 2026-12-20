@@ -85,6 +85,31 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
             "scope": "CDS_SCOPE",
         };
 
+        #! Base constructor options of the Business Central data providers
+        /** The Business Central endpoint is derived from the instance type, so the URL is optional; a URL that is
+            given names an explicit host, such as a gateway, which the
+            @ref CdsRestClient::BusinessCentralRestClientIo "BusinessCentralRestClientIo" keeps
+
+            @since CdsRestDataProvider 2.2
+        */
+        const BcBaseConstructorOptions = BaseConstructorOptions + {
+            "url": <DataProviderOptionInfo>{
+                "display_name": "URL",
+                "short_desc": "An explicit Business Central URL",
+                "type": AbstractDataProviderType::get(StringType),
+                "desc": "An explicit Business Central URL, such as the URL of a gateway; by default the Business "
+                    "Central endpoint of the instance type is used",
+            },
+        };
+
+        #! Environment options of the Business Central data providers
+        /** \c CDS_URL is the URL of a CDS (Dataverse) instance, which is not a Business Central URL, so it is not
+            used: the Business Central endpoint is derived from the instance type
+
+            @since CdsRestDataProvider 2.2
+        */
+        const BcEnvOptions = EnvOptions - "url";
+
         #! Hash of HTTP Methods
         const HttpMethods = {
             "GET": True,
@@ -217,6 +242,10 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     static CdsRestClient::CdsRestClientIo getAsyncClient(CdsRestClient::CdsRestClient rest) {
         hash<auto> opts = rest.getConstructorOptions();
+        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            opts -= ("logger", "update_options");
+        }
         # use the current token, if any, so that the new client does not have to log in again
         *string token = rest.getToken();
         if (token) {

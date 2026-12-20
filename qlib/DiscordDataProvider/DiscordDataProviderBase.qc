@@ -104,7 +104,12 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     static DiscordRestClientIo getAsyncClient(DiscordRestClient rest) {
         # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
-        DiscordRestClientIo rv(rest.getConstructorOptions() + {"url_path_mask_source": rest});
+        hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
+        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            opts -= ("logger", "update_options");
+        }
+        DiscordRestClientIo rv(opts);
         rv.setConnectionPath(rest.getConnectionPath());
         return rv;
     }
@@ -214,7 +219,7 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
                 LoggerWrapper::error(sprintf("maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         return False;

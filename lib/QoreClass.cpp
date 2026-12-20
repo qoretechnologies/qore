@@ -1393,6 +1393,10 @@ int qore_method_private::parseInit() {
                         err = -1;
                     }
                 }
+                // the gate cannot replace a final gate that the class would inherit (qore#9375)
+                if (parseCheckFinalGate(*sig->getParseLocation()) && !err) {
+                    err = -1;
+                }
             }
         } else {
             // make sure the method doesn't override a "final" method in a base class
@@ -1413,6 +1417,36 @@ int qore_method_private::parseInit() {
 
 ClassAccess qore_method_private::getAccess() const {
     return func->getAccess();
+}
+
+int qore_method_private::parseCheckFinalGate(const QoreProgramLocation& loc) const {
+    const qore_class_private& cls = *qore_class_private::get(*parent_class);
+    // a class declared with %broken-gate-inheritance inherits no user-defined gate (qore#9375)
+    if (cls.broken_gate_inheritance || !cls.scl) {
+        return 0;
+    }
+    const char* name = func->getName();
+    QoreGateKind kind = !strcmp(name, "methodGate")
+        ? QGK_METHOD_GATE
+        : (!strcmp(name, "memberGate") ? QGK_MEMBER_GATE : QGK_MEMBER_NOTIFICATION);
+    assert(!strcmp(name, qore_class_private::gateName(kind)));
+    // the gate that the class would inherit: that of the first parent class that has one for its subclasses
+    for (auto& i : *cls.scl) {
+        if (!(*i).sclass) {
+            continue;
+        }
+        const QoreMethod* m = (*i).sclass->priv->getInheritableGate(kind);
+        if (!m) {
+            continue;
+        }
+        if (!m->priv->func->hasFinal()) {
+            return 0;
+        }
+        parse_error(loc, "%s::%s() cannot be declared, as it would replace the final %s::%s() method that class '%s' "
+            "inherits", cls.name.c_str(), name, m->getClass()->getName(), name, cls.name.c_str());
+        return -1;
+    }
+    return 0;
 }
 
 void SignatureHash::set(const QoreString& str) {
@@ -2730,6 +2764,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     }
     // the bare references option of the declaration (issue #3286)
     parse_abr = old.parse_abr;
+    broken_gate_inheritance = old.broken_gate_inheritance;
     QORE_TRACE("qore_class_private::qore_class_private(const qore_class_private& old)");
     // the copy is committed: a later parse must not write its parse state (issue #6106)
     hierarchy_initialized = old.hierarchy_initialized;
@@ -2831,10 +2866,17 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         QORE_CLASS_COPY_FAULT_POINT();
     }
 
-    // Inherited builtin member gates are not entries in the local method map. Base classes
-    // keep their method objects alive, just as they do for inherited method dispatch.
-    if (!memberGate && old.memberGate && old.memberGate->isBuiltin()) {
-        memberGate = old.memberGate;
+    // Inherited member gates are not entries in the local method map. Base classes keep their method objects alive,
+    // just as they do for inherited method dispatch; the inherited user-defined gates are those of the copies of the
+    // parent classes once they are resolved (resolveCopy())
+    for (unsigned k = 0; k < QGK_NUM; ++k) {
+        QoreGateKind kind = static_cast<QoreGateKind>(k);
+        const QoreMethod*& gate = gateRef(kind);
+        const QoreMethod* old_gate = const_cast<qore_class_private&>(old).gateRef(kind);
+        if (!gate && old_gate) {
+            gate = old_gate;
+        }
+        parent_gates[k] = old.parent_gates[k];
     }
 
     // copy static methods
@@ -3598,9 +3640,47 @@ static void inherit_builtin_member_gates(qore_class_private& cls, const qore_cla
         cls.member_write_gate = base.member_write_gate;
         cls.member_write_gate_classid = base.member_write_gate_classid;
     }
-    // Notifications and user-defined gates retain their existing non-inherited semantics.
+    // builtin member gates are inherited also with %broken-gate-inheritance; user-defined gates: see
+    // inherit_user_gates()
     if (!cls.parseHasMemberGate() && base.memberGate && base.memberGate->isBuiltin()) {
         cls.memberGate = base.memberGate;
+    }
+}
+
+const QoreMethod* qore_class_private::getInheritableGate(QoreGateKind kind) const {
+    hm_method_t::const_iterator i = hm.find(gateName(kind));
+    // a builtin gate is inherited by inherit_builtin_member_gates()
+    if (i != hm.end() && !i->second->isBuiltin() && qore_method_private::getAccess(*i->second) < Internal) {
+        return i->second;
+    }
+    // a private:internal gate is used by its own class only; its subclasses find the gate of a parent class, as they
+    // find any other method of the name
+    return parent_gates[kind];
+}
+
+//! the user-defined gates (methodGate(), memberGate(), memberNotification()) that \a cls inherits from its parent
+//! class \a base, which it inherits with \a bc_access (qore#9375)
+/** Called for each parent class in declaration order, before the class is published, with
+    inherit_builtin_member_gates(): the first parent class that has a gate for its subclasses gives it, unless the class
+    has a gate of its own or was declared with %broken-gate-inheritance.  Its own subclasses inherit the gates of the
+    parent classes that it does not inherit with private:internal, also if it does not use them itself
+    (%broken-gate-inheritance) or uses one of its own: \a parent_gates.
+*/
+static void inherit_user_gates(qore_class_private& cls, const qore_class_private& base, ClassAccess bc_access) {
+    for (unsigned k = 0; k < QGK_NUM; ++k) {
+        QoreGateKind kind = static_cast<QoreGateKind>(k);
+        const QoreMethod* m = base.getInheritableGate(kind);
+        if (!m) {
+            continue;
+        }
+        assert(!m->isBuiltin());
+        if (bc_access < Internal && !cls.parent_gates[k]) {
+            cls.parent_gates[k] = m;
+        }
+        const QoreMethod*& gate = cls.gateRef(kind);
+        if (!cls.broken_gate_inheritance && !gate && !cls.parseHasOwnGate(kind)) {
+            gate = m;
+        }
     }
 }
 
@@ -5094,6 +5174,7 @@ void qore_class_private::parseCommit() {
                     (*i).sclass->priv->parseCommit();
                     // AOT loading skips initializeIntern(); inherit after the parent has committed.
                     inherit_builtin_member_gates(*this, *(*i).sclass->priv);
+                    inherit_user_gates(*this, *(*i).sclass->priv, (*i).access);
                     do_sig(csig, *i);
                 }
             }
@@ -5542,7 +5623,7 @@ void BCEAList::deref(ExceptionSink* xsink) {
 }
 
 // resolves classes, parses arguments, and attempts to find constructor variant
-int BCANode::parseInit(BCList* bcl, const char* classname) {
+int BCANode::parseInit(const QoreClass& owner) {
     QoreClass* sclass = nullptr;
     if (ns) {
         sclass = qore_root_ns_private::parseFindScopedClass(loc, *ns);
@@ -5561,17 +5642,17 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
     int err = 0;
 
     if (sclass) {
-        if (!bcl->match(sclass)) {
+        if (!qore_class_private::getBaseClassList(owner)->match(sclass)) {
             parse_error(*loc, "%s in base constructor argument list is not a base class of %s", sclass->getName(),
-                classname);
+                owner.getName());
             err = -1;
         } else {
             classid = sclass->getID();
 
             // find constructor variant
             const QoreMethod* m = qore_class_private::get(*sclass)->parseGetConstructor();
-            QoreParseContext parse_context;
-            parse_context.oflag = qore_class_private::getSelfId(*sclass);
+            // The arguments are expressions in the calling constructor, just like its body (qore#9518).
+            QoreParseContext parse_context(qore_class_private::getSelfId(owner));
             if (m) {
                 // the variant search of the class's own call of the constructor of its base class sees the private
                 // constructors of a class that trusted code declared also in a class that sandboxed code declared, so
@@ -5592,7 +5673,7 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
             } else {
                 if (parse_args) {
                     parse_error(*loc, "base class %s of %s has no constructor and cannot be passed constructor "
-                        "arguments", sclass->getName(), classname);
+                        "arguments", sclass->getName(), owner.getName());
                     err = -1;
                 }
             }
@@ -5917,6 +5998,7 @@ int BCNode::initialize(QoreClass* cls) {
 
     rc = sclass->priv->initializeIntern();
     inherit_builtin_member_gates(*cls->priv, *sclass->priv);
+    inherit_user_gates(*cls->priv, *sclass->priv, access);
     // include all base class domains in this class's domain
     if (!sclass->priv->addBaseClassesToSubclass(cls, is_virtual)) {
         // the list of ancestors of the class can have another class with the ID of the base class (qore#8504)
@@ -11423,12 +11505,16 @@ const QoreMethod* qore_class_private::parseFindNormalMethod(const char* nme, con
 }
 
 //! Whether a static lookup should bind to the caller's own method before looking at overrides (qore#7456).
+/** Only for a call that names the caller's own class or a class that inherits it (Child::label() in the code of
+    Base); a call that names a parent class or an unrelated class calls the method of that class, also when the
+    caller's own method is private:internal (qore#9307)
+*/
 static bool parse_prefers_own_static_method(const qore_class_private& receiver, const qore_class_private& caller,
         const QoreMethod& method) {
     ClassAccess access = Public;
-    return qore_method_private::getAccess(method) == Internal
-        || (qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants()
-            && receiver.inAccessHierarchy(caller, access));
+    return receiver.inAccessHierarchy(caller, access)
+        && (qore_method_private::getAccess(method) == Internal
+            || qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants());
 }
 
 const QoreMethod* qore_class_private::parseFindStaticMethod(const char* nme, const qore_class_private* class_ctx) {
@@ -11509,6 +11595,15 @@ const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* 
     if (class_ctx) {
         m = class_ctx->parseFindLocalStaticMethod(nme);
         if (m && !parse_prefers_own_static_method(*this, *class_ctx, *m)) {
+            m = nullptr;
+        }
+        // a call that names the caller's own class (C::foo() in the code of C) calls its private:internal normal
+        // method: the lookups below skip private:internal methods, so that they would find a method of the name of
+        // a parent class instead, or no method (qore#9307).  A call that names another class, such as a parent
+        // class (B::foo(), which calls B's version), never finds the caller's private:internal method, and the
+        // special methods are never called this way
+        if (!m && sameClass(*class_ctx) && strcmp(nme, "constructor") && strcmp(nme, "destructor")
+                && strcmp(nme, "copy")) {
             m = class_ctx->parseFindLocalMethod(nme);
             if (m && qore_method_private::getAccess(*m) != Internal) {
                 m = nullptr;
@@ -11547,15 +11642,23 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
         const qore_class_private* class_ctx) {
     initialize();
 
+    // parseResolveSelfMethodIntern() checks the access of each method that it finds (doMethodAccess()), and it never
+    // returns a private:internal method, not even one of the caller's own class: the calls of new-style code find the
+    // caller's own private:internal methods before they come here (parseFindSelfMethod()).  The other calls of the
+    // class's own code ($.foo(), C::$.foo() and their call references) find its private:internal methods here first
+    // (qore#9307); a call of a method of another class, such as a parent class, never finds a private:internal
+    // method of that class.  The special methods are refused below
     const QoreMethod* m = nullptr;
-
-    if (class_ctx) {
-        const QoreMethod* m = class_ctx->parseFindAnyLocalMethod(nme);
-        if (m && qore_method_private::getAccess(*m) != Internal)
+    if (class_ctx && sameClass(*class_ctx)) {
+        // as parseResolveSelfMethodIntern(): the normal method of the name first, then the static method
+        m = parseFindAnyLocalMethod(nme);
+        if (m && qore_method_private::getAccess(*m) != Internal) {
             m = nullptr;
+        }
     }
-    if (!m)
+    if (!m) {
         m = parseResolveSelfMethodIntern(loc, nme, class_ctx);
+    }
 
     if (!m) {
         parse_error(*loc, "no method %s::%s() has been defined; if you want to make a call to a method that will " \
@@ -15124,6 +15227,26 @@ void qore_class_private::execBaseClassCopy(LexicalSemanticPolicy policy, QoreObj
     if (copyMethod) copyMethod->priv->evalBaseClassCopy(policy, self, old, rc, xsink);
 }
 
+#ifdef DEBUG
+namespace {
+//! armed by qore_dbg_delete_next_copy_source() for the next copy in the thread (qore#8772)
+thread_local bool qore_dbg_delete_copy_source = false;
+}
+
+void qore_dbg_delete_next_copy_source() {
+    qore_dbg_delete_copy_source = true;
+}
+
+bool qore_dbg_copy_source_deleted_now() {
+    if (!qore_dbg_delete_copy_source) {
+        return false;
+    }
+    qore_dbg_delete_copy_source = false;
+    return true;
+}
+
+#endif
+
 QoreObject* qore_class_private::execCopy(QoreObject* old, ExceptionSink* xsink) const {
     return execCopyImpl<false>({}, old, xsink);
 }
@@ -15178,7 +15301,30 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
     // code an object of its own with the state of an object that its sandbox did not create (qore#7033); the copy is
     // not shared with any other code yet
     self_priv->setCopyProvenance(*old_priv);
-    if (self_priv->copyData(xsink, *old_priv)) {
+#ifdef DEBUG
+    // a test deletes the source here, as another thread can after the check above (qore#8772)
+    if (qore_dbg_copy_source_deleted_now()) {
+        ExceptionSink del_xsink;
+        old->doDelete(&del_xsink);
+        xsink->assimilate(del_xsink);
+    }
+#endif
+    // a copy whose data cannot be copied (the source was deleted, or memory for the copy cannot be allocated:
+    // std::bad_alloc) has no members: it is invalidated without its destructor, which would use them, as an object
+    // whose constructor fails is (qore#8772)
+    int copy_rc;
+    try {
+        copy_rc = self_priv->copyData(xsink, *old_priv);
+    } catch (...) {
+        // the holder gives up the reference first: obliterate() consumes it, and the deletion that it runs can throw
+        // (std::bad_alloc when the deletion is deferred) after the reference count has reached 0
+        self.release();
+        self_priv->obliterate(xsink);
+        throw;
+    }
+    if (copy_rc) {
+        self.release();
+        self_priv->obliterate(xsink);
         return nullptr;
     }
 
@@ -16938,14 +17084,11 @@ static bool parent_created_abstract_method(const BCList& scl) {
 
 //! returns true if the method of the name has an inheritance list
 /** As in initializeHierarchy(), where none of the special methods of a parsed class has been assigned yet
-    (checkSpecial()), and in insertBuiltinMethod(); for a class loaded from compiled code (\a aot), as in
-    QoreAOTBinaryDeserializer::commitClassesPrepare()
+    (checkSpecial()), in insertBuiltinMethod() and in QoreAOTBinaryDeserializer::commitClassesPrepare() for a class
+    loaded from compiled code, which skips the gates too (qore#9375)
 */
-static bool has_ancestor_list(const char* mname, bool aot) {
-    if (!strcmp(mname, "constructor") || !strcmp(mname, "destructor") || !strcmp(mname, "copy")) {
-        return false;
-    }
-    return aot || (strcmp(mname, "methodGate") && strcmp(mname, "memberGate") && strcmp(mname, "memberNotification"));
+static bool has_ancestor_list(const char* mname) {
+    return !is_special_method_name(mname);
 }
 
 void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
@@ -16961,7 +17104,7 @@ void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
         QoreMethod* m = i.second;
         MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
         // a parsed class's methods are all new (a committed class is not resolved again)
-        if ((!aot && !f->committedEmpty()) || !has_ancestor_list(m->getName(), aot)) {
+        if ((!aot && !f->committedEmpty()) || !has_ancestor_list(m->getName())) {
             continue;
         }
         f->clearAncestors();
@@ -16996,7 +17139,7 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
     for (auto& i : hm) {
         QoreMethod* m = i.second;
         // the special methods have no inheritance lists (insertBuiltinMethod())
-        if (!has_ancestor_list(m->getName(), false)) {
+        if (!has_ancestor_list(m->getName())) {
             continue;
         }
         qore_method_private::get(*m)->getFunction()->clearAncestors();
@@ -17102,6 +17245,24 @@ void qore_class_private::resolveCopy() {
         scl->resolveCopy(released);
         for (QoreClass* c : released) {
             qore_class_private::derefClass(*c, false, false, false);
+        }
+        // the user-defined gates that the class inherits are those of the copies of its parent classes, which are
+        // resolved (qore#9375)
+        for (unsigned k = 0; k < QGK_NUM; ++k) {
+            QoreGateKind kind = static_cast<QoreGateKind>(k);
+            const QoreMethod*& gate = gateRef(kind);
+            if (gate && !gate->isBuiltin()) {
+                hm_method_t::const_iterator i = hm.find(gateName(kind));
+                if (i == hm.end() || i->second != gate) {
+                    gate = nullptr;
+                }
+            }
+            parent_gates[k] = nullptr;
+        }
+        for (auto& i : *scl) {
+            if ((*i).sclass) {
+                inherit_user_gates(*this, *(*i).sclass->priv, (*i).access);
+            }
         }
     }
 }
@@ -19139,9 +19300,18 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the number of calls of user constructors made on the direct path (UserConstructorVariant::evalDirectConstructor()),
+//! which a test reads with dbg_direct_user_constructor_calls() (qore#8601)
+std::atomic<int64_t> qore_dbg_direct_user_constructor_calls{0};
+#endif
+
 bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, QoreListNode* args,
         bool take_args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, QoreProgram* exec_pgm,
         ExceptionSink* xsink) const {
+#ifdef DEBUG
+    qore_dbg_direct_user_constructor_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
     // as UserVariantExecHelper(): the Program that the call runs in is entered, unless the expression of the
     // background operator makes the call itself (qore#7087), which is refused; then the frame boundary is set and the
     // parameters are instantiated
@@ -19288,9 +19458,9 @@ void UserCopyVariant::evalCopyImpl(const QoreClass& thisclass, QoreObject* self,
     // there can only be max 1 param
     assert(signature.numParams() <= 1);
 
-    QoreListNode* args = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(old->refSelf(), nullptr);
-    ceh.setArgs(args);
+    ceh.setArgs(args.release());
 
     UserVariantExecHelper uveh(this, &ceh, xsink);
     if (!uveh) {
@@ -20323,6 +20493,19 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalPseudoMethodImpl(L
         const AbstractQoreFunctionVariant* variant, const QoreValue n, const QoreListNode* args,
         const qore_class_private* cctx) const {
     //QORE_TRACE("NormalMethodFunction::evalPseudoMethod()");
+    // a call without arguments of a builtin pseudo-method that has one variant for it needs no variant search and no
+    // CodeEvaluationHelper (qore#7936): the variant is the one the search selects (also when the parser committed it),
+    // and the call has no Program to enter; a call with an exception pending or a Program entry waiting for a call
+    // takes the ordinary path, which handles them
+    if (pseudo_no_args_variant && (!variant || variant == pseudo_no_args_variant) && (!args || args->empty())
+            && !*xsink && !qore_has_pending_program_entry()
+#ifdef DEBUG
+            // dbg_pseudo_no_args_handoffs() compares the call with the ordinary one
+            && !qore_dbg_pseudo_no_args_ordinary
+#endif
+            ) {
+        return evalPseudoMethodNoArgs(rc, n, Lexical ? policy.nativeFlags() : 0, xsink);
+    }
     const char* mname = getName();
     //printd(5, "NormalMethodFunction::evalPseudoMethod() '%s' cctx: '%s'\n", mname,
     //    cctx ? cctx->name.c_str() : "n/a");
@@ -20774,8 +20957,12 @@ QoreValue BuiltinNormalMethodVariantBase::evalMethod(QoreObject* self, CodeEvalu
     });
 }
 
-QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh,
-        ExceptionSink* xsink) const {
+// inlined in both callers, so that the ordinary call pays no extra call for the shared body; an instance for each
+// caller gives each a lambda of its own, so that the call wrapper is inlined too: with one lambda for both, the
+// compiler calls one out-of-line instance of qore_eval_builtin_call() from both (qore#7936)
+template <int Caller>
+QORE_INTERN_ALWAYS_INLINE QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethodBody(const QoreValue n,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), nullptr, runtime_get_class());
     QoreValue arg = n;
     ValueHolder materialized(xsink);
@@ -20789,8 +20976,18 @@ QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, Co
         }
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return evalImpl(nullptr, (AbstractPrivateData*)&arg, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+        return evalImpl(nullptr, (AbstractPrivateData*)&arg, args, rc, xsink);
     });
+}
+
+QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh,
+        ExceptionSink* xsink) const {
+    return evalPseudoMethodBody<0>(n, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+}
+
+QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethodIntern(const QoreValue n, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) const {
+    return evalPseudoMethodBody<1>(n, args, rc, xsink);
 }
 
 std::vector<QoreMethod*> qore_methods_in_declaration_order(const hm_method_t& m) {
@@ -21927,6 +22124,9 @@ QoreParseClass::QoreParseClass(const QoreProgramLocation* loc) {
     priv = new qore_class_private(this, std::move(name), std::move(path), QDOM_DEFAULT);
     priv->loc = loc;
     priv->parse_abr = (bool)(parse_get_parse_options() & PO_ALLOW_BARE_REFS);
+    // a class declared with %broken-gate-inheritance does not inherit the user-defined gates of its parent classes
+    // (qore#9375)
+    priv->broken_gate_inheritance = (bool)(parse_get_parse_options() & QoreParseOptions::BROKEN_GATE_INHERITANCE);
 }
 
 class qore_parent_class_iterator_private {

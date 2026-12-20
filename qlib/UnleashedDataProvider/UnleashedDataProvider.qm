@@ -35,11 +35,12 @@
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
 %requires json
+%requires Logger >= 1.3
 
 module UnleashedDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Unleashed inventory management services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -569,6 +570,13 @@ printf("Created customer: %s\n", new_customer.CustomerCode);
     @endcode
 
     @section unleashedataproviderrelnotes Release Notes
+
+    @subsection unleashedataproviderv1_1 UnleashedDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection unleashedataproviderv1_0 UnleashedDataProvider v1.0
     - initial release

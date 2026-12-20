@@ -126,7 +126,7 @@ public:
     const q_return_vec_t return_vec;
 
     DLLLOCAL QoreTypeInfo(const char* name, const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec)
-            : accept_vec(a_vec), return_vec(r_vec), tname(name) {
+            : return_vec(r_vec), tname(name), accept_vec(a_vec) {
         setSimpleName();
 #ifdef DEBUG
         qore_type_info_created(this);
@@ -1818,7 +1818,7 @@ protected:
     }
 
     DLLLOCAL QoreTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec, const QoreString& tname)
-            : accept_vec(a_vec), return_vec(r_vec), tname(tname) {
+            : return_vec(r_vec), tname(tname), accept_vec(a_vec) {
         setSimpleName();
 #ifdef DEBUG
         qore_type_info_created(this);
@@ -2195,7 +2195,7 @@ public:
             : QoreClassTypeInfo(q_accept_vec_t {
                 {qc, nullptr},
                 {NT_NOTHING, nullptr},
-                {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+                {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{qc}, {NT_NOTHING}}, QoreStringMaker("*object<%s>", name)) {
         assert(path && *path);
         assert(serial);
@@ -2582,7 +2582,7 @@ public:
             : QoreHashDeclTypeInfo(q_accept_vec_t {
                 {hd, nullptr},
                 {NT_NOTHING, nullptr},
-                {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+                {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{hd}, {NT_NOTHING}}, QoreStringMaker("*hash<%s>", name)) {
         assert(path && *path);
         assert(serial);
@@ -2767,7 +2767,7 @@ public:
     DLLLOCAL QoreComplexHashOrNothingTypeInfo(const QoreTypeInfo* vti) : QoreComplexHashTypeInfo(q_accept_vec_t {
             {QoreComplexHashTypeSpec(vti), nullptr, true},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{QoreComplexHashTypeSpec(vti)}, {NT_NOTHING}},
             vti == autoTypeInfo
                 ? QoreString("*hash<auto>")
@@ -2881,7 +2881,7 @@ public:
     DLLLOCAL QoreComplexListOrNothingTypeInfo(const QoreTypeInfo* vti) : QoreComplexListTypeInfo(q_accept_vec_t {
             {QoreComplexListTypeSpec(vti), nullptr},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{QoreComplexListTypeSpec(vti)}, {NT_NOTHING}},
             QoreStringMaker("*list<%s>", QoreTypeInfo::getName(vti))) {
         assert(vti);
@@ -3062,7 +3062,7 @@ public:
         : QoreTypeInfo(q_accept_vec_t {
                 {QoreHardReferenceTypeSpec(), nullptr, true},
                 {NT_NOTHING, nullptr},
-                {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+                {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             },
             q_return_vec_t {
                 {QoreHardReferenceTypeSpec(), true},
@@ -3130,7 +3130,7 @@ public:
         : QoreTypeInfo(q_accept_vec_t {
                 {QoreComplexHardReferenceTypeSpec(vti), nullptr, true},
                 {NT_NOTHING, nullptr},
-                {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+                {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             },
             q_return_vec_t {
                 {QoreComplexHardReferenceTypeSpec(vti), true},
@@ -3249,7 +3249,7 @@ public:
         : QoreComplexReferenceTypeInfo(q_accept_vec_t {
                 {QoreComplexReferenceTypeSpec(vti), nullptr, true},
                 {NT_NOTHING, nullptr},
-                {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+                {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             },
             q_return_vec_t {{QoreComplexReferenceTypeSpec(vti)}, {NT_NOTHING}},
             QoreStringMaker("*reference<%s>", QoreTypeInfo::getName(vti))) {
@@ -3486,7 +3486,7 @@ public:
     DLLLOCAL QoreBaseOrNothingTypeInfo(const char* name, qore_type_t t) : QoreBaseTypeInfo(name, q_accept_vec_t {
             {t, nullptr},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         },
         q_return_vec_t {{t}, {NT_NOTHING}}) {
     }
@@ -3644,7 +3644,7 @@ public:
                 }
             }},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_STRING}, {NT_NOTHING}}) {
    }
 
@@ -3684,7 +3684,7 @@ public:
             {NT_BOOLEAN, nullptr},
             {NT_CHAR, [] (QoreValue& n, ExceptionSink* xsink) { discard(n.assign(true), xsink); }},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_BOOLEAN}, {NT_NOTHING}}) {
     }
 
@@ -3802,7 +3802,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{NT_BINARY}, {NT_NOTHING}}) {
     }
 
@@ -3850,7 +3850,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{NT_BINARY}, {NT_NOTHING}}) {
     }
 
@@ -3898,7 +3898,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
             }, q_return_vec_t {{NT_BINARY}, {NT_NOTHING}}) {
     }
 
@@ -3981,7 +3981,7 @@ public:
     DLLLOCAL QoreAbsoluteDateOrNothingTypeInfo() : QoreTypeInfo("*date<absolute>", q_accept_vec_t {
             {NT_DATE, [] (QoreValue& n, ExceptionSink* xsink) { validate_date_variant(n, xsink, false, "date<absolute>"); }},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_DATE}, {NT_NOTHING}}) {
     }
 
@@ -4033,7 +4033,7 @@ public:
     DLLLOCAL QoreRelativeDateOrNothingTypeInfo() : QoreTypeInfo("*date<relative>", q_accept_vec_t {
             {NT_DATE, [] (QoreValue& n, ExceptionSink* xsink) { validate_date_variant(n, xsink, true, "date<relative>"); }},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_DATE}, {NT_NOTHING}}) {
     }
 
@@ -4115,7 +4115,7 @@ public:
     DLLLOCAL QoreHashOrNothingTypeInfo() : QoreTypeInfo("*hash", q_accept_vec_t {
             {NT_HASH, map_get_plain_hash},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         },
         q_return_vec_t {{NT_HASH}, {NT_NOTHING}}) {
     }
@@ -4177,7 +4177,7 @@ public:
         q_accept_vec_t {
             {NT_LIST, map_get_plain_list},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         },
         q_return_vec_t {{NT_LIST}, {NT_NOTHING}}) {
     }
@@ -4214,7 +4214,7 @@ public:
         q_accept_vec_t {
             {NT_BUFFER, nullptr},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         },
         q_return_vec_t {{NT_BUFFER}, {NT_NOTHING}}) {
     }
@@ -4375,7 +4375,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) {
                     n.assignNothing();
                 }
             },
@@ -4434,7 +4434,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) {
                     n.assignNothing();
                 }
             },
@@ -4479,7 +4479,7 @@ public:
             {NT_RUNTIME_CLOSURE, nullptr},
             {NT_FUNCREF, nullptr},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_RUNTIME_CLOSURE}, {NT_FUNCREF}, {NT_NOTHING}}) {
     }
 
@@ -4521,7 +4521,7 @@ public:
             {NT_STRING, nullptr},
             {NT_BINARY, nullptr},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_STRING}, {NT_BINARY}, {NT_NOTHING}}) {
     }
 
@@ -4622,7 +4622,7 @@ public:
             }
          },
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_INT}, {NT_NOTHING}}) {
    }
 
@@ -4723,7 +4723,7 @@ public:
             }
          },
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_FLOAT}, {NT_NOTHING}}) {
    }
 
@@ -4824,7 +4824,7 @@ public:
             }
          },
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_NUMBER}, {NT_NOTHING}}) {
    }
 
@@ -4895,7 +4895,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
         }, q_return_vec_t {{NT_BINARY}, {NT_NOTHING}}) {
     }
 
@@ -4984,7 +4984,7 @@ public:
                discard(n.assign(LexicalSemanticPolicy::getAsBoolDefault(n)), xsink);
             }, false, qore_lexical_soft_bool_filter},
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_BOOLEAN}, {NT_NOTHING}}) {
    }
 
@@ -5072,7 +5072,7 @@ public:
             }
          },
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_CHAR}, {NT_NOTHING}}) {
    }
 
@@ -5181,7 +5181,7 @@ public:
             }
          },
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_STRING}, {NT_NOTHING}}) {
    }
 
@@ -5290,7 +5290,7 @@ public:
             }
          },
          {NT_NOTHING, nullptr},
-         {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
+         {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
       }, q_return_vec_t {{NT_DATE}, {NT_NOTHING}}) {
    }
 
@@ -5310,23 +5310,23 @@ class QoreSoftListTypeInfo : public QoreTypeInfo {
 public:
     DLLLOCAL QoreSoftListTypeInfo() : QoreTypeInfo("softlist", q_accept_vec_t {
             {NT_LIST, map_get_plain_list, true},
-            {NT_NOTHING, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NOTHING, [] (QoreValue& n, ExceptionSink*) {
                     QoreListNode* l = new QoreListNode;
                     n.assign(l);
                 }
             },
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) {
                     // Treat NULL like NOTHING: convert to empty list
                     QoreListNode* l = new QoreListNode;
                     n.assign(l);
                 }
             },
-            {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode;
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+            {NT_ALL, [] (QoreValue& n, ExceptionSink*) {
+                    ReferenceHolder<QoreListNode> l(new QoreListNode, nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{NT_LIST, true}}) {
@@ -5360,13 +5360,13 @@ public:
     DLLLOCAL QoreSoftListOrNothingTypeInfo() : QoreTypeInfo("*softlist", q_accept_vec_t {
             {NT_LIST, map_get_plain_list},
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
-            {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode;
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
+            {NT_ALL, [] (QoreValue& n, ExceptionSink*) {
+                    ReferenceHolder<QoreListNode> l(new QoreListNode, nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{NT_LIST}, {NT_NOTHING}}) {
@@ -5390,7 +5390,7 @@ protected:
 class QoreSoftAutoListTypeInfo : public QoreComplexSoftListTypeInfo {
 public:
     DLLLOCAL QoreSoftAutoListTypeInfo() : QoreComplexSoftListTypeInfo(q_accept_vec_t {
-            {QoreComplexSoftListTypeSpec(autoTypeInfo), [] (QoreValue& n, ExceptionSink* xsink) {
+            {QoreComplexSoftListTypeSpec(autoTypeInfo), [] (QoreValue& n, ExceptionSink*) {
                     switch (n.getType()) {
                         case NT_LIST:
                             break;
@@ -5401,34 +5401,35 @@ public:
                             break;
                         }
                         default: {
-                            QoreListNode* l = new QoreListNode(autoTypeInfo);
-                            l->push(n, nullptr);
-                            // the list owns the value now: it is replaced without being released, as assign() would release
-                            // an enum value (qore#6355)
-                            n = QoreValue(l);
+                            ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                            // the list owns the value: it is taken from n without being released, as assign()
+                            // would release an enum value (qore#6355), and the list releases it if its storage
+                            // cannot be allocated (qore#8772)
+                            l->push(std::exchange(n, QoreValue()), nullptr);
+                            n = QoreValue(l.release());
                             break;
                         }
                     }
                 },
                 true
             },
-            {NT_NOTHING, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NOTHING, [] (QoreValue& n, ExceptionSink*) {
                     QoreListNode* l = new QoreListNode(autoTypeInfo);
                     n.assign(l);
                 }
             },
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) {
                     // Treat NULL like NOTHING: convert to empty list
                     QoreListNode* l = new QoreListNode(autoTypeInfo);
                     n.assign(l);
                 }
             },
-            {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode(autoTypeInfo);
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+            {NT_ALL, [] (QoreValue& n, ExceptionSink*) {
+                    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{QoreComplexSoftListTypeSpec(autoTypeInfo), true}}, QoreString("softlist<auto>")) {
@@ -5439,7 +5440,7 @@ public:
 class QoreSoftAutoListOrNothingTypeInfo : public QoreComplexSoftListTypeInfo {
 public:
     DLLLOCAL QoreSoftAutoListOrNothingTypeInfo() : QoreComplexSoftListTypeInfo(q_accept_vec_t {
-            {QoreComplexSoftListTypeSpec(autoTypeInfo), [] (QoreValue& n, ExceptionSink* xsink) {
+            {QoreComplexSoftListTypeSpec(autoTypeInfo), [] (QoreValue& n, ExceptionSink*) {
                     switch (n.getType()) {
                         case NT_NOTHING:
                             break;
@@ -5449,24 +5450,25 @@ public:
                         case NT_LIST:
                             break;
                         default: {
-                            QoreListNode* l = new QoreListNode(autoTypeInfo);
-                            l->push(n, nullptr);
-                            // the list owns the value now: it is replaced without being released, as assign() would release
-                            // an enum value (qore#6355)
-                            n = QoreValue(l);
+                            ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                            // the list owns the value: it is taken from n without being released, as assign()
+                            // would release an enum value (qore#6355), and the list releases it if its storage
+                            // cannot be allocated (qore#8772)
+                            l->push(std::exchange(n, QoreValue()), nullptr);
+                            n = QoreValue(l.release());
                             break;
                         }
                     }
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
-            {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode(autoTypeInfo);
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) { n.assignNothing(); }},
+            {NT_ALL, [] (QoreValue& n, ExceptionSink*) {
+                    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{QoreComplexSoftListTypeSpec(autoTypeInfo)}, {NT_NOTHING}}, QoreString("*softlist<auto>")) {
@@ -5516,7 +5518,7 @@ public:
                 }
             },
             {NT_NOTHING, nullptr},
-            {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) {
+            {NT_NULL, [] (QoreValue& n, ExceptionSink*) {
                     n.assignNothing();
                 }
             },

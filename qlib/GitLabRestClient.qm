@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module GitLabRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling GitLab REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -72,18 +72,9 @@ module GitLabRestClient {
     API over entirely separate data, and an integration pointed at the wrong one does not fail - it
     succeeds against the wrong repositories.
 
-    So \c hostname is the connection's defining option, and <b>everything else is derived from it in both
-    directions</b>:
-
-    |!Derived from \c hostname|!Value for \c https://gitlab.example.com
-    |the target URL|\c https://gitlab.example.com
-    |@ref GitLabRestClient::GitLabRestClientBase::DefaultAuthUrlPath "the authorization URL"|\c https://gitlab.example.com/oauth/authorize
-    |@ref GitLabRestClient::GitLabRestClientBase::DefaultTokenUrlPath "the token URL"|\c https://gitlab.example.com/oauth/token
-
-    A connection created from a URL alone derives \c hostname from that URL, and
-    @ref GitLabRestClient::GitLabRestConnection::getConnectionOptions() "getConnectionOptions()" then
-    withholds the stored URL entirely, so the option is the only thing that can decide where requests go.
-    A stored URL left over from an earlier instance cannot silently retarget the connection.
+    The \c hostname option supplies the default API and OAuth2 endpoints.  A connection created from
+    a URL alone derives \c hostname from that URL.  Set \c url to route API requests through a gateway
+    and \c hostname to keep OAuth2 on the original instance.
 
     @section gitlabrestclient_auth Authentication
 
@@ -124,6 +115,10 @@ printf("Projects: %Y\n", result.body);
     Some large collections use keyset pagination instead and report only \c Link.
 
     @section gitlabrestclientrelnotes Release Notes
+
+    @subsection gitlabrestclientv1_1 GitLabRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection gitlabrestclientv1_0 GitLabRestClient v1.0
     - initial release
@@ -281,12 +276,10 @@ public class GitLabRestClientBase {
         # that type, and adding a hash-valued or list-valued default would then throw at run time
         hash<auto!> opts = opts0 ?? {};
 
-        # the instance decides the URL, never the other way round: a stored URL from an earlier instance
-        # would otherwise silently retarget every request
         string hostname = (remove opts.hostname) ?? (opts.url.val()
             ? GitLabRestClientBase::getHostnameForUrl(opts.url)
             : DefaultHostname);
-        opts.url = GitLabRestClientBase::getUrlForHostname(hostname);
+        opts.url = RestConnection::selectEndpointUrl(opts.url, GitLabRestClientBase::getUrlForHostname(hostname));
 
         # OAuth2 is per-instance, so its endpoints follow the instance unless the caller named them
         if (opts.oauth2_client_id.val()) {
@@ -379,9 +372,7 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
                     "default_value": GitLabRestClientBase::DefaultHostname,
                     "desc": "The base URL of the GitLab installation this connection works against, "
                         "ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\n"
-                        "This is the connection's defining option: the target URL and both OAuth2 "
-                        "endpoints are derived from it, and a stored URL that disagrees with it is "
-                        "ignored rather than allowed to decide where requests go.\n\n"
+                        "It supplies both OAuth2 endpoints and the default API endpoint. "
                         "A bare host is given `https`.",
                     "preselected": True,
                 },
@@ -448,11 +439,16 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
         @param url connection URL; used only to derive \c hostname when that option is not set
         @param attributes various attributes
         @param options connection options
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : RestConnection(name, description,
-                GitLabRestConnection::getConnectionUrl(options.hostname ?? url), attributes,
+                RestConnection::selectEndpointUrl(url, GitLabRestConnection::getConnectionUrl(options.hostname ?? url),
+                    (DefaultConnectionUrl,), name),
+                attributes,
                 GitLabRestConnection::getOpts(options, url)) {
     }
 
@@ -539,8 +535,8 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
     private static hash<auto> getConfig(hash<auto> config) {
         hash<auto> opts = GitLabRestConnection::getOpts(config.opts ?? {}, config.url);
         return config + {
-            "url": GitLabRestConnection::getConnectionUrl(opts.hostname
-                ?? GitLabRestClientBase::DefaultHostname),
+            "url": RestConnection::selectEndpointUrl(config.url, GitLabRestConnection::getConnectionUrl(
+                opts.hostname ?? GitLabRestClientBase::DefaultHostname), (DefaultConnectionUrl,), config.name),
             "opts": opts,
         };
     }
@@ -556,8 +552,9 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
             # the OAuth2 endpoints move with the instance as well, or an authorization would be sent to the
             # instance this connection used to talk to
             hash<auto> updates = {};
-            if (url != target) {
-                updates.url = target;
+            string selected_url = RestConnection::selectEndpointUrl(url, target, (DefaultConnectionUrl,), getName());
+            if (url != selected_url) {
+                updates.url = selected_url;
             }
             string auth_url = GitLabRestClientBase::getAuthUrlForHostname(hostname);
             if (opts.oauth2_auth_url != auth_url) {
@@ -571,15 +568,6 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
                 doUpdateOptions(self, updates);
             }
         }
-    }
-
-    #! Returns the connection options with the URL withheld
-    /** The URL is derived from \c hostname by
-        @ref GitLabRestClient::GitLabRestClientBase::getOptions() "getOptions()"; passing a stored one
-        as well would let it decide the instance when the two disagree.
-    */
-    *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return (RestConnection::getConnectionOptions(rtopts) ?? {}) - "url";
     }
 
     #! Returns the connection type name
@@ -612,12 +600,12 @@ public class GitLabRestConnection inherits RestClient::RestConnection {
 
     #! Returns a GitLabRestClient object
     private GitLabRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GitLabRestClient(getConnectionOptions(rtopts), !connect);
+        return new GitLabRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GitLabRestClientIo(getConnectionOptions(rtopts));
+        return new GitLabRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

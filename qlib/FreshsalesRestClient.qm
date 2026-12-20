@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module FreshsalesRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Freshsales REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -89,6 +89,10 @@ Freshworks organization|\c domain, \c oauth2_client_id, \c oauth2_client_secret,
     flow.
 
     @section freshsalesrestclientrelnotes Release Notes
+
+    @subsection freshsalesrestclientv1_2 FreshsalesRestClient v1.2
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection freshsalesrestclientv1_1 FreshsalesRestClient v1.1
     - added OAuth2 authorization code authentication with refresh tokens on the organization's domain as the first
@@ -202,6 +206,9 @@ public class FreshsalesRestClientBase {
         domain =~ s/^https?:\/\///;
         domain =~ s/\/.*$//;
         # If just a subdomain (no dots), append .myfreshworks.com
+        foreach string label in (domain.split(".")) {
+            RestConnection::endpointLabel(label);
+        }
         if (domain !~ /\./) {
             return domain + ".myfreshworks.com";
         }
@@ -219,7 +226,7 @@ public class FreshsalesRestClientBase {
 
         # Always build URL from domain when provided (auto_url may set url to anything)
         if (opts.domain) {
-            rv.url = "https://" + getDomainHost(opts.domain);
+            rv.url = RestConnection::selectEndpointUrl(opts.url, "https://" + getDomainHost(opts.domain));
         } else if (!rv.url) {
             rv.url = "https://app.myfreshworks.com";
         }
@@ -410,11 +417,16 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
         \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description,
             string url = FreshsalesRestClientBase::DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes,
+            : RestConnection(name, description,
+                FreshsalesRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes,
                 FreshsalesRestConnection::fixOAuth2Urls(options)) {
     }
 
@@ -442,10 +454,9 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
 
     #! returns config for @ref FreshsalesRestConnection::constructor()
     private static hash<auto> getConfig(hash<auto> config) {
-        if (!config.url || config.url == FreshsalesRestClientBase::DefaultConnectionUrl) {
-            string host = FreshsalesRestClientBase::getDomainHost(config.opts.domain ?? "app");
-            config.url = "freshsalesrest://" + host;
-        }
+        string host = FreshsalesRestClientBase::getDomainHost(config.opts.domain ?? "app");
+        config = RestConnection::endpointConfig(config, "freshsalesrest://" + host,
+            (FreshsalesRestClientBase::DefaultConnectionUrl,));
         if (config.opts) {
             config.opts = FreshsalesRestConnection::fixOAuth2Urls(config.opts);
         }
@@ -516,8 +527,10 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
             # Fix URL if it was mangled by auto_url
             string host = FreshsalesRestClientBase::getDomainHost(opts.domain ?? "app");
             string expected_url = "freshsalesrest://" + host;
-            if (url != expected_url) {
-                update.url = expected_url;
+            string selected_url = RestConnection::selectEndpointUrl(url, expected_url,
+                (FreshsalesRestClientBase::DefaultConnectionUrl,), getName());
+            if (url != selected_url) {
+                update.url = selected_url;
             }
             # Rebuild the OAuth2 URLs from the domain
             if (opts.domain && !opts.apikey) {
@@ -547,12 +560,12 @@ public class FreshsalesRestConnection inherits RestClient::RestConnection {
         @return a @ref FreshsalesRestClient object
     */
     private FreshsalesRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FreshsalesRestClient(getConnectionOptions(rtopts), !connect);
+        return new FreshsalesRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FreshsalesRestClientIo(getConnectionOptions(rtopts));
+        return new FreshsalesRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

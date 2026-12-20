@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module OneDriveRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Microsoft OneDrive REST API services via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section onedriverestclientrelnotes Release Notes
+
+    @subsection onedriverestclientv1_1 OneDriveRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection onedriverestclientv1_0 OneDriveRestClient v1.0
     - initial release
@@ -423,9 +427,20 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
     }
 
     #! creates the OneDriveRestConnection object
+    /** The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
+    */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultUrl, NOTHING, name), attributes, options) {
+    }
+
+    #! A subclass supplies its own scheme for the default host, as in the hash constructor
+    constructor(string name, string description, string url, hash<auto> attributes, hash<auto> options,
+            string default_url)
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, default_url, NOTHING, name), attributes, options) {
     }
 
     #! creates the OneDriveRestConnection object
@@ -458,10 +473,7 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
         subclass keeps its own scheme; see the three-argument constructor above
     */
     private static hash<auto> getConfig(hash<auto> config, string default_url) {
-        if (!config.url || config.url != default_url) {
-            config.url = default_url;
-        }
-        return config;
+        return RestConnection::endpointConfig(config, default_url);
     }
 
     #! returns \c "onedrive"
@@ -567,8 +579,9 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
         if (update_options) {
             hash<auto> update;
             string default_url = getDefaultUrl();
-            if (url != default_url) {
-                update.url = default_url;
+            string selected_url = RestConnection::selectEndpointUrl(url, default_url, (DefaultUrl,), getName());
+            if (url != selected_url) {
+                update.url = selected_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);
@@ -595,12 +608,12 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref OneDriveRestClient object
     private OneDriveRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OneDriveRestClient(getConnectionOptions(rtopts), !connect);
+        return new OneDriveRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OneDriveRestClientIo(getConnectionOptions(rtopts));
+        return new OneDriveRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
@@ -671,7 +684,7 @@ public class SharePointRestConnection inherits OneDriveRestConnection {
     #! creates the SharePointRestConnection object
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : OneDriveRestConnection(name, description, url, attributes, options) {
+            : OneDriveRestConnection(name, description, url, attributes, options, SharePointRestConnection::DefaultUrl) {
     }
 
     #! creates the SharePointRestConnection object
@@ -715,7 +728,7 @@ public class SharePointRestConnection inherits OneDriveRestConnection {
         has not set the option itself.
     */
     private hash<auto> getSharePointConnectionOptions(*hash<auto> rtopts) {
-        return getConnectionOptions(rtopts) + {
+        return getClientCreationOptions(rtopts) + {
             "api_profile": "sharepoint",
         };
     }

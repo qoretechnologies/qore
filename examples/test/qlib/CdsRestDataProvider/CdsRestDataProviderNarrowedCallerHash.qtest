@@ -19,15 +19,18 @@ hash<auto> sub mk(hash<auto> h) {
 
 #! The CDS data providers add options from CDS_* environment variables to the caller's constructor options
 /** With auto-configuration enabled, a caller's option literal such as \c {"cdsrestclient_options": {...}} is
-    narrowed to \c hash<string, hash<string, string>>, so adding the string \c url from \c CDS_URL raised
-    RUNTIME-TYPE-ERROR (with \c BcRestDataProvider instead of its missing \c instance_type error).  Environment
-    variables are read when a process starts, so the providers are created in a child process
-    (CdsRestDataProviderAutoConfigHelper.q) started with \c CDS_URL set and the interpreter options of this test;
-    nothing connects.
+    narrowed to \c hash<string, hash<string, string>>, so adding the string \c url from \c CDS_URL (or \c tenant
+    from \c CDS_TENANT) raised RUNTIME-TYPE-ERROR (with \c BcRestDataProvider instead of its missing
+    \c instance_type error).  \c CDS_URL is the URL of a CDS instance and is not added to the options of the Business
+    Central providers, whose URL is the Business Central endpoint of the instance type.  Environment variables are
+    read when a process starts, so the providers are created in a child process
+    (CdsRestDataProviderAutoConfigHelper.q) started with \c CDS_URL and \c CDS_TENANT set and the interpreter options
+    of this test; nothing connects.
 */
 class CdsRestDataProviderNarrowedCallerHashTest inherits QUnit::Test {
     private {
         const CdsUrl = "https://org.crm.dynamics.com/";
+        const CdsTenant = "test-tenant";
     }
 
     constructor() : Test("CdsRestDataProviderNarrowedCallerHashTest", "1.0", \ARGV) {
@@ -62,13 +65,14 @@ class CdsRestDataProviderNarrowedCallerHashTest inherits QUnit::Test {
         assertRegex("^BcRestDataProvider: CONSTRUCTOR-ERROR: .*missing required option \"instance_type\"", out);
     }
 
-    #! Runs the helper with CDS_URL set and this process's interpreter options; returns its output
+    #! Runs the helper with CDS_URL and CDS_TENANT set and this process's interpreter options; returns its output
     private string runHelper(list<string> classes) {
         # the interpreter options are the arguments before the script; those after it are the test's own (such as
         # the -v of run_tests.sh -v), which the helper's interpreter would refuse (issue #6250)
         list<string> opts = TestInterpreter::interpreter_options(get_script_path());
         string helper = get_script_dir() + "CdsRestDataProviderAutoConfigHelper.q";
-        string cmd = sprintf("env CDS_URL=%s %s %s %s %s 2>&1", shellQuote(CdsUrl), shellQuote(TestInterpreter::qore_interpreter()),
+        string cmd = sprintf("env CDS_URL=%s CDS_TENANT=%s %s %s %s %s 2>&1", shellQuote(CdsUrl), shellQuote(CdsTenant),
+            shellQuote(TestInterpreter::qore_interpreter()),
             (map shellQuote($1), opts).join(" "), shellQuote(helper), (map shellQuote($1), classes).join(" "));
         int rc;
         string out = backquote(cmd, \rc);

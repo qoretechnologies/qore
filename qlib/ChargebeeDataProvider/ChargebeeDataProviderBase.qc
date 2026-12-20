@@ -110,24 +110,15 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
 
     private:internal {
         #! The program of the code that created the provider (qore#7945)
-        /** Restricted code that is lent the provider is refused its connection and credentials, while restricted code
-            that created it gets them (see
-            @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check"); a copy
-            keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
-            deserializes it, which holds what was serialized
+        /** A copy keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
+            deserializes it; lending the provider lends its connection and credentials with it (see
+            @ref sandbox_lent_ownership)
         */
         transient *int secret_owner = SandboxManager::getCallerProgramId();
     }
 
     #! Returns the connection, if any
-    /** @throw PERMISSION-DENIED the calling code is restricted and did not create the provider: a data provider does
-        not give restricted code that it is lent the connection that it was created from (see
-        @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection() "the caller check")
-    */
     *ChargebeeRestClient::ChargebeeRestConnection getConnection() {
-        if (ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection(secret_owner, "connection")) {
-            SandboxManager::checkSecretAccess(secret_owner, "connection");
-        }
         return conn;
     }
 
@@ -326,7 +317,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -350,7 +342,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceSubscriptions: error fetching subscriptions: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceSubscriptions: error fetching subscriptions: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -374,7 +367,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceInvoices: error fetching invoices: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceInvoices: error fetching invoices: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -397,7 +391,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCoupons: error fetching coupons: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCoupons: error fetching coupons: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
