@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore RedisDataProviderBase class definition
 
-/** RedisDataProviderBase.qc Copyright 2025 Qore Technologies, s.r.o.
+/** RedisDataProviderBase.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -48,7 +48,7 @@ public class RedisDataProviderBase inherits DataProvider::AbstractDataProvider {
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        redis.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(redis, logger);
     }
 }
 }

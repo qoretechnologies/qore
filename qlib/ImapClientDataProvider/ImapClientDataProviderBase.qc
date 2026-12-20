@@ -180,7 +180,7 @@ public class ImapClientDataProviderBase inherits DataProvider::AbstractDataProvi
         }
         ImapClient::ImapClient client(options.url, options - "url");
         if (logger) {
-            client.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(client, logger);
         }
         return client;
     }

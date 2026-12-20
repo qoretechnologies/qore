@@ -36,11 +36,11 @@
 %requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
 %requires(reexport) RestSchemaValidator >= 1.0
-%requires(reexport) Logger >= 1.3
+%requires(reexport) Logger >= 1.5
 %requires reflection
 
 module RestHandler {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -484,6 +484,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_9 RestHandler v1.9
+    - a REST schema validator that sandboxed code or a tenant created or declared gets the logger of the handler only in
+      a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @section rh_1_8 RestHandler v1.8
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -1664,7 +1670,7 @@ public namespace RestHandler {
             # HTTP/1.x request then (qore#7305)
             setHostsCode();
             self.validator = new NullRestSchemaValidator(logger);
-            self.validator.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(self.validator, logger);
         }
 
         #! create the object with the given Logger, authenticator, and schema validator
@@ -1681,7 +1687,7 @@ public namespace RestHandler {
             # HTTP/1.x request then (qore#7305)
             setHostsCode();
             self.validator = validator;
-            validator.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(validator, logger);
         }
 
         #! Returns @ref True for body streaming with Connect or DataStream protocols
@@ -1743,7 +1749,7 @@ public namespace RestHandler {
         #! Sets a new logger
         setLogger(*Logger::LoggerInterface logger) {
             LoggerWrapper::setLogger(logger);
-            validator.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(validator, logger);
         }
 
         #! Returns any REST schema validator set for the handler

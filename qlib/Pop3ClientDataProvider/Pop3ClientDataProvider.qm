@@ -26,6 +26,7 @@
 %requires qore >= 2.0
 
 %requires(reexport) DataProvider
+%requires Logger >= 1.5
 %requires(reexport) Pop3Client
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -34,7 +35,7 @@
 module Pop3ClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.1";
+    version = "2.2";
     desc = "POP3 client data provider module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -137,6 +138,12 @@ module Pop3ClientDataProvider {
     @endverbatim
 
     @section Pop3Clientdataprovider_relnotes Release Notes
+
+    @subsection Pop3Clientdataprovider_v2_2 Pop3ClientDataProvider v2.2
+    - a POP3 client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection Pop3Clientdataprovider_v2_1 Pop3ClientDataProvider v2.1
     - Added \c capabilities endpoint for CAPA command (RFC 2449)

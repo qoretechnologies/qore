@@ -185,6 +185,10 @@ sse.observersReady();
       change the logger; the \c logger option was not given to such code before; code that is only restricted by parse
       options from other functional domains (for example with \c PO_NO_NETWORK) and that borrows a client is given the
       logger itself, as it is not sandboxed
+    - a client that sandboxed code or a tenant created or declared gets the logger of a server-sent event data provider
+      or client only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection serversenteventclient_v1_4 Version 1.4
     - a @ref ServerSentEventClient::ServerSentEventConnection "ServerSentEventConnection" refuses an \c ssl_ca_file

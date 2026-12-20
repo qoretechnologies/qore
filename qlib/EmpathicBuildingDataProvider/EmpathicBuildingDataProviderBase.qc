@@ -129,7 +129,7 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Update any connection used by the data provider
@@ -145,7 +145,7 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         rest = EmpathicBuildingDataProviderBase::getAsyncClient(cast<RestClient::AbstractRestClient>(connobj));
         # the logger is passed on only to a client that the caller may change (issue 6842)
         if (SandboxManager::isObjectOwnedByCaller(rest)) {
-            rest.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(rest, logger);
         }
     }
 

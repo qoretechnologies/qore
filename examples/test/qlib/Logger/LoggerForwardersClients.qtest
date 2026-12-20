@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The WebSocket, server-sent event and Redis data providers and the REST handlers give their logger on with
+# LoggerWrapper::setLoggerOf() (qore#9606): a client or a REST schema validator that sandboxed code or a tenant
+# created or declared gets the logger of the host only in a RestrictedLogger, given to the constructor of the provider
+# or handler or with its setLogger().  The objects of the host and of the code that a sandbox does not govern get the
+# logger itself.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires RedisDataProvider
+%requires RestSchemaValidator
+%requires RestHandler
+%requires reflection
+
+# the host's own classes
+%include ./LoggerForwarders/ClientClasses.qc
+
+%exec-class LoggerForwardersClientsTest
+
+#! a WebSocket data provider of the host, which does not connect its client
+class HostWsProvider inherits WebSocketClientDataProviderBase {
+    constructor(hash<auto> opts) : WebSocketClientDataProviderBase(opts) {
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "wsclient", "type": "HostWsProvider"};
+    }
+}
+
+#! the header of the code of every borrower, which parses the classes of the host as classes of its own
+const BorrowerHeader = "%modern
+%requires Logger
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires RedisDataProvider
+%requires RestSchemaValidator
+";
+
+#! the kinds of code that a sandbox governs
+const Governed = ("qorus-portable-group", "sandboxed", "tenant");
+
+public class LoggerForwardersClientsTest inherits QUnit::Test {
+    private {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        hash<string, Program> pgms;
+    }
+
+    constructor() : QUnit::Test("LoggerForwardersClients", "1.0", \ARGV) {
+        pgms = programs();
+        addTestCase("WebSocket data provider", \wsTest());
+        addTestCase("server-sent event data provider", \sseTest());
+        addTestCase("Redis data provider", \redisTest());
+        addTestCase("REST handler", \restHandlerTest());
+        set_return_value(main());
+    }
+
+    #! the Programs of every kind of code
+    private hash<string, Program> programs() {
+        string code = BorrowerHeader + ReadOnlyFile::readTextFile(get_script_dir()
+            + "LoggerForwarders/ClientClasses.qc");
+        hash<string, Program> rv;
+        {
+            # as Qorus creates the Program of a sandboxed interface of a portable group
+            # (QorusProgram::setSandboxPolicy())
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+%ifdef QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL
+            sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+%endif
+            sm.setRawDatasourcePolicy(False);
+            sm.setFilesystemDefaultPolicy(False);
+            sm.setNetworkDefaultPolicy(True);
+            sm.blockPrivateNetworks();
+            sm.setIsolationDomain("logger-forwarders-clients-group-" + gettid());
+            p.setSandboxManager(sm);
+            rv."qorus-portable-group" = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("logger-forwarders-clients-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        rv.unrestricted = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        rv.PO_NO_FILESYSTEM = new Program(PO_NO_FILESYSTEM | PO_NO_CHILD_PO_RESTRICTIONS);
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(code, "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    #! an object of each kind of code, of the host for the kind "host"
+    private hash<string, object> objects(string name) {
+        hash<string, object> rv = map {$1.key: $1.value.callFunction("make_object", name)}, pgms.pairIterator();
+        rv.host = make_object(name);
+        return rv;
+    }
+
+    #! checks that an object of the given kind of code got the host's logger as it must
+    private checkGot(string kind, string path, auto got) {
+        string label = sprintf("%s: %s", kind, path);
+        if (Governed.contains(kind)) {
+            assertTrue(got instanceof RestrictedLogger, label + ": a RestrictedLogger");
+            if (got instanceof RestrictedLogger) {
+                assertTrue(cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::RestrictedLogger")
+                    .getMember("logger")).getValue(got) === logger,
+                    label + ": the RestrictedLogger holds the host's logger");
+            }
+        } else {
+            assertTrue(got === logger, label + ": the logger itself");
+        }
+    }
+
+    #! a WebSocket data provider of the host given a client of the code's class
+    wsTest() {
+        foreach hash<auto> i in (objects("ws").pairIterator()) {
+            string kind = i.key;
+            object ws = i.value;
+            HostWsProvider prov({"wsclient": ws, "logger": logger});
+            checkGot(kind, "WebSocketClientDataProviderBase constructor", ws.got);
+            ws.got = NOTHING;
+            prov.setLogger(logger);
+            checkGot(kind, "WebSocketClientDataProviderBase::setLogger()", ws.got);
+            # the client that a provider of the host with a client of the host is given with
+            # updateConnectionObjects()
+            {
+                HostWsProvider prov2({"wsclient": make_object("ws"), "logger": logger});
+                ws.got = NOTHING;
+                try {
+                    prov2.updateConnectionObjects(ws, ws);
+                } catch (hash<ExceptionInfo> ex) {
+                    # nothing listens on port 1, so the new client cannot connect; it was given the logger before
+                }
+                checkGot(kind, "WebSocketClientDataProviderBase::updateConnectionObjects()", ws.got);
+            }
+        }
+    }
+
+    #! the server-sent event data provider of the code with a client of its class, whose logger the host sets
+    sseTest() {
+        foreach string kind in (keys pgms + ("host",)) {
+            *Program p = pgms{kind};
+            {
+                object prov = p ? p.callFunction("make_sse_provider") : make_sse_provider();
+                prov.setLogger(logger);
+                checkGot(kind, "ServerSentEventClientDataProvider::setLogger()", prov.getClient().got);
+            }
+            p ? p.callFunction("release") : release();
+        }
+    }
+
+    #! a RedisDataProvider of the host given a client of the code's class
+    redisTest() {
+        foreach hash<auto> i in (objects("redis").pairIterator()) {
+            string kind = i.key;
+            object redis = i.value;
+            RedisDataProvider prov(redis);
+            prov.setLogger(logger);
+            checkGot(kind, "RedisDataProvider::setLogger()", redis.got);
+        }
+    }
+
+    #! a RestHandler of the host given a validator of the code's class
+    restHandlerTest() {
+        foreach hash<auto> i in (objects("validator").pairIterator()) {
+            string kind = i.key;
+            object v = i.value;
+            RestHandler handler(logger, NOTHING, v);
+            checkGot(kind, "RestHandler constructor", v.got);
+            v.got = NOTHING;
+            handler.setLogger(logger);
+            checkGot(kind, "RestHandler::setLogger()", v.got);
+        }
+    }
+}

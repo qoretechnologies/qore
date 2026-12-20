@@ -34,7 +34,7 @@
 %requires(reexport) RestClientIo >= 1.3
 %requires RestClient >= 2.14
 %requires json
-%requires Logger >= 1.3
+%requires Logger >= 1.5
 %try-module uuid
 %define NoUuid
 %endtry
@@ -198,6 +198,10 @@ module EmpathicBuildingDataProvider {
       information, or lent while restricted from the \c NETWORK domain) the \c update_options callback of the
       connection, which the borrower may call to change the options that the creator of the connection stores; it
       still does not forward the host's \c logger (see @ref sandbox_lending_policy)
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection empathicbuildingdataprovider_v1_4 EmpathicBuildingDataProvider v1.4
     - the request headers in the debug log of a failed request have the values of the headers of the connection's
