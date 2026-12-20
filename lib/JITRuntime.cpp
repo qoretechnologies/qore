@@ -24051,7 +24051,7 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
 // Shared helper for ListRangeSlice terminal step: removes/deletes a contiguous
 // effective range from a list/string/binary lvalue, matching
 // QoreSquareBracketsRangeOperatorNode + LValueRemoveHelper semantics.
-QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
+static QoreValue executeLVListRangeSliceRemoveImpl(LValueHelper& lvh, qore_type_t ct,
         const LVPathStep& last_step, LVUnaryOp unary_op,
         ExceptionSink* xsink) {
     // a list or a hash that the lvalue holds through a weak reference is changed itself (qore#7306)
@@ -24111,18 +24111,23 @@ QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
             return QoreValue();
         }
         assert(weak_list || l->reference_count() == 1);
+        assert(start >= 0 && stop >= start);
         size_t orig_size = l->size();
         // the list of a weak reference is shared with its owners
-        ReferenceHolder<QoreListNode> nl(qore_list_private::get(*l)->extract(start, stop - start + 1), xsink);
+        size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
+        size_t count = (diff == std::numeric_limits<size_t>::max()) ? std::numeric_limits<size_t>::max() : (diff + 1);
+        size_t pad = 0;
         if (stop >= static_cast<int64>(orig_size)) {
-            // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
-            // type of the list, as in the AST interpreter (LValueRemoveHelper::doRemove(); qore#6434)
-            qore_list_private::get(**nl)->resize(nl->size() + stop - orig_size + 1);
-            qore_list_private::get(**nl)->setOrNothingElementType();
+            size_t extra_diff = static_cast<size_t>(stop) - orig_size;
+            if (extra_diff >= qore_list_private::MaxListEntries) {
+                qore_throw_bad_alloc();
+            }
+            pad = extra_diff + 1;
         }
-        if (reverse) {
-            nl = nl->reverse();
-        }
+        // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
+        ReferenceHolder<QoreListNode> nl(
+            qore_list_private::get(*l)->extractRange(static_cast<size_t>(start), count, pad, reverse),
+            xsink);
         // the objects removed, as in the AST interpreter (LValueRemoveHelper::doRemove()): the value stays referenced
         // by the caller until the helper is destroyed (qore#7373)
         lvh.removedValue(QoreValue(*nl));
@@ -24176,6 +24181,14 @@ QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
     }
 
     return QoreValue();
+}
+
+QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
+        const LVPathStep& last_step, LVUnaryOp unary_op,
+        ExceptionSink* xsink) {
+    try {
+        return executeLVListRangeSliceRemoveImpl(lvh, ct, last_step, unary_op, xsink);
+    } QORE_RT_CATCH_ALLOCATION_FAILURE(QoreValue())
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(

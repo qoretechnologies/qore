@@ -561,6 +561,9 @@ struct qore_list_private {
         if (checkValid(xsink)) {
             return -1;
         }
+        if (list->size() > MaxListEntries - length) {
+            return raiseGrowFailure(xsink);
+        }
         reserve(length + list->size());
         ConstListIterator i(list);
         while (i.next()) {
@@ -805,17 +808,32 @@ struct qore_list_private {
 
     //! replaces each list or hash among the entries [\a start, \a end) that a new holder takes as a copy of its own
     //! (qore_weak_shared(), qore#7342) with the copy, before the entries are moved to another list
-    /** The move then stores the entries with pushInternShared(), which cannot fail: the copy that pushIntern() made
-        while the entries were moved could fail with std::bad_alloc after it released the original, which the list
-        still held, and the entries moved before it, which the list held as well, were released again with the new
-        list (qore#8468).  A copy that cannot be made here fails with std::bad_alloc and leaves its entry and those
-        after it unchanged; those before it hold their copies, as a move stores them: the values of the list stay the
-        same, but a weak reference to an original that the list alone held no longer designates it.
+    /** All copies are staged in owned temporary storage before any entry of this list is replaced: if any copy fails
+        with std::bad_alloc, every staged copy is discarded and this list (including every weak reference to its
+        entries) is left completely unchanged (qore#8468, #9538).  Once all copies succeed, committing them and moving
+        the entries with pushInternShared() cannot fail.
     */
     DLLLOCAL void copyWeakSharedEntries(size_t start, size_t end) {
         if (!qore_weak_container_holders.load(std::memory_order_relaxed)) {
             return;
         }
+        struct StagedCopy {
+            size_t index;
+            QoreValue copy;
+        };
+        struct StagedList {
+            std::vector<StagedCopy> items;
+            ~StagedList() {
+                if (!items.empty()) {
+                    ExceptionSink xsink;
+                    for (auto& item : items) {
+                        item.copy.discard(&xsink);
+                    }
+                    assert(!xsink);
+                }
+            }
+        } staged;
+
         for (size_t i = start; i < end; ++i) {
             // only a value that needs a scan can be a container that a weak reference designates, as in
             // qore_store_needs_scan()
@@ -823,19 +841,28 @@ struct qore_list_private {
                 continue;
             }
             QoreValue orig = entry[i];
+            // reserve the staging slot before copying so push_back cannot throw after the copy is created
+            staged.items.reserve(staged.items.size() + 1);
             // the copy is made with a reference of its own to the original, which qore_weak_share_copy() releases
             QoreValue copy = qore_weak_share_copy(orig.refSelf(), nullptr);
+            staged.items.push_back({i, copy});
+        }
+
+        // all copies succeeded: commit atomically (noexcept from here on)
+        ExceptionSink xsink;
+        for (auto& item : staged.items) {
+            QoreValue orig = entry[item.index];
             bool orig_scan = needs_scan(orig);
-            bool copy_scan = needs_scan(copy);
-            entry[i] = copy;
+            bool copy_scan = needs_scan(item.copy);
+            entry[item.index] = item.copy;
             if (orig_scan != copy_scan) {
                 incScanCount(copy_scan ? 1 : -1);
             }
             // the copy holds the values of the original, so releasing the original runs no destructor
-            ExceptionSink xsink;
             orig.discard(&xsink);
             assert(!xsink);
         }
+        staged.items.clear();
     }
 
     //! grows the storage for one more entry, if needed, so that pushIntern() does not grow it; memory that cannot be
@@ -885,18 +912,35 @@ struct qore_list_private {
         return growOrRaise(num, xsink);
     }
 
-    //! grows the storage for \a num entries as grow() does; memory that cannot be allocated leaves the list unchanged
-    //! and raises MEMORY-ALLOCATION-ERROR in \a xsink (or, with no sink, fails with std::bad_alloc) (qore#7466)
-    DLLLOCAL int growOrRaise(size_t num, ExceptionSink* xsink) {
+    //! Maximum number of entries a list can hold without overflowing byte-size or pointer-difference arithmetic
+    //! (qore#9538)
+    static constexpr size_t MaxListEntries = std::numeric_limits<ptrdiff_t>::max() / sizeof(QoreValue);
+
+    //! Computes the padded capacity for \a num entries, returning false if \a num exceeds @ref MaxListEntries
+    DLLLOCAL static bool computeAllocated(size_t num, size_t& new_alloc) {
+        if (num > MaxListEntries) {
+            return false;
+        }
         size_t d = num >> 2;
-        allocated = num + (d < LIST_PAD ? LIST_PAD : d);
+        size_t pad = d < LIST_PAD ? LIST_PAD : d;
+        new_alloc = (pad > MaxListEntries - num) ? MaxListEntries : (num + pad);
+        return true;
+    }
+
+    //! grows the storage for \a num entries as grow() does; memory that cannot be allocated leaves the list unchanged
+    //! and raises MEMORY-ALLOCATION-ERROR in \a xsink (or, with no sink, fails with std::bad_alloc) (qore#7466, #9538)
+    DLLLOCAL int growOrRaise(size_t num, ExceptionSink* xsink) {
+        size_t new_alloc;
+        if (__builtin_expect(!computeAllocated(num, new_alloc), 0)) {
+            return raiseGrowFailure(xsink);
+        }
         QoreValue* p = static_cast<QoreValue*>(qore_realloc_or_null(static_cast<void*>(entry),
-            sizeof(QoreValue) * allocated));
+            sizeof(QoreValue) * new_alloc));
         if (__builtin_expect(!p, 0)) {
-            allocated = length;
             return raiseGrowFailure(xsink);
         }
         entry = p;
+        allocated = new_alloc;
         sb.sync(sizeof(QoreValue) * allocated);
         return 0;
     }
@@ -1052,7 +1096,11 @@ struct qore_list_private {
         // entries are moved: a std::bad_alloc then leaves this list unchanged and releases the new values and the new
         // list (qore#8468)
         if (n > len) {
-            reserve(length - len + n);
+            size_t add = n - len;
+            if (add > MaxListEntries - length) {
+                qore_throw_bad_alloc();
+            }
+            reserve(length + add);
         }
         ReferenceHolder<QoreListNode> rvh(makeRemovedEntryList(len, extract), nullptr);
         copyWeakSharedEntries(offset, end);
@@ -1114,6 +1162,9 @@ struct qore_list_private {
     //! there depended on the size of the libqore unit (qore#8024)
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue& getEntryReference(size_t num) {
         if (num >= length) {
+            if (__builtin_expect(num >= MaxListEntries, 0)) {
+                qore_throw_bad_alloc();
+            }
             resize(num + 1);
         }
         return entry[num];
@@ -1194,19 +1245,19 @@ struct qore_list_private {
 
     //! grows the list's storage to hold \a num entries; memory that cannot be allocated fails the operation with
     //! std::bad_alloc and leaves the list's entries unchanged (the storage was replaced with a null pointer, and the
-    //! next write ended the process; qore#7466)
+    //! next write ended the process; qore#7466, #9538)
     DLLLOCAL void grow(size_t num) {
-        size_t d = num >> 2;
-        allocated = num + (d < LIST_PAD ? LIST_PAD : d);
+        size_t new_alloc;
+        if (__builtin_expect(!computeAllocated(num, new_alloc), 0)) {
+            qore_throw_bad_alloc();
+        }
         QoreValue* p = static_cast<QoreValue*>(qore_realloc_or_null(static_cast<void*>(entry),
-            sizeof(QoreValue) * allocated));
+            sizeof(QoreValue) * new_alloc));
         if (__builtin_expect(!p, 0)) {
-            // the list keeps its storage, which holds at least its entries; the capacity is set only on success, so
-            // that the code that does not fail stays as it was
-            allocated = length;
             qore_throw_bad_alloc();
         }
         entry = p;
+        allocated = new_alloc;
         sb.sync(sizeof(QoreValue) * allocated);
     }
 
@@ -1289,6 +1340,69 @@ struct qore_list_private {
     //! QoreListNode::extract(ptrdiff_t, ptrdiff_t) for a list that can be shared: the list of a weak reference,
     //! which a remove changes in place (qore#7306)
     DLLLOCAL QoreListNode* extract(ptrdiff_t offset, ptrdiff_t len);
+
+    //! Reverses the entries of this list in place without allocating memory (qore#9538)
+    DLLLOCAL void reverseInPlace() noexcept {
+        for (size_t i = 0, j = length - 1; i < j; ++i, --j) {
+            std::swap(entry[i], entry[j]);
+        }
+    }
+
+    //! Extracts up to \a count entries starting at \a offset, appends \a pad NOTHING entries (for
+    //! %broken-list-range removals past the end of the list), and reverses the result in place when \a reverse
+    //! is true.  Reserves the full final result storage before mutating this list so any allocation failure
+    //! leaves this list unchanged and leaks nothing (qore#9538).
+    DLLLOCAL QoreListNode* extractRange(size_t offset, size_t count, size_t pad, bool reverse) {
+        size_t n_offset = offset > length ? length : offset;
+        size_t avail = length - n_offset;
+        size_t n_len = count > avail ? avail : count;
+        if (pad > MaxListEntries || n_len > MaxListEntries - pad) {
+            qore_throw_bad_alloc();
+        }
+        size_t total_len = n_len + pad;
+
+        // Allocate the actual result list, reserve its full final capacity, and compute its or-nothing element
+        // type BEFORE mutating this list so any std::bad_alloc leaves this list unchanged and releases rvh.
+        ReferenceHolder<QoreListNode> rvh(getCopy(), nullptr);
+        if (total_len) {
+            rvh->priv->reserve(total_len);
+        }
+        if (pad) {
+            // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
+            // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
+            rvh->priv->setOrNothingElementType();
+        }
+        if (n_len) {
+            copyWeakSharedEntries(n_offset, n_offset + n_len);
+        }
+        QoreListNode* rv = rvh.release();
+
+        // Everything below is noexcept: no allocations occur after this point.
+        if (n_len) {
+            size_t end = n_offset + n_len;
+            for (size_t i = n_offset; i < end; ++i) {
+                removeEntry(entry[i], rv);
+            }
+            if (end != length) {
+                memmove(static_cast<void*>(entry + n_offset), entry + end, sizeof(QoreValue) * (length - end));
+            }
+            zeroEntries(length - n_len, length);
+            // Shrinking length never allocates
+            resize(length - n_len);
+        }
+
+        if (pad) {
+            assert(rv->priv->allocated >= total_len);
+            rv->priv->zeroEntries(n_len, total_len);
+            rv->priv->length = total_len;
+        }
+
+        if (reverse && total_len > 1) {
+            rv->priv->reverseInPlace();
+        }
+
+        return rv;
+    }
 
     //! raises RUNTIME-TYPE-ERROR for delete or remove of element \a ind of a list whose element type does not take
     //! NOTHING reached through a weak reference, which keeps the type that its owners declared (qore#7306)

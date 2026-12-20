@@ -3820,7 +3820,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -4707,6 +4707,9 @@
       "HttpRedirectFollower" now refuses redirect targets whose authority contains invalid user-information characters
       that other URL parsers can interpret differently
       (<a href="https://github.com/qoretechnologies/qore/issues/9082">issue 9082</a>)
+    - extending a list to an index at or above the maximum list size (\c PTRDIFF_MAX / \c sizeof(QoreValue)) no
+      longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
+      the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
 
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)

@@ -6585,11 +6585,9 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     // it, and an opaque one keeps the reference
     if constexpr (!WeakOrOpaque) {
         if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))) [[unlikely]] {
-            try {
-                n = qore_weak_share_copy(n, vl.xsink);
-            } catch (std::bad_alloc&) {
-                rethrowKeepingInput(n);
-            }
+            // qore_weak_share_copy() takes ownership of n and releases it if copying throws std::bad_alloc;
+            // rethrowKeepingInput(n) would double-release n (qore#9538)
+            n = qore_weak_share_copy(n, vl.xsink);
         }
     }
 
@@ -8640,15 +8638,18 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 AbstractQoreNode* v;
                 switch (t) {
                     case NT_LIST: {
-                        v = new QoreListNode(autoTypeInfo);
                         if (broken_list_range) {
-                            int d = stop - start;
-                            if (d < 0)
-                                d = -d;
-                            ++d;
-                            while (d--) {
-                                static_cast<QoreListNode*>(v)->push(QoreValue(), xsink);
+                            uint64_t diff = (stop >= start)
+                                ? (static_cast<uint64_t>(stop) - static_cast<uint64_t>(start))
+                                : (static_cast<uint64_t>(start) - static_cast<uint64_t>(stop));
+                            if (diff >= qore_list_private::MaxListEntries) {
+                                qore_throw_bad_alloc();
                             }
+                            ReferenceHolder<QoreListNode> nl(new QoreListNode(autoTypeInfo), xsink);
+                            qore_list_private::get(**nl)->resize(static_cast<size_t>(diff) + 1);
+                            v = nl.release();
+                        } else {
+                            v = new QoreListNode(autoTypeInfo);
                         }
                         break;
                     }
@@ -8689,25 +8690,29 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 return;
             }
             assert(weak_list || l->reference_count() == 1);
+            assert(start >= 0 && stop >= start);
             size_t orig_size = l->size();
             // the list of a weak reference is shared with its owners
-            QoreListNode* nl = qore_list_private::get(*l)->extract(start, stop - start + 1);
-            // add additional elements if necessary
-            //printd(5, "l->size: %d start: %d stop: %d\n", (int)orig_size, (int)start, (int)stop);
-            if (stop >= (int64)orig_size) {
-                // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
-                // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
-                qore_list_private* npriv = qore_list_private::get(*nl);
-                npriv->resize(nl->size() + stop - orig_size + 1);
-                npriv->setOrNothingElementType();
+            size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
+            size_t count = (diff == std::numeric_limits<size_t>::max())
+                ? std::numeric_limits<size_t>::max()
+                : (diff + 1);
+            size_t pad = 0;
+            if (stop >= static_cast<int64>(orig_size)) {
+                size_t extra_diff = static_cast<size_t>(stop) - orig_size;
+                if (extra_diff >= qore_list_private::MaxListEntries) {
+                    qore_throw_bad_alloc();
+                }
+                pad = extra_diff + 1;
             }
-            v = nl;
-            if (*xsink)
+            // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
+            ReferenceHolder<QoreListNode> nl(
+                qore_list_private::get(*l)->extractRange(static_cast<size_t>(start), count, pad, reverse),
+                xsink);
+            if (*xsink) {
                 return;
-            if (reverse) {
-                nl = nl->reverse();
-                v = nl;
             }
+            v = nl.release();
             break;
         }
         case NT_STRING: {
