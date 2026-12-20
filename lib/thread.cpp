@@ -10518,8 +10518,6 @@ void ProgramThreadCountContextHelper::set(ExceptionSink* xsink, QoreProgram* pgm
     }
 }
 
-static QoreParseOptions qore_restricting_domain_options();
-
 std::atomic<bool> qore_program_restrictions_seen{false};
 
 //! the domains that a host grant lends: those of the system resources that trusted code uses for a restricted caller
@@ -13612,8 +13610,7 @@ bool qore_creating_code_is_library_code(ThreadData* td, const QoreProgram* pgm) 
     return frame && frame->getCallType() == CT_USER;
 }
 
-//! the parse options that are functional-domain restrictions: not the positive options (PO_ALLOW_*) or PO_IN_MODULE
-static QoreParseOptions qore_restricting_domain_options() {
+QoreParseOptions qore_restricting_domain_options() {
     static const QoreParseOptions restricting = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
         & ~QoreParseOptions(PO_IN_MODULE);
     return restricting;
