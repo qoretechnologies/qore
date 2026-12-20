@@ -75,7 +75,8 @@ class LValueHelper;
 #define QRCK_MEMBER_DATA 2
 //! Returns the decision of the registered-object rule for the calling code: 0 for code that no sandbox governs, 1
 //! for trusted (governed) code, whose changes are value-checked, -1 for code that changes no registered object
-//! (restricted code or code that acts for it, code under an isolation domain; fails closed)
+//! (restricted code or code that acts for it, code under an isolation domain but for the host code of a policy barrier
+//! that it called, see qore_sandbox_policy_elevated(); fails closed)
 DLLLOCAL int qore_registered_caller_decision();
 //! Checks whether trusted (governed) code may store \a count values in a registered object: plain data, or registered
 //! objects that pass the registration check's tests of the object itself (\a attach: each value must be such an

@@ -8363,8 +8363,14 @@ int qore_registered_caller_decision() {
         if (!qore_caller_registration_governed()) {
             return 0;
         }
-        // code under an isolation domain would change what the code of other domains uses
-        if (qore_caller_under_isolation_domain()) {
+        // code under an isolation domain would change what the code of other domains uses; not the host code of a
+        // policy barrier (a capability of SandboxManager::createSystemPolicyCall(), or
+        // SandboxManager::callWithSystemPolicy()) that such code called: it runs with the authority of the host, so
+        // the isolation domain of its caller does not govern the change.  Only the code of the barrier itself
+        // (qore_sandbox_policy_elevated()): code of a sandboxed Program that it calls back, and code that sandboxed
+        // code created, is under the domain again.  Its values are still checked, as for trusted (governed) code:
+        // the caller can give them to it
+        if (qore_caller_under_isolation_domain() && !qore_sandbox_policy_elevated()) {
             return -1;
         }
         // code that a sandbox governs, trusted (governed) or restricted: value-checked (the shared-object rule

@@ -2078,7 +2078,12 @@ authenticate();
       (\c SANDBOX-REGISTRATION-ERROR) and can be retried
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
-      its use, which stays allowed
+      its use, which stays allowed.  The host code of a capability that such code calls
+      (@ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()", or
+      @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()") runs with the
+      host's authority: the isolation domain of its caller does not govern its changes, whose values are checked as
+      those of trusted (governed) code; code of a sandboxed %Program that the capability calls back, and code that
+      sandboxed code created, changes nothing again
 
     A change that is refused raises \c SANDBOX-REGISTRATION-ERROR and leaves the object as it was; the rule fails
     closed if the governing sandbox cannot be resolved.  A registered object that is not also a
