@@ -5465,6 +5465,12 @@ size_t q_get_bom_max_len(const QoreEncoding* enc) {
     return QORE_MAX(ep->bom.size(), ep->swapped_bom.size());
 }
 
+void q_remove_utf8_line_bom(QoreString& str) {
+    if (str.getEncoding() == QCS_UTF8 && str.size() >= 3 && !memcmp(str.c_str(), "\xef\xbb\xbf", 3)) {
+        str.replace(0, 3, static_cast<const char*>(nullptr));
+    }
+}
+
 static void q_remove_bom_intern(QoreString* str, const QoreEncoding*& enc) {
     assert(str->getEncoding() == enc);
     size_t bom_len;

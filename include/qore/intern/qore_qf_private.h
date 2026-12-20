@@ -2416,9 +2416,14 @@ struct qore_qf_private {
                     marker.assign(benc_eol->c_str(), benc_eol->size());
                     str->setEncoding(enc);
                 }
+                bool regular;
+                bool first_utf8 = enc == QCS_UTF8 && atTextStart(regular);
                 rc = first_len
                     ? readFirstUntilMarker(enc, marker, **str, incl_eol, std::string(), first, first_len, xsink)
                     : readUntilMarker(enc, marker, **str, incl_eol, std::string(), xsink);
+                if (!rc && first_utf8) {
+                    q_remove_utf8_line_bom(**str);
+                }
                 if (!rc && !*xsink && q_check_read_text(**str, getMessageEncoding(str->getEncoding()),
                         encoding_errors, "ReadOnlyFile", "readLine", "line read", xsink)) {
                     return nullptr;
@@ -2442,7 +2447,12 @@ struct qore_qf_private {
             return -2;
 
         TextEncodingTag tag(*this, str);
+        bool regular;
+        bool first_utf8 = charset == QCS_UTF8 && atTextStart(regular);
         int rc = readLineIntern(str, incl_eol, xsink);
+        if (!rc && first_utf8) {
+            q_remove_utf8_line_bom(str);
+        }
         if (xsink && !rc && !*xsink && !useDecoder(false)
             && q_check_read_text(str, getMessageEncoding(str.getEncoding()), encoding_errors, "ReadOnlyFile",
                 "readLine", "line read", xsink)) {

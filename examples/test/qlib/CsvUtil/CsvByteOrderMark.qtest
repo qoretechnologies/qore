@@ -133,6 +133,12 @@ public class CsvByteOrderMarkTest inherits QUnit::Test {
     }
 
     stringData() {
+        binary marked = Utf8Bom + Utf8Bom + binary(Text);
+        foreach AbstractCsvIterator it in (new CsvDataIterator(binary_to_string(marked, "UTF-8"), Options - "fields"),
+                new CsvIterator(new BinaryInputStream(marked), "UTF-8", Options - "fields")) {
+            assertTrue(it.next());
+            assertEq(Utf8Bom + binary("PO"), binary(it.getHeaders()[0]));
+        }
         # text that kept the mark when it was decoded
         string text = binary_to_string(Utf8Bom + binary(Text), "UTF-8");
         assertEq(0xfeff, text.getUnicode(0));
