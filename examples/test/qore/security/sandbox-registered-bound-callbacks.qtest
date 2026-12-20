@@ -80,6 +80,11 @@ class HostApp {
     code closure(object b) {
         return auto sub () { return (self.client, b); };
     }
+
+    #! a closure bound to the object, which captures an arbitrary value \a v (qore#9573)
+    code captureValue(auto v) {
+        return auto sub () { return v; };
+    }
 }
 
 class HostBox {
@@ -306,6 +311,10 @@ string sub register_held(string k, object o) {
 #! the tenant registers a callback that the host gave it
 string sub register_code(string k, code c) {
     return run(sub () { set_app_registry(k, c); });
+}
+
+string sub register_value(string k, auto v) {
+    return run(sub () { set_app_registry(k, v); });
 }
 
 #! the tenant registers a closure that it has a method of the host's object build, which captures a reference to a
@@ -608,6 +617,8 @@ string sub delete_object(object h) {
         addModeCases("a call reference created in a detached call", \detachedReferenceTest());
         addModeCases("a governed registration of a callback bound to a host object", \governedHostObjectTest());
         addModeCases("a governed registration of a closure that the host built", \governedTrustedClosureTest());
+        addModeCases("trusted capture visited cache does not bypass depth-0 check (qore#9573)",
+            \trustedCaptureVisitedOrderTest());
         addModeCases("a wrapper chain", \wrapperChainTest());
         addModeCases("removals of plain data", \plainDataRemovalTest());
         addModeCases("removals that drop an object, code or a reference", \droppingRemovalTest());
@@ -915,6 +926,105 @@ string sub delete_object(object h) {
         assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
             p.callFunction("plant_and_register", k4, e, ec), "a planted detached reference: refused");
         assertNothing(get_app_registry(k4), "not registered");
+    }
+
+    #! a node admitted inside a trusted closure's capture must still be re-checked at depth 0 (qore#9573)
+    trustedCaptureVisitedOrderTest() {
+        Program p = tenant();
+        string err_re = "^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object";
+
+        # 1. Bound method reference wr captured by trusted closure c, in every order and collection shape
+        {
+            HostApp a();
+            code wr = \a.sigHandler();
+            code c = a.wrapper(wr);
+            hash<auto> cases = {
+                "wr-alone": wr,
+                "wr-then-c": (wr, c),
+                "c-then-wr": (c, wr),
+                "hash-c-wr": {"c": c, "wr": wr},
+                "nested-c-wr": ({"a": c}, ({"b": wr},)),
+            };
+            foreach string name in (cases.keyIterator()) {
+                string k = key("9573-" + name);
+                assertRegex(err_re, p.callFunction("register_value", k, cases{name}),
+                    name + ": must be refused regardless of visit order");
+                assertNothing(get_app_registry(k), name + ": must not be registered");
+            }
+        }
+
+        # 2. Host object h holding a bound method ref, reached as bound object of trusted closure hc first
+        {
+            HostApp h();
+            h.extra = \h.sigHandler();
+            code hc = h.closure(new HostBox());
+            hash<auto> cases = {
+                "h-alone": h,
+                "h-then-hc": (h, hc),
+                "hc-then-h": (hc, h),
+                "hash-hc-h": {"hc": hc, "h": h},
+                "nested-hc-h": ({"a": hc}, ({"b": h},)),
+            };
+            foreach string name in (cases.keyIterator()) {
+                string k = key("9573-" + name);
+                assertRegex(err_re, p.callFunction("register_value", k, cases{name}),
+                    name + ": must be refused regardless of visit order");
+                assertNothing(get_app_registry(k), name + ": must not be registered");
+            }
+        }
+
+        # 3. Shared list and shared hash containing wr, captured by trusted closure first then at depth 0
+        {
+            HostApp a();
+            code wr = \a.sigHandler();
+            list<auto> shared_list = (wr,);
+            code lc = a.captureValue(shared_list);
+            string kl = key("9573-shared-list");
+            assertRegex(err_re, p.callFunction("register_value", kl, (lc, shared_list)),
+                "shared list (lc, shared_list): must be refused");
+            assertNothing(get_app_registry(kl), "shared list: must not be registered");
+
+            hash<auto> shared_hash = {"m": wr};
+            code hc2 = a.captureValue(shared_hash);
+            string kh = key("9573-shared-hash");
+            assertRegex(err_re, p.callFunction("register_value", kh, {"c": hc2, "h": shared_hash}),
+                "shared hash {c, shared_hash}: must be refused");
+            assertNothing(get_app_registry(kh), "shared hash: must not be registered");
+        }
+
+        # 4. Queue holding wr captured by trusted closure first, then reached at depth 0
+        {
+            HostApp a();
+            code wr = \a.sigHandler();
+            Queue q();
+            q.push(wr);
+            code qc = a.captureValue(q);
+            string kq = key("9573-queue");
+            assertRegex(err_re, p.callFunction("register_value", kq, (qc, q)),
+                "queue (qc, q): must be refused");
+            assertNothing(get_app_registry(kq), "queue: must not be registered");
+        }
+
+        # 5. Benign shared object and cyclic host object with trusted closure: admitted & cycle terminates
+        {
+            HostBox b();
+            HostApp a2();
+            code bc = a2.closure(b);
+            string k1 = key("9573-benign-bc-b");
+            on_exit set_app_registry(k1, NOTHING);
+            assertEq("ok", p.callFunction("register_value", k1, (bc, b)),
+                "benign (bc, b): admitted");
+            assertTrue(SandboxManager::isRegisteredObject(b), "benign shared box marked registered");
+
+            HostApp cyc();
+            cyc.extra = cyc;
+            code cc = cyc.closure(new HostBox());
+            string k2 = key("9573-cycle-cc-cyc");
+            on_exit set_app_registry(k2, NOTHING);
+            assertEq("ok", p.callFunction("register_value", k2, (cc, cyc)),
+                "cyclic benign (cc, cyc): terminates and admitted");
+            assertTrue(SandboxManager::isRegisteredObject(cyc), "cyclic host object marked registered");
+        }
     }
 
     #! each call reference of a chain is judged on its own

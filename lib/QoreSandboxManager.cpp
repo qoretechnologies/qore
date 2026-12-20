@@ -5805,11 +5805,16 @@ private:
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
     //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
     bool deep;
-    //! the containers, objects and call references visited (collected, if the walk collects objects)
-    std::unordered_set<const void*> visited;
-    //! the containers, objects and call references that a collecting walk visited only as the contents of a Queue,
-    //! which are walked again, and their objects collected, if the walk reaches them outside a Queue's contents
-    std::unordered_set<const void*> visited_channel;
+    //! per-node visit flags: a node visited only under trusted capture (or only inside a Queue's contents) must be
+    //! revisited when reached at depth 0 (or outside a Queue, where objects and captured variables are collected)
+    //! (qore#9573)
+    enum : uint8_t {
+        VISITED_RELAXED = 1,    //!< checked with bound callbacks allowed (trusted capture or non-governed)
+        VISITED_STRICT = 2,     //!< checked with bound callbacks refused (governed registration at depth 0)
+        VISITED_COLLECTED = 4,  //!< collected into `collect` (outside a Queue's contents)
+    };
+    //! the containers, objects and call references visited, with the contexts in which each was checked/collected
+    std::unordered_map<const void*, uint8_t> visited;
     size_t count = 0;
     //! the count of values shared with a walk, or nullptr (see shareBudget())
     size_t* shared_count = nullptr;
@@ -5842,19 +5847,29 @@ private:
         return fail(what);
     }
 
-    //! returns true if the node was visited already in the way that the walk visits it now
-    /** The contents of a Queue are checked but not collected: a node that a collecting walk reaches first there is
-        visited again when the walk reaches it through the graph itself (a member, a hash, a list, a closure), where its
-        objects are collected; a node that it collected is checked already.  Each node is so visited at most twice.
+    //! returns true if the node was visited already in a context at least as strict as the current one (and collected
+    //! if the walk collects here); otherwise records the current context and returns false.  If \a should_collect is
+    //! given, sets it to true iff this visit should collect the node (not yet collected, and collecting here).
+    /** The contents of a Queue are checked but not collected, and a node reached inside a trusted closure's capture
+        is checked with bound callbacks allowed: a node reached first in either weaker context is visited again when
+        reached outside a Queue (to collect its objects/cells, once) or at depth 0 of a governed registration (to
+        refuse bound callbacks; qore#9573).  Each node is so visited at most three times, and cycles terminate in every
+        context.
     */
-    bool seen(const void* p) {
-        if (collect && no_collect) {
-            if (visited.find(p) != visited.end()) {
-                return true;
-            }
-            return !visited_channel.insert(p).second;
+    bool seen(const void* p, bool* should_collect = nullptr) {
+        bool strict = governed_registration && !trusted_capture_depth;
+        bool collecting = collect && !no_collect;
+        uint8_t need = (strict ? (VISITED_STRICT | VISITED_RELAXED) : VISITED_RELAXED)
+            | (collecting ? VISITED_COLLECTED : 0);
+        uint8_t& flags = visited[p];
+        if ((flags & need) == need) {
+            return true;
         }
-        return !visited.insert(p).second;
+        if (should_collect) {
+            *should_collect = collecting && !(flags & VISITED_COLLECTED);
+        }
+        flags |= need;
+        return false;
     }
 
     //! a value that fails: refused
@@ -5914,10 +5929,13 @@ private:
     }
 
     bool checkObject(const QoreObject* obj, size_t depth) {
-        if (seen(obj)) {
+        bool should_collect = false;
+        if (seen(obj, &should_collect)) {
             return true;
         }
-        collectObject(obj);
+        if (should_collect) {
+            collectObject(obj);
+        }
         // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
         // sandboxed Program, which that Program's sandbox governs whoever calls it
         if (restricted_origin) {
@@ -6245,7 +6263,8 @@ private:
 
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
-        if (seen(ref)) {
+        bool should_collect = false;
+        if (seen(ref, &should_collect)) {
             return true;
         }
         // code that a sandbox governs registers no callback bound to an object, whoever created it: the
@@ -6343,7 +6362,9 @@ private:
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
             // the variables that it captured are marked as registered with the objects, once the walk has passed: a
             // later write to one of them is checked (qore#7937)
-            collectCells(closure);
+            if (should_collect) {
+                collectCells(closure);
+            }
             ValueList captured;
             // a publication waits for no lock; one of host code follows the references that the closure captured,
             // as its marking walk does (qore#6945, qore#9043)
