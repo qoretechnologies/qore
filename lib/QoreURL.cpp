@@ -63,6 +63,12 @@ static inline bool uri_is_unreserved(unsigned char c);
 // WHATWG-forbidden host code points after percent-decoding (defined below; qore#9545)
 static bool q_url_has_invalid_decoded_host_char(const char* str, size_t len);
 
+// fixed error text for a forbidden host code point in a host decoded with QURL_DECODE: names every character that
+// q_url_has_invalid_decoded_host_char() refuses and gives no text of the URL (qore#9545)
+static const char q_url_invalid_decoded_host_text[] = "has a character in the host that a host cannot have once it is "
+    "percent-decoded: control characters, space and '\\', '@', ':', '/', '?', '#', '[', ']', '%', '<', '>', '^' and '|' "
+    "are not allowed";
+
 // returns the value of a hexadecimal digit, or -1 if the character is not one
 static int q_url_hex_value(char c) {
     if (c >= '0' && c <= '9') {
@@ -804,7 +810,7 @@ private:
                 host = host_list_ip_literals ? decodeHostList(host, xsink) : decodeString(host, xsink);
                 if (host && check_decoded_host
                         && q_url_has_invalid_decoded_host_char(host->c_str(), host->size())) {
-                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_decoded_host_text);
                     host->deref();
                     host = nullptr;
                 }
@@ -827,7 +833,7 @@ private:
             return -1;
         }
         if (q_url_has_invalid_decoded_host_char(decoded.c_str(), decoded.size())) {
-            xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+            xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_decoded_host_text);
             return -1;
         }
         out->concat(&decoded, xsink);
