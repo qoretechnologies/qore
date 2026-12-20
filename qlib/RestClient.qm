@@ -41,7 +41,7 @@
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) RestSchemaValidator >= 1.0
-%requires Swagger >= 2.0
+%requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
 %requires(reexport) Logger >= 1.3
 
@@ -127,6 +127,16 @@ sub set_masked_chain(*hash<auto> next) {
 
     If none of the above modules can be loaded by the RestClient module, then the RestClient module will fail to
     initialize.
+
+    A request sends the client's default \c Accept header, which lists the media types that the client can read;
+    with a schema validator (the \c validator option), a request whose operation declares the media types of its
+    responses (the \c produces types of a Swagger 2 operation, the \c content types of the responses of an OpenAPI 3
+    operation) sends those instead, in the order of preference that the validator gives them (the types of the
+    successful responses first, JSON first in each group), so that the server answers in a type that the response
+    validation accepts, unless the request or the client's default headers set an \c Accept header of their own (since
+    RestClient 2.13).  Code that sends a request without the validation of the client, such as the REST data
+    providers, gets the same header from
+    @ref RestClient::AbstractRestClient::getOperationAcceptHeader() "AbstractRestClient::getOperationAcceptHeader()".
 
     Runtime REST API validation against a REST schema is supported; see the \c validator, \c openapi3, and \c swagger
     options in @ref RestClient::RestClient::constructor() "RestClient::constructor()".
@@ -346,6 +356,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" (ConnectionProvider 3.10), which finds a
       private key as OpenSSL reads the file, where they had a check of their own that missed some forms of a key and
       read a \c file:// location as a path (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - a request with a schema validator sends the media types of the responses of its operation, in the order of
+      preference that the validator gives them, in the \c Accept header unless the request or the client's default
+      headers set one other than the default; the default \c Accept header, which prefers YAML, made a server that
+      honours it answer in a type that the operation does not declare, and the response validation raised
+      \c DESERIALIZATION-ERROR; it requires Swagger 2.9, which gives the \c produces types of a Swagger 2 operation
+      in order of preference (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+    - the new @ref RestClient::AbstractRestClient::getOperationAcceptHeader()
+      "AbstractRestClient::getOperationAcceptHeader()" method gives the same \c Accept header to code that sends a
+      request without the validation of the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
 
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
@@ -2389,6 +2409,75 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
 
     #! Replaces default headers
     abstract replaceDefaultHeaders(*hash<auto> hdr);
+
+    #! Returns the \c Accept header for the response types of a request's operation if the request would send the default one
+    /** A schema validator gives the media types of the responses of an operation in the \c response_content of
+        its @ref RestSchemaValidator::RestRequestClientInfo "RestRequestClientInfo"; they are sent in the \c Accept
+        header when neither the request nor the client's default headers set one other than the client's default, so
+        that a server that honours it answers in a type that the operation declares, and that the validation of the
+        response therefore accepts (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+
+        @param client_headers the default headers of the client
+        @param request_headers the headers that the caller gives for the request
+        @param default_accept the client's default \c Accept header
+        @param response_content the media types of the responses of the operation, in order of preference
+
+        @return the \c Accept header to send: the types in the order given, which the schema validator ranks (see
+        @ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()"), so
+        that a type of an error response does not come before the types of the successful responses; or
+        @ref nothing if the request sends the \c Accept header that it has
+
+        @since RestClient 2.13
+    */
+    private static *string getOperationAccept(hash<auto> client_headers, *hash<auto> request_headers,
+            string default_accept, *list<string> response_content) {
+        if (!response_content) {
+            return;
+        }
+        foreach string key in (keys request_headers) {
+            if (key.lwr() == "accept") {
+                return;
+            }
+        }
+        list<auto> client_accept = map client_headers{$1}, keys client_headers, $1.lwr() == "accept";
+        if (client_accept.size() != 1 || client_accept[0] !== default_accept) {
+            return;
+        }
+        # the order of the validator: moving a type here could put the type of an error response first
+        return response_content.join(",");
+    }
+
+    #! Returns the \c Accept header for the response types of an operation if a request would send the default one
+    /** For code that sends a request to an operation of a REST schema without the validation of the client, such as
+        the REST data providers, which validate the request themselves and send it with
+        @ref RestClient::AbstractRestClient::restDoRawRequestTarget() "restDoRawRequestTarget()": the media types of
+        the responses of the operation are to be sent in the \c Accept header when neither the request nor the
+        client's default headers set one other than the client's default (any case of the header name), so that a
+        server that honours it answers in a type that the operation declares
+
+        @param request_headers the headers that the caller gives for the request
+        @param response_content the media types of the responses of the operation, in order of preference (see
+        @ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()")
+
+        @return the \c Accept header to send: the types in the order given, or @ref nothing if the request sends the
+        \c Accept header that it has (its own or the one of the client's default headers)
+
+        @since RestClient 2.13
+    */
+    *string getOperationAcceptHeader(*hash<auto> request_headers, *list<string> response_content) {
+        if (!response_content) {
+            return;
+        }
+        return AbstractRestClient::getOperationAccept(getDefaultHeaders(), request_headers, getDefaultAccept(),
+            response_content);
+    }
+
+    #! Returns the client's own default \c Accept header, which it sends when no other is set
+    /** @since RestClient 2.13
+    */
+    private string getDefaultAccept() {
+        return RestClient::RestClient::DefaultHeaders.Accept;
+    }
 
     #! Sets a token for authentication
     abstract setToken(string token_type, string token, *string refresh_token, *date token_expiry);
@@ -7651,9 +7740,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Serializes a body against the effective target, without composing a path again
     private nothing prepareResolvedMsg(string method, string path, reference<auto> body,
             reference<hash<auto>> hdr, string ct = "Content-Type") {
+        *hash<auto> request_headers = hdr;
         hdr = {} + headers + hdr;
         body = preprocessRequestBody(body);
         hash<RestRequestClientInfo> req = validator.processRequest(method, path, body, hdr, sct);
+        # accept the media types of the responses of the operation, if the schema gives them and the request would
+        # send the default Accept header (qore#9589)
+        if (exists (*string accept = AbstractRestClient::getOperationAccept(headers, request_headers,
+                DefaultHeaders.Accept, req.response_content))) {
+            hdr.Accept = accept;
+        }
         if (exists body) {
             body = req.body;
             if (!hdr{ct}) {

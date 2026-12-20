@@ -466,12 +466,11 @@ public class RestSchemaRequestDataProvider inherits RestSchemaDataProviderBase {
             *data body = op.getRequestBody(pio, original_body, \hdr, disable_request_type_check);
             if (op instanceof OpenApi3::OperationObject) {
                 # accept the media types of the operation's responses, in order of preference (OpenAPI 3 declares
-                # them in the content of each response, not in "produces"), unless the request sets an Accept header
-                # (any case of the name)
-                if (!(select keys hdr, $1.lwr() == "accept")
-                        && (*list<string> response_types
-                            = cast<OpenApi3::OperationObject>(op).getResponseContentTypes())) {
-                    hdr.Accept = response_types.join(",");
+                # them in the content of each response, not in "produces"), unless the request (any case of the
+                # name) or the client's default headers set an Accept header
+                if (exists (*string accept = rest.getOperationAcceptHeader(hdr,
+                        cast<OpenApi3::OperationObject>(op).getResponseContentTypes()))) {
+                    hdr.Accept = accept;
                 }
             } else if (!hdr.Accept && op.produces{MimeTypeJson}) {
                 # ensure we specify JSON for the response if possible

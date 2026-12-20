@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) RestSchemaValidator
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.4
 %requires(reexport) Swagger
 %requires(reexport) OpenApi3 >= 1.4
 

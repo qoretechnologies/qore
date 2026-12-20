@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) OpenApi3 >= 1.4
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.4
 
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -82,8 +82,10 @@ module OpenApi3DataProvider {
 
     A request sends an \c Accept header with the media types of the operation's responses in order of preference
     (see @ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()":
-    the types of the successful responses first, each group with JSON first), unless the request gives an \c Accept
-    header (with any case of the header name).
+    the types of the successful responses first, each group with JSON first), unless the request (with any case of
+    the header name) or the default headers of the REST client give an \c Accept header other than the client's
+    default (see @ref RestClient::AbstractRestClient::getOperationAcceptHeader()
+    "AbstractRestClient::getOperationAcceptHeader()").
 
     This module transparently supports both @ref RestClient::RestClient "RestClient" (synchronous HTTP/1.x
     transport) and @ref RestClientIo::RestClientIo "RestClientIo" (async transport supporting HTTP/1.x, HTTP/2,

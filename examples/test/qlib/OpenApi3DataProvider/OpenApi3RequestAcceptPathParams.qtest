@@ -101,6 +101,7 @@ class TestApiHandler inherits RestHandler {
                 return new TestRestClass(name, log, auto sub () { return orders[id - 1]; });
             }));
         addClass(new TestRestClass("report", log, auto sub () { return {"total": 460}; }));
+        addClass(new TestRestClass("yamlok", log, auto sub () { return {"total": 460}; }));
         addClass(new TestRestClass("mixed", log, auto sub () { return {"value": "mixed"}; }));
         addClass(new TestRestClass("files", log, auto sub () { return {}; },
             AbstractRestClass sub (string name) {
@@ -212,6 +213,25 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
                         },
                     },
                 },
+                # YAML for success, JSON only for an error: YAML is preferred
+                "/yamlok": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "the report",
+                                "content": {
+                                    "application/yaml": {
+                                        "schema": {"type": "object", "properties": {"total": {"type": "integer"}}},
+                                    },
+                                },
+                            },
+                            "400": {
+                                "description": "an error",
+                                "content": {"application/json": {"schema": {"type": "object"}}},
+                            },
+                        },
+                    },
+                },
                 # JSON in the second place of the first response, and more types in the default response
                 "/mixed": {
                     "get": {
@@ -309,6 +329,7 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
         addTestCase("accept header", \acceptTest());
         addTestCase("rest schema data provider accept header", \restSchemaAcceptTest());
         addTestCase("accept header of the request in any case", \requestAcceptCaseTest());
+        addTestCase("accept header of the client", \clientAcceptTest());
         addTestCase("path parameter request type", \pathParamTypeTest());
         addTestCase("path parameter requests", \pathParamRequestTest());
         addTestCase("path parameter request errors", \pathParamErrorTest());
@@ -347,6 +368,11 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
         assertEq(MimeTypeYaml, log.last().accept);
         assertEq({"total": 460}, resp.body);
 
+        # JSON of an error response comes after the type of the successful response, which the server answers in
+        resp = prov.getChildProviderPath("yamlok/GET").doRequest();
+        assertEq(MimeTypeYaml + "," + MimeTypeJson, log.last().accept);
+        assertEq({"total": 460}, resp.body);
+
         # every type of every response, JSON first, then the others in the order of the document
         resp = prov.getChildProviderPath("mixed/GET").doRequest();
         assertEq(MimeTypeJson + "," + MimeTypeText + "," + MimeTypeYaml, log.last().accept);
@@ -371,6 +397,10 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
         resp = prov.getChildProviderPath("report/GET").doRequest();
         assertEq(MimeTypeYaml, log.last().accept);
         assertEq({"total": 460}, resp.body);
+
+        resp = prov.getChildProviderPath("yamlok/GET").doRequest();
+        assertEq(MimeTypeYaml + "," + MimeTypeJson, log.last().accept);
+        assertEq({"total": 460}, resp.body);
     }
 
     # an Accept header of the request, in any case of the name, is the only one sent
@@ -394,6 +424,39 @@ class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
                 assertEq({key: MimeTypeJson}, (map {$1.key: $1.value}, rest.last_hdr.pairIterator(),
                     $1.key.lwr() == "accept"), label);
             }
+        }
+    }
+
+    # an Accept header of the client's default headers, in any case of the name, is the one sent (qore#9589)
+    clientAcceptTest() {
+        # not the header that the data providers send for the operation (JSON, text, YAML)
+        string accept = MimeTypeJson + "," + MimeTypeText;
+        foreach string key in ("Accept", "accept") {
+            hash<auto> opts = {"schema": make_yaml(Api), "url": url, "restclient_options": {"headers": {key: accept}}};
+            foreach AbstractDataProvider prov in (new OpenApi3DataProvider(opts), new RestSchemaDataProvider(opts)) {
+                string label = sprintf("%s: client %s", prov.className(), key);
+                hash<auto> resp = prov.getChildProviderPath("mixed/GET").doRequest();
+                assertEq(accept, log.last().accept, label);
+                assertEq({"value": "mixed"}, resp.body, label);
+            }
+        }
+
+        # a RestClient object with its own Accept header
+        RestClient rest({"url": url, "headers": {"Accept": accept}}, True);
+        foreach AbstractDataProvider prov in (new OpenApi3DataProvider({"schema": make_yaml(Api), "restclient": rest}),
+                new RestSchemaDataProvider({"schema": make_yaml(Api), "restclient": rest})) {
+            hash<auto> resp = prov.getChildProviderPath("mixed/GET").doRequest();
+            assertEq(accept, log.last().accept, prov.className() + ": RestClient");
+            assertEq({"value": "mixed"}, resp.body, prov.className() + ": RestClient");
+        }
+        # a RestClient object with the default Accept header gets the operation's types
+        RestClient default_rest({"url": url}, True);
+        foreach AbstractDataProvider prov in (
+                new OpenApi3DataProvider({"schema": make_yaml(Api), "restclient": default_rest}),
+                new RestSchemaDataProvider({"schema": make_yaml(Api), "restclient": default_rest})) {
+            prov.getChildProviderPath("mixed/GET").doRequest();
+            assertEq(MimeTypeJson + "," + MimeTypeText + "," + MimeTypeYaml, log.last().accept,
+                prov.className() + ": default RestClient");
         }
     }
 

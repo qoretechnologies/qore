@@ -477,10 +477,9 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             # accept the media types of the operation's responses, in order of preference; without an Accept header
             # the REST client's default one is sent, which can make the server answer in a type that the operation
             # does not declare and so that the response validation rejects; an Accept header of the request (any
-            # case of the name) is kept
-            if (!(select keys hdr, $1.lwr() == "accept")
-                    && (*list<string> response_types = op.getResponseContentTypes())) {
-                hdr.Accept = response_types.join(",");
+            # case of the name) or of the client's default headers is kept
+            if (exists (*string accept = rest.getOperationAcceptHeader(hdr, op.getResponseContentTypes()))) {
+                hdr.Accept = accept;
             }
 
             # The schema owns the namespace; compose it once before explicit absolute dispatch.

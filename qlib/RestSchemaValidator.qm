@@ -349,7 +349,8 @@ public namespace RestSchemaValidator {
         #! the Content-Type for the message
         string content;
         #! Content-Type for the response message if available
-        /** to be used for the Accept header
+        /** to be used for the Accept header, in order of preference (the types of the successful responses first,
+            JSON first in each group, as the validators give them)
         */
         *list<string> response_content;
         #! the serialized message body hash
