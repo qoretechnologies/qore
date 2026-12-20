@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.11
+%requires(reexport) HttpServerUtil >= 1.13
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
@@ -573,6 +573,8 @@ log("started listener on %s", lh.desc);
     - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
       not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
       socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
+    - the server takes a digest of the credentials of a request when it receives it, before any code of the handler runs
+      for it, for @ref HttpServer::isServerAuthentication() "isServerAuthentication()" (requires HttpServerUtil 1.13)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -8245,6 +8247,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ? dispatch_capability.beginRequest(handler, {
                     "id": cx.id,
                     "raw_path": cx.raw_path,
+                    # the credentials as received, before any code of the handler runs (isServerAuthentication())
+                    "hdr": hdr,
+                    "cx": cx,
                     "mask_path": string sub (string target) {
                         return http_mask_request_path(maskRequestTarget(target), \maskData());
                     },
