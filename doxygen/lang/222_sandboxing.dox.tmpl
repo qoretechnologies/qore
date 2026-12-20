@@ -3320,11 +3320,12 @@ pgm.setTempDir(tmp);
     constants and hashdecls of its parent, and, also with @ref PO_NO_USER_API, the typedefs and enums of its root
     namespace, which can name a class that is not public, so the constructor raises \c PROGRAM-ERROR unless the new
     %Program is independent.  An independent %Program (or any %Program, including a child of a module's %Program)
-    created in the call only receives positive parse options
+    created in the call also receives @ref PO_NO_EXTERNAL_INFO, only receives positive parse options
     (@ref Qore::ParseOptions::positiveOptions() "ParseOptions::positiveOptions()", such as @ref PO_ALLOW_DEBUGGER,
     @ref PO_ALLOW_INJECTION, @ref PO_ALLOW_WEAK_REFERENCES, @ref PO_ENABLE_DEBUG, and
     \c allow-opaque-references; @ref PO_ALLOW_REPARSE is kept and @ref PO_NO_CHILD_PO_RESTRICTIONS is cleared) that
-    every borrower in the lent-call chain allows, and its options are locked; while the
+    every borrower in the lent-call chain allows (with @ref PO_ALLOW_DEBUGGER granted when the borrower holds the
+    \c DEBUGGER domain via @ref PO_ALLOW_DEBUGGER or unrestricted child creation), and its options are locked; while the
     record of a lent call cannot be made, it receives none (fails closed).  The imports and the children of the
     borrower's own code, and the imports and the
     children of module code from its module's %Program, are not affected; while the record of a call cannot be made,

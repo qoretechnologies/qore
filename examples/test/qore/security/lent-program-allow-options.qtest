@@ -12,6 +12,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires FsUtil
 
 %exec-class LentProgramAllowOptionsTest
 
@@ -36,6 +37,9 @@ Program sub make_indep_po(ParseOptions opts) {
 }
 code sub handout_closure() {
     return string sub () { return \"handout-ok\"; };
+}
+auto sub invoke(code c) {
+    return c();
 }
 ";
 
@@ -137,6 +141,41 @@ string sub test_handout(Program h) {
     code c = h.callFunction(\"handout_closure\");
     return c();
 }
+
+code sub make_creator_closure(Program h2, int req_po) {
+    return hash<auto> sub () {
+        Program x = h2.callFunction(\"create_object\", \"Program\", req_po, True);
+        ParseOptions got = x.getFullParseOptions();
+        return {
+            \"has_debugger\": got.hasAny(PO_ALLOW_DEBUGGER),
+            \"has_injection\": got.hasAny(PO_ALLOW_INJECTION),
+            \"has_no_child_po\": got.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+            \"has_no_ext_info\": got.hasAny(PO_NO_EXTERNAL_INFO),
+        };
+    };
+}
+
+hash<auto> sub call_via_host(Program h1, code c) {
+    return h1.callFunction(\"invoke\", c);
+}
+
+hash<auto> sub test_mod_child(Program h, int req_po) {
+    Program x = h.callFunction(\"make_mod_child\", req_po);
+    x.parse(\"%ifdef PO_ALLOW_DEBUGGER
+string sub has_dbg_define() { return 'yes'; }
+%else
+string sub has_dbg_define() { return 'no'; }
+%endif
+\", \"dbg_def\");
+    ParseOptions got = x.getFullParseOptions();
+    return {
+        \"has_debugger\": got.hasAny(PO_ALLOW_DEBUGGER),
+        \"has_injection\": got.hasAny(PO_ALLOW_INJECTION),
+        \"has_no_child_po\": got.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+        \"has_no_ext_info\": got.hasAny(PO_NO_EXTERNAL_INFO),
+        \"dbg_define\": x.callFunction(\"has_dbg_define\"),
+    };
+}
 ";
     }
 
@@ -149,6 +188,12 @@ string sub test_handout(Program h) {
             \testHostOwnNewProgram());
         addTestCase("chained lent calls require every borrower in the chain to allow the option",
             \testChainedLentCalls());
+        addTestCase("chained lent calls with distinct borrowers intersect every borrower (N1 / M5)",
+            \testChainedDistinctBorrowers());
+        addTestCase("child of a module Program created in a lent call strips positive options and defines (N2 / M6)",
+            \testModuleChildProgramInLentCall());
+        addTestCase("shared DEBUGGER-domain predicate distinguishes unrestricted unlocked vs restricted/locked/sandboxed borrowers (S1)",
+            \testDebuggerDomainPredicate());
         addTestCase("borrower with PO_ALLOW_DEBUGGER or PO_ALLOW_INJECTION keeps only what it allows",
             \testBorrowerWithAllowedOption());
         addTestCase("carried lent call invoked from trusted code strips disallowed positive options",
@@ -275,6 +320,164 @@ string sub test_handout(Program h) {
             assertFalse(r.has_debugger, label + ": outer borrower without PO_ALLOW_DEBUGGER blocks it");
             assertFalse(r.has_injection, label + ": outer borrower without PO_ALLOW_INJECTION blocks it");
             assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+        }
+    }
+
+    testChainedDistinctBorrowers() {
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        Program h1 = makeHost(dbg_inj);
+        Program h2 = makeHost(dbg_inj);
+        int req = PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION;
+
+        foreach bool sandboxed in (False, True) {
+            # Order A: outer p1 lacks PO_ALLOW_DEBUGGER, inner p2 has PO_ALLOW_DEBUGGER (kills M5)
+            {
+                Program p1 = makeBorrower(new ParseOptions(), sandboxed);
+                Program p2 = makeBorrower(new ParseOptions(PO_ALLOW_DEBUGGER), sandboxed);
+                code c = p2.callFunction("make_creator_closure", h2, req);
+                hash<auto> r = p1.callFunction("call_via_host", h1, c);
+                string label = sprintf("N1 (0, dbg) sandboxed=%y", sandboxed);
+                assertFalse(r.has_debugger, label + ": outer borrower without PO_ALLOW_DEBUGGER must block it");
+                assertFalse(r.has_injection, label + ": PO_ALLOW_INJECTION must be stripped");
+                assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+            }
+            # Order B: outer p1 has PO_ALLOW_DEBUGGER, inner p2 lacks PO_ALLOW_DEBUGGER
+            {
+                Program p1 = makeBorrower(new ParseOptions(PO_ALLOW_DEBUGGER), sandboxed);
+                Program p2 = makeBorrower(new ParseOptions(), sandboxed);
+                code c = p2.callFunction("make_creator_closure", h2, req);
+                hash<auto> r = p1.callFunction("call_via_host", h1, c);
+                string label = sprintf("N1 (dbg, 0) sandboxed=%y", sandboxed);
+                assertFalse(r.has_debugger, label + ": inner borrower without PO_ALLOW_DEBUGGER must block it");
+                assertFalse(r.has_injection, label + ": PO_ALLOW_INJECTION must be stripped");
+                assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+            }
+            # Control: both p1 and p2 have PO_ALLOW_DEBUGGER (neither has PO_ALLOW_INJECTION)
+            {
+                Program p1 = makeBorrower(new ParseOptions(PO_ALLOW_DEBUGGER), sandboxed);
+                Program p2 = makeBorrower(new ParseOptions(PO_ALLOW_DEBUGGER), sandboxed);
+                code c = p2.callFunction("make_creator_closure", h2, req);
+                hash<auto> r = p1.callFunction("call_via_host", h1, c);
+                string label = sprintf("N1 (dbg, dbg) sandboxed=%y", sandboxed);
+                assertTrue(r.has_debugger, label + ": PO_ALLOW_DEBUGGER kept when both borrowers allow it");
+                assertFalse(r.has_injection, label + ": PO_ALLOW_INJECTION stripped when neither allows it");
+                assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+            }
+        }
+    }
+
+    testModuleChildProgramInLentCall() {
+        TmpDir td("lent-mod-child-9559-");
+        string mod_path = td.path + "/LentModChild9559.qm";
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern
+%allow-debugger
+%allow-injection
+
+module LentModChild9559 {
+    version = \"1.0\";
+    desc = \"test helper for qore#9559 N2\";
+    author = \"Qore\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace LentModChild9559 {
+public Program sub mk_child(int po) {
+    return new Program(po);
+}
+}
+");
+        }
+
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        ParseOptions po = (new ParseOptions(BaseOpts)).merge(dbg_inj);
+        Program h(po);
+        ParseOptions to_clear = ParseOptions::positiveOptions().mask(dbg_inj.invert());
+        h.disableParseOptions(to_clear);
+        h.parse(sprintf("%%modern\n%%append-module-path %s\n%%requires LentModChild9559\n"
+            "Program sub make_mod_child(int req_po) { return LentModChild9559::mk_child(req_po); }\n",
+            td.path), "mod_host");
+
+        int req = PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION;
+        foreach bool sandboxed in (False, True) {
+            Program p = makeBorrower(new ParseOptions(), sandboxed);
+            hash<auto> r = p.callFunction("test_mod_child", h, req);
+            string label = sprintf("N2 mod-child sandboxed=%y", sandboxed);
+            assertFalse(r.has_debugger, label + ": PO_ALLOW_DEBUGGER must be stripped on module child Program");
+            assertFalse(r.has_injection, label + ": PO_ALLOW_INJECTION must be stripped on module child Program");
+            assertFalse(r.has_no_child_po, label + ": PO_NO_CHILD_PO_RESTRICTIONS must be stripped");
+            assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO must be inherited");
+            assertEq("no", r.dbg_define,
+                label + ": %ifdef PO_ALLOW_DEBUGGER must not be defined when PO_ALLOW_DEBUGGER was stripped");
+        }
+    }
+
+    testDebuggerDomainPredicate() {
+        # Exercise createsUnrestrictedPrograms() / qore_program_holds_debugger_domain() directly:
+        # 1. Unrestricted, unlocked, unsandboxed creator without explicit PO_ALLOW_DEBUGGER creates
+        #    unrestricted independent Programs (keeps requested PO_ALLOW_DEBUGGER and PO_ALLOW_INJECTION)
+        string mk_code = "%modern
+hash<auto> sub make_own(int req) {
+    Program x(req, True);
+    ParseOptions got = x.getFullParseOptions();
+    return {
+        \"has_debugger\": got.hasAny(PO_ALLOW_DEBUGGER),
+        \"has_injection\": got.hasAny(PO_ALLOW_INJECTION),
+    };
+}
+";
+        int req = PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION;
+
+        {
+            Program p(BaseOpts, True);
+            p.disableParseOptions(ParseOptions::positiveOptions());
+            p.parse(mk_code, "unrestricted_creator");
+            hash<auto> r = p.callFunction("make_own", req);
+            assertTrue(r.has_debugger,
+                "S1: unrestricted unlocked unsandboxed creator keeps PO_ALLOW_DEBUGGER");
+            assertTrue(r.has_injection,
+                "S1: unrestricted unlocked unsandboxed creator keeps PO_ALLOW_INJECTION");
+        }
+
+        # 2. Locked creator without PO_ALLOW_DEBUGGER: createsUnrestrictedPrograms() is false
+        {
+            Program p(BaseOpts, True);
+            p.disableParseOptions(ParseOptions::positiveOptions());
+            p.lockOptions();
+            p.parse(mk_code, "locked_creator");
+            hash<auto> r = p.callFunction("make_own", req);
+            assertFalse(r.has_debugger,
+                "S1: locked creator without PO_ALLOW_DEBUGGER must not grant PO_ALLOW_DEBUGGER");
+            assertFalse(r.has_injection,
+                "S1: locked creator without PO_ALLOW_INJECTION must not grant PO_ALLOW_INJECTION");
+        }
+
+        # 3. Sandboxed creator without PO_ALLOW_DEBUGGER: createsUnrestrictedPrograms() is false
+        {
+            Program p(BaseOpts, True);
+            p.disableParseOptions(ParseOptions::positiveOptions());
+            p.setSandboxManager(new SandboxManager());
+            p.parse(mk_code, "sandboxed_creator");
+            hash<auto> r = p.callFunction("make_own", req);
+            assertFalse(r.has_debugger,
+                "S1: sandboxed creator without PO_ALLOW_DEBUGGER must not grant PO_ALLOW_DEBUGGER");
+            assertFalse(r.has_injection,
+                "S1: sandboxed creator without PO_ALLOW_INJECTION must not grant PO_ALLOW_INJECTION");
+        }
+
+        # 4. Restricted creator (PO_NO_EXTERNAL_INFO) without PO_ALLOW_DEBUGGER: createsUnrestrictedPrograms() is false
+        {
+            Program p(BaseOpts | PO_NO_EXTERNAL_INFO, True);
+            p.disableParseOptions(ParseOptions::positiveOptions());
+            p.parse(mk_code, "restricted_creator");
+            hash<auto> r = p.callFunction("make_own", req);
+            assertFalse(r.has_debugger,
+                "S1: restricted creator without PO_ALLOW_DEBUGGER must not grant PO_ALLOW_DEBUGGER");
+            assertFalse(r.has_injection,
+                "S1: restricted creator without PO_ALLOW_INJECTION must not grant PO_ALLOW_INJECTION");
         }
     }
 

@@ -1888,7 +1888,9 @@ qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDD
     calling code does not have @ref PO_NO_CHILD_PO_RESTRICTIONS and has restrictions or locked parse options, or if
     it is sandboxed, the new Program takes and locks its restrictions and does not get the options that give more
     freedom that the calling code lacks (except @ref PO_ALLOW_REPARSE), as a child would (see
-    @ref locked_parse_options)
+    @ref locked_parse_options); during a lent Program call, any new Program also takes @ref PO_NO_EXTERNAL_INFO and
+    locks its options, and only keeps positive/allow options (besides @ref PO_ALLOW_REPARSE) allowed by every
+    borrower in the lent-call chain (see @ref sandbox_lent_program_information)
 
     @par Example:
     @code{.py}

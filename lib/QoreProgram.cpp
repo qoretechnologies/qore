@@ -1284,7 +1284,7 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
         QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
         const CallerCreationRestrictions& cr)
         : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
-            p_parse_options) {
+            p_parse_options, cr.restrict_positive ? &cr.positive : nullptr) {
     // a Program created while restricted code is on the call stack, by whatever code (module or library code that
     // the restricted code called, a thread or task that it started, a callback that it gave), takes and locks the
     // restrictions of that code, as a Program that the code creates itself does (qore#7860); the base has them
@@ -1294,12 +1294,6 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
         pwo.parse_options &= ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
         locked_restrictions |= cr.restrictions;
         po_locked = true;
-    }
-    if (cr.restrict_positive) {
-        // also strip positive options that setParent() may have inherited from a parent Program whose options
-        // are not locked with PO_NO_CHILD_PO_RESTRICTIONS (qore#9559)
-        pwo.parse_options &= cr.positive | ~QoreParseOptions::POSITIVE_OPTIONS
-            | QoreParseOptions(PO_ALLOW_REPARSE);
     }
     // a Program created with no Program running is a host Program, whose code is not restricted for time zones
     // (QoreTimeZoneManager::callerRestricted())
@@ -2467,6 +2461,19 @@ void qore_program_private_base::setDefines() {
     for (auto& i : pomaps.pomap) {
         if ((pwo.parse_options & i.first) == i.first) {
             dmap[i.second] = true;
+        }
+    }
+}
+
+void qore_program_private_base::clearStrippedDefines(const QoreParseOptions& stripped) {
+    for (const auto& i : pomaps.pomap) {
+        if (i.first && (stripped & i.first) == i.first) {
+            dmap_t::iterator di = dmap.find(i.second);
+            if (di != dmap.end()) {
+                di->second.discard(nullptr);
+                dmap.erase(di);
+            }
+            source_defines.erase(i.second);
         }
     }
 }
@@ -7129,6 +7136,29 @@ QoreParseOptions qore_program_private_base::getCreatorRestrictions(const QorePar
     return creator_po & ~not_inherited;
 }
 
+bool qore_program_private_base::createsUnrestrictedPrograms(const QoreProgram* creator, bool sandboxed) {
+    if (!creator || sandboxed) {
+        return false;
+    }
+    QoreParseOptions creator_po;
+    bool creator_locked;
+    {
+        std::lock_guard<std::mutex> po_guard(creator->priv->po_mutex);
+        creator_po = creator->priv->pwo.parse_options;
+        creator_locked = creator->priv->po_locked;
+    }
+    return (creator_po & PO_NO_CHILD_PO_RESTRICTIONS)
+        || (!getCreatorRestrictions(creator_po) && !creator_locked);
+}
+
+bool qore_program_holds_debugger_domain(const QoreProgram* pgm, bool sandboxed) {
+    if (!pgm) {
+        return false;
+    }
+    return (qore_program_private::getParseOptions(*pgm).getLo() & PO_ALLOW_DEBUGGER)
+        || qore_program_private_base::createsUnrestrictedPrograms(pgm, sandboxed);
+}
+
 QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram* creator,
         const QoreParseOptions& po, QoreParseOptions& restrictions, bool& restricted) {
     restricted = false;
@@ -7136,15 +7166,6 @@ QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram
     if (!creator) {
         return po;
     }
-    QoreParseOptions creator_po;
-    bool creator_locked;
-    {
-        // the options of the creator may be changed in another thread
-        std::lock_guard<std::mutex> po_guard(creator->priv->po_mutex);
-        creator_po = creator->priv->pwo.parse_options;
-        creator_locked = creator->priv->po_locked;
-    }
-    QoreParseOptions creator_restrictions = getCreatorRestrictions(creator_po);
     // restricted code cannot create a Program that is free of its restrictions; code that a trusted (governed)
     // sandbox governs can, as trusted code (the Program still keeps its sandbox for its interrupts and limits, see the
     // constructor) (qore#7737)
@@ -7153,9 +7174,16 @@ QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram
     // independent Program with the options it gives, as before (QoreRepl, for example, creates one with
     // PO_ALLOW_REPARSE); a locked Program has no positive options that it cannot have, which the new Program does not
     // get either
-    if (!sandboxed && ((creator_po & PO_NO_CHILD_PO_RESTRICTIONS) || (!creator_restrictions && !creator_locked))) {
+    if (createsUnrestrictedPrograms(creator, sandboxed)) {
         return po;
     }
+    QoreParseOptions creator_po;
+    {
+        // the options of the creator may be changed in another thread
+        std::lock_guard<std::mutex> po_guard(creator->priv->po_mutex);
+        creator_po = creator->priv->pwo.parse_options;
+    }
+    QoreParseOptions creator_restrictions = getCreatorRestrictions(creator_po);
     restricted = true;
     restrictions = creator_restrictions;
     // the restrictions of the creator are added, and the options that give more freedom that it does not have are

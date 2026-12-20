@@ -81,13 +81,15 @@ of the walk.
   for the target in the child as an import would.  Only an independent Program, which has no parent, is allowed.
   Module code's child of its module's Program is allowed, as its parent is not the target (but not while a record
   could not be pushed).
-- Any Program created during a lent call only receives positive parse options (`QoreParseOptions::POSITIVE_OPTIONS`,
-  such as `PO_ALLOW_DEBUGGER`, `PO_ALLOW_INJECTION`, `PO_ALLOW_WEAK_REFERENCES`, `PO_ENABLE_DEBUG`, and
-  `ALLOW_OPAQUE_REFERENCES`; `PO_ALLOW_REPARSE` is kept and `PO_NO_CHILD_PO_RESTRICTIONS` is cleared) that every
-  borrower in the active lent-call chain (`qore_lent_call_positive_options()`) allows, and its options are locked
-  (`qore_program_private::getCallerCreationRestrictions()`, `applyCallerCreationRestrictions()`, and
-  `qore_program_private::qore_program_private()`, qore#9559); if a borrower is unknown or a lent record could not be
-  pushed (`lent_program_info_failed`), it receives none (fails closed).
+- Any Program created during a lent call also receives `PO_NO_EXTERNAL_INFO`, only receives positive parse options
+  (`QoreParseOptions::POSITIVE_OPTIONS`, such as `PO_ALLOW_DEBUGGER`, `PO_ALLOW_INJECTION`,
+  `PO_ALLOW_WEAK_REFERENCES`, `PO_ENABLE_DEBUG`, and `ALLOW_OPAQUE_REFERENCES`; `PO_ALLOW_REPARSE` is kept and
+  `PO_NO_CHILD_PO_RESTRICTIONS` is cleared) that every borrower in the active lent-call chain
+  (`qore_lent_call_positive_options()`, using `qore_program_holds_debugger_domain()` for `PO_ALLOW_DEBUGGER`) allows,
+  and its options are locked (`qore_program_private::getCallerCreationRestrictions()`,
+  `applyCallerCreationRestrictions()`, and `qore_program_private_base::qore_program_private_base()` before
+  `setDefines()`, qore#9559); if a borrower is unknown or a lent record could not be pushed
+  (`lent_program_info_failed`), it receives none (fails closed).
 - The DEBUGGER domain of the target's code is decided for the borrowers (`qore_lent_program_refuses_debugger_builtin()`,
   checked with the external-information domain in `check_sandbox_restricted_builtin()` for every call of a builtin,
   and in `qore_check_builtin_member_code_domain()`): a builtin of the domain (the functions and methods declared with

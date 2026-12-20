@@ -14389,9 +14389,11 @@ bool qore_lent_program_refuses_debugger_builtin() {
         return false;
     }
     // the debugger of the host Program is decided for the borrowers: each lent call on the thread's stack, also the
-    // ones that the borrower of the inner call was itself called in, must be made by a borrower that allows it
+    // ones that the borrower of the inner call was itself called in, must be made by a borrower that holds the
+    // DEBUGGER domain (PO_ALLOW_DEBUGGER or createsUnrestrictedPrograms(); qore#8782, qore#9559)
     for (const ThreadData::LentProgramInfo& i : td->lent_program_info) {
-        if (!i.borrower || !(qore_program_private::getParseOptions(*i.borrower).getLo() & PO_ALLOW_DEBUGGER)) {
+        if (!qore_program_holds_debugger_domain(i.borrower,
+                i.borrower && qore_program_is_sandboxed(i.borrower))) {
             return true;
         }
     }
@@ -14417,7 +14419,12 @@ bool qore_lent_call_positive_options(QoreParseOptions& positive) {
             allowed = QoreParseOptions();
             break;
         }
-        allowed &= qore_program_private::getParseOptions(*i.borrower) & QoreParseOptions::POSITIVE_OPTIONS;
+        QoreParseOptions borrower_pos = qore_program_private::getParseOptions(*i.borrower)
+            & QoreParseOptions::POSITIVE_OPTIONS;
+        if (qore_program_holds_debugger_domain(i.borrower, qore_program_is_sandboxed(i.borrower))) {
+            borrower_pos |= QoreParseOptions(PO_ALLOW_DEBUGGER);
+        }
+        allowed &= borrower_pos;
     }
     positive = allowed;
     return true;
@@ -14436,7 +14443,8 @@ int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsi
     if (!td->lent_program_info_failed) {
         bool allowed = true;
         for (const ThreadData::LentProgramInfo& i : td->lent_program_info) {
-            if (!i.borrower || !(qore_program_private::getParseOptions(*i.borrower).getLo() & PO_ALLOW_DEBUGGER)) {
+            if (!qore_program_holds_debugger_domain(i.borrower,
+                    i.borrower && qore_program_is_sandboxed(i.borrower))) {
                 allowed = false;
                 break;
             }

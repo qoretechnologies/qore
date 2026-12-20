@@ -2207,7 +2207,8 @@ public:
     QoreProgram* pgm;
 
     DLLLOCAL qore_program_private_base(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
-            QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr)
+            QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr,
+            const QoreParseOptions* positive_mask = nullptr)
             : plock(&ma_recursive),
             pwo(n_parse_options),
             sb(this),
@@ -2235,6 +2236,18 @@ public:
             // a Program without a parent takes the execution mode requested for the process, if any
             // (qore_set_default_exec_mode())
             inheritExecMode(nullptr);
+        }
+        // Narrow positive options before applyParseOptionImplications() and setDefines(), so that a child
+        // created during a lent call (e.g. a child of a module Program) neither keeps the parent's positive
+        // options nor retains copied %ifdef PO_ALLOW_* defines for stripped options (qore#9559)
+        if (positive_mask) {
+            QoreParseOptions keep = *positive_mask | ~QoreParseOptions::POSITIVE_OPTIONS
+                | QoreParseOptions(PO_ALLOW_REPARSE);
+            QoreParseOptions stripped = pwo.parse_options & ~keep;
+            pwo.parse_options &= keep;
+            if (p_pgm && stripped) {
+                clearStrippedDefines(stripped);
+            }
         }
         // Apply parse-option implications once pwo.parse_options is fully populated
         // (setParent may OR in inherited restrictions from the parent Program).
@@ -2637,6 +2650,11 @@ public:
         @param restricted set to true if the options were restricted, in which case the new Program must be locked
         with lockCreatorRestrictions() and \a restrictions once it is created
     */
+    //! returns true if \a creator can create an independent Program free of its restrictions (not sandboxed, and
+    //! either has PO_NO_CHILD_PO_RESTRICTIONS or has neither creator restrictions nor locked parse options)
+    //! (shared by restrictForCreator() and qore_program_holds_debugger_domain(); qore#9559, qore#8782)
+    DLLLOCAL static bool createsUnrestrictedPrograms(const QoreProgram* creator, bool sandboxed);
+
     DLLLOCAL static QoreParseOptions restrictForCreator(const QoreProgram* creator, const QoreParseOptions& po,
             QoreParseOptions& restrictions, bool& restricted);
 
@@ -2853,6 +2871,8 @@ protected:
     DLLLOCAL void newProgram();
 
     DLLLOCAL void setDefines();
+    //! removes copied parent parse-option defines whose options were stripped during construction (qore#9559)
+    DLLLOCAL void clearStrippedDefines(const QoreParseOptions& stripped);
 
     //! see setModuleOwnDomains()
     DLLLOCAL int64 setModuleOwnDomainsIntern(int64 dom, bool apply);
@@ -3309,11 +3329,11 @@ public:
     struct CallerCreationRestrictions {
         //! the restrictions that the Program takes and locks
         QoreParseOptions restrictions;
-        //! the positive options that every restricted caller and every lent-call borrower allows (qore#9559)
+        //! the positive options that every lent-call borrower allows (empty on resolution failure; qore#9559)
         QoreParseOptions positive = QoreParseOptions::POSITIVE_OPTIONS;
         //! true if the Program locks its restrictions and does not get PO_NO_CHILD_PO_RESTRICTIONS
         bool lock = false;
-        //! true if positive options are narrowed by a restricted caller or an active lent call (qore#9559)
+        //! true if positive options are narrowed by an active lent call or a resolution failure (qore#9559)
         bool restrict_positive = false;
         //! true if the calling code could not be resolved: the Program has every functional-domain restriction, and
         //! its creation fails where it can (fails closed)
@@ -3399,8 +3419,8 @@ public:
         }
         if (cr.restrict_positive) {
             // keep PO_ALLOW_REPARSE, as restrictForCreator() does (QoreRepl creates its Program with it);
-            // every other positive option requires every restricted caller and every lent-call borrower to have it
-            // (qore#9559)
+            // every other positive option requires every lent-call borrower to allow it (empty on resolution failure;
+            // qore#9559)
             rv &= cr.positive | ~QoreParseOptions::POSITIVE_OPTIONS | QoreParseOptions(PO_ALLOW_REPARSE);
         }
         return rv;
@@ -10664,6 +10684,12 @@ DLLLOCAL void qore_dbg_fail_next_system_thread_starts(int count);
 //! Returns the number of system thread starts reserved and not released (debug builds, for tests)
 DLLLOCAL int qore_dbg_system_threads_starting();
 #endif
+
+//! Returns true if \a pgm holds the DEBUGGER domain (shared by lent-call checks and ProgramControl gating; qore#9559, qore#8782)
+/** Holds when \a pgm is non-null and either has \c PO_ALLOW_DEBUGGER or can create unrestricted Programs
+    (qore_program_private_base::createsUnrestrictedPrograms()).
+*/
+DLLLOCAL bool qore_program_holds_debugger_domain(const QoreProgram* pgm, bool sandboxed);
 
 //! Releases the exit hooks of a Program without running them; called when the Program is destroyed
 /** A Program that is cleared runs its hooks first (see qore_run_exit_hooks()), so this releases only the hooks of a
