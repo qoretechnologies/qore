@@ -274,11 +274,13 @@ string sub register_detached_queue(string k) {
         hash<auto> t = {"a": 1};
         assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", sub () { h.v := t; });
         assertEq(1, h.v);
-        # with the hash in the value written
+        # with the hash in the value written: a value stored in a registered graph is detached from the containers that
+        # weak references designate (qore#8936), so the copy that is stored holds a copy of the hash while its weak
+        # reference still designates the original, which the value no longer holds: refused
         hash<auto> nv = {"t": {"a": 1}};
         nv.w := nv.t;
-        h.v = nv;
-        assertEq(1, h.v.w.a);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "weak reference", sub () { h.v = nv; });
+        assertEq(1, h.v);
         # with the hash in another member of the registered object, which is part of the registered graph
         h.s = {"a": 2};
         h.v := h.s;

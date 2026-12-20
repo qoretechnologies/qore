@@ -7077,21 +7077,17 @@ private:
     //! the failure otherwise (qore#6948); may throw std::bad_alloc
     bool checkWeakTargets() {
         std::unordered_set<const void*> held;
+        // the lists and hashes of the member that the change replaces, which it drops
+        std::unordered_set<const void*> dropped;
         bool held_read = false;
         for (const void* p : weak_targets) {
             if (visited.count(p)) {
                 continue;
             }
-            // a list or hash that a registered graph holds (qore#8936): its owner is registered, so a change of it,
-            // through the owner or through a weak reference, follows the rule of the owner; the weak reference does
-            // not take it out of the registered values (qore#6948)
-            if (qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
-                continue;
-            }
             if (weak_holder_set && locked) {
                 if (!held_read) {
                     held_read = true;
-                    if (!readLockedHolders(held)) {
+                    if (!readLockedHolders(held, dropped)) {
                         setFailure(QRMR_WEAK_TARGET, nullptr);
                         return false;
                     }
@@ -7099,6 +7095,17 @@ private:
                 if (held.count(p)) {
                     continue;
                 }
+                // a list or hash of the value that the change replaces: nothing would hold it any more
+                if (dropped.count(p)) {
+                    setFailure(QRMR_WEAK_TARGET, nullptr);
+                    return false;
+                }
+            }
+            // a list or hash that a registered graph holds (qore#8936): its owner is registered, so a change of it,
+            // through the owner or through a weak reference, follows the rule of the owner; the weak reference does
+            // not take it out of the registered values (qore#6948)
+            if (qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+                continue;
             }
             setFailure(QRMR_WEAK_TARGET, nullptr);
             return false;
@@ -7113,23 +7120,42 @@ private:
 
     //! adds the lists and hashes that the members of the locked object other than weak_holder_member hold through
     //! strong references of lists and hashes to \a held (the thread holds the object's lock: its members are read in
-    //! place, and no object is entered); false if they are nested too deeply or too many (refused, fail-closed); may
-    //! throw std::bad_alloc
-    bool readLockedHolders(std::unordered_set<const void*>& held) {
+    //! place, and no object is entered), and those of weak_holder_member, which the change replaces, to \a dropped;
+    //! false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
+    bool readLockedHolders(std::unordered_set<const void*>& held, std::unordered_set<const void*>& dropped) {
         if (!locked->data) {
             return true;
         }
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
         ConstHashIterator i(locked->data);
         while (i.next()) {
+            const QoreValue v = i.get();
             if (weak_holder_member == i.getKey()) {
+                if ((v.getType() == NT_LIST || v.getType() == NT_HASH)
+                        && !readHeldContainers(v.getInternalNode(), dropped)) {
+                    return false;
+                }
                 continue;
             }
-            const QoreValue v = i.get();
             if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
                 todo.emplace_back(v.getInternalNode(), 0);
             }
         }
+        return readHeldContainers(todo, held);
+    }
+
+    //! adds \a n and the lists and hashes that it holds through strong references of lists and hashes to \a held;
+    //! false if they are nested too deeply or too many; may throw std::bad_alloc
+    static bool readHeldContainers(const AbstractQoreNode* n, std::unordered_set<const void*>& held) {
+        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
+        todo.emplace_back(n, 0);
+        return readHeldContainers(todo, held);
+    }
+
+    //! adds the lists and hashes of \a todo and those that they hold through strong references of lists and hashes to
+    //! \a held; false if they are nested too deeply or too many; may throw std::bad_alloc
+    static bool readHeldContainers(std::vector<std::pair<const AbstractQoreNode*, size_t>>& todo,
+            std::unordered_set<const void*>& held) {
         size_t count = 0;
         while (!todo.empty()) {
             const AbstractQoreNode* n = todo.back().first;
