@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires Util
+%requires yaml
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+# the spreadsheet writers are in the jni module's ExcelDataProvider and OdsDataProvider modules
+%try-module ExcelDataProvider
+%define NoExcel
+%endtry
+
+%try-module OdsDataProvider
+%define NoOds
+%endtry
+
+%exec-class QdpPipelineFinishTest
+
+#! Verifies that qdp pipeline, create and upsert finish the provider they write to, so that a writer that buffers its output writes it
+/** A writer such as excelwrite or odswrite writes its output only when it is finished, and an empty workbook when it
+    is destroyed unfinished; qdp never finished the pipeline's provider, and the provider of its pre-flight checks,
+    released after it, wrote an empty workbook over the output (qore#9611)
+*/
+public class QdpPipelineFinishTest inherits QUnit::Test {
+    private {
+        const Orders = "id,region,amount\n1,EU,120\n2,US,340\n3,EU,80\n4,US,210\n";
+    }
+
+    constructor() : Test("QdpPipelineFinishTest", "1.0") {
+        addTestCase("a buffering writer gets every record", \bufferedAll());
+        addTestCase("a search without results writes an empty output", \bufferedEmpty());
+        addTestCase("an error finishing the output fails the pipeline", \finishError());
+        addTestCase("excelwrite and odswrite write the records", \spreadsheets());
+        addTestCase("create and upsert finish a buffering writer", \createUpsert());
+        addTestCase("an error finishing the output of create and upsert is reported", \createUpsertError());
+
+        set_return_value(main());
+    }
+
+    private string shellQuote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    #! Runs qdp with the buffering writer's module in the given directory and returns its return code and output
+    private hash<auto> runQdp(string dir, string args) {
+        string out_path = dir + "/out.txt";
+        string err_path = dir + "/err.txt";
+        string cmd = sprintf("cd %s && QORE_MODULE_DIR=%s:${QORE_MODULE_DIR} %s %s %s -m QdpBufferedWriter %s > %s "
+            "2> %s",
+            shellQuote(dir),
+            shellQuote(normalize_dir(get_script_dir())),
+            shellQuote(TestInterpreter::qore_interpreter()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            shellQuote(normalize_dir(get_script_dir() + "/../../../../bin/qdp")),
+            args,
+            shellQuote(out_path),
+            shellQuote(err_path));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": ReadOnlyFile::readTextFile(out_path),
+            "err": ReadOnlyFile::readTextFile(err_path),
+        };
+    }
+
+    #! Writes the input file and returns the directory
+    private TmpDir prepare() {
+        TmpDir tmp_dir("qdp-pipeline-finish-");
+        File f();
+        f.open2(tmp_dir.path + "/orders.csv", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(Orders);
+        f.close();
+        return tmp_dir;
+    }
+
+    bufferedAll() {
+        TmpDir tmp_dir = prepare();
+        hash<auto> res = runQdp(tmp_dir.path, "'csvread{path=orders.csv,header_names=true}' pipeline "
+            "'qdpbufwrite{path=out.buf}'");
+        assertEq(0, res.rc, res.err);
+        assertRegex("pipeline complete: 4 records", res.out);
+        list<string> lines = ReadOnlyFile::readTextFile(tmp_dir.path + "/out.buf").split("\n");
+        assertEq("records: 4", lines[0]);
+        assertEq(("{id: \"1\", region: \"EU\", amount: \"120\"}", "{id: \"2\", region: \"US\", amount: \"340\"}",
+            "{id: \"3\", region: \"EU\", amount: \"80\"}", "{id: \"4\", region: \"US\", amount: \"210\"}"),
+            lines[1..4]);
+        # the provider is finished in the thread that created it, which is the only one that may use it
+        assertNRegex("BUFFERED-WRITE-THREAD-ERROR", res.err);
+    }
+
+    bufferedEmpty() {
+        TmpDir tmp_dir = prepare();
+        hash<auto> res = runQdp(tmp_dir.path, "'csvread{path=orders.csv,header_names=true}' pipeline "
+            "'qdpbufwrite{path=out.buf}' '@region == \"XX\"'");
+        assertEq(0, res.rc, res.err);
+        assertRegex("pipeline complete: 0 records", res.out);
+        assertEq("records: 0\n", ReadOnlyFile::readTextFile(tmp_dir.path + "/out.buf"));
+    }
+
+    finishError() {
+        TmpDir tmp_dir = prepare();
+        hash<auto> res = runQdp(tmp_dir.path, "'csvread{path=orders.csv,header_names=true}' pipeline "
+            "'qdpbufwrite{path=out.buf,fail_finish=true}'");
+        assertNeq(0, res.rc, "the pipeline fails");
+        assertRegex("pipeline failed", res.err);
+        assertRegex("BUFFERED-WRITE-ERROR: cannot write \"out.buf\"", res.err);
+        assertNRegex("pipeline complete", res.out);
+        # the records are not written by a later release of a provider
+        *string data = is_file(tmp_dir.path + "/out.buf")
+            ? ReadOnlyFile::readTextFile(tmp_dir.path + "/out.buf")
+            : NOTHING;
+        assertNRegex("records: [1-9]", data ?? "");
+    }
+
+    spreadsheets() {
+%ifdef NoExcel
+        testSkip("the ExcelDataProvider module is not available");
+%endif
+%ifdef NoOds
+        testSkip("the OdsDataProvider module is not available");
+%endif
+        TmpDir tmp_dir = prepare();
+        foreach hash<auto> i in (("write": "excelwrite", "read": "excelread", "file": "orders.xlsx"),
+                ("write": "odswrite", "read": "odsread", "file": "orders.ods")) {
+            hash<auto> res = runQdp(tmp_dir.path, sprintf("'csvread{path=orders.csv,header_names=true,"
+                "fields={id=int,amount=int}}' pipeline '%s{path=%s,worksheet=orders}'", i.write, i.file));
+            assertEq(0, res.rc, i.write + ": " + res.err);
+            assertRegex("pipeline complete: 4 records", res.out, i.write);
+
+            res = runQdp(tmp_dir.path, sprintf("'%s{path=%s,header_names=true}' search '@region == \"US\"' -Y",
+                i.read, i.file));
+            assertEq(0, res.rc, i.read + ": " + res.err);
+            assertEq((
+                {"id": 2, "region": "US", "amount": 340},
+                {"id": 4, "region": "US", "amount": 210},
+            ), parse_yaml(res.out), i.file);
+        }
+    }
+
+    createUpsert() {
+        TmpDir tmp_dir = prepare();
+        foreach string verb in ("create", "upsert") {
+            hash<auto> res = runQdp(tmp_dir.path, sprintf("'qdpbufwrite{path=%s.buf}' %s '{id=(1,2),region=(EU,US)}'",
+                verb, verb));
+            assertEq(0, res.rc, verb + ": " + res.err);
+            assertEq("records: 2\n{id: 1, region: \"EU\"}\n{id: 2, region: \"US\"}\n",
+                ReadOnlyFile::readTextFile(tmp_dir.path + "/" + verb + ".buf"), verb);
+        }
+    }
+
+    createUpsertError() {
+        TmpDir tmp_dir = prepare();
+        foreach string verb in ("create", "upsert") {
+            hash<auto> res = runQdp(tmp_dir.path, sprintf("'qdpbufwrite{path=%s.buf,fail_finish=true}' %s "
+                "'{id=1,region=EU}'", verb, verb));
+            assertNeq(0, res.rc, verb + " fails");
+            assertRegex("BUFFERED-WRITE-ERROR: cannot write \"" + verb + ".buf\"", res.err, verb);
+            assertNRegex("SUCCESS", res.out, verb);
+        }
+    }
+}
