@@ -1226,6 +1226,18 @@ What the mark cannot reach, and why:
 - a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
   are not marked
 
+#### Tables keyed by an object
+
+A table of a module that is keyed by an object (a register of issued proofs or lent datasources, a map of observers,
+connections or types, a recursion guard of a type graph, a cache of the descriptions of types) is keyed by the
+engine's identity of the object, `get_object_unique_hash()`, never by `obj.uniqueHash()`: the class of the object can
+be code of the caller, and a method of a class wins over the pseudo-method of the same name, so such a class can
+declare `uniqueHash()` to return the key of another object and replace, remove, or pass for that object's entry
+(qore#9517, qore#9539).  The same holds for every pseudo-method that the class of an object can override (see
+`get_class_name()` and `has_callable_method()`).  `examples/test/runner/test_object_identity_key_sites.py` fails on a
+call of `uniqueHash()` in the sources of the modules that it checks, also on the result of an expression
+(`cast<T>(x).uniqueHash()`); a call whose value only names an object in a message is listed in its `ALLOWED` table.
+
 #### Secrets of lent objects
 
 A class that a host creates and lends to restricted code (a client, a connection manager, a connection) holds secrets

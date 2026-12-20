@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# HttpClientCreatorProof::genuine() recognizes the proofs that the class issued by the engine's identity of the object
+# (get_object_unique_hash()), not by a uniqueHash() method that the class of the object that it is given can declare
+# (qore#9539): an object of another class that returns the identity of a real proof from its uniqueHash() method is no
+# proof
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class ProofObjectIdentityTest
+
+#! an object that claims the identity of another object with its uniqueHash() method
+class ForgedProof {
+    public {
+        #! the number of calls of uniqueHash()
+        static int calls = 0;
+    }
+
+    private {
+        string claimed;
+    }
+
+    constructor(string claimed) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        ++ForgedProof::calls;
+        return claimed;
+    }
+}
+
+class ProofObjectIdentityTest inherits QUnit::Test {
+    constructor() : Test("ProofObjectIdentityTest", "1.0") {
+        addTestCase("an object that claims the identity of a proof is no proof", \forgedTest());
+        addTestCase("a withdrawn proof's identity is no proof", \withdrawnTest());
+        set_return_value(main());
+    }
+
+    forgedTest() {
+        ForgedProof::calls = 0;
+        HttpClientCreatorProof proof = HttpClientCreatorProof::get("http://127.0.0.1:1/");
+        assertTrue(HttpClientCreatorProof::genuine(proof), "a proof that the class issued is genuine");
+        ForgedProof forged(get_object_unique_hash(proof));
+        assertEq(get_object_unique_hash(proof), forged.uniqueHash(), "the forged object claims the proof's identity");
+        ForgedProof::calls = 0;
+        assertFalse(HttpClientCreatorProof::genuine(forged), "an object of another class is no proof");
+        assertEq(0, ForgedProof::calls, "the forged object's uniqueHash() is not called");
+    }
+
+    withdrawnTest() {
+        string id;
+        {
+            HttpClientCreatorProof proof = HttpClientCreatorProof::get("http://127.0.0.1:1/");
+            id = get_object_unique_hash(proof);
+        }
+        # the proof was destroyed and withdrawn: an object claiming its identity is no proof either
+        assertFalse(HttpClientCreatorProof::genuine(new ForgedProof(id)), "a withdrawn proof's identity is no proof");
+    }
+}

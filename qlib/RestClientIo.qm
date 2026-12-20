@@ -256,6 +256,9 @@ resp = rc.restGet("/api/data");
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the owners of the asynchronous requests and event streams are the engine's identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not a \c uniqueHash() method that a subclass
+      can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -7966,7 +7969,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             "spop": self,
             # a request timeout of 0 means no deadline; a negative controller timeout means none
             "to": to_ms > 0 ? milliseconds(to_ms) : -1,
-            "owner": "restclientio-async:" + self.uniqueHash(),
+            "owner": "restclientio-async:" + get_object_unique_hash(self),
             "has_on_complete": True,
         });
     }
@@ -8569,7 +8572,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 "to": start_timeout_ms
                     ? milliseconds(start_timeout_ms)
                     : (rcio.getTimeout() > 0 ? milliseconds(rcio.getTimeout()) : -1),
-                "owner": "restclientio-sse-observable:" + self.uniqueHash(),
+                "owner": "restclientio-sse-observable:" + get_object_unique_hash(self),
                 "has_on_complete": True,
             });
         } catch (hash<ExceptionInfo> ex) {
