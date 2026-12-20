@@ -687,8 +687,8 @@ struct qore_list_private {
         Native,
     };
 
-    //! Rolls back entries appended by mergeImpl() on error or allocation failure, restoring the list to its prior
-    //! length and scan count (qore#9557)
+    //! Rolls back entries appended by mergeImpl() on allocation failure, restoring the list to its prior length and
+    //! scan count (qore#9557)
     DLLLOCAL void rollbackMerge(size_t orig_len, size_t orig_obj_count, ExceptionSink* xsink) {
         for (size_t j = orig_len; j < length; ++j) {
             entry[j].discard(xsink);
@@ -699,8 +699,9 @@ struct qore_list_private {
     }
 
     //! Exception-safe list merge shared by merge(), merge(..., policy), and mergeNative() (qore#9557):
-    //! validates, checks overflow, reserves storage upfront with \a xsink, and rolls back all appended entries if
-    //! any element fails type checking, cancellation, or weak-shared copy allocation
+    //! validates, checks overflow, reserves storage upfront with \a xsink, keeps the already-converted prefix on
+    //! element conversion rejection (qore#6009) or cancellation, and rolls back appended entries only on allocation
+    //! failure in pushHeld() (such as weak-shared copy allocation failure)
     template <MergeMode Mode>
     DLLLOCAL int mergeImpl(const QoreListNode* list, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
         // a list freed under a weak reference cannot be changed (qore#7199)
@@ -722,7 +723,6 @@ struct qore_list_private {
         for (size_t idx = 0; idx < n; ++idx) {
             if constexpr (Mode == MergeMode::Lexical) {
                 if ((idx + 1) % 100 == 0 && qore_check_cancel(xsink, "list merge")) {
-                    rollbackMerge(orig_len, orig_obj_count, xsink);
                     return -1;
                 }
             }
@@ -735,7 +735,10 @@ struct qore_list_private {
             } else {
                 rc = checkVal(holder, xsink);
             }
-            if (rc || pushHeld(holder, xsink)) {
+            if (rc) {
+                return -1;
+            }
+            if (pushHeld(holder, xsink)) {
                 rollbackMerge(orig_len, orig_obj_count, xsink);
                 return -1;
             }
