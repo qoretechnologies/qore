@@ -164,7 +164,7 @@ int sub divisionStillThrows() {
     }
 }
 
-printf(\"%d:%d:%d:%d:%d:%d:%d:%d:%s:%s:%s:%s:%d:%g:%d\\n\",
+printf(\"%d:%d:%d:%d:%d:%d:%d:%d:%s:%s:%s:%s:%d:%y:%d\\n\",
     knownAssignedPlusEquals(), unassignedPlusEquals(), removedPlusEquals(),
     conditionalPlusEquals(), knownAssignedMinusEquals(), unassignedMinusEquals(),
     removedMinusEquals(), conditionalMinusEquals(), hashAutoInitialPlusEquals(),

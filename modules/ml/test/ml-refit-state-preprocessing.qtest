@@ -162,7 +162,7 @@ class MlRefitStatePreprocessingTest inherits QUnit::Test {
             "    printf(\"%s\\n\", ex.err);\n"
             "}\n"
             "list<auto> r = enc.transformMatrix(((1.0,),))[0];\n"
-            "printf(\"%d %g %g\\n\", r.size(), r[0], r[1]);\n"
+            "printf(\"%d %y %y\\n\", r.size(), r[0], r[1]);\n"
             "printf(\"%d\\n\", enc.getOutputFeatureNames().size());\n");
         assertEq(("started", "ML-ONE-HOT-ENCODER-ERROR", "2 0.0 1.0", "2"), lines);
     }
