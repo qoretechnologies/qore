@@ -3,12 +3,12 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The public getLogger() of the REST clients returns the logger only to the owner of the client (issue #7034): under
-# tenant isolation, a tenant that holds a client that the host or another tenant created gets NOTHING from it, and
-# cannot get the logger with the internal accessor that the client's own logging uses either (a private method of a
-# class that trusted code declared, which a tenant's subclass cannot use at all, qore#6843); the client's own logging,
-# also for an operation that the tenant makes through it, is unchanged, and trusted code and the owner get the
-# logger.
+# The public getLogger() of the REST clients returns the logger itself only to code that may receive it (issue
+# #7034, A2): sandboxed code, also a tenant that holds a client that the host, another tenant or the tenant itself
+# created, gets it only in a RestrictedLogger, and cannot get the logger with the internal accessor that the client's
+# own logging uses either (a private method of a class that trusted code declared, which a tenant's subclass cannot
+# use at all, qore#6843); the client's own logging, also for an operation that the tenant makes through it, is
+# unchanged, and trusted code gets the logger.
 
 %modern
 %no-child-restrictions
@@ -47,7 +47,8 @@ const TenantSource = "%modern
 
 #! the logger that the public accessor gives
 string sub get_logger(object rc) {
-    return rc.getLogger() ? \"logger\" : \"nothing\";
+    *Logger::LoggerInterface l = rc.getLogger();
+    return !l ? \"nothing\" : (l instanceof Logger::RestrictedLogger ? \"restricted\" : \"logger\");
 }
 
 #! the logger that the internal accessor gives code outside of a class with the reflection API
@@ -127,18 +128,18 @@ class RestClientLoggerOwnerTest inherits QUnit::Test {
         RestClientIo host_io({"url": "http://localhost:1", "logger": host_logger});
 
         # the public accessor
-        assertEq("nothing", a.callFunction("get_logger", host_rc), "A on the host's RestClient");
-        assertEq("nothing", a.callFunction("get_logger", host_io), "A on the host's RestClientIo");
-        assertEq("nothing", a.callFunction("get_logger", b.callFunction("make_client")), "A on B's RestClient");
-        assertEq("nothing", a.callFunction("get_logger", b.callFunction("make_client_io")), "A on B's RestClientIo");
-        assertEq("logger", a.callFunction("get_logger", a.callFunction("make_client")), "A on its own RestClient");
-        assertEq("logger", a.callFunction("get_logger", a.callFunction("make_client_io")),
+        assertEq("restricted", a.callFunction("get_logger", host_rc), "A on the host's RestClient");
+        assertEq("restricted", a.callFunction("get_logger", host_io), "A on the host's RestClientIo");
+        assertEq("restricted", a.callFunction("get_logger", b.callFunction("make_client")), "A on B's RestClient");
+        assertEq("restricted", a.callFunction("get_logger", b.callFunction("make_client_io")), "A on B's RestClientIo");
+        assertEq("restricted", a.callFunction("get_logger", a.callFunction("make_client")), "A on its own RestClient");
+        assertEq("restricted", a.callFunction("get_logger", a.callFunction("make_client_io")),
             "A on its own RestClientIo");
         # the connection
         RestConnection host_conn("host", "host", "http://localhost:1");
         host_conn.setLogger(host_logger);
-        assertEq("nothing", a.callFunction("get_logger", host_conn), "A on the host's RestConnection");
-        assertEq("logger", a.callFunction("get_logger", a.callFunction("make_connection")),
+        assertEq("restricted", a.callFunction("get_logger", host_conn), "A on the host's RestConnection");
+        assertEq("restricted", a.callFunction("get_logger", a.callFunction("make_connection")),
             "A on its own RestConnection");
         a.callFunction("log_through", host_conn, "connection through A");
 
@@ -174,9 +175,11 @@ class RestClientLoggerOwnerTest inherits QUnit::Test {
         Program a = tenant();
         assertTrue(exists cast<RestClient>(a.callFunction("make_client")).getLogger(), "a tenant's client");
 
-        # code that a sandbox at the enforcement level of code safety governs is not subject to the owner rules
+        # code that a sandbox at the enforcement level of code safety governs is not subject to the owner rules, but
+        # it is sandboxed, so it gets a logger that the host created only in a RestrictedLogger (see
+        # LoggerWrapper::callerMayReceiveLogger())
         Program safe = tenant(QSEL_CODE_SAFETY);
-        assertEq("logger", safe.callFunction("get_logger", host_rc), "code safety on the host's RestClient");
-        assertEq("logger", safe.callFunction("get_logger", host_io), "code safety on the host's RestClientIo");
+        assertEq("restricted", safe.callFunction("get_logger", host_rc), "code safety on the host's RestClient");
+        assertEq("restricted", safe.callFunction("get_logger", host_io), "code safety on the host's RestClientIo");
     }
 }

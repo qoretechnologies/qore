@@ -49,7 +49,7 @@ public class AbstractConnectionWithInfo inherits AbstractConnection {
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {},
-            *Logger logger) : AbstractConnection({
+            *LoggerInterface logger) : AbstractConnection({
                 "name": name,
                 "desc": description,
                 "url": url,

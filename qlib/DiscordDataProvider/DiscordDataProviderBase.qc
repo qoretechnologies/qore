@@ -105,9 +105,10 @@ public class DiscordDataProviderBase inherits DataProvider::AbstractDataProvider
     static DiscordRestClientIo getAsyncClient(DiscordRestClient rest) {
         # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
         hash<auto> opts = rest.getConstructorOptions() + {"url_path_mask_source": rest};
-        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
-        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= "logger";
+        # the client of restricted calling code holds the logger in a RestrictedLogger, as the calling code could not
+        # be given the logger itself (the calling code decides, not this library code)
+        if (opts.logger) {
+            opts.logger = Logger::LoggerWrapper::getLoggerForCaller(opts.logger, NOTHING);
         }
         DiscordRestClientIo rv(opts);
         rv.setConnectionPath(rest.getConnectionPath());

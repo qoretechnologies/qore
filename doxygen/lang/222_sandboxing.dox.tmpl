@@ -3005,14 +3005,13 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       \c update_options callback that persists them, of the connection or of a REST client
       (@ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() raise
-      \c PERMISSION-DENIED), nor get the host's logger (which can modify host-wide appenders):
-      \c getConnectionOptions() of a REST connection and \c getConstructorOptions() of a REST client do not give it the
-      \c logger option, and provider \c getAsyncClient() and derived-client helpers strip \c logger before constructing
-      an asynchronous client for a borrower (while preserving \c update_options, noting that
-      @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "callerMayReceiveHostSecrets()" already covers every
-      sandboxed, tenant and \c PO_NO_EXTERNAL_INFO caller regardless of other domain restrictions, while
-      \c DOM_NETWORK additionally covers an unsandboxed \c PO_NO_NETWORK borrower; an unsandboxed caller restricted
-      only from an unrelated domain such as \c FILESYSTEM is intentionally not treated as a network borrower)
+      \c PERMISSION-DENIED); it does get the \c update_options callback in the options of the object, so that the
+      clients that it creates from them persist refreshed tokens.  The logger of the object is a host-wide object,
+      which restricted code gets only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref sandbox_host_wide_objects): \c getConnectionOptions() of a REST connection and \c getConstructorOptions()
+      of a REST client give it the \c logger option in one, and provider \c getAsyncClient() and derived-client
+      helpers give the asynchronous clients that they construct for a borrower the logger in one, while preserving
+      \c update_options
     - the integrity of shared pool and authenticator state: the connections, leases and streams of a shared
       \c HttpClientIo connection pool are not taken from the request that uses them by another caller, its cookie jar
       and authenticators are changed only by its owner (restricted code that does not own the manager gets copies of
@@ -3036,6 +3035,52 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     \c LoggerAppender), <a href="https://github.com/qoretechnologies/qore/issues/9059">issue 9059</a> (event queues and
     appender accessors) and <a href="https://github.com/qoretechnologies/qore/issues/9139">issue 9139</a> (\c ml
     classes).
+
+    The logger of a connection or client is such an object, and restricted code gets it only in a
+    @ref Logger::RestrictedLogger "Logger::RestrictedLogger", a wrapper with which it can log, read the level of the
+    logger and pass it on as the logger of the objects that it creates, but whose methods that would change the logger
+    or reach its appenders raise \c PERMISSION-DENIED:
+    - the \c getLogger() methods of the connections and clients (\c RestClient, \c RestClientIo, \c RestConnection and
+      their subclasses, such as those of \c DataStreamClient) and the \c logger option of \c getConnectionOptions() and
+      \c getConstructorOptions() (also of \c ServerSentEventClient) give the logger itself only as
+      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()" decides, and a
+      @ref Logger::RestrictedLogger "RestrictedLogger" for it to all code that is sandboxed (also of a tenant whose
+      sandbox did not create the object) or restricted from any functional domain (also only with
+      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also for the
+      clients that a lent connection creates for it, for the copies that it makes of a lent client (\c copyWithUrl()
+      and \c copyForOtherOrigin(), also in the data providers that make them) and for the data providers that return
+      such clients (see @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()")
+    - the asynchronous clients that \c ServerSentEventClient::createAsyncClient(), the provider \c getAsyncClient()
+      helpers and the derived-client helpers create for such code hold the logger in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see @ref Logger::LoggerWrapper::restrictLogger()
+      "LoggerWrapper::restrictLogger()")
+    - the level methods of the connections and clients that inherit @ref Logger::LoggerWrapper "LoggerWrapper"
+      (\c setLevel(), \c incLevel() and \c decLevel()) raise \c PERMISSION-DENIED for such code; their logging
+      methods log into the logger for any caller
+
+    Code restricted from a functional domain that gave such an object a logger that it created itself gets that
+    logger in a @ref Logger::RestrictedLogger "RestrictedLogger" from the object as well: it keeps its own reference to
+    the logger, with which it changes the logger directly.  The rules for the secrets and the stored options of the
+    object are those above, which this rule does not change.
+
+    Under tenant isolation, code that holds a client or connection of another tenant (or of the host) is authorized
+    to it as to any lent object (see @ref sandbox_lent_ownership): it gets the object's logger in a
+    @ref Logger::RestrictedLogger "RestrictedLogger" like all restricted code, with which it can log into that logger
+    and read its name, level and additivity and its chain of parent loggers (\c getParent(), which gives each parent in
+    another @ref Logger::RestrictedLogger "RestrictedLogger"), also after it no longer holds the object, but not change
+    the logger or its parents or reach their appenders.
+
+    A method of an object that restricted code created runs for that code, also when the host calls it: host code that
+    calls \c getLogger() of a client that a borrower created gets the logger in a
+    @ref Logger::RestrictedLogger "RestrictedLogger" too, and its calls of \c setLevel(), \c incLevel() and
+    \c decLevel() on that client raise \c PERMISSION-DENIED; the host keeps its own reference to a logger that it
+    supplied, with which it changes the logger directly.
+
+    Code that declares the logger that these methods and options give as a @ref Logger::Logger "Logger" (\c Logger or
+    \c *Logger) gets a type error when it runs as restricted code; it declares it as a
+    @ref Logger::LoggerInterface "LoggerInterface" (\c *LoggerInterface), which is the declared type of
+    \c getLogger().  The constructors of the connections that take a logger argument accept a
+    @ref Logger::RestrictedLogger "RestrictedLogger".
 
     Other open issues at the time of writing (the linked issue records the current state of each):
     - Whether an override of a builtin method of a functional domain that a class of the host declares in Qore is

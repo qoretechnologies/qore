@@ -509,10 +509,9 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
             self.rest = rest;
         } else {
             hash<auto> opts = rest.getConstructorOptions();
-            # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
-            if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-                opts -= "logger";
-            }
+            # the object created for restricted calling code holds the logger in a RestrictedLogger (A2;
+            # update_options is kept for borrowers)
+            opts = Logger::LoggerWrapper::restrictLogger(opts);
             self.rest = new BedrockEndpointRestClientIo(opts, rest.getConnectionManager(), rest);
         }
     }
@@ -531,10 +530,9 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                 rest = supplied;
             } else {
                 hash<auto> ropts = supplied.getConstructorOptions();
-                # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
-                if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-                    ropts -= "logger";
-                }
+                # the object created for restricted calling code holds the logger in a RestrictedLogger (A2;
+                # update_options is kept for borrowers)
+                ropts = Logger::LoggerWrapper::restrictLogger(ropts);
                 rest = new BedrockEndpointRestClientIo(ropts, supplied.getConnectionManager(), supplied);
             }
             return;

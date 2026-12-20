@@ -408,6 +408,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
+    - the deprecated constructors of the connection classes that take a logger argument
+      (\c AbstractConnectionWithInfo, \c HttpBasedConnection, \c HttpConnection, \c FtpConnection,
+      \c FilesystemConnection and \c InvalidConnection) accept any \c Logger::LoggerInterface, such as the
+      \c Logger::RestrictedLogger that restricted code gets for the logger of a connection
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
       header options whose values the connection information redacts, for the clients of a connection to redact in
       their diagnostics

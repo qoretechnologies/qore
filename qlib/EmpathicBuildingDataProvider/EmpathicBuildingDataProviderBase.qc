@@ -92,9 +92,10 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         # the options can have values of different types, so the hash must not take a narrower type
         hash<auto> opts = {};
         opts += sync_rest.getConstructorOptions();
-        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
-        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= "logger";
+        # the client of restricted calling code holds the logger in a RestrictedLogger, as the calling code could not
+        # be given the logger itself (the calling code decides, not this library code)
+        if (opts.logger) {
+            opts.logger = Logger::LoggerWrapper::getLoggerForCaller(opts.logger, NOTHING);
         }
         # the synchronous client has already logged in if possible; its token is used
         *string token = sync_rest.getToken();

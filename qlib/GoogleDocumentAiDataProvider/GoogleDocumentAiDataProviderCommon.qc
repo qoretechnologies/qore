@@ -160,11 +160,10 @@ public class GoogleDocumentAiDataProviderCommon inherits DataProvider::AbstractD
             GoogleDocumentAiRestClient::GoogleDocumentAiRestClientIo rest, hash<auto> opts) {
         source_rest = rest;
         # the re-created client masks as the supplied client does, from before it sends a request (qore#8810)
-        hash<auto> copts = rest.getConstructorOptions() + opts + {"url_path_mask_source": rest};
-        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
-        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            copts -= "logger";
-        }
+        # the client created for restricted calling code holds the logger in a RestrictedLogger (A2; update_options
+        # is kept for borrowers)
+        hash<auto> copts = Logger::LoggerWrapper::restrictLogger(rest.getConstructorOptions() + opts)
+            + {"url_path_mask_source": rest};
         return new GoogleDocumentAiRestClientIo(copts, rest.getConnectionManager());
     }
 

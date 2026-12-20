@@ -201,6 +201,11 @@
     secrets, options and datasource, while functional domains, the sandbox's own policies, masking and pinning still
     apply (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
 
+    @par Restricted Code Gets the Logger of a Client or Connection Only in a RestrictedLogger
+    Sandboxed or restricted code (also with only a \c PO_NO_* option) gets the logger of a REST client or connection,
+    also one it supplied, only in a @ref Logger::RestrictedLogger "RestrictedLogger" (declare it as \c LoggerInterface,
+    not \c Logger), and the level methods of the object refuse it (see @ref sandbox_host_wide_objects).
+
     @par Subclasses Cannot Change the SQL That the Library Builds
     Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
     creates no object of its own subclass of a library class that runs SQL and changes only copies of a table's
@@ -4133,8 +4138,10 @@
       - a client with invalid OAuth2 options raises an error when it is created also when it does not connect, and an
         empty required option counts as missing (see @ref restclientv2_7 for every change in behavior;
         <a href="https://github.com/qoretechnologies/qore/issues/6906">issue 6906</a>)
-      - under tenant isolation the clients give their logger only to their owner
-        (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+      - restricted code, also a tenant that holds a client of another tenant, gets the logger of a client only in a
+        @ref Logger::RestrictedLogger "RestrictedLogger", which can log and read but not change the logger
+        (see @ref sandbox_host_wide_objects; <a href="https://github.com/qoretechnologies/qore/issues/7034">issue
+        7034</a>)
       - OAuth2 client credentials that trusted code supplies can be sealed into a client: they are used for its token
         requests but never given out (see @ref RestClient::SealedOAuth2Credentials "SealedOAuth2Credentials";
         <a href="https://github.com/qoretechnologies/qore/issues/7248">issue 7248</a>)

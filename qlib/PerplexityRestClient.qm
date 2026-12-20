@@ -104,9 +104,9 @@ module PerplexityRestClient {
     @subsection perplexityrestclientv1_1 PerplexityRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger; requires
       RestClient 2.12 (see @ref sandbox_lent_ownership)
-    - \c PerplexityChatSseStream no longer forwards the host's \c logger when creating its asynchronous client for a
-      borrower (sandboxed, restricted from external information, or lent while restricted from the \c NETWORK domain;
-      \c update_options is preserved; see @ref sandbox_lent_ownership)
+    - \c PerplexityChatSseStream forwards the host's \c logger only in a \c Logger::RestrictedLogger when creating its
+      asynchronous client for a borrower (sandboxed, or restricted from any functional domain; \c update_options is
+      preserved; see @ref sandbox_lent_ownership)
 
     @subsection perplexityrestclientv1_0 PerplexityRestClient v1.0
     - initial release
@@ -209,9 +209,7 @@ public class PerplexityChatSseStream inherits RestClientIo::RestClientSyncSseStr
     */
     constructor(PerplexityRestClient rest, string path, *auto body, *hash<auto> hdr, *timeout to)
             : RestClientSyncSseStream(rest, new PerplexityRestClientIo(
-                (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)
-                    ? rest.getConstructorOptions() - "logger"
-                    : rest.getConstructorOptions())
+                Logger::LoggerWrapper::restrictLogger(rest.getConstructorOptions())
                 + {"url_path_mask_source": rest}), "POST",
                 path, body, hdr, to) {
     }

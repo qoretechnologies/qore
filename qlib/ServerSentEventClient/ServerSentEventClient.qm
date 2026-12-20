@@ -207,8 +207,9 @@ sse.observersReady();
       \c sensitive_headers option to @ref RestClientIo::RestClientIo "RestClientIo", stripping declared sensitive
       headers on cross-origin redirects as well as redacting them in diagnostics
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
-    - @ref ServerSentEventClient::ServerSentEventClient::getConstructorOptions() "getConstructorOptions()" no longer
-      gives the \c logger option to code that was lent the client; the new
+    - @ref ServerSentEventClient::ServerSentEventClient::getConstructorOptions() "getConstructorOptions()" gives code
+      that is sandboxed or restricted from any functional domain the \c logger option in a
+      @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger; the new
       @ref ServerSentEventClient::ServerSentEventClient::createAsyncClient() "createAsyncClient()" creates the
       asynchronous client of
       @ref ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient() "getAsyncClient()" with

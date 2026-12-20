@@ -154,9 +154,9 @@ printf("Transcript: %s\nSummary: %s\n", result.text, result.summary);
     @subsection AssemblyAiRestClientv1_2 AssemblyAiRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
-    - \c AssemblyAiRestClientIo::openWebSocket() no longer forwards the host's \c logger to a WebSocket client built
-      for a borrower (sandboxed, restricted from external information, or lent while restricted from the \c NETWORK
-      domain; see @ref sandbox_lent_ownership)
+    - \c AssemblyAiRestClientIo::openWebSocket() forwards the host's \c logger only in a \c Logger::RestrictedLogger to
+      a WebSocket client built for a borrower (sandboxed, or restricted from any functional domain; see
+      @ref sandbox_lent_ownership)
 
     @subsection AssemblyAiRestClientv1_1 AssemblyAiRestClient v1.1
     - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
@@ -413,11 +413,10 @@ public class AssemblyAiRestClientIo inherits RestClientIo::RestClientIo, Assembl
         @param target the client of the service
     */
     private hash<auto> getWebSocketOptions(AssemblyAiRestClientIo target) {
-        # strip host-wide logger for borrowers so a borrower-owned WebSocket client does not hold the host's Logger
-        # (Option C S3)
-        return (getConstructorOptions(){"connect_timeout", "timeout", "proxy", "logger", "encoding"}
-                - (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)
-                    ? ("logger",) : ()))
+        # the WebSocket client created for restricted calling code holds the logger in a RestrictedLogger (A2;
+        # LoggerWrapper::getLoggerForCaller() decides)
+        return getConstructorOptions(){"connect_timeout", "timeout", "proxy", "encoding"}
+            + {"logger": Logger::LoggerWrapper::getLoggerForCaller(getConstructorOptions().logger, NOTHING)}
             + getTlsOptionsForUrl(target.getUrl().toString()){("ssl_verify_cert", "ssl_verify_mode",
                 "ssl_pinned_cert") + RestClient::ServiceTlsTrustOptions};
     }

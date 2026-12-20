@@ -242,9 +242,10 @@ public class CdsRestDataProviderBase inherits DataProvider::AbstractDataProvider
     */
     static CdsRestClient::CdsRestClientIo getAsyncClient(CdsRestClient::CdsRestClient rest) {
         hash<auto> opts = rest.getConstructorOptions();
-        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
-        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= "logger";
+        # the client of restricted calling code holds the logger in a RestrictedLogger, as the calling code could not
+        # be given the logger itself (the calling code decides, not this library code)
+        if (opts.logger) {
+            opts.logger = Logger::LoggerWrapper::getLoggerForCaller(opts.logger, NOTHING);
         }
         # use the current token, if any, so that the new client does not have to log in again
         *string token = rest.getToken();

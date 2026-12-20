@@ -159,9 +159,9 @@ module DiscordDataProvider {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
-    - \c getAsyncClient() no longer forwards the host's \c logger to an asynchronous client built for a borrower
-      (sandboxed, restricted from external information, or lent while restricted from the \c NETWORK domain;
-      \c update_options is preserved; see @ref sandbox_lent_ownership)
+    - \c getAsyncClient() forwards the host's \c logger only in a \c Logger::RestrictedLogger to an asynchronous client
+      built for a borrower (sandboxed, or restricted from any functional domain; \c update_options is preserved; see
+      @ref sandbox_lent_ownership)
 
     @subsection Discorddataprovider_v2_2 DiscordDataProvider v2.2
     - logged request URLs, paths and gateway messages are masked, and request bodies are logged as metadata only

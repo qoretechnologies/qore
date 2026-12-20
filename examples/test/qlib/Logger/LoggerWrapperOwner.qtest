@@ -3,11 +3,12 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# Only the owner of a LoggerWrapper changes its logger and the logger's level (issue #6842): sandboxed code can change
-# them only if its sandbox created the object, through the setter and a call of the setter with the reflection API
-# alike (a tenant's subclass cannot use the private logger member of the class at all, issue #6843); the messages
-# that the host and another tenant log through their own objects reach only their own loggers.  Trusted code changes
-# the logger of any object.
+# Only the owner of a LoggerWrapper changes its logger (issue #6842): sandboxed code can change it only if its sandbox
+# created the object, through the setter and a call of the setter with the reflection API alike (a tenant's subclass
+# cannot use the private logger member of the class at all, issue #6843), and it does not change the level of the
+# logger that an object holds at all (A2, see LoggerWrapper::callerMayReceiveLogger()); the messages that the host and
+# another tenant log through their own objects reach only their own loggers.  Trusted code changes the logger of any
+# object.
 
 %modern
 %no-child-restrictions
@@ -169,6 +170,9 @@ class LoggerWrapperOwnerTest inherits QUnit::Test {
         #! the exception of a refused change
         const Err = "SANDBOX-OBJECT-ACCESS-ERROR";
 
+        #! the routes that change the level of the logger of the object
+        const LevelRoutes = {"set-level": True, "inc-level": True, "dec-level": True};
+
         #! the routes and the result of each for an object of another owner
         const Routes = {
             "setter": Err,
@@ -234,10 +238,14 @@ class LoggerWrapperOwnerTest inherits QUnit::Test {
         assertEq((map "host message via " + $1, keys Routes), host_rec.msgs, "the host's messages");
         assertEq((map "B message via " + $1, keys Routes), b.callFunction("msgs"), "B's messages");
 
-        # A changes the logger of its own objects with every route that sandboxed code may use
+        # A changes the logger of its own objects with every route that sandboxed code may use; the level of the logger
+        # that an object holds is changed only by code that may receive the logger itself, which sandboxed code may
+        # not (see LoggerWrapper::callerMayReceiveLogger()): A changes the level of its own logger with its own
+        # reference to it
         LoggerWrapper a_obj = a.callFunction("make");
         foreach string route in (("setter", "set-level", "inc-level", "dec-level", "reflection-call", "clear")) {
-            assertEq("ok", a.callFunction("change", route, a_obj), "A on its own object: " + route);
+            assertEq(LevelRoutes{route} ? "PERMISSION-DENIED" : "ok", a.callFunction("change", route, a_obj),
+                "A on its own object: " + route);
         }
     }
 
@@ -285,7 +293,9 @@ class LoggerWrapperOwnerTest inherits QUnit::Test {
         assertEq(True, safe.callFunction("owns", host_obj));
         assertEq("ok", safe.callFunction("check_owned", host_obj));
         foreach string route in (("setter", "set-level", "inc-level", "dec-level", "reflection-call", "clear")) {
-            assertEq("ok", safe.callFunction("change", route, host_obj), "code safety on the host's object: " + route);
+            # sandboxed code does not change the level of the logger that an object holds
+            assertEq(LevelRoutes{route} ? "PERMISSION-DENIED" : "ok", safe.callFunction("change", route, host_obj),
+                "code safety on the host's object: " + route);
         }
         # an isolated tenant does not own the objects of code-safety code
         Program iso = tenant();

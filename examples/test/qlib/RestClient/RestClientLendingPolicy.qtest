@@ -160,7 +160,7 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
         addTestCase("a borrower reads the OAuth2 options of a lent RestConnection but cannot update its stored "
             "options", \connectionTest());
         addTestCase("the code that created a RestConnection updates its stored options", \connectionCreatorTest());
-        addTestCase("a borrower gets update_options but not the logger of a lent connection",
+        addTestCase("a borrower gets update_options and the logger of a lent connection in a RestrictedLogger",
             \optionsTest());
         addTestCase("a borrower cannot replace the update_options callback of a lent connection or client",
             \callbackTest());
@@ -344,7 +344,9 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
                 string label = i.key + " " + k;
                 hash<auto> opts = r{k};
                 assertTrue(exists opts.update_options, label + ": borrower gets update_options callback");
-                assertFalse(opts.hasKey("logger"), label + ": no logger");
+                # the logger only in a RestrictedLogger (A2)
+                assertTrue(opts.logger instanceof Logger::RestrictedLogger && opts.logger != logger,
+                    label + ": the logger in a RestrictedLogger");
                 # what the connection holds is still given
                 assertEq(ClientSecret, opts.oauth2_client_secret, label + ": client secret");
                 assertEq(Refresh, opts.oauth2_refresh_token, label + ": refresh token");
@@ -380,7 +382,8 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
                 foreach string k in ("options", "copy_options") {
                     string label = sprintf("%s %s %s", i.key, c.className(), k);
                     assertTrue(exists rc{k}.update_options, label + ": borrower gets update_options callback");
-                    assertFalse(rc{k}.hasKey("logger"), label + ": no logger");
+                    assertTrue(rc{k}.logger instanceof Logger::RestrictedLogger && rc{k}.logger != logger,
+                        label + ": the logger in a RestrictedLogger");
                     assertEq(Token, rc{k}.token, label + ": token");
                 }
                 # the host gets them
