@@ -24,6 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 1.19.2
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 
@@ -39,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -349,6 +350,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
+
+    @section mapperv1_10 Mapper v1.10
+    - the duplicate record and its existing record are logged masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section mapperv1_9 Mapper v1.9
     - a tenant of an isolation domain can construct a mapper: the record and field types that the mapper builds for
@@ -2851,7 +2856,7 @@ Mapper mapv(DataMap);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "DUPLICATE-RECORD" && output_create_ignore_duplicates) {
                 if (info_log) {
-                    info_log("duplicate record: %y; returning %y", rec, ex.arg);
+                    info_log("duplicate record: %y; returning %y", log_mask_value(rec), log_mask_value(ex.arg));
                 }
                 return ex.arg;
             }

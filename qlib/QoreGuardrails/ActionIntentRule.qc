@@ -57,10 +57,12 @@ public namespace QoreGuardrails {
     @par Example
     @code{.py}
 GuardrailEngine engine((
-    <GuardrailRuleConfig>{"type": "action_intent", "severity": "high",
-        "params": {"block_intents": ("confirmation-required",)}},
-), {"llm_config": <LlmBackendConfig>{"mode": "http", "url": "...",
-    "model": "gpt-4o-mini"}});
+    <GuardrailRuleConfig>{
+        "type": "action_intent",
+        "severity": GS_HIGH,
+        "params": {"block_intents": ("confirmation-required",)},
+    },
+), {"llm_config": <LlmBackendConfig>{"mode": "http", "url": "...", "model": "gpt-4o-mini"}});
 hash<GuardrailResult> r = engine.evaluateInput(
     "should I delete the broken workflow?");
 # r.passed == False; r.violations[0].metadata.intent == "confirmation-required"
@@ -93,11 +95,20 @@ public class ActionIntentRule inherits AbstractGuardrailRule {
         @param llm_config required LlmBackendConfig for the classifier
             LLM call; if absent, the rule fails closed on every
             evaluation (no classifier → no safe default)
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter or intent, or an empty \c block_intents
     */
     constructor(string severity = QoreGuardrails::GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         string cr = QoreLlmUtils::ActionIntentClassifier::IntentConfirmationRequired;
         block_intents = params.block_intents ?? (cr,);
+        if (!block_intents) {
+            # an empty list would block no intent
+            throw "GUARDRAIL-CONFIG-ERROR", "action_intent rule: parameter \"block_intents\" is empty, so the rule "
+                "would block nothing; give at least one intent";
+        }
         if (llm_config) {
             llm = new QoreLlmUtils::LlmBackend(
                 cast<hash<QoreLlmUtils::LlmBackendConfig>>(llm_config));

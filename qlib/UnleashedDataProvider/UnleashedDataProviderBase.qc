@@ -334,7 +334,8 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -358,7 +359,8 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceProducts: error fetching products: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceProducts: error fetching products: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -382,7 +384,8 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceSalesOrders: error fetching sales orders: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceSalesOrders: error fetching sales orders: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -406,7 +409,8 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCreditNotes: error fetching credit notes: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCreditNotes: error fetching credit notes: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -430,7 +434,8 @@ public class UnleashedDataProviderBase inherits DataProvider::AbstractDataProvid
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceWarehouses: error fetching warehouses: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceWarehouses: error fetching warehouses: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

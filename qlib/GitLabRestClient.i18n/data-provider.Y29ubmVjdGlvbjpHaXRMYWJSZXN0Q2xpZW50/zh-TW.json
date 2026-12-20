@@ -12,8 +12,8 @@
           "message": "GitLab REST 連接"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
-          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nThis is the connection's defining option: the target URL and both OAuth2 endpoints are derived from it, and a stored URL that disagrees with it is ignored rather than allowed to decide where requests go.\n\nA bare host is given `https`.",
-          "message": "此連接所對應的 GitLab 安裝之基本 URL，例如 `https://gitlab.com` 或 `https://gitlab.example.com`。\n\n這是此連接的定義性選項：目標 URL 及兩個 OAuth2 端點皆由此推導而來，若儲存的 URL 與之不符，將被忽略而非決定請求的目標位置。\n\n僅提供主機名稱時，會使用 `https`。"
+          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nIt supplies both OAuth2 endpoints and the default API endpoint. A bare host is given `https`.",
+          "message": "此連接所對應的 GitLab 安裝之基本 URL，例如 `https://gitlab.com` 或 `https://gitlab.example.com`。\n\n它提供兩個 OAuth2 端點以及預設的 API 端點。僅提供主機名稱時，會使用 `https`。"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
           "source": "GitLab hostname",

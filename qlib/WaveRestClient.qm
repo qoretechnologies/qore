@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires(reexport) GraphQLClient >= 1.0
@@ -347,10 +347,14 @@ public class WaveRestConnection inherits RestClient::RestConnection {
         See \c ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = WaveRestClientBase::DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, name), attributes, options) {
     }
 
     #! creates the WaveRestConnection object
@@ -371,7 +375,8 @@ public class WaveRestConnection inherits RestClient::RestConnection {
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
-    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(config, attr) {
+    constructor(hash<auto> config, *hash<auto> attr) : RestConnection(RestConnection::endpointConfig(config,
+        DefaultConnectionUrl), attr) {
     }
 
     #! returns \c "wave"
@@ -420,9 +425,13 @@ public class WaveRestConnection inherits RestClient::RestConnection {
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         # update the URL immediately if necessary
-        if (update_options && url != DefaultConnectionUrl) {
+        if (!update_options) {
+            return;
+        }
+        string selected_url = RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, getName());
+        if (url != selected_url) {
             doUpdateOptions(self, {
-                "url": DefaultConnectionUrl,
+                "url": selected_url,
             });
         }
     }

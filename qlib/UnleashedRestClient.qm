@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -371,10 +371,14 @@ public class UnleashedRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultConnectionUrl, NOTHING, name), attributes, options) {
     }
 
     #! creates the UnleashedRestConnection object
@@ -403,9 +407,7 @@ public class UnleashedRestConnection inherits RestClient::RestConnection {
     /** Constructs the connection URL (Unleashed has only one API endpoint)
     */
     private static hash<auto> getConfig(hash<auto> config) {
-        return config + {
-            "url": DefaultConnectionUrl,
-        };
+        return RestConnection::endpointConfig(config, DefaultConnectionUrl);
     }
 
     #! returns \c "unleashed"

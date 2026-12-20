@@ -1,0 +1,45 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires DataProvider
+
+module ProviderIndexLookupFixture {
+    version = "1.0";
+    desc = "Recoverable provider errors during discovery";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        # The second lookup reports the same module. Neither prevents publication.
+        DataProvider::getType("qoretestlookup/one");
+        DataProvider::getType("qoretestlookup/two");
+        LookupProvider provider();
+        provider.tryGetActionOptionsFromRequestTypeWithData(1);
+        provider.tryGetActionOptionsWithOptions(<DataProviderActionInfo>{
+            "app": "LookupApp",
+            "action": "lookup",
+            "path": "/lookup",
+            "display_name": "lookup",
+            "short_desc": "lookup",
+            "desc": "lookup",
+            "action_code": DPAT_API,
+            "data_dependent_options": True,
+        });
+    };
+}
+
+class LookupProvider inherits AbstractDataProvider {
+    string getName() {
+        return "LookupPrivateMarker";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "LookupPrivateMarker"};
+    }
+
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        throw "TEST-OPTIONS", "LookupPrivateMarker";
+    }
+}

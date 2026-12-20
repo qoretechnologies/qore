@@ -12,8 +12,8 @@
           "message": "REST spojenie s GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
-          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nThis is the connection's defining option: the target URL and both OAuth2 endpoints are derived from it, and a stored URL that disagrees with it is ignored rather than allowed to decide where requests go.\n\nA bare host is given `https`.",
-          "message": "Základná URL GitLab inštancie, s ktorou sa táto pripojenie pracuje, napr. `https://gitlab.com` alebo `https://gitlab.example.com`.\n\nToto je definujúci parameter pripojenia: cieľová URL a oboje OAuth2 koncové body sú od nej odvodené, a uložená URL, ktorá sa od nej odlišuje, je ignorovaná namiesto toho, aby určovala, kam sú požiadavky odoslané.\n\nPre samostatný host je použitá `https`."
+          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nIt supplies both OAuth2 endpoints and the default API endpoint. A bare host is given `https`.",
+          "message": "Základná URL GitLab inštancie, s ktorou sa táto pripojenie pracuje, napr. `https://gitlab.com` alebo `https://gitlab.example.com`.\n\nPoskytuje oba koncové body OAuth2 aj predvolený koncový bod API. Pre samostatný host je použitá `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
           "source": "GitLab hostname",

@@ -28,7 +28,7 @@
 %requires Util >= 3.1
 %requires(reexport) HttpServerUtil >= 1.11
 %requires FileLocationHandler
-%requires Logger
+%requires Logger >= 1.3
 %requires AsyncSocketIo
 %requires HttpServerAsyncIo
 
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.10";
+    version = "1.11";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -532,6 +532,11 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_11 HttpServer 1.11
+    - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
+      are logged masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -2631,7 +2636,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             call_function(stopc, name);
         } catch (hash<ExceptionInfo> ex) {
             logErrorIntern("%y (%s): error calling stop notification closure: %s: %s: %s", name, socket_info.desc,
-                get_ex_pos(ex), ex.err, ex.desc);
+                get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -3576,7 +3581,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     # does not keep the other listener from stopping to accept connections
                     if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR" && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
                         logErrorIntern("error refusing new connections on listener %d: %s: %s: %s", sl.getID(),
-                            get_ex_pos(ex), ex.err, ex.desc);
+                            get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                     }
                 }
             }
@@ -3638,7 +3643,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 } catch (hash<ExceptionInfo> ex) {
                     if (!silent) {
                         logErrorIntern("deleted listener %d: error %s: %s: %s: %s", id, step.action, get_ex_pos(ex),
-                            ex.err, ex.desc);
+                            ex.err, log_get_masked_exception_desc(ex));
                     }
                 }
             }
@@ -3649,7 +3654,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
                     logErrorIntern("deleted listener %d: error stopping its QUIC listener: %s: %s: %s", id,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -3658,7 +3663,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         } catch (hash<ExceptionInfo> ex) {
             if (!silent) {
                 logErrorIntern("deleted listener %d: error ending its connection threads: %s: %s: %s", id,
-                    get_ex_pos(ex), ex.err, ex.desc);
+                    get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             }
         }
         listenerStoppedIntern(lid, lhash, address, name);
@@ -3702,7 +3707,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         } catch (hash<ExceptionInfo> ex) {
             controller_stop_threads.dec();
             logErrorIntern("listener %d (%y) could not be stopped after the async I/O controller stopped accepting "
-                "on it: %s: %s", l.getID(), l.getName(), ex.err, ex.desc);
+                "on it: %s: %s", l.getID(), l.getName(), ex.err, log_get_masked_exception_desc(ex));
         }
     }
     #! @endcond
@@ -3727,7 +3732,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             if (ex.err != "OBJECT-ALREADY-DELETED") {
                 try {
                     logErrorIntern("listener %d (%y) could not be stopped after the async I/O controller stopped "
-                        "accepting on it: %s: %s: %s", l.getID(), l.getName(), get_ex_pos(ex), ex.err, ex.desc);
+                        "accepting on it: %s: %s: %s", l.getID(), l.getName(), get_ex_pos(ex), ex.err,
+                            log_get_masked_exception_desc(ex));
                 } catch () {
                 }
             }
@@ -3793,7 +3799,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             } catch (hash<ExceptionInfo> ex) {
                 # no thread was started: the reservation ends here
                 endListenerStopReservation(id);
-                logErrorIntern("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err, ex.desc);
+                logErrorIntern("listener %d (%y) could not be stopped: %s: %s", id, l.getName(), ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -3849,7 +3856,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                 if (ex.err != "CONTROLLER-REMOVE-LISTENER-ERROR"
                         && ex.err != "ASYNCSOCKETIO-CANCEL-ERROR") {
                     logErrorIntern("error removing listener %s from the async I/O controller: %s: %s: %s", lid,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -3890,12 +3897,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     # best effort: the QUIC listener, which accepts no new session since the stop of this listener
                     # started, is removed from the async I/O controller in any case (qore#7690)
                     logErrorIntern("error stopping QUIC listener %d of listener %s: %s: %s: %s", quic_lid, lid,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                     try {
                         removeAsyncListener(quic_l);
                     } catch (hash<ExceptionInfo> ex1) {
                         logErrorIntern("error removing QUIC listener %d from the async I/O controller: %s: %s: %s",
-                            quic_lid, get_ex_pos(ex1), ex1.err, ex1.desc);
+                            quic_lid, get_ex_pos(ex1), ex1.err, log_get_masked_exception_desc(ex1));
                     }
                 }
             }
@@ -5205,7 +5212,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             call_function_args(\log(), args);
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpServer::log(): the error is dropped: %s: %s: %s\n", get_ex_pos(ex), ex.err,
-                ex.desc));
+                log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -5221,7 +5228,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             call_function_args(\logError(), args);
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpServer::logError(): the error is dropped: %s: %s: %s\n", get_ex_pos(ex),
-                ex.err, ex.desc));
+                ex.err, log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -5236,7 +5243,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             return isLogInfoEnabled();
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpServer::isLogInfoEnabled(): the error is dropped: %s: %s: %s\n",
-                get_ex_pos(ex), ex.err, ex.desc));
+                get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex)));
             return True;
         }
     }
@@ -5584,8 +5591,7 @@ http.setListenerLogOptionsID(0, LLO_RECV_HEADERS|LLO_SEND_HEADERS);
             }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "SOCKET-SEND-ERROR") {
-                string estr = sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
-                logErrorIntern("%s", estr);
+                logErrorIntern("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -6936,14 +6942,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # a random port: retry on a fresh port (the kernel-assigned TCP port can be taken on UDP by
                     # something else, such as the ephemeral UDP socket of a QUIC client)
                     logIntern("WARNING: paired QUIC listener bind failed, %s; retrying with a fresh random port",
-                        failure);
+                        log_mask_data(failure));
                     continue;
                 }
                 if (!random_port) {
                     # an explicit port: the caller committed to that port; we can't pick a different one behind
                     # their back
                     logIntern("ERROR: failed to bind paired QUIC listener on explicit port %s: %s", info.service,
-                        failure);
+                        log_mask_data(failure));
                     throw "HTTPSERVER-H3-BIND-ERROR",
                         sprintf("failed to bind paired HTTP/3 UDP listener on requested port %s: %s: %s",
                             info.service, h3_err, h3_desc), {"attempts": h3_failures};
@@ -6985,7 +6991,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } catch (hash<ExceptionInfo> ex) {
                 # the listener could not be started: it is not kept registered and counted, and its paired QUIC
                 # listener and Alt-Svc entry are removed with it (qore#7436)
-                logIntern("ERROR: listener %d could not be started: %s: %s", id, ex.err, ex.desc);
+                logIntern("ERROR: listener %d could not be started: %s: %s", id, ex.err,
+                    log_get_masked_exception_desc(ex));
                 removeFailedListener(l, id, effective_sock, info.name);
                 rethrow;
             }
@@ -7014,7 +7021,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 listenerStarted(id, l.getListenerSocketInfo());
             } catch (hash<ExceptionInfo> ex) {
                 logErrorIntern("error in listenerStarted() notification for listener %d (%s): %s: %s", id,
-                    l.getListenerSocketInfo().desc, ex.err, ex.desc);
+                    l.getListenerSocketInfo().desc, ex.err, log_get_masked_exception_desc(ex));
             }
 
             return l;
@@ -7045,7 +7052,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             l.stop();
         } catch (hash<ExceptionInfo> ex) {
             logErrorIntern("could not stop listener %d after its setup failed: %s: %s: %s", id, get_ex_pos(ex), ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
         }
         if (!l.isStopped()) {
             try {
@@ -7264,14 +7271,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
                 errmap{bind ?* "unknown"} = errstr;
                 if (ex.err != "HTTPLISTENER-BIND-ERROR" && ex.err != "SOCKET-BIND-ERROR") {
-                    logErrorIntern("add listener %s", errstr);
+                    logErrorIntern("add listener %s", log_mask_data(errstr));
                     # the listeners already started for the other addresses of the same add are stopped: a failed
                     # add leaves no listener running (qore#7430)
                     stopAddedListeners(rv);
                     rethrow;
                 }
 
-                logIntern("cannot add listener on %s", errstr);
+                logIntern("cannot add listener on %s", log_mask_data(errstr));
             }
         }
 
@@ -7297,7 +7304,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 l.stop();
             } catch (hash<ExceptionInfo> ex) {
                 logErrorIntern("could not stop listener %d after a failed add: %s: %s: %s", h.id, get_ex_pos(ex),
-                    ex.err, ex.desc);
+                    ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -7645,7 +7652,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         if (ex.err != "HTTP-BODY-ENCODING-ERROR") {
                             rethrow;
                         }
-                        logErrorToListener(listener, "%s: from %s", ex.desc, cx."peer-info".address_desc);
+                        logErrorToListener(listener, "%s: from %s", log_get_masked_exception_desc(ex),
+                            cx."peer-info".address_desc);
                         cx.close = True;
                         if (async_response_out) {
                             async_response_out = buildAsyncErrorResponse(400, ex.desc, cx, listener, s,
@@ -7687,7 +7695,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     if (ex.err != "HTTP-BODY-ENCODING-ERROR") {
                         rethrow;
                     }
-                    logErrorToListener(listener, "%s: from %s", ex.desc, cx."peer-info".address_desc);
+                    logErrorToListener(listener, "%s: from %s", log_get_masked_exception_desc(ex),
+                        cx."peer-info".address_desc);
                     cx.close = True;
                     sendRequestError(listener, \cx, s, 400, ex.desc, NOTHING, NOTHING, cx."response-encoding",
                         hdr.method == "HEAD");
@@ -7745,9 +7754,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } catch (hash<ExceptionInfo> ex) {
                 string etxt = sprintf("error reading body in %s (Content-Length: %d): %s: %s", hdr.method,
                     content_length, ex.err, ex.desc);
-                string str = sprintf("%s: received from %s via %s (header: %y)", etxt,
+                # the log message masks the credentials that the exception can carry; the response keeps its text
+                # (qore#9272)
+                logErrorToListener(listener, "error reading body in %s (Content-Length: %d): %s: %s: received from "
+                    "%s via %s (header: %y)", hdr.method, content_length, ex.err, log_get_masked_exception_desc(ex),
                     cx."peer-info".address_desc, cx."socket-info".address_desc, maskLogValue(hdr));
-                logErrorToListener(listener, "%s", str);
                 cx.close = True;
                 sendRequestError(listener, \cx, s, 400, etxt, NOTHING, NOTHING, cx."response-encoding",
                     hdr.method == "HEAD");
@@ -7908,8 +7919,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         } catch (hash<ExceptionInfo> ex) {
             # log the error
             string desc = "error clearing request context data: " + (!debug
-                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                : get_exception_string(ex));
+                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                : log_get_masked_exception_string(ex));
             desc += sprintf(": received from %s", cx."peer-info".address_desc);
             logErrorToListener(listener, "%s", desc);
         }
@@ -8204,8 +8215,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     string desc = sprintf("Handler %y preprocessing error from %s: ", cx.handler_name,
                         cx."peer-info".address_desc) + (
                             !debug
-                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                                : get_exception_string(ex)
+                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                                : log_get_masked_exception_string(ex)
                         );
                     logErrorToListener(listener, "%s", desc);
                     ah = <HttpResponseInfo>{
@@ -8242,8 +8253,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         string desc = sprintf("Handler %y authentication error from %s: ", cx.handler_name,
                             cx."peer-info".address_desc) + (
                                 !debug
-                                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                                    : get_exception_string(ex)
+                                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                                    : log_get_masked_exception_string(ex)
                             );
                         logErrorToListener(listener, "%s", desc);
                         ah = <HttpResponseInfo>{
@@ -8557,6 +8568,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             }
 
             string str = sprintf("handler: %s: %s", cx.handler_name, desc);
+            # the log message masks the credentials that the exception can carry; the response keeps its text
+            # (qore#9272)
+            string log_str = sprintf("handler: %s: %s", cx.handler_name, !debug
+                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                : log_get_masked_exception_string(ex));
 
             if (ex.err == "ENCODING-CONVERSION-ERROR") {
                 s.setEncoding("utf8");
@@ -8586,7 +8602,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 if (async_response_out) {
                     async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
                 }
-                logHandlerException(listener, cx, ex, str);
+                logHandlerException(listener, cx, ex, log_str);
                 return;
             }
             # a response that the handler sent through the socket of its HTTP/1.x request, or a part of it: the server
@@ -8598,7 +8614,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     : (!is_multiplexed && request_helper.handler_sock && request_helper.h1_state)) {
                 cx."response-sent" = True;
                 cx.close = True;
-                logHandlerException(listener, cx, ex, str);
+                logHandlerException(listener, cx, ex, log_str);
                 return;
             }
             # a chunked body that the socket of the request did not read to its end: the rest of it is not read as the
@@ -8649,7 +8665,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else {
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
-            logHandlerException(listener, cx, ex, str);
+            logHandlerException(listener, cx, ex, log_str);
         }
     }
 
@@ -8671,7 +8687,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             }, \cx, hdr, head, \async_response_out);
         } catch (hash<ExceptionInfo> ex) {
             logErrorToListener(listener, "cid %d: the error response for handler %y could not be sent: %s: %s",
-                cx.id, cx.handler_name, ex.err, ex.desc);
+                cx.id, cx.handler_name, ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -8823,7 +8839,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     rv.sse_source.stop();
                 } catch (hash<ExceptionInfo> ex) {
                     logErrorToListener(listener, "cid %d: the refused SSE event source of handler %y could not be "
-                        "stopped: %s", cx.id, cx.handler_name, get_exception_string(ex));
+                        "stopped: %s", cx.id, cx.handler_name, log_get_masked_exception_string(ex));
                 }
             }
             if (is_sse_stream) {
@@ -8889,7 +8905,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             }
         } catch (hash<ExceptionInfo> ex) {
             logErrorToListener(listener, "cid %d: handler %y: the response filter failed: %s", cx.id,
-                cx.handler_name, get_exception_string(ex));
+                cx.handler_name, log_get_masked_exception_string(ex));
         }
         if (!frv) {
             # the filter did not give a response: the one it was given is not sent
@@ -8923,7 +8939,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 rv.sse_source.stop();
             } catch (hash<ExceptionInfo> ex) {
                 logErrorToListener(listener, "cid %d: the SSE event source of handler %y could not be stopped: %s",
-                    cx.id, cx.handler_name, get_exception_string(ex));
+                    cx.id, cx.handler_name, log_get_masked_exception_string(ex));
             }
         }
         if (!frv.after_send) {
@@ -9043,7 +9059,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     rv.sse_source.stop();
                 } catch (hash<ExceptionInfo> ex) {
                     logErrorToListener(listener, "cid %d: the unused SSE event source of handler %y could not be "
-                        "stopped: %s", cx.id, cx.handler_name, get_exception_string(ex));
+                        "stopped: %s", cx.id, cx.handler_name, log_get_masked_exception_string(ex));
                 }
             }
 
@@ -9343,13 +9359,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             after_send.notify(False);
         }
 
+        # the log messages of a handler, such as the text of an error, can carry credentials: they are masked
+        # (qore#9272)
         if (rv.log)
             logToListener(listener, "cid %d: %s (from %s): %s", cx.id, cx.handler_name, cx."peer-info".address_desc,
-            rv.log);
+                maskLogValue(rv.log));
         if (rv.errlog)
             logErrorToListener(listener, "cid %d: %s (from %s): %s", cx.id, cx.handler_name,
-            cx."peer-info".address_desc,
-                rv.errlog);
+                cx."peer-info".address_desc, maskLogValue(rv.errlog));
 
         if (!rv.close && rv.user_state) {
             cx.user_state += rv.user_state;
@@ -9485,8 +9502,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 "remote", cx.id, proto_label, cx.handler_name);
                         } else {
                             string desc = !debug
-                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                                : get_exception_string(ex);
+                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                                : log_get_masked_exception_string(ex);
                             logErrorToListener(listener, "cid %d: error in %s extended CONNECT handler %y: %s",
                                 cx.id, proto_label, cx.handler_name, desc);
                         }
@@ -9742,8 +9759,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                 cx.id, cx.handler_name);
                         } else {
                             string desc = !debug
-                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                                : get_exception_string(ex);
+                                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                                : log_get_masked_exception_string(ex);
                             logErrorToListener(listener, "cid %d: error in dedicated socket handler %y: %s", cx.id,
                                 cx.handler_name, desc);
                         }
@@ -9847,7 +9864,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 } catch (hash<ExceptionInfo> ex) {
                     if (l) {
                         logErrorToListener(l, "dedicated socket %y: error deregistering the WebSocket connection of "
-                            "handler %y: %s: %s", sock_id, handler_name, ex.err, ex.desc);
+                            "handler %y: %s: %s", sock_id, handler_name, ex.err, log_get_masked_exception_desc(ex));
                     }
                 }
             }
@@ -10026,7 +10043,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             cast<HttpServer::AbstractHttpSocketHandlerInterface>(handler).deregisterConnection(cid);
         } catch (hash<ExceptionInfo> ex) {
             logErrorToListener(listener, "cid %d: error deregistering SSE connection %y of handler %y: %s",
-                cx.id, cid, cx.handler_name, get_exception_string(ex));
+                cx.id, cid, cx.handler_name, log_get_masked_exception_string(ex));
         }
     }
 
@@ -10238,7 +10255,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sse_conn.notifyPeerClosed();
                     } catch (hash<ExceptionInfo> ex1) {
                         logErrorToListener(listener, "cid %d: error closing SSE connection %y of handler %y: %s",
-                            cx.id, cid, cx.handler_name, get_exception_string(ex1));
+                            cx.id, cid, cx.handler_name, log_get_masked_exception_string(ex1));
                     }
                     # The setter can also invoke the callback synchronously and then throw.
                     stream_end();
@@ -10267,7 +10284,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     request_helper.setDedicated();
                 }
                 logErrorToListener(listener, "cid %d: error setting up %s SSE connection for handler %y: %s: %s",
-                    cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err, ex.desc);
+                    cx.id, sse_is_http3 ? "HTTP/3" : "HTTP/2", cx.handler_name, ex.err,
+                        log_get_masked_exception_desc(ex));
             }
         } else if (async_response_out) {
             # HTTP/1.x SSE path — use the poll-op state machine in the
@@ -10314,7 +10332,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         sse_hdr + {"Connection": "close"});
                 } catch (hash<ExceptionInfo> ex) {
                     logErrorToListener(listener, "cid %d: error sending the header of the event stream of handler %y: "
-                        "%s: %s", cx.id, cx.handler_name, ex.err, ex.desc);
+                        "%s: %s", cx.id, cx.handler_name, ex.err, log_get_masked_exception_desc(ex));
                     deregisterSseConnection(listener, handler, cx, cid);
                     cx.close = True;
                     async_response_out = <HttpAsyncResponseInfo>{"close": True, "sent": True};
@@ -10390,9 +10408,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             } catch (hash<ExceptionInfo> ex) {
                 logErrorToListener(listener, "cid %d: error setting up async SSE connection for handler %y: %s: %s",
-                    cx.id, cx.handler_name, ex.err, ex.desc);
+                    cx.id, cx.handler_name, ex.err, log_get_masked_exception_desc(ex));
                 logViaHandlerIfPossible(handler, cx.id, sprintf("error setting up the event stream: %s: %s", ex.err,
-                    ex.desc));
+                    log_get_masked_exception_desc(ex)));
                 if (close_cb_registered) {
                     # when server_header is set, async_response_out is replaced below so the controller never
                     # receives poll_op; take and run its close callback here (one-shot), guarding both the take
@@ -10406,7 +10424,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         } catch (hash<ExceptionInfo> ex1) {
                             logErrorToListener(listener,
                                 "cid %d: error closing SSE connection %y of handler %y: %s",
-                                cx.id, cid, cx.handler_name, get_exception_string(ex1));
+                                cx.id, cid, cx.handler_name, log_get_masked_exception_string(ex1));
                         }
                     }
                 } else {
@@ -10529,7 +10547,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     sse_handler.deregisterConnection(cid);
                 } catch (hash<ExceptionInfo> ex) {
                     Priv::ListenerLog::logError(listener, "cid %s: error deregistering SSE connection: %s", cid,
-                        get_exception_string(ex));
+                        log_get_masked_exception_string(ex));
                 }
             }
             if (run) {
@@ -11514,7 +11532,9 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 "request_hold": serv,
             };
         } catch (hash<ExceptionInfo> ex) {
-            logErrorIntern("inline handler %s: %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"), get_ex_pos(ex), ex.err, ex.desc);
+            # the log message masks the credentials that the exception can carry (qore#9272)
+            logErrorIntern("inline handler %s: %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"), get_ex_pos(ex), ex.err,
+                log_get_masked_exception_desc(ex));
             # the error response has the handler's error and its description: not sent without the filter when a
             # response filter was set while the handler answered (qore#9253)
             if (serv && serv.hasResponseFilter()) {
@@ -11652,10 +11672,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     lstr += sprintf("'%s'", bstr);
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err == "INVALID-ENCODING") {
-                        lstr += sprintf("error logging msg body: %s: %s", ex.err, ex.desc);
+                        lstr += sprintf("error logging msg body: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                         string etxt = !serv.getDebug()
-                            ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                            : get_exception_string(ex);
+                            ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                            : log_get_masked_exception_string(ex);
                         string str = sprintf("%s: received from %s via %s", etxt, info.address_desc,
                             socket_info.address_desc);
                         logErrorIntern("%s", str);
@@ -12565,7 +12585,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
                     logErrorIntern("error closing the dedicated connections of listener %d: %s: %s: %s", id,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
             try {
@@ -12573,7 +12593,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
                     logErrorIntern("error stopping the streaming handlers of listener %d: %s: %s: %s", id,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
             stopPhase(drainWait(silent) ? "drain-ended" : "drain-timeout");
@@ -12595,7 +12615,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
                     logErrorIntern("error stopping the QUIC listener %d of listener %d: %s: %s: %s", partner.getID(),
-                        id, get_ex_pos(ex), ex.err, ex.desc);
+                        id, get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -12630,7 +12650,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         } catch (hash<ExceptionInfo> ex) {
             if (!silent) {
                 logErrorIntern("error closing the socket of listener %d: %s: %s: %s", id, get_ex_pos(ex), ex.err,
-                    ex.desc);
+                    log_get_masked_exception_desc(ex));
             }
         }
 
@@ -12644,7 +12664,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
                     logErrorIntern("error closing the dedicated connections of listener %d: %s: %s: %s", id,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
 
@@ -12662,7 +12682,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     handler.stop(id);
                 } catch (hash<ExceptionInfo> ex) {
                     if (!silent) {
-                        logErrorIntern("error stopping handler on listener %d: %s: %s", id, ex.err, ex.desc);
+                        logErrorIntern("error stopping handler on listener %d: %s: %s", id, ex.err,
+                            log_get_masked_exception_desc(ex));
                     }
                 }
             }
@@ -12714,7 +12735,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             try {
                 call_function(stopc, name);
             } catch (hash<ExceptionInfo> ex) {
-                logErrorIntern("error calling stop notification closure: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+                logErrorIntern("error calling stop notification closure: %s: %s: %s", get_ex_pos(ex), ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
 
@@ -12758,7 +12780,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 return;
             }
             if (!silent) {
-                logErrorIntern("listener %d: error %s: %s: %s: %s", id, action, get_ex_pos(ex), ex.err, ex.desc);
+                logErrorIntern("listener %d: error %s: %s: %s: %s", id, action, get_ex_pos(ex), ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -12843,7 +12866,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             } catch (hash<ExceptionInfo> ex) {
                 if (!silent) {
                     logErrorIntern("listener %d: error starting the drain of listener %d: %s: %s: %s", id, sl.id,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -12871,7 +12894,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 rv = False;
                 if (!silent) {
                     logErrorIntern("listener %d: error waiting for the drain of listener %d: %s: %s: %s", id, sl.id,
-                        get_ex_pos(ex), ex.err, ex.desc);
+                        get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -12889,7 +12912,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         } catch (hash<ExceptionInfo> ex) {
             if (!silent) {
                 logErrorIntern("error closing the connections of listener %d: %s: %s: %s", id, get_ex_pos(ex), ex.err,
-                    ex.desc);
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -12904,7 +12927,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         } catch (hash<ExceptionInfo> ex) {
             if (!silent) {
                 logErrorIntern("error waiting for the requests of listener %d: %s: %s: %s", id, get_ex_pos(ex), ex.err,
-                    ex.desc);
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -13022,8 +13045,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         string lstr = sprintf("ERROR: %s: Could not send response: %s",
             getResponseLogString(cx, rv."code", rv.chunked_body ?? rv.body, rv.hdr),
             !serv.getDebug()
-                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                : get_exception_string(ex));
+                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                : log_get_masked_exception_string(ex));
         logIntern("%s", lstr);
 
         if (log_send_headers) {
@@ -13153,7 +13176,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             call_function_args(\log(), args);
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpListener::log(): the error is dropped: %s: %s: %s\n", get_ex_pos(ex), ex.err,
-                ex.desc));
+                log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -13169,7 +13192,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             call_function_args(\logError(), args);
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpListener::logError(): the error is dropped: %s: %s: %s\n", get_ex_pos(ex),
-                ex.err, ex.desc));
+                ex.err, log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -13184,7 +13207,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             return isLogInfoEnabled();
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpListener::isLogInfoEnabled(): the error is dropped: %s: %s: %s\n",
-                get_ex_pos(ex), ex.err, ex.desc));
+                get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex)));
             return True;
         }
     }
@@ -13220,7 +13243,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
             } catch (hash<ExceptionInfo> ex) {
                 if (log_error) {
-                    log_error("error closing dedicated connections: %s: %s", ex.err, ex.desc);
+                    log_error("error closing dedicated connections: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -13232,7 +13255,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 h.waitForConnectionsClosed(deadline, lid);
             } catch (hash<ExceptionInfo> ex) {
                 if (log_error) {
-                    log_error("error waiting for dedicated connections to close: %s: %s", ex.err, ex.desc);
+                    log_error("error waiting for dedicated connections to close: %s: %s", ex.err,
+                        log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -13351,7 +13375,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             try {
                 handler.stop(id);
             } catch (hash<ExceptionInfo> ex) {
-                logIntern("signalHandlersToStop: error stopping handler: %s: %s", ex.err, ex.desc);
+                logIntern("signalHandlersToStop: error stopping handler: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -14167,7 +14192,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     response.hdr ?? {}, response.body);
             }
         } catch (hash<ExceptionInfo> ex) {
-            logIntern("ERROR: Failed to send response synchronously: %s: %s", ex.err, ex.desc);
+            logIntern("ERROR: Failed to send response synchronously: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
             if (after_send) {
                 after_send.notify(False);
             }
@@ -14623,7 +14649,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 # the session's thread runs no dispatch of the server's controller (its dispatch was ended): the
                 # request is not run without the loan, as a stop of the server in it would wait for this thread
                 logErrorIntern("cid %d: the dispatch of the persistent session's thread cannot be lent: %s: %s; the "
-                    "request for another handler is refused and the connection is closed", cx.id, ex.err, ex.desc);
+                    "request for another handler is refused and the connection is closed", cx.id, ex.err,
+                        log_get_masked_exception_desc(ex));
                 sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
                 return;
             }
@@ -14648,7 +14675,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (!submitted) {
             logErrorIntern("cid %d: a request for another handler than the persistent session's cannot run on a thread "
                 "of its own%s; it is refused and the connection is closed", cx.id,
-                submit_ex ? ": " + get_exception_string(submit_ex) : "");
+                submit_ex ? ": " + log_get_masked_exception_string(submit_ex) : "");
             sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
             return;
         }
@@ -14656,7 +14683,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (result.ex) {
             hash<ExceptionInfo> ex = result.ex;
             logErrorIntern("cid %d: a request for another handler than the persistent session's failed; the connection "
-                "is closed: %s", cx.id, get_exception_string(ex));
+                "is closed: %s", cx.id, log_get_masked_exception_string(ex));
             if (!result.sent && s.isOpen()) {
                 if (ex.err == "HTTP-REQUEST-NOT-RUN") {
                     sendOtherHandlerError(s, \cx, 503, "Service Unavailable");
@@ -14682,7 +14709,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 "cx": cx,
             });
         } catch (hash<ExceptionInfo> ex) {
-            logErrorIntern("cid %d: the error response could not be sent: %s: %s", cx.id, ex.err, ex.desc);
+            logErrorIntern("cid %d: the error response could not be sent: %s: %s", cx.id, ex.err,
+                log_get_masked_exception_desc(ex));
         }
     }
 
@@ -14734,7 +14762,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     } catch (hash<ExceptionInfo> ex) {
                         listener.logErrorIntern("cid %d: the release of the thread resources of a request for %y "
                             "raised an exception: %s", rcx.id, rcx.handler_name ?? "<no handler>",
-                            get_exception_string(ex));
+                            log_get_masked_exception_string(ex));
                     }
                 }
                 hash<auto> wcx = rcx;
@@ -15012,8 +15040,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             }
         } catch (hash<ExceptionInfo> ex) {
             string etxt = !serverDebug()
-                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                : get_exception_string(ex);
+                ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                : log_get_masked_exception_string(ex);
             logErrorIntern("cid %d: queued persistent handler error: %s", cx.id, etxt);
             # Drain any requests routed onto the persistent queue between
             # the last pq.get() and this error.  Without this drain, a
@@ -15106,8 +15134,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 }
             } catch (hash<ExceptionInfo> ex) {
                 string etxt = !serverDebug()
-                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc)
-                    : get_exception_string(ex);
+                    ? sprintf("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex))
+                    : log_get_masked_exception_string(ex);
                 logErrorIntern("cid %d: error processing orphaned request: %s", cx.id,
                     etxt);
             }
@@ -18874,7 +18902,8 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
-        log(LoggerLevel::ERROR, "async I/O error for %y: %s: %s", sock.uniqueHash(), ex.err, ex.desc);
+        log(LoggerLevel::ERROR, "async I/O error for %y: %s: %s", sock.uniqueHash(), ex.err,
+            log_get_masked_exception_desc(ex));
         try {
             sock.close();
         } catch () {
@@ -18943,7 +18972,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         } catch (hash<ExceptionInfo> ex) {
             # a logging failure is not the target's (see above); debug runs show it
             @debug(stderr.printf("HttpServerNativeAsyncTarget::log(): the error of the logger is dropped: %s: %s: %s\n",
-                get_ex_pos(ex), ex.err, ex.desc));
+                get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex)));
         }
     }
 }
@@ -19084,7 +19113,7 @@ class ResponseAfterSendNotifier {
             background c();
         } catch (hash<ExceptionInfo> ex) {
             Priv::ListenerLog::logError(listener, "cid %d: %s: cannot call the after_send callback: %s: %s", cx.id,
-                cx.handler_name, ex.err, ex.desc);
+                cx.handler_name, ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -19134,7 +19163,7 @@ class ResponseAfterSendNotifier {
             }
         } catch (hash<ExceptionInfo> ex) {
             Priv::ListenerLog::logError(listener, "cid %d: %s: error in after_send callback: %s", cx.id,
-                cx.handler_name, get_exception_string(ex));
+                cx.handler_name, log_get_masked_exception_string(ex));
         }
     }
 }
@@ -19177,7 +19206,7 @@ class ListenerLog {
             call_object_method_args(listener, method, args);
         } catch (hash<ExceptionInfo> ex) {
             @debug(stderr.printf("HttpListener::%s(): the error is dropped: %s: %s: %s\n", method, get_ex_pos(ex),
-                ex.err, ex.desc));
+                ex.err, log_get_masked_exception_desc(ex)));
         }
     }
 }
@@ -19283,7 +19312,7 @@ class SseEventSourceRun {
             src.start(stream);
         } catch (hash<ExceptionInfo> ex) {
             Priv::ListenerLog::logError(listener, "cid %s: the SSE event source of handler %y failed to start; "
-                "closing the stream: %s", cid, handler_name, get_exception_string(ex));
+                "closing the stream: %s", cid, handler_name, log_get_masked_exception_string(ex));
             stream.close();
         }
     }
@@ -19342,7 +19371,7 @@ class SseEventSourceRun {
             src.stop();
         } catch (hash<ExceptionInfo> ex) {
             Priv::ListenerLog::logError(listener, "cid %s: the SSE event source of handler %y could not be "
-                "stopped: %s", cid, handler_name, get_exception_string(ex));
+                "stopped: %s", cid, handler_name, log_get_masked_exception_string(ex));
         }
     }
 }
@@ -19482,7 +19511,7 @@ class UpgradeHandoffGuard {
             }
         } catch (hash<ExceptionInfo> ex) {
             ListenerLog::logError(listener, "cid %s: %s of handler %y raised an error, which is ignored: %s: %s: %s",
-                cx.id, step, cx.handler_name, get_ex_pos(ex), ex.err, ex.desc);
+                cx.id, step, cx.handler_name, get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
         }
     }
 }

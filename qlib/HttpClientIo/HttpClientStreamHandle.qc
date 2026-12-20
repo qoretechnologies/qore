@@ -762,7 +762,8 @@ public class HttpClientStreamHandle {
                 cb();
             } catch (hash<ExceptionInfo> ex) {
                 if (logger) {
-                    logger.error("the callback of a submitted request raised an exception: %s: %s", ex.err, ex.desc);
+                    logger.error("the callback of a submitted request raised an exception: %s: %s", ex.err,
+                        log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -834,7 +835,8 @@ public class HttpClientStreamHandle {
             conn.cancelRequest(stream_id);
         } catch (hash<ExceptionInfo> ex) {
             # a cancel that does not reach the peer leaves it streaming into a stream nobody is reading
-            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err, ex.desc);
+            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err,
+                log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1458,7 +1460,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
                 dbg_before_ready_check_hook(conn);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "the before-ready-check test hook raised an exception: %s",
-                    get_exception_string(ex));
+                    log_get_masked_exception_string(ex));
             }
         }
         # Wait for connection to become ready
@@ -2095,7 +2097,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             } catch (hash<ExceptionInfo> ex) {
                 # a cancel that does not reach the peer leaves it streaming into a stream
                 # nobody is reading; report it rather than hiding it at DEBUG
-                log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", sid, ex.err, ex.desc);
+                log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", sid, ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
         # Note: cancelRequest() above rejects the Promise in the poll operation,
@@ -2924,7 +2927,8 @@ while (exists (auto item = q.get())) {
             try {
                 dbg_read_wait_hook();
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s", get_exception_string(ex));
+                log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s",
+                    log_get_masked_exception_string(ex));
             }
         }
     }
@@ -2945,7 +2949,8 @@ while (exists (auto item = q.get())) {
         try {
             dbg_before_submit_hook(conn);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "the before-submit test hook raised an exception: %s", get_exception_string(ex));
+            log(LoggerLevel::ERROR, "the before-submit test hook raised an exception: %s",
+                log_get_masked_exception_string(ex));
         }
     }
 

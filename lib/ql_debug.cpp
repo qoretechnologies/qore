@@ -88,6 +88,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_CancellationScope.h"
 #include "qore/intern/AbstractIteratorHelper.h"
@@ -2414,6 +2415,110 @@ static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeC
 #else
     return -1;
 #endif
+}
+
+//! Arms a hold of the retirement or free of declarations at a point for a thread, once (issue #8442)
+/** The points (QoreTypeRetirementHoldPoint): 0: a retirement after the declaration was marked retired, before its
+    purge; 1: after its purge, before its derived types are orphaned; 2: after they are orphaned, before the
+    declarations that they name are recorded; 3: the orphaning of derived types from declarations whose retirement
+    took its record, before it orphans them; 4: a free of retired declarations after it read its candidates, before
+    it reads the epochs of the threads; 5: the hand-off of derived types made immortal after it orphaned them, before
+    it records them; 6: the hand-off at its start, before it publishes its epoch.  \a tid 0 holds any thread.
+    Returns false for an unknown point.
+*/
+static QoreValue f_dbg_type_retirement_hold_arm(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_type_dbg_retirement_hold_arm(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        static_cast<int>(HARD_QORE_VALUE_INT(params, 1)));
+#else
+    return false;
+#endif
+}
+
+//! Waits until a thread is held at a point armed by dbg_type_retirement_hold_arm(); returns false on timeout
+//! (issue #8442)
+/** The calling thread is not quiescent: it holds the free of retired declarations back, and runs no free when the
+    wait ends, which could do what the held thread is held in
+*/
+static QoreValue f_dbg_type_retirement_hold_wait(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_type_dbg_retirement_hold_wait(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        HARD_QORE_VALUE_INT(params, 1));
+#else
+    return false;
+#endif
+}
+
+//! Releases the thread held at a point and disarms it; with a timeout > 0, waits until the thread completed what the
+//! point guards (point 4: the free returned), and returns false on timeout (issue #8442)
+/** With a timeout, the calling thread is quiescent from before the release until the wait ends: it does not hold the
+    free back; without one, it is not quiescent and runs no free, which could do what the released thread does
+*/
+static QoreValue f_dbg_type_retirement_hold_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    int64 done_timeout_ms = HARD_QORE_VALUE_INT(params, 1);
+    std::optional<QoreTypeQuiescentWaitHelper> qwh;
+    if (done_timeout_ms > 0) {
+        qwh.emplace();
+    }
+    return qore_type_dbg_retirement_hold_release(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        done_timeout_ms);
+#else
+    return false;
+#endif
+}
+
+//! Sets whether the declarations that a Program makes from now on are mortal bases of derived types (issue #8442)
+/** With False, the derived types built on them are kept until library cleanup and orphaned when they are retired, as
+    those of a Program that an embedder creates without Program::constructor()
+*/
+static QoreValue f_dbg_program_set_deletable_decls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    const QoreObject* obj = get_hard_value_param(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    qore_program_private::get(**pgm)->deletable_decls.store(get_hard_value_param(params, 1).getAsBool(),
+        std::memory_order_release);
+#endif
+    return QoreValue();
+}
+
+//! Deletes an object with the calling thread quiescent, as a thread outside Qore code does (issue #8442)
+/** A Program deleted so retires its declarations in a thread that has no published type epoch
+*/
+static QoreValue f_dbg_type_delete_quiescent(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreObject* obj = const_cast<QoreObject*>(get_hard_value_param(params, 0).get<const QoreObject>());
+    QoreDbgNoTypeEpochHelper no_epoch;
+    obj->doDelete(xsink);
+#endif
+    return QoreValue();
+}
+
+//! Returns, for each class, hashdecl and enum spec of the value's type and of the element types of its complex specs
+//! (one level), whether it names a tombstone (issue #8442)
+/** The declarations are compared, not read: a spec that names neither a tombstone nor a live declaration is found
+    without reading freed memory.  The element types must be derived types (ex: the union of list<union<A, B>>)
+*/
+static QoreValue f_dbg_type_decl_spec_tombstones(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> l(new QoreListNode(boolTypeInfo), xsink);
+#ifdef DEBUG
+    std::vector<bool> tombs;
+    qore_type_dbg_decl_spec_tombstones(get_param_value(params, 0).getFullTypeInfo(), tombs);
+    for (bool t : tombs) {
+        l->push(t, xsink);
+    }
+#endif
+    return l.release();
 }
 
 //! Returns the number of frames of the calling thread that hold a type read through a derived type (issue #6419)
@@ -61670,6 +61775,22 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_type_retirement_hold_arm", f_dbg_type_retirement_hold_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_type_retirement_hold_wait", f_dbg_type_retirement_hold_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_type_retirement_hold_release", f_dbg_type_retirement_hold_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "done_timeout_ms");
+    qns.addBuiltinVariant("dbg_program_set_deletable_decls", f_dbg_program_set_deletable_decls, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_type_delete_quiescent", f_dbg_type_delete_quiescent, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    qns.addBuiltinVariant("dbg_type_decl_spec_tombstones", f_dbg_type_decl_spec_tombstones, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, autoTypeInfo, QORE_PARAM_NO_ARG, "value");
     qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

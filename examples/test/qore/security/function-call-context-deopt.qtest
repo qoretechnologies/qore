@@ -28,7 +28,9 @@ class FunctionCallContextDeoptTest inherits QUnit::Test {
             "T-deopt-module-function: Lib::frames:M Lib::viaStatic:M libs:T <anonymous closure>:host HostCls::run:host",
             "T-deopt-register: granted",
             "T-deopt-checks: sandboxed=False registration=True process=False database=False terminal=True restricted=False",
-            "TS-deopt-module-function: Lib::frames:M Lib::viaStatic:M libs:TS <anonymous closure>:host HostCls::run:host",
+            # library code acting for the sandboxed Program sees only the Programs of its own frames (qore#9255)
+            "TS-deopt-module-function: Lib::frames:other Lib::viaStatic:other libs:TS <anonymous closure>:TS "
+                + "HostCls::run:other",
             "TS-deopt-register: SANDBOX-REGISTRATION-ERROR",
             "TS-deopt-checks: sandboxed=True registration=False process=False database=False terminal=True restricted=True",
         );

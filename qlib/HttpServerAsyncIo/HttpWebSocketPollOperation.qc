@@ -565,7 +565,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         } catch (hash<ExceptionInfo> ex) {
             if (log_handler) {
                 try {
-                    log_handler.logError("WebSocket poll operation release error: %s", get_exception_string(ex));
+                    log_handler.logError("WebSocket poll operation release error: %s",
+                        log_get_masked_exception_string(ex));
                 } catch () {
                 }
             }
@@ -671,7 +672,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 if (handler) {
                     try {
                         handler.logError("frame processing error: %s",
-                            get_exception_string(ex));
+                            log_get_masked_exception_string(ex));
                     } catch () {}
                 }
             }
@@ -749,7 +750,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             try {
                 log_handler.logError("WebSocket connection failed: its received frames could not be processed");
                 if (close_err) {
-                    log_handler.logError("WebSocket connection failure error: %s", get_exception_string(close_err));
+                    log_handler.logError("WebSocket connection failure error: %s",
+                        log_get_masked_exception_string(close_err));
                 }
             } catch () {
             }
@@ -759,7 +761,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         } catch (hash<ExceptionInfo> ex) {
             if (log_handler) {
                 try {
-                    log_handler.logError("WebSocket connection failure error: %s", get_exception_string(ex));
+                    log_handler.logError("WebSocket connection failure error: %s", log_get_masked_exception_string(ex));
                 } catch () {
                 }
             }
@@ -790,7 +792,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         } catch (hash<ExceptionInfo> ex) {
             if (log_handler) {
                 try {
-                    log_handler.logError("WebSocket connection destructor error: %s", get_exception_string(ex));
+                    log_handler.logError("WebSocket connection destructor error: %s",
+                        log_get_masked_exception_string(ex));
                 } catch () {
                 }
             }
@@ -834,7 +837,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 if (handler) {
                     try {
                         handler.logError("frame processing error: %s",
-                            get_exception_string(ex));
+                            log_get_masked_exception_string(ex));
                     } catch () {}
                 }
             }
@@ -979,7 +982,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
             }
             if (handler) {
                 try {
-                    handler.logError("gotRawMessage() error: %s", get_exception_string(ex));
+                    handler.logError("gotRawMessage() error: %s", log_get_masked_exception_string(ex));
                 } catch () {}
             }
         }
@@ -1084,19 +1087,19 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 }
                 # a text message that is not valid UTF-8 (qore#6554): RFC 6455 section 8.1
                 if (ex.err == "WEBSOCKET-INVALID-PAYLOAD") {
-                    logMessageFailure(sprintf("WebSocket message rejected: %s", ex.desc));
+                    logMessageFailure(sprintf("WebSocket message rejected: %s", log_get_masked_exception_desc(ex)));
                     sendClose(WSCC_InvalidData, "Invalid UTF-8 in a text message");
                     return;
                 }
                 if (ex.err == "WEBSOCKET-MESSAGE-TOO-BIG") {
-                    logMessageFailure(sprintf("WebSocket message rejected: %s", ex.desc));
+                    logMessageFailure(sprintf("WebSocket message rejected: %s", log_get_masked_exception_desc(ex)));
                     sendClose(WSCC_MessageTooBig, "Message too big");
                     return;
                 }
                 # any other exception of a transform fails the connection, as the payload is the peer's: 1007 for
                 # WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
                 logMessageFailure(sprintf("an extension failed to process a message received; closing the "
-                    "connection: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc));
+                    "connection: %s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex)));
                 hash<auto> fail = ws_transform_failure(ex);
                 sendClose(fail.code, fail.reason);
                 return;

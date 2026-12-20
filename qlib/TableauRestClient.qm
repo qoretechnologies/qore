@@ -28,7 +28,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.11
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -164,6 +164,7 @@ public class TableauRestClientBase {
         @return the API URL (ex: \c "https://us-east-23b.online.tableau.com/api/3.27")
     */
     static string getApiUrl(string subdomain, string api_version) {
+        RestConnection::endpointLabel(subdomain);
         return sprintf("https://%s.online.tableau.com/api/%s", subdomain, api_version);
     }
 }
@@ -448,12 +449,16 @@ public class TableauRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = "tableaures://online.tableau.com",
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url == "tableaures://online.tableau.com"
-                ? TableauRestConnection::getConnectionUrl(options)
-                : url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, TableauRestConnection::getConnectionUrl(options),
+                    ("tableaures://online.tableau.com",), name),
+                attributes, options) {
     }
 
     #! creates the TableauRestConnection object
@@ -483,7 +488,8 @@ public class TableauRestConnection inherits RestClient::RestConnection {
     */
     private static hash<auto> getConfig(hash<auto> config) {
         return config + {
-            "url": TableauRestConnection::getConnectionUrl(config.opts),
+            "url": RestConnection::selectEndpointUrl(config.url, TableauRestConnection::getConnectionUrl(config.opts),
+                ("tableaures://online.tableau.com",), config.name),
         };
     }
 
@@ -547,8 +553,10 @@ public class TableauRestConnection inherits RestClient::RestConnection {
             hash<auto> updates;
             # Rebuild URL from current subdomain and api_version options
             string correct_url = getConnectionUrl(opts);
-            if (url != correct_url) {
-                updates.url = correct_url;
+            string selected_url = RestConnection::selectEndpointUrl(url, correct_url,
+                ("tableaures://online.tableau.com",), getName());
+            if (url != selected_url) {
+                updates.url = selected_url;
             }
             # Fix ping_path if it has a leading slash
             if (opts.ping_path =~ /^\//) {

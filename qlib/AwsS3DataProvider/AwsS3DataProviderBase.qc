@@ -217,7 +217,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getBucketReferenceData(): %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getBucketReferenceData(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -515,7 +515,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             } catch (hash<ExceptionInfo> ignored) {
                 LoggerWrapper::error(sprintf("could not abort the multipart upload %y of %s/%s after a "
                     "failure; its parts remain stored and billed until a lifecycle rule removes them: %s: %s",
-                    upload_id, bucket, key, ignored.err, ignored.desc));
+                    upload_id, bucket, key, ignored.err, log_get_masked_exception_desc(ignored)));
             }
             rethrow;
         }

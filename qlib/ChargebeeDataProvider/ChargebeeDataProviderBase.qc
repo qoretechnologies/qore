@@ -326,7 +326,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCustomers: error fetching customers: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -350,7 +351,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceSubscriptions: error fetching subscriptions: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceSubscriptions: error fetching subscriptions: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -374,7 +376,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceInvoices: error fetching invoices: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceInvoices: error fetching invoices: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -397,7 +400,8 @@ public class ChargebeeDataProviderBase inherits DataProvider::AbstractDataProvid
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCoupons: error fetching coupons: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCoupons: error fetching coupons: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

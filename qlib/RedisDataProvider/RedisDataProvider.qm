@@ -30,6 +30,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 

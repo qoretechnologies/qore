@@ -332,6 +332,7 @@ macro(create_git_revision)
     # Build-time refresh: re-run on every build so the embedded hash always
     # matches HEAD.  ALL ensures it runs even when no other target depends
     # on it; libqore is wired to depend on this target in CMakeLists.txt.
+    # Declare the header so Ninja checks its consumers after the refresh in the same build (#9121).
     # It touches a stamp after the script, from which run_tests.sh tells whether
     # the build has a change of the script (qore#7902).
     add_custom_target(UpdateGitRevision ALL
@@ -340,7 +341,7 @@ macro(create_git_revision)
             -DOUTPUT_FILE=${_git_rev_file}
             -P ${CMAKE_SOURCE_DIR}/cmake/UpdateGitRevision.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
-        BYPRODUCTS ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
+        BYPRODUCTS "${_git_rev_file}" ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
         COMMENT "Updating git-revision.h with source revision"
         VERBATIM)
 endmacro()

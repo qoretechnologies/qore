@@ -134,66 +134,10 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
 
         # the cases change a normalized description, as the hash constructor of DataSchema takes one
         hash<auto> b = SchemaUntrustedAccessTest::normalized(base());
-        list<hash<auto>> cases = (
-            {"where": "functions", "desc": b + {"functions": {"f": "returns int as $$ select 1 $$ language sql"}}},
-            {"where": "procedures", "desc": b + {"procedures": {"p": "as begin null; end;"}}},
-            {"where": "types", "desc": b + {"types": {"t": "as enum ('a')"}}},
-            {"where": "packages", "desc": b + {"packages": {"pk": {"src": "x"}}}},
-            {"where": "materialized_views", "desc": b + {"materialized_views": {"mv": {"src": "select 1"}}}},
-            {"where": "tables.items.triggers", "desc": b + {"tables": {"items": b.tables.items + {
-                "triggers": {"tr": "before insert on items begin select 1; end"}}}}},
-            # a table-level driver block can replace the columns and indexes of the table
-            {"where": "tables.items.driver", "desc": b + {"tables": {"items": b.tables.items + {
-                "driver": {"pgsql": {"triggers": {"tr": "x"}}}}}}},
-            {"where": "tables.items.driver", "desc": b + {"tables": {"items": b.tables.items + {
-                "driver": {"pgsql": {"columns": {"id": {"qore_type": "integer"}}}}}}}},
-            # a table key that SqlUtil takes as SQL text
-            {"where": "tables.items.functions", "desc": b + {"tables": {"items": b.tables.items + {
-                "functions": {"f": "x"}}}}},
-            # the tables or columns of a driver, which SqlUtil adds
-            {"where": "tables.driver", "desc": b + {"tables": b.tables + {"driver": {"pgsql": {"t2": {
-                "columns": {"id": {"qore_type": "integer"}}, "triggers": {"tr": "x"}}}}}}},
-            {"where": "tables.items.columns.driver", "desc": b + {"tables": {"items":
-                b.tables.items + {"columns": b.tables.items.columns + {"driver": {"qore_type": "integer",
-                "sqlite3": {"evil": {"qore_type": "string", "default_value": "(41+1)",
-                "default_value_native": True}}}}}}}},
-            {"where": "tables.items.indexes.driver", "desc": b + {"tables": {"items":
-                b.tables.items + {"indexes": {"driver": {"pgsql": {"ix": {"columns": ("lower(name)",)}}}}}}}},
-            # a column option that is not known as a value
-            {"where": "tables.items.columns.name.collate", "desc": b + {"tables": {"items":
-                b.tables.items + {"columns": b.tables.items.columns + {"name": {"qore_type": "string",
-                "size": 40, "collate": "x) ; drop table items; --"}}}}}},
-            {"where": "tables.items.columns.name.default_value_native", "desc": b + {"tables": {"items":
-                b.tables.items + {"columns": b.tables.items.columns + {"name": {"qore_type": "string", "size": 40,
-                "default_value": "current_user", "default_value_native": True}}}}}},
-            {"where": "tables.items.columns.price.native_type", "desc": b + {"tables": {"items":
-                b.tables.items + {"columns": b.tables.items.columns + {"price": {"qore_type": "number",
-                "native_type": "numeric(10,2)) ; drop table items; --"}}}}}},
-            {"where": "tables.items.columns.price.driver.pgsql.native_type", "desc": b + {"tables": {"items":
-                b.tables.items + {"columns": b.tables.items.columns + {"price": {"qore_type": "number",
-                "driver": {"pgsql": {"native_type": "int /* x */"}}}}}}}},
-            {"where": "tables.items.indexes.ix_items_name.columns", "desc": b + {"tables": {"items":
-                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("lower(name)",)}}}}}},
-            {"where": "tables.items.indexes.ix_items_name.where", "desc": b + {"tables": {"items":
-                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("name",), "where": "1=1"}}}}}},
-            {"where": "tables.items.indexes.ix_items_name.method", "desc": b + {"tables": {"items":
-                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("name",), "method": "btree"}}}}}},
-            {"where": "tables.items.indexes.ix_items_name.index_tablespace", "desc": b + {"tables": {"items":
-                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("name",),
-                "index_tablespace": "ts; drop table items"}}}}}},
-            {"where": "tables.items.partitions.p1.bound_sql", "desc": b + {"tables": {"items":
-                b.tables.items + {"partition_strategy": {"method": "range", "columns": ("id",)},
-                "partitions": {"p1": {"bound_sql": "maxvalue"}}}}}},
-            # an interval or expression of an automatic partition strategy is SQL text
-            {"where": "tables.items.partition_strategy.auto", "desc": b + {"tables": {"items":
-                b.tables.items + {"partition_strategy": {"method": "range", "columns": ("id",), "auto": {
-                "interval": "numtoyminterval(1,'MONTH')"}}}}}},
-            {"where": "column_options.data_tablespace", "desc": b + {"column_options": {
-                "data_tablespace": "ts; drop table items"}}},
-        );
-        foreach hash<auto> c in (cases) {
-            assertThrows("SCHEMA-ACCESS-ERROR", "^" + regex_escape(c.where) + ": .* is SQL text",
-                \SchemaAccessCheck::checkUntrustedDescription(), (c.desc,), c.where);
+        foreach hash<auto> c in (getDescriptionCases()) {
+            string pattern = c.pattern ?? ("^" + regex_escape(c.where) + ": .* is SQL text");
+            assertThrows("SCHEMA-ACCESS-ERROR", pattern, \SchemaAccessCheck::checkUntrustedDescription(),
+                (c.desc,), c.where);
         }
         # a native type that is only a type name is accepted
         foreach string nt in ("numeric(10,2)", "varchar(40)", "double precision", "timestamp(3) with time zone",
@@ -201,32 +145,8 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
             SchemaAccessCheck::checkUntrustedDescription(b + {"tables": {"items": b.tables.items + {"columns":
                 b.tables.items.columns + {"price": {"qore_type": "number", "native_type": nt}}}}});
         }
-        # words after a type are column clauses, which are refused
-        foreach string nt in ("int references victim on delete cascade", "int default(5) unique",
-                "int generated always as(5) stored", "int primary key", "varchar(10) not null", "int$x") {
-            assertThrows("SCHEMA-ACCESS-ERROR", "native_type", \SchemaAccessCheck::checkUntrustedDescription(),
-                (b + {"tables": {"items": b.tables.items + {"columns": b.tables.items.columns + {"price": {
-                "qore_type": "number", "native_type": nt}}}}},), nt);
-        }
-        # a partition value with the quote tag of the PostgreSQL DDL block, and a partition in another schema
-        assertThrows("SCHEMA-ACCESS-ERROR", "partitions.p1.values", \SchemaAccessCheck::checkUntrustedDescription(),
-            (b + {"tables": {"items": b.tables.items + {"partition_strategy": {"method": "list", "columns": ("name",)},
-            "partitions": {"p1": {"values": ("a$qore_sqlutil$; drop table zz; --",)}}}}},));
-        assertThrows("SCHEMA-ACCESS-ERROR", "partitions.p1.schema", \SchemaAccessCheck::checkUntrustedDescription(),
-            (b + {"tables": {"items": b.tables.items + {"partition_strategy": {"method": "list", "columns": ("name",)},
-            "partitions": {"p1": {"values": ("a",), "schema": "pg_catalog"}}}}},));
-        # odd shapes are refused with the access error
-        assertThrows("SCHEMA-ACCESS-ERROR", "index_options", \SchemaAccessCheck::checkUntrustedDescription(),
-            (b + {"index_options": "x"},));
-        assertThrows("SCHEMA-ACCESS-ERROR", "functions", \SchemaAccessCheck::checkUntrustedDescription(),
-            (b + {"functions": ""},));
-        assertThrows("SCHEMA-ACCESS-ERROR", "auto_triggers", \SchemaAccessCheck::checkUntrustedDescription(),
-            (b + {"tables": {"items": b.tables.items + {"auto_triggers": "x"}}},));
-
-        # a backfill expression in SQL; a DPQL or value backfill is accepted
+        # a value backfill is accepted
         hash<auto> n = b;
-        n.tables.items.columns.name.populate = {"sql": "upper(id)"};
-        assertThrows("SCHEMA-ACCESS-ERROR", "populate.sql", \SchemaAccessCheck::checkUntrustedDescription(), (n,));
         n.tables.items.columns.name.populate = "a value";
         SchemaAccessCheck::checkUntrustedDescription(n);
 
@@ -243,25 +163,12 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
     }
 
     migrationTest() {
-        list<hash<auto>> cases = (
-            {"action": "sql", "statements": ("delete from items",)},
-            {"action": "script", "file": "x.q"},
-            {"action": "add_trigger", "table": "items", "name": "tr", "source": "x"},
-            {"action": "add_constraint", "table": "items", "name": "ck", "constraint_type": "check",
-                "expression": "1=1) or (1=1"},
-            {"action": "add_column", "table": "items", "column": "c", "type": {"qore_type": "string",
-                "default_value": "current_user", "default_value_native": True}},
-            {"action": "modify_column", "table": "items", "column": "name", "type": "varchar(40); drop table x"},
-            {"action": "add_index", "table": "items", "name": "ix2", "columns": ("lower(name)",)},
-        );
-        foreach hash<auto> step in (cases) {
+        foreach hash<auto> step in (getMigrationCases()) {
             hash<auto> n = SchemaUntrustedAccessTest::withStep(step);
-            assertThrows("SCHEMA-ACCESS-ERROR", "^migrations\\[0\\]\\.post_align\\[0\\]",
-                \SchemaAccessCheck::checkUntrustedDescription(), (n,), step.action);
+            bool named = step.action.typeCode() == NT_STRING;
+            assertThrows("SCHEMA-ACCESS-ERROR", named ? "^migrations\\[0\\]\\.post_align\\[0\\]" : "action",
+                \SchemaAccessCheck::checkUntrustedDescription(), (n,), named ? step.action : "non-string action");
         }
-        # an action that is not a name
-        assertThrows("SCHEMA-ACCESS-ERROR", "action", \SchemaAccessCheck::checkUntrustedDescription(),
-            (SchemaUntrustedAccessTest::withStep({"action": ("sql",)}),));
         # the steps of a migration that has an "action" key are checked as well
         hash<auto> n = SchemaUntrustedAccessTest::normalized(base()) + {"migrations": ({"version": "1.0",
             "action": "update", "post_align": ({"action": "sql", "statements": ("delete from items",)},)},)};
@@ -398,6 +305,35 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
             {"where": "column_options.data_tablespace", "desc": b + {"column_options": {
                 "data_tablespace": "ts; drop table items"}}},
         );
+        # words after a type are column clauses, which are refused
+        foreach string nt in ("int references victim on delete cascade", "int default(5) unique",
+                "int generated always as(5) stored", "int primary key", "varchar(10) not null", "int$x") {
+            push cases, {"where": "native_type " + nt, "pattern": "native_type", "desc": b + {"tables": {
+                "items": b.tables.items + {"columns": b.tables.items.columns + {"price": {
+                    "qore_type": "number", "native_type": nt}}}}}};
+        }
+        # a partition value with the quote tag of the PostgreSQL DDL block, and a partition in another schema
+        push cases, {"where": "partitions.p1.values", "pattern": "partitions\\.p1\\.values",
+            "desc": b + {"tables": {"items": b.tables.items + {
+                "partition_strategy": {"method": "list", "columns": ("name",)},
+                "partitions": {"p1": {"values": ("a$qore_sqlutil$; drop table zz; --",)}}}}}};
+        push cases, {"where": "partitions.p1.schema", "pattern": "partitions\\.p1\\.schema",
+            "desc": b + {"tables": {"items": b.tables.items + {
+                "partition_strategy": {"method": "list", "columns": ("name",)},
+                "partitions": {"p1": {"values": ("a",), "schema": "pg_catalog"}}}}}};
+        # odd shapes are refused with the access error
+        push cases, {"where": "index_options", "pattern": "index_options",
+            "desc": b + {"index_options": "x"}};
+        push cases, {"where": "functions", "pattern": "functions",
+            "desc": b + {"functions": ""}};
+        push cases, {"where": "auto_triggers", "pattern": "auto_triggers",
+            "desc": b + {"tables": {"items": b.tables.items + {"auto_triggers": "x"}}}};
+
+        # a backfill expression in SQL; a DPQL or value backfill is accepted
+        hash<auto> n = b;
+        n.tables.items.columns.name.populate = {"sql": "upper(id)"};
+        push cases, {"where": "populate.sql", "pattern": "populate\\.sql",
+            "desc": n};
         return cases;
     }
 
@@ -417,11 +353,11 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
         return cases;
     }
 
-    #! Runs all 23 description cases and all 8 migration steps through a PO_NO_DATABASE caller at AL_TRUSTED
-    #! plus an unrestricted AL_TRUSTED control (qore#9216 fu3).
+    #! Runs all 35 description cases and all 8 migration steps through a PO_NO_DATABASE caller at AL_TRUSTED
+    #! plus an unrestricted AL_TRUSTED control (qore#9216).
     restrictedCallerTablesTest() {
         list<hash<auto>> desc_cases = getDescriptionCases();
-        assertEq(23, desc_cases.size(), "23 description cases in table");
+        assertEq(35, desc_cases.size(), "35 description cases in table");
         list<hash<auto>> mig_cases = getMigrationCases();
         assertEq(8, mig_cases.size(), "8 migration step cases in table");
 
@@ -454,6 +390,18 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
         unrestricted.parse(helper_src, "unrestricted-9216-tables");
 
         MockUntrustedDatasource mds();
+        # The mock has no registered driver. Clean input must reach driver lookup, even without SQLite.
+        hash<auto> clean = SchemaUntrustedAccessTest::normalized(base());
+        assertEq("DATABASE-DRIVER-ERROR", restricted.callFunction("trySchema", mds, clean),
+            "a restricted caller passes the access check for a schema without SQL text");
+        if (ds) {
+            assertNothing(restricted.callFunction("trySchema", ds, clean),
+                "a restricted caller can construct a clean SQLite schema");
+        }
+        hash<auto> update = {"action": "update", "table": "items", "set": {"name": "x"}, "where": {"id": 1}};
+        assertEq("DATABASE-DRIVER-ERROR", restricted.callFunction("tryStep", mds, update),
+            "a restricted caller passes the access check for a data-only update");
+
         foreach hash<auto> c in (desc_cases) {
             assertEq("SCHEMA-ACCESS-ERROR", restricted.callFunction("trySchema", mds, c.desc),
                 "PO_NO_DATABASE at AL_TRUSTED refuses description case: " + c.where);

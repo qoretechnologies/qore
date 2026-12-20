@@ -395,6 +395,11 @@ public:
     bool type_owner_unfreeable = false;
     //! true once the declaration is being freed after its retirement (qore_type_owner_released() returns false)
     bool type_owner_freeing = false;
+    //! true once its retirement has taken the retired derived types recorded as naming it; guarded by the type lock
+    /** A retired derived type found to name it afterwards is orphaned from it at once by the thread that finds it
+        (issue #8442)
+    */
+    bool type_owner_naming_taken = false;
     //! the tombstone of the declaration once it has been made, guarded by the tombstone registry's lock
     /** Made while the declaration and what it names are alive (QoreTypeOwnerBatch), so that a later lookup does not
         read what can have been freed since
@@ -731,6 +736,40 @@ private:
 
 //! Returns the number of declarations retired and not freed yet (see QoreTypeOwner)
 DLLLOCAL size_t qore_retired_type_owner_count();
+
+#ifdef DEBUG
+//! The points at which a debug hold can stop the retirement or free of declarations (issue #8442)
+enum QoreTypeRetirementHoldPoint : int {
+    //! a retirement, after the declaration was marked retired, before its purge
+    QTRH_RETIRED = 0,
+    //! a retirement, after its purge took the derived types, before they are orphaned
+    QTRH_PURGED = 1,
+    //! a retirement, after it orphaned its derived types that name other declarations, before it records them
+    QTRH_ORPHANED = 2,
+    //! the orphaning of derived types from declarations whose retirement took its record, before it orphans them
+    QTRH_LATE = 3,
+    //! qore_type_retirement_free(), after it read its candidates, before it reads the epochs of the threads
+    QTRH_FREE_CANDIDATES = 4,
+    //! the hand-off of derived types made immortal, after it orphaned them, before it records them
+    QTRH_IMMORTAL_ORPHANED = 5,
+    //! the hand-off of derived types made immortal, at its start, before it publishes its epoch
+    QTRH_IMMORTAL_START = 6,
+    QTRH_COUNT = 7,
+};
+
+//! Arms the hold at \a point for the thread \a tid (0: any thread), once; returns false for an unknown point
+DLLLOCAL bool qore_type_dbg_retirement_hold_arm(int point, int tid);
+//! Waits until a thread is held at \a point; returns false on timeout
+DLLLOCAL bool qore_type_dbg_retirement_hold_wait(int point, int64_t timeout_ms);
+//! Releases the thread held at \a point, if any, and disarms it; with \a done_timeout_ms > 0, waits until the
+//! thread completed what the point guards (QTRH_FREE_CANDIDATES: the free returned) and returns false on timeout
+DLLLOCAL bool qore_type_dbg_retirement_hold_release(int point, int64_t done_timeout_ms);
+//! Adds, for each class, hashdecl and enum spec of \a ti and of the element types of its complex specs (one level),
+//! whether it names a tombstone; the pointers are compared, not read
+/** The element types read must be derived types (a union, for example) or the types of tombstones, which are kept
+*/
+DLLLOCAL void qore_type_dbg_decl_spec_tombstones(const QoreTypeInfo* ti, std::vector<bool>& out, int depth = 0);
+#endif
 
 //! Counts the declarations and derived types kept until library cleanup, by kind, and the cache entries, for debug
 //! checks (issue #6419)

@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.11
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -161,23 +161,26 @@ public class GorgiasRestClientBase {
 
     #! Returns the base URL for a given subdomain
     static string getBaseUrl(*string subdomain) {
-        return sprintf("https://%s.%s/api", subdomain ?? DefaultSubdomain, DefaultDomain);
+        return sprintf("https://%s.%s/api", RestConnection::endpointLabel(subdomain ?? DefaultSubdomain),
+            DefaultDomain);
     }
 
     #! Returns the OAuth2 authorization URL for a given subdomain
     static string getAuthUrl(*string subdomain) {
-        return sprintf("https://%s.%s/oauth/authorize", subdomain ?? DefaultSubdomain,
+        return sprintf("https://%s.%s/oauth/authorize", RestConnection::endpointLabel(subdomain ?? DefaultSubdomain),
             DefaultDomain);
     }
 
     #! Returns the OAuth2 token URL for a given subdomain
     static string getTokenUrl(*string subdomain) {
-        return sprintf("https://%s.%s/oauth/token", subdomain ?? DefaultSubdomain, DefaultDomain);
+        return sprintf("https://%s.%s/oauth/token", RestConnection::endpointLabel(subdomain ?? DefaultSubdomain),
+            DefaultDomain);
     }
 
     #! Returns the connection URL for a given subdomain
     static string getConnectionUrl(*string subdomain) {
-        return sprintf("gorgiasrest://%s.%s/api", subdomain ?? DefaultSubdomain, DefaultDomain);
+        return sprintf("gorgiasrest://%s.%s/api", RestConnection::endpointLabel(subdomain ?? DefaultSubdomain),
+            DefaultDomain);
     }
 
     #! returns options for the GorgiasRestClient constructor
@@ -188,7 +191,7 @@ public class GorgiasRestClientBase {
 
         # Build URL from subdomain if provided
         if (opts.subdomain) {
-            rv.url = GorgiasRestClientBase::getBaseUrl(opts.subdomain);
+            rv.url = RestConnection::selectEndpointUrl(opts.url, GorgiasRestClientBase::getBaseUrl(opts.subdomain));
         }
 
         # Ensure URL is always set (auto_url connections may pass NOTHING)
@@ -356,10 +359,15 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
         \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = GorgiasRestClientBase::DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes,
+            : RestConnection(name, description,
+                GorgiasRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes,
                 GorgiasRestConnection::fixOAuth2Urls(options)) {
     }
 
@@ -387,9 +395,8 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
 
     #! returns config for @ref GorgiasRestConnection::constructor()
     private static hash<auto> getConfig(hash<auto> config) {
-        if (!config.url) {
-            config.url = GorgiasRestClientBase::DefaultConnectionUrl;
-        }
+        config = RestConnection::endpointConfig(config,
+            GorgiasRestClientBase::getConnectionUrl(config.opts.subdomain), (GorgiasRestClientBase::DefaultConnectionUrl,));
         if (config.opts) {
             config.opts = GorgiasRestConnection::fixOAuth2Urls(config.opts);
         }
@@ -415,7 +422,7 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
         hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
         # Build all URLs dynamically from subdomain
         *string subdomain = rv.subdomain;
-        rv.url = GorgiasRestClientBase::getBaseUrl(subdomain);
+        rv.url = RestConnection::selectEndpointUrl(rv.url, GorgiasRestClientBase::getBaseUrl(subdomain));
         rv.oauth2_auth_url = GorgiasRestClientBase::getAuthUrl(subdomain);
         rv.oauth2_token_url = GorgiasRestClientBase::getTokenUrl(subdomain);
         if (!rv.oauth2_grant_type) {
@@ -468,8 +475,10 @@ public class GorgiasRestConnection inherits RestClient::RestConnection {
             # Rebuild URL from subdomain
             *string subdomain = opts.subdomain;
             string expected_url = GorgiasRestClientBase::getConnectionUrl(subdomain);
-            if (url != expected_url) {
-                update.url = expected_url;
+            string selected_url = RestConnection::selectEndpointUrl(url, expected_url,
+                (GorgiasRestClientBase::DefaultConnectionUrl,), getName());
+            if (url != selected_url) {
+                update.url = selected_url;
             }
             # Rebuild OAuth2 URLs from subdomain
             string expected_auth_url = GorgiasRestClientBase::getAuthUrl(subdomain);

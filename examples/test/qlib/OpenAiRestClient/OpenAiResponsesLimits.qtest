@@ -1,0 +1,50 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenAiRestClient
+
+%exec-class OpenAiResponsesLimitsTest
+
+#! Inspect the converted request without creating a client or sending a request
+class ResponsesLimitsProbe inherits OpenAiRestClient::OpenAiLlmProvider {
+    static hash<auto> convert(hash<auto> body) {
+        return chatCompletionToResponses(body);
+    }
+}
+
+class OpenAiResponsesLimitsTest inherits QUnit::Test {
+    constructor() : Test("OpenAiResponsesLimitsTest", "1.0", \ARGV) {
+        addTestCase("Responses output limit precedence (#9546)", \limitsTest());
+        set_return_value(main());
+    }
+
+    limitsTest() {
+        checkLimits({}, NOTHING);
+        checkLimits({"max_tokens": 10}, 10);
+        checkLimits({"max_completion_tokens": 20}, 20);
+        checkLimits({"max_tokens": 10, "max_completion_tokens": 20}, 20);
+        checkLimits({"max_output_tokens": 30}, 30);
+        checkLimits({"max_output_tokens": 30, "max_tokens": 10}, 30);
+        checkLimits({"max_output_tokens": 30, "max_completion_tokens": 20}, 30);
+        checkLimits({"max_output_tokens": 30, "max_completion_tokens": 20, "max_tokens": 10}, 30);
+        # Conversion checks for presence, independently of the value's truthiness.
+        checkLimits({"max_output_tokens": 0, "max_completion_tokens": 20}, 0);
+    }
+
+    private checkLimits(hash<auto> limits, *int expected) {
+        hash<auto> body = ResponsesLimitsProbe::convert({"messages": ()} + limits);
+        string label = sprintf("limits %y", limits);
+        if (exists expected) {
+            assertEq(expected, body.max_output_tokens, label);
+        } else {
+            assertFalse(body.hasKey("max_output_tokens"), label);
+        }
+        assertFalse(body.hasKey("max_completion_tokens"), label);
+        assertFalse(body.hasKey("max_tokens"), label);
+    }
+}

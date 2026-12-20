@@ -556,7 +556,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         assertEq("https://proxy.example.com", url_without_auth(conn.get(False).getUrl()));
         assertEq("https://proxy.example.com", url_without_auth(conn.getAsync(False).getUrl()));
 
-        # the stored URL is updated to the URL derived from the region
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn = new MailgunRestClient::MailgunRestConnection("test", "test", "mailgun://api.mailgun.net", {},
             {"apikey": "k", "api_region": "EU"});
@@ -567,7 +567,7 @@ public class MailgunDataProviderTest inherits QUnit::Test {
         conn = new MailgunRestClient::MailgunRestConnection("test", "test", "mailgun://api.eu.mailgun.net", {},
             {"apikey": "k"});
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": "mailgun://api.mailgun.net"},), updates);
+        assertEq((), updates);
 
         # no update is made if the URL is already correct
         updates = ();

@@ -41,6 +41,7 @@
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <pthread.h>
 #include <sys/types.h>
@@ -179,6 +180,99 @@ struct QoreThreadVisibility {
     //! the calling thread's TID
     int own_tid = 0;
 };
+
+struct QoreCallStackFramePids;
+
+//! What the calling code sees of the call-site locations of call stack frames (qore#9219, qore#9255)
+/** Code with a restricted view of the process (see qore_get_thread_visibility(); also code restricted with
+    PO_NO_EXTERNAL_INFO, through a lent host Program as well) sees the location of a frame only if both the recorded
+    call-site Program and the Program of the next outer frame's code are visible to it: its scope Program, or a
+    Program of its tenant; any other location is redacted to \c <builtin>:-1, and the frame then reports its
+    \c programid only if the Program of its code is visible.  Frames are never left out, so that the offsets of the
+    frames are those of an unrestricted view.  Unrestricted code sees every location.
+
+    The rule of the caller's own thread in get_all_thread_call_stacks(), and of get_thread_call_stack(),
+    get_parent_caller_location() and of the exceptions that code receives (QoreException::makeExceptionObject())
+*/
+class QoreCallStackLocationView {
+public:
+    //! The view of the code running on the current thread
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreCallStackLocationView();
+
+    //! The view of the call stack of the calling thread given by \a vis
+    DLLLOCAL explicit QoreCallStackLocationView(const QoreThreadVisibility& vis);
+
+    QoreCallStackLocationView(const QoreCallStackLocationView&) = delete;
+    QoreCallStackLocationView& operator=(const QoreCallStackLocationView&) = delete;
+
+    //! Returns true if the view is restricted
+    DLLLOCAL bool isRestricted() const {
+        return restricted;
+    }
+
+    //! Returns true if the Program with ID \a pid belongs to the tenant of the view
+    /** Looks up the Program and its sandbox, so it must not be called with the thread list's lock held
+
+        @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL bool pidInTenant(qore_program_id_t pid);
+
+    //! Returns true if the locations in the code of the Program with ID \a pid are visible
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL bool locVisible(qore_program_id_t pid);
+
+    //! Returns true if the call-site location of a frame with the Programs \a f is visible
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL bool keepLocation(const QoreCallStackFramePids& f);
+
+    //! Returns the \c programid of a frame with the Programs \a f whose location is redacted, or 0 for none
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL qore_program_id_t redactedProgramId(const QoreCallStackFramePids& f);
+
+    //! Returns a new CallStackInfo hash for the frame \a w of the calling thread's call stack, as the view sees it
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* getFrameHash(const QoreStackLocation& w);
+
+    //! Returns a new CallStackInfo hash for the call stack entry \a h with its location redacted, as
+    //! get_all_thread_call_stacks() gives a frame: \a pid is its \c programid, if not 0
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL static QoreHashNode* getRedactedHash(const QoreHashNode& h, qore_program_id_t pid);
+
+private:
+    //! false: every location is visible
+    bool restricted = false;
+    //! the tenant of the view, or empty
+    std::string tenant;
+    //! the scope Program of the view, or 0
+    qore_program_id_t scope_pgm_id = 0;
+    //! the Programs already looked up for the tenant
+    std::unordered_map<qore_program_id_t, bool> tenant_cache;
+};
+
+//! Returns the Programs of the frame \a w that decide whether its location is visible (qore#9219, qore#9255)
+DLLLOCAL QoreCallStackFramePids qore_get_call_stack_frame_pids(const QoreStackLocation* w);
+
+//! Returns the Programs of the current runtime location of the thread, as those of the call-site location of a frame
+//! made there (qore#9255)
+/** While builtin code runs (the innermost frame is a builtin call), the runtime location is the call site of that
+    frame, and the Programs are those of the frame; otherwise \c loc_caller_pid is the current Program, and
+    \c loc_next_pid the Program that compiled the code of the innermost frame (or without a frame the current
+    Program); \c callee_pid is 0
+*/
+DLLLOCAL QoreCallStackFramePids qore_get_runtime_location_pids();
+
+//! Returns the CallStackInfo hash of the frame at \a offset of the current thread's call stack, as the calling code
+//! sees it (see QoreCallStackLocationView), or nullptr if there is none (qore#9255)
+/** @return the hash or nullptr; nullptr is also returned if an exception was raised in \a xsink (out of memory)
+*/
+DLLLOCAL QoreHashNode* qore_get_parent_caller_location_for_caller(size_t offset, ExceptionSink* xsink);
 
 //! Sets the creator record of a thread that the calling code starts on its own behalf (qore#6750)
 /** @return 0 for success, -1 if an exception was raised (out of memory)

@@ -791,9 +791,9 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @endcode
 
     @param separator_pattern the separator regular expression; if the separator regular expression is not matched in the
-    string to split, then a list with only one element containing the entire string argument is returned'; if this
-    string has a different @ref character_encoding "character encoding" than \a str, then it will be converted to
-    <em>str</em>'s @ref character_encoding "character encoding"
+    nonempty subject, the only piece is the entire subject. An empty subject yields no pieces, and a final
+    separator does not add a trailing empty piece. The pattern and subject are matched in UTF-8.
+    Each piece retains the subject's @ref character_encoding "character encoding".
     @param options regular expression options; see @ref regex_constants for possible values
     @param with_separator include the separator string in every element
     @param limit the maximum number of elements to return; \c -1 (the default) means no limit; when the limit is
@@ -829,9 +829,9 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @endcode
 
     @param separator_pattern the separator regular expression; if the separator regular expression is not matched in the
-    string to split, then a list with only one element containing the entire string argument is returned'; if this
-    string has a different @ref character_encoding "character encoding" than \a str, then it will be converted to
-    <em>str</em>'s @ref character_encoding "character encoding"
+    nonempty subject, the only piece is the entire subject. An empty subject yields no pieces, and a final
+    separator does not add a trailing empty piece. The pattern and subject are matched in UTF-8.
+    Each piece retains the subject's @ref character_encoding "character encoding".
     @param with_separator include the separator string in every element
     @param limit the maximum number of elements to return; \c -1 (the default) means no limit; when the limit is
     reached, the last element will contain the remainder of the string

@@ -395,7 +395,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             if (ex.err == "ONE-RECORD-BAD-REQUEST") {
                 return makeErrorResponse(400, "Bad Request", ex.desc);
             }
-            log(Logger::LoggerLevel::ERROR,"Internal error: %s: %s", ex.err, ex.desc);
+            log(Logger::LoggerLevel::ERROR,"Internal error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             return makeErrorResponse(500, "Internal Server Error",
                 sprintf("%s: %s", ex.err, ex.desc));
         }
@@ -1361,7 +1361,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             pending_notifications.dec();
             log(Logger::LoggerLevel::ERROR,
                 "Notification delivery could not be submitted for %y event %y: %s: %s",
-                object_uri, event_type, ex.err, ex.desc);
+                object_uri, event_type, ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1432,7 +1432,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         } catch (hash<ExceptionInfo> ex) {
             log(Logger::LoggerLevel::ERROR,
                 "Error getting matching subscriptions for %y: %s: %s",
-                object_uri, ex.err, ex.desc);
+                object_uri, ex.err, log_get_masked_exception_desc(ex));
             return;
         }
 
@@ -1486,9 +1486,10 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 if (url_parsed) {
                     log(Logger::LoggerLevel::ERROR,
                         "Notification delivery failed to %y: %s: %s",
-                        get_masked_url(s.callbackUrl), ex.err, ex.desc);
+                        get_masked_url(s.callbackUrl), ex.err, log_get_masked_exception_desc(ex));
                 } else {
-                    log(Logger::LoggerLevel::ERROR, "Notification delivery failed: %s: %s", ex.err, ex.desc);
+                    log(Logger::LoggerLevel::ERROR, "Notification delivery failed: %s: %s", ex.err,
+                        log_get_masked_exception_desc(ex));
                 }
             }
         }

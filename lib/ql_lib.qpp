@@ -500,10 +500,21 @@ hashdecl ScanWaitInfo {
     \c source, the \c callstack and those of the exceptions in \c next) with the file names of the sources only, as
     their directories are external information; see @ref no-external-info "%no-external-info"
 
+    Code with a restricted view of the process (sandboxed code, tenants, code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and library code that acts for code restricted from thread
+    information) that receives an exception (in a catch block, for example) is given the location of the exception
+    (\c file, \c line, \c endline, \c source and \c offset) and the locations of the entries of its \c callstack
+    redacted to \c <builtin>:-1 where they are in code of %Programs that it does not see, in the exception and in the
+    exceptions in \c next; every entry of the call stack is kept, and a redacted entry has a \c programid only if
+    the %Program of its code is visible, as in @ref Qore::get_thread_call_stack() "get_thread_call_stack()" (see
+    @ref sandbox_runtime_introspection).  Code that sees every location, such as the host that catches an exception
+    raised in restricted code, gets all locations
+
     @since %Qore 0.8.13
 
     @since %Qore 3.0 the locations name the files without their directories for code restricted with
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and the locations in code that a restricted view of the
+    process does not see are redacted
 */
 hashdecl ExceptionInfo {
     //! exception type: \c "User" or \c "System"; see @ref exception_type_constants

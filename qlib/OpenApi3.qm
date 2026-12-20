@@ -3843,6 +3843,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @param file_fields declared file positions; omitted for legacy schema-less callers
         @return the serialized body and Content-Type header including its boundary
         @throw MULTIPART-FORMDATA-ERROR an invalid part name or filename was supplied
+        @throw PART-ERROR a part name, filename or content type contains a NUL, CR or LF character
         @throw BASE64-PARSE-ERROR encoded file contents are invalid
         @throw SERIALIZATION-ERROR a structured part encoding is unsupported
 
@@ -3920,6 +3921,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         @return the multipart message and its Content-Type header
         @throw SERIALIZATION-ERROR a declared part encoding is unsupported
         @throw MULTIPART-FORMDATA-ERROR a part name or filename is invalid
+        @throw PART-ERROR a part name, filename or content type contains a NUL, CR or LF character
         @throw BASE64-PARSE-ERROR encoded file contents are invalid
     */
     hash<MessageInfo> getMultipartRequestBody(PathItemObject pio, hash<auto> value) {

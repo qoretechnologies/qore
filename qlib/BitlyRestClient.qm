@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -292,10 +292,15 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
         \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = BitlyRestClientBase::DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, BitlyRestClientBase::DefaultConnectionUrl, NOTHING, name),
+                    attributes, options) {
     }
 
     #! creates the BitlyRestConnection object
@@ -322,10 +327,7 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
 
     #! returns config for @ref BitlyRestConnection::constructor()
     private static hash<auto> getConfig(hash<auto> config) {
-        if (!config.url) {
-            config.url = BitlyRestClientBase::DefaultConnectionUrl;
-        }
-        return config;
+        return RestConnection::endpointConfig(config, BitlyRestClientBase::DefaultConnectionUrl);
     }
 
     #! returns \c "bitlyrest"
@@ -383,8 +385,10 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             hash<auto> update;
-            if (url != BitlyRestClientBase::DefaultConnectionUrl) {
-                update.url = BitlyRestClientBase::DefaultConnectionUrl;
+            string selected_url = RestConnection::selectEndpointUrl(url, BitlyRestClientBase::DefaultConnectionUrl,
+                NOTHING, getName());
+            if (url != selected_url) {
+                update.url = selected_url;
             }
             if (opts.ping_path =~ /^\//) {
                 update.ping_path = opts.ping_path.substr(1);

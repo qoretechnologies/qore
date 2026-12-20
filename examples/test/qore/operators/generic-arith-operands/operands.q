@@ -29,7 +29,11 @@ sub show(string label, auto v) {
         if (v != v) {
             s = "nan";
         } else {
-            s = (v == 0.0 && sprintf("%f", v) =~ /^-/) ? "-0.0" : sprintf("%.17g", v);
+            s = sprintf("%.17g", v);
+            # Keep the float marker used in operands.expected even when %g omits the decimal point.
+            if (s !~ /[.e]/) {
+                s += ".0";
+            }
         }
     } else if (t == "object") {
         s = sprintf("object<%s>", v.className());

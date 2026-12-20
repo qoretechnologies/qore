@@ -310,8 +310,23 @@ public enum ProviderIndexDiagnosticReason {
     #! \c Error: a published index cannot be read
     IndexReadFailed = "index-read-failed",
 
-    #! \c Error: a module that the index names cannot be loaded
+    #! \c Error: a data provider module cannot be loaded
     ModuleLoadFailed = "module-load-failed",
+
+    #! \c Error: the request type for action options cannot be determined
+    RequestTypeFailed = "request-type-failed",
+
+    #! \c Error: the options of an action cannot be determined
+    ActionOptionsFailed = "action-options-failed",
+
+    #! \c Error: a framework action cannot be registered
+    ActionRegistrationFailed = "action-registration-failed",
+
+    #! \c Error: the output type of an action cannot be resolved
+    ActionOutputFailed = "action-output-failed",
+
+    #! \c Error: app or action metadata cannot be cached or restored
+    CatalogMetadataFailed = "catalog-metadata-failed",
 
     #! \c Error: the info of an app cannot be read from the index
     AppMetadataUnreadable = "app-metadata-unreadable",
@@ -751,7 +766,37 @@ public const DiagnosticReasons = {
     "module-load-failed": {
         "reason": ProviderIndexDiagnosticReason::ModuleLoadFailed,
         "severity": ProviderIndexDiagnosticSeverity::Error,
-        "text": "a module that the index names cannot be loaded",
+        "text": "a data provider module cannot be loaded",
+        "host": False,
+    },
+    "catalog-metadata-failed": {
+        "reason": ProviderIndexDiagnosticReason::CatalogMetadataFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "app or action metadata cannot be cached or restored",
+        "host": False,
+    },
+    "action-output-failed": {
+        "reason": ProviderIndexDiagnosticReason::ActionOutputFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the output type of an action cannot be resolved",
+        "host": False,
+    },
+    "action-registration-failed": {
+        "reason": ProviderIndexDiagnosticReason::ActionRegistrationFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "a framework action cannot be registered",
+        "host": False,
+    },
+    "action-options-failed": {
+        "reason": ProviderIndexDiagnosticReason::ActionOptionsFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the options of an action cannot be determined",
+        "host": False,
+    },
+    "request-type-failed": {
+        "reason": ProviderIndexDiagnosticReason::RequestTypeFailed,
+        "severity": ProviderIndexDiagnosticSeverity::Error,
+        "text": "the request type for action options cannot be determined",
         "host": False,
     },
     "app-metadata-unreadable": {
@@ -6531,6 +6576,16 @@ foreach hash<ProviderIndexDiagnosticInfo> record in (inspection.diagnostics.reco
             *string action) {
         try {
             if (*ProviderIndexDiagnosticScope scope = active_diagnostic_scope) {
+                # The catalog retains an output callback's owner as a module context. Resolve it only during
+                # inspection, as ProviderIndex does for failuremap. A path alone never establishes an identity.
+                if (reason == ProviderIndexDiagnosticReason::ActionOutputFailed && module.val()) {
+                    foreach hash<auto> mod in (get_module_hash().values()) {
+                        if (module == mod.path || module == mod.filename) {
+                            module = mod.name;
+                            break;
+                        }
+                    }
+                }
                 scope.report(reason, module, app, action);
             }
         } catch (hash<ExceptionInfo> ex) {

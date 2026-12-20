@@ -770,8 +770,8 @@ The scan has limits, which a reviewer of a change to a registry keeps in mind:
   through listed helpers, not those of other gates; a gate that a registry's code calls instead of a check must
   therefore be a helper;
 - the list has definitions only: a registry that any code reads through a public static member of an exported class
-  (no getter; `AbstractDataProvider::ExtraExpressionImplementations` is such a member, and the removed
-  `AbstractConnection::post_processing` was one, qore#9491) cannot be listed, and is found only by a
+  (no getter; the removed `AbstractDataProvider::ExtraExpressionImplementations` (qore#9497) and
+  `AbstractConnection::post_processing` (qore#9491) were such members) cannot be listed, and is found only by a
   review;
 - it matches calls by name (a C++ helper only in C++ code, a Qore one only in Qore code) and does not read the parser
   and scanner sources (`lib/parser.ypp`, `lib/scanner.lpp`, whose module path directives ask
@@ -1219,10 +1219,10 @@ what they register.  A builtin class whose private data holds objects or code an
 
 What the mark cannot reach, and why:
 
-- the public static members of qlib classes that act as process-wide registries (qore#7938), such as
-  `AbstractDataProvider::ExtraExpressionImplementations` (`AbstractConnection::post_processing` was one until
-  qore#9491 removed it): a static member is no object, and what is stored there is not registered, so
-  it is checked by no registration
+- the public static members of qlib classes that act as process-wide registries (qore#7938), such as the removed
+  `AbstractDataProvider::ExtraExpressionImplementations` (qore#9497) and `AbstractConnection::post_processing`
+  (qore#9491) were: a static member is no object, and what is stored there is not registered, so it is checked by no
+  registration
 - a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
   are not marked
 

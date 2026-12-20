@@ -181,7 +181,8 @@ ImapClient imap("imaps://imap.example.com", {
 
         @throw PARSE-URL-ERROR the URL could not be parsed
         @throw IMAP-URL-ERROR the scheme is unknown, or no target or username was given, or the username or
-        password in the URL cannot be sent as it is (see @ref checkCredentials())
+        password in the URL cannot be percent-decoded or has a control character, such as a line break (see
+        @ref Util::decode_url_userinfo()), or cannot be sent as it is (see @ref checkCredentials())
         @throw IMAP-CONFIG-ERROR conflicting or incomplete authentication options were given, or the \c username,
         \c password or \c token option cannot be sent as it is (see @ref checkCredentials()), or the
         \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or \c ssl_ca_cert_data option is invalid:
@@ -201,6 +202,12 @@ ImapClient imap("imaps://imap.example.com", {
         logger = remove opts.logger;
 
         hash<UrlInfo> hurl = parse_url(url, True);
+        if (exists hurl.username) {
+            hurl.username = decode_url_userinfo(hurl.username, False, "IMAP-URL-ERROR");
+        }
+        if (exists hurl.password) {
+            hurl.password = decode_url_userinfo(hurl.password, True, "IMAP-URL-ERROR");
+        }
 
         if (!hurl.protocol.val()) {
             if (!hurl.port && hurl.host[0] != "/") {
@@ -327,7 +334,7 @@ ImapClient imap("imaps://imap.example.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("ImapClient disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("ImapClient disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1362,7 +1369,7 @@ while (True) {
         try {
             commandIntern(sprintf("ID (%s)", parts.join(" ")));
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("ID command failed: %s: %s", ex.err, ex.desc);
+            logDbg("ID command failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1372,14 +1379,14 @@ while (True) {
                 try {
                     stopIdleIntern();
                 } catch (hash<ExceptionInfo> ex) {
-                    logDbg("leaving the IDLE state failed: %s: %s", ex.err, ex.desc);
+                    logDbg("leaving the IDLE state failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                     idle_tag = NOTHING;
                 }
             }
             try {
                 commandIntern("LOGOUT");
             } catch (hash<ExceptionInfo> ex) {
-                logDbg("LOGOUT failed: %s: %s", ex.err, ex.desc);
+                logDbg("LOGOUT failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             sock.close();
         }

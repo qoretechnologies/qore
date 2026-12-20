@@ -1099,7 +1099,7 @@ string desc = DataProviderPresentation::describeMessageId(
             list<string> union_path, hash<string, bool> type_path,
             bool option_scoped,
             reference<hash<string, hash<string, bool>>> type_seen) {
-        string object_identity = type.uniqueHash();
+        string object_identity = get_object_unique_hash(type);
         if (type_path{object_identity}) {
             return;
         }

@@ -4,7 +4,10 @@
 %new-style
 %enable-all-warnings
 
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+
+%exec-class HashdeclCastConstantTest
 
 public namespace hashdecl_cast_constant_test;
 
@@ -46,6 +49,13 @@ class HashdeclCastConstantTest inherits QUnit::Test {
     }
 
     setUp() {
+    }
+
+    constructor() : QUnit::Test(TEST_NAME, TEST_VERSION, \ARGV) {
+        addTestCase("access with special keys", \testAccessWithSpecialKeys());
+        addTestCase("access by name", \testAccessByName());
+        addTestCase("iterate keys", \testIterateKeys());
+        set_return_value(main());
     }
 
     testAccessWithSpecialKeys() {

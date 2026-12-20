@@ -377,7 +377,7 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceSiteDrives: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceSiteDrives: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -407,12 +407,12 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
         try {
             add(doRestCommand("GET", "sites/root?$select=id,displayName,name,webUrl").body);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceSites: root: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceSites: root: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         try {
             map add($1), getAllPages("sites/root/sites?$select=id,displayName,name,webUrl", MaxPageSize);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceSites: subsites: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceSites: subsites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -438,7 +438,7 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceLists: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceLists: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -458,7 +458,7 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceListItems: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceListItems: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -477,7 +477,7 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceColumns: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceColumns: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -572,7 +572,7 @@ string seg = SharePointDataProviderBase::getSitePathSegment("contoso.sharepoint.
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getListColumnFields: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getListColumnFields: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

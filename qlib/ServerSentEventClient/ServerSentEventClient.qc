@@ -1454,7 +1454,7 @@ sse.setEventQueue();
                 # Any other exception: log if possible, then exit.
                 try {
                     if (client) {
-                        client.logError("%s: %s: %s", get_ex_pos(ex), ex.err, http_mask_data(ex.desc));
+                        client.logError("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                     }
                 } catch (hash<ExceptionInfo> ex2) {
                     if (ex2.err == "OBJECT-ALREADY-DELETED") {
@@ -1670,11 +1670,11 @@ sse.setEventQueue();
                     ++retries;
                     if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
                         logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err,
-                            http_mask_data(ex.desc));
+                            log_get_masked_exception_desc(ex));
                         rethrow;
                     }
                     logInfo("Reconnect %d: failed to connect to ServerSentEvent server: %s: %s; sleeping for %y and "
-                        "retrying", retries, ex.err, http_mask_data(ex.desc), ReconnectDelay);
+                        "retrying", retries, ex.err, log_get_masked_exception_desc(ex), ReconnectDelay);
 
                     # Use the Mutex and Condition variable to delay, because sleep() is protected with
                     # PO_NO_PROCESS_CONTROL
@@ -1734,7 +1734,8 @@ sse.setEventQueue();
             LoggerWrapper::logArgs(level, sprintf("ServerSentEventClient %s: ", cid) + message, args);
         } catch (hash<ExceptionInfo> ex) {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stderr.printf("ServerSentEventClient cannot log: %s: %s: %s msg: %s", ex.err, ex.desc, level.getStr(),
+                stderr.printf("ServerSentEventClient cannot log: %s: %s: %s msg: %s", ex.err,
+                    log_get_masked_exception_desc(ex), level.getStr(),
                     vsprintf(message, args));
             }
         }

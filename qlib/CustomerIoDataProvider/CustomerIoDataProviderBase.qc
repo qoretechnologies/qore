@@ -441,7 +441,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceSegments: error: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceSegments: error: %s", log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -464,7 +464,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCampaigns: error: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCampaigns: error: %s", log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -487,7 +487,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceBroadcasts: error: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceBroadcasts: error: %s", log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -510,7 +510,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCollections: error: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCollections: error: %s", log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -533,7 +533,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceNewsletters: error: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceNewsletters: error: %s", log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

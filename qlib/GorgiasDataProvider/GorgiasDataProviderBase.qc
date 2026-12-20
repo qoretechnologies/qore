@@ -310,7 +310,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch tickets reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -332,7 +332,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch customers reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -351,7 +351,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch tags reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -373,7 +373,7 @@ public class GorgiasDataProviderBase inherits DataProvider::AbstractDataProvider
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch users reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

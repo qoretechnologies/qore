@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Qore UpdateOptionsInterface class definition
 
-/*  UpdateOptionsInterface.qc Copyright 2016 - 2024 Qore Technologies, s.r.o.
+/*  UpdateOptionsInterface.qc Copyright 2016 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -88,9 +88,9 @@ public class UpdateOptionsInterface inherits Qore::Serializable {
                 update_options(new_opts);
             } catch (hash<ExceptionInfo> ex) {
                 if (logger) {
-                    logger.error("Error updating options: %s", get_exception_string(ex));
+                    logger.error("Error updating options: %s", log_get_masked_exception_string(ex));
                 } else if (SandboxManager::isTerminalIoAllowed()) {
-                    stderr.printf("Error updating options: %s", get_exception_string(ex));
+                    stderr.printf("Error updating options: %s", log_get_masked_exception_string(ex));
                 }
             }
         }

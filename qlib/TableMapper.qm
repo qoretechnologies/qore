@@ -24,6 +24,7 @@
 
 # minimum Qore version
 %requires qore >= 0.9.4
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 
@@ -39,7 +40,7 @@
 %requires SqlUtil >= 3.13
 
 module TableMapper {
-    version = "1.6";
+    version = "1.7";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -220,6 +221,10 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_7 TableMapper v1.7
+    - the errors and the bind values that the mappers log are masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section tablemapperv1_6 TableMapper v1.6
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
@@ -1285,7 +1290,8 @@ on_error table_mapper.rollback();
                 }
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err =~ /BIND-/ && info_log)
-                    info_log("%s: %s: column lengths: %y", ex.err, ex.desc, (map {$1.key: $1.value.lsize()}, hbuf.pairIterator()));
+                    info_log("%s: %s: column lengths: %y", ex.err, log_get_masked_exception_desc(ex),
+                        (map {$1.key: $1.value.lsize()}, hbuf.pairIterator()));
                 # reset row count if an exception is thrown
                 resetCount();
                 rethrow;
@@ -2356,7 +2362,7 @@ InboundTableMapperIterator i(input, mapper);
 
             if (opts.info_log) {
                 opts.info_log("Mapper: %s: %y", self.className(), sql);
-                opts.info_log("Mapper: %s: binding: %y", self.className(), m_sh."where");
+                opts.info_log("Mapper: %s: binding: %y", self.className(), log_mask_value(m_sh."where"));
             }
         }
 
@@ -2497,7 +2503,7 @@ printf("%Y\n", m.getDataRows());
 
             if (opts.info_log) {
                 opts.info_log("Mapper: %s: %y", self.className(), m_sql);
-                opts.info_log("Mapper: %s: binding: %y", self.className(), m_sqlargs);
+                opts.info_log("Mapper: %s: binding: %y", self.className(), log_mask_value(m_sqlargs));
             }
         }
 

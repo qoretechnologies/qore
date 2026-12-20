@@ -107,7 +107,9 @@ check("callback offsets", regex_subst(text, "Z", string sub (hash<RegexMatchInfo
 auto lazy = text.splitLinesRegex("Z");
 if (!lazy.next()) { throw "NO-SPLIT", "lazy split"; }
 check("lazy split", lazy.getValue(), latin);
-if (!lazy.next()) { throw "NO-SPLIT", "trailing empty piece"; }
+if (lazy.next()) { throw "EXTRA-SPLIT", "trailing empty piece"; }
+lazy = text.splitLinesRegex("(?=.)");
+if (!lazy.next()) { throw "NO-SPLIT", "leading empty piece"; }
 check("lazy empty piece", lazy.getValue(), convert_encoding("", latin.encoding()));
 check("eager split", text.splitRegex("Z")[0], latin);
 string with_nul = binary_to_string(<e900e9>, latin.encoding());

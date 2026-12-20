@@ -4,7 +4,10 @@
 %new-style
 %enable-all-warnings
 
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+
+%exec-class HashdeclMemberMissingHashLiteralTest
 
 public namespace hashdecl_member_missing_hash_literal_test;
 
@@ -17,6 +20,11 @@ class HashdeclMemberMissingHashLiteralTest inherits QUnit::Test {
     public {
         const TEST_NAME = "Hashdecl Missing Member Hash Literal Test";
         const TEST_VERSION = "1.0";
+    }
+
+    constructor() : QUnit::Test(TEST_NAME, TEST_VERSION, \ARGV) {
+        addTestCase("missing hashdecl member does not narrow hash literal value type", \testMissingHashdeclMemberDoesNotNarrowHashLiteralValueType());
+        set_return_value(main());
     }
 
     testMissingHashdeclMemberDoesNotNarrowHashLiteralValueType() {

@@ -914,10 +914,10 @@ public class TableauDataProviderTest inherits QUnit::Test {
         assertEq("https://tableau.example.com/api/3.24", conn.get(False).getUrl());
         assertEq("https://tableau.example.com/api/3.24", conn.getAsync(False).getUrl());
 
-        # the stored URL is updated to the URL derived from the options
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": "tableaures://pod.online.tableau.com/api/3.24"},), updates);
+        assertEq((), updates);
     }
 
     #! Transport errors are retried after the configured delay

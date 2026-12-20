@@ -385,6 +385,12 @@ sub test() {
         addTestCase("Parse directives in string concatenation", \testParseDirectivesInStringConcat());
         addTestCase("Parse directives in module blocks", \testParseDirectivesInModuleBlocks());
         addTestCase("Parse directives in module decls", \testParseDirectivesInModuleDecls());
+        addTestCase("Conditional parsing switch", \testConditionalParsingSwitch());
+        addTestCase("Foreach trailing comma and regex options", \testForeachTrailingCommaRegexOptions());
+        addTestCase("Operator precedence as in Qore's parser", \testOperatorPrecedence());
+        addTestCase("hash<Name>{...} typed hash literal", \testHashPrefixTypedHash());
+        addTestCase("and, or and not are names, not operators", \testNoWordOperators());
+        addTestCase("declared names with subscripts", \testDeclaredSubscripts());
         addTestCase("Hash literal multiline string", \testHashLiteralMultilineString());
         addTestCase("Hash literal long strings", \testHashLiteralLongStrings());
         addTestCase("Hash literal expression keys", \testHashLiteralExpressionKeys());
@@ -871,6 +877,126 @@ sub test() {
         *AstTree tree = parser.parseString(code);
         testAssertion("parseString returns tree", \exists(), (tree,));
         testAssertion("no parse errors", \equals(), (parser.getErrorCount(), 0));
+    }
+
+    #! Returns the names of the methods of the first class of a source
+    private list<string> getMethodNames(AstParser parser, string code) {
+        *AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        list<string> rv = ();
+        foreach hash<auto> node in (tree.getNodesInfo()[0].children) {
+            if (node.type == "method_declaration") {
+                foreach hash<auto> child in (node.children) {
+                    if (child.type == "identifier") {
+                        rv += code.split("\n")[child.loc.start_line].substr(child.loc.start_column,
+                            child.loc.end_column - child.loc.start_column);
+                        break;
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! conditional parsing is on by default and leaves out the inactive branches; off, every branch is parsed
+    testConditionalParsingSwitch() {
+        string code = "class C {\n    int a() { return 1; }\n%ifdef SOME_DEFINE\n    int b() { return 2; }\n"
+            "%else\n    int c() { return 3; }\n%endif\n    int d() { return 4; }\n}\n";
+        AstParser parser();
+        assertEq(("a", "c", "d"), getMethodNames(parser, code), "default: the active branch only");
+        parser.setDefines(("SOME_DEFINE",));
+        assertEq(("a", "b", "d"), getMethodNames(parser, code), "with the define: the other branch");
+        parser.setConditionalParsing(False);
+        assertEq(("a", "b", "c", "d"), getMethodNames(parser, code), "off: every branch");
+        parser.setConditionalParsing(True);
+        assertEq(("a", "b", "d"), getMethodNames(parser, code), "on again");
+    }
+
+    #! the syntax that the core parser accepts: a trailing comma in a foreach list and the ungreedy regex option
+    testForeachTrailingCommaRegexOptions() {
+        AstParser parser();
+        parser.parseString("foreach string k in (\"a\", \"b\",) {}\nbool b = \"x\" =~ /a.*b/U;\n"
+            "string s = \"a\"; s =~ s/a/b/gU;\n*string x = (s =~ x/(a+)/iU)[0];\n");
+        assertEq(0, parser.getErrorCount());
+    }
+
+    # the grouping of an expression's operands: a leaf is its text, a node its children in parentheses
+    private static string exprShape(hash<auto> n) {
+        if (!n.children) {
+            return n.text ?? n.type;
+        }
+        return "(" + (map exprShape($1), n.children).join(" ") + ")";
+    }
+
+    # returns the type and grouping of the value of "any x = <expr>;"
+    private list<string> parseExprShape(string expr) {
+        AstParser parser();
+        *AstTree tree = parser.parseString("any x = " + expr + ";");
+        assertEq(0, parser.getErrorCount(), expr);
+        hash<auto> decl = tree.getNodesInfo()[0];
+        hash<auto> declarator = (select decl.children, $1.type == "variable_declarator")[0];
+        hash<auto> value = (select declarator.children, $1.field == "value")[0];
+        return (value.type, exprShape(value));
+    }
+
+    # the operands are grouped as lib/parser.ypp groups them, so a formatter that adds parentheses where the tree
+    # needs them does not change the value (qore#9531)
+    testOperatorPrecedence() {
+        # the range operator binds less than the arithmetic operators
+        assertEq(("binary_expression", "((a) ((b) (c)))"), parseExprShape("a..b - c"));
+        # % binds less than * and /
+        assertEq(("binary_expression", "((a) ((b) (c)))"), parseExprShape("a % b * c"));
+        assertEq(("binary_expression", "(((a) (b)) (c))"), parseExprShape("a * b % c"));
+        # exists binds less than +
+        assertEq(("unary_expression", "(((a) (b)))"), parseExprShape("exists a + b"));
+        # the equality and comparison operators have one level and are left-associative
+        assertEq(("binary_expression", "(((a) (b)) (c))"), parseExprShape("a == b < c"));
+        assertEq(("binary_expression", "(((a) (b)) (c))"), parseExprShape("a < b == c"));
+        # ?? is right-associative
+        assertEq(("binary_expression", "((a) ((b) (c)))"), parseExprShape("a ?? b ?? c"));
+        # instanceof binds less than +
+        assertEq(("binary_expression", "(((a) (b)) (int))"), parseExprShape("a + b instanceof int"));
+    }
+
+    # lib/scanner.lpp reads hash<Name>{ as a typed hash, not as the comparisons hash < Name > {...}
+    testHashPrefixTypedHash() {
+        assertEq(("primary_expression", "(((auto) ((((\"a\")) ((1))))))"), parseExprShape("hash<auto>{\"a\": 1}"));
+        AstParser parser();
+        *AstTree tree = parser.parseString("hashdecl T {\n    int a;\n}\nhash<T> t = hash<T>{\"a\": 1};\n"
+            "hash<string, int> h = {};\nhash<auto> e = hash<auto>{};\n");
+        assertEq(0, parser.getErrorCount(), "declarations and typed hashes");
+        list<string> types = map $1.type, tree.getNodesInfo();
+        assertEq(("hashdecl_declaration", "local_variable_declaration", "local_variable_declaration",
+            "local_variable_declaration"), types);
+    }
+
+    # lib/scanner.lpp has no and, or or not operators, so the words are names as in Qore's parser
+    testNoWordOperators() {
+        AstParser parser();
+        *AstTree tree = parser.parseString("bool and = True;\nbool or = False;\nbool not = and || or;\n");
+        assertEq(0, parser.getErrorCount(), "names");
+        assertEq(3, tree.getNodesInfo().size());
+        # "a and b" is not an expression
+        AstParser p2();
+        p2.parseString("bool a = True;\nbool b = a and a;\n");
+        assertTrue(p2.getErrorCount() > 0, "and as an operator");
+        AstParser p3();
+        p3.parseString("bool a = True;\nbool b = not a;\n");
+        assertTrue(p3.getErrorCount() > 0, "not as an operator");
+    }
+
+    # lib/parser.ypp accepts a member path and subscripts after a declared name before its value
+    testDeclaredSubscripts() {
+        foreach string decl in ("hash<auto> c{k} = v;", "list<auto> l[1] = v;", "hash<auto> h{k}.b = v;",
+                "hash<auto> g.(k) = v;") {
+            AstParser parser();
+            *AstTree tree = parser.parseString("sub f(string k, auto v) {\n    " + decl + "\n}\n");
+            assertEq(0, parser.getErrorCount(), decl);
+            # a declaration, not a comparison of "hash" with "auto"
+            string shape = sprintf("%y", tree.getNodesInfo());
+            assertRegex("local_variable_declaration", shape, decl);
+            assertFalse(shape =~ /binary_expression/, decl);
+        }
     }
 
     testParseDirectivesInModuleDecls() {

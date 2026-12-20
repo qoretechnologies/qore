@@ -101,7 +101,8 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         # NAMED-CALL-NOT-SUPPORTED, as the signature is not resolved at parse time
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
         op = new FtpClientIo::FtpClientPollOperation(url_info.host, url_info.port ?? DefaultFtpPort, secure,
-            secure, url_info.username, url_info.password, NOTHING, ssl_verify_cert);
+            secure, decode_url_userinfo(url_info.username, False, "FTP-URL-ERROR"),
+            decode_url_userinfo(url_info.password, True, "FTP-URL-ERROR"), NOTHING, ssl_verify_cert);
     }
 
     #! Returns the goal of the operation

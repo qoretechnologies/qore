@@ -1,0 +1,575 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ThreadCallStackRedactionSandboxTest
+
+#! a host object whose destructor throws, which chains its exception to the exception being raised
+class HostDtorThrower {
+    destructor() {
+        throw "HOST-DTOR-ERR", "host destructor";
+    }
+}
+
+#! Verifies that code with a restricted view of the process (sandboxed, tenant, and PO_NO_EXTERNAL_INFO code) gets
+#! the locations in code of Programs that it does not see redacted to <builtin>:-1 in get_thread_call_stack(),
+#! get_parent_caller_location() and the exceptions that it catches (also rethrown and chained exceptions, exception
+#! chains set with set_exception_chain(), and exceptions caught in a thread that it starts), with every frame kept and
+#! its own locations visible, as get_all_thread_call_stacks() gives its own thread (qore#9219, qore#9255); unrestricted
+#! code and the host catching the exceptions of restricted code get every location
+class ThreadCallStackRedactionSandboxTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the Programs
+        const Modes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the code of the Programs; the markers (@NAME) give the lines of the locations checked
+        const Src = "%modern
+list<hash<CallStackInfo>> sub getStack() {
+    return get_thread_call_stack(); # @STACK
+}
+hash<auto> sub getStackAndIds() {
+    list<hash<CallStackInfo>> cs = get_thread_call_stack();
+    return {
+        \"cs\": cs,
+        \"own_id\": get_caller_program_id(0),
+        \"last_id\": get_caller_program_id(cs.size() - 1),
+        \"past_id\": get_caller_program_id(cs.size()),
+    };
+}
+hash<auto> sub getBothStacks() {
+    list<hash<CallStackInfo>> cs = get_thread_call_stack();
+    hash<string, list<hash<CallStackInfo>>> all = get_all_thread_call_stacks();
+    return {
+        \"cs\": cs,
+        \"all\": all{gettid().toString()},
+    };
+}
+*hash<CallStackInfo> sub getParent(int offset) {
+    return get_parent_caller_location(offset); # @PARENT
+}
+sub throwOwn() {
+    throw \"OWN-ERR\", \"own\"; # @OWN-THROW
+}
+hash<auto> sub catchOwn() {
+    try {
+        throwOwn(); # @OWN-CALL
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+hash<auto> sub catchHost(code c) {
+    try {
+        c(); # @HOST-CALL
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+hash<auto> sub catchRethrown(code c) {
+    try {
+        try {
+            c(); # @RETHROWN-CALL
+        } catch () {
+            rethrow; # @DO-RETHROW
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+hash<auto> sub catchOwnChain(code c) {
+    try {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> e) {
+            list<hash<CallStackInfo>> cs = get_thread_call_stack(); # @OWN-CHAIN
+            set_exception_chain(<ExceptionInfo>{\"err\": \"OWN-CHAIN\", \"desc\": \"own chain\",
+                \"file\": \"own-chain.q\", \"line\": 7, \"callstack\": cs});
+            rethrow;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+}
+hash<auto> sub catchInBackground(code c) {
+    Queue q();
+    # the thread always reports, so the wait ends when it does and needs no time limit
+    background sub () {
+        *hash<ExceptionInfo> caught;
+        on_exit q.push(caught);
+        try {
+            c(); # @BG-CALL
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+    }();
+    *hash<ExceptionInfo> ex = q.get();
+    if (!ex) {
+        throw \"NO-EXCEPTION\", \"the code called in the thread did not throw\";
+    }
+    return ex;
+}
+";
+    }
+
+    private {
+        #! the file of the frames of this script, as the host sees it
+        string script_file;
+        #! the file name of this script
+        string script_name;
+        #! the ID of the host's Program
+        int host_pid;
+        #! the call stack of the exception chain that host_chain_set sets
+        list<hash<CallStackInfo>> host_chain_cs;
+
+        #! a host closure that throws
+        code host_throw;
+        #! a host closure in which a builtin function raises an exception
+        code host_builtin_throw;
+        #! a host closure whose exception has a chained exception (raised by a destructor)
+        code host_dtor_chain;
+        #! a host closure that sets the chain of its exception with host locations and rethrows it
+        code host_chain_set;
+    }
+
+    constructor() : QUnit::Test("ThreadCallStackRedactionSandbox", "1.0", \ARGV) {
+        addTestCase("host view: unrestricted code sees every location", \hostViewTest());
+        addTestCase("sandboxed caller: host locations redacted, own locations kept, frames kept", \sandboxedTest());
+        addTestCase("tenant caller: host locations redacted, own locations kept, frames kept", \tenantTest());
+        addTestCase("PO_NO_EXTERNAL_INFO caller: host locations redacted, own locations kept, frames kept",
+            \noExternalInfoTest());
+        addTestCase("unrestricted Program: no location is redacted", \unrestrictedProgramTest());
+        addTestCase("the host gets every location of the exceptions of restricted code", \hostCatchesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        list<hash<CallStackInfo>> cs = get_thread_call_stack();
+        script_file = cs[0].file;
+        script_name = basename(get_script_name());
+        host_pid = cs[0].programid;
+
+        host_throw = sub () {
+            throw "HOST-ERR", "host error"; # @HOST-THROW
+        };
+        host_builtin_throw = sub () {
+            # a pattern in a variable, so that the call is not evaluated when the closure is parsed
+            string pattern = "(";
+            regex("x", pattern); # @HOST-BUILTIN-THROW
+        };
+        host_dtor_chain = sub () {
+            HostDtorThrower d();
+            throw "HOST-FIRST-ERR", "host first";
+        };
+        host_chain_cs = cs;
+        list<hash<CallStackInfo>> chain_cs = cs;
+        string chain_file = script_file;
+        host_chain_set = sub () {
+            try {
+                throw "HOST-ERR2", "host error 2";
+            } catch (hash<ExceptionInfo> e) {
+                set_exception_chain(<ExceptionInfo>{"err": "HOST-CHAIN", "desc": "host chain", "file": chain_file,
+                    "line": 42, "callstack": chain_cs});
+                rethrow;
+            }
+        };
+    }
+
+    hostViewTest() {
+        list<hash<CallStackInfo>> cs = get_thread_call_stack();
+        assertEq(script_file, cs[0].file, "the host sees its own file");
+        assertTrue(script_file.find(script_name) >= 0, "premise: the frame names the script");
+        assertGt(0, cs[0].line, "the host sees its own line");
+        assertEq(host_pid, cs[0].programid, "the host sees its own Program ID");
+        *hash<CallStackInfo> loc = get_parent_caller_location(0);
+        assertEq(script_file, loc.file, "the host's caller location");
+        assertGt(0, loc.line, "the host's caller location line");
+
+        # a host exception caught by the host
+        hash<auto> ex = catchIt(host_throw);
+        assertEq("HOST-ERR", ex.err);
+        assertEq(script_file, ex.file, "the host sees the location of its exception");
+        assertGt(0, ex.line, "the host sees the line of its exception");
+        hash<auto> chained = catchIt(host_chain_set);
+        assertEq("HOST-CHAIN", chained.next.err);
+        assertEq(script_file, chained.next.file, "the host sees the location of the chain that it sets");
+        assertEq(42, chained.next.line);
+        assertEq((map $1.file, host_chain_cs), (map $1.file, chained.next.callstack),
+            "the host sees the call stack of the chain that it sets");
+        assertEq(script_file, chained.next.callstack[0].file, "premise: the chain's call stack is the host's");
+    }
+
+    sandboxedTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            SandboxManager sm();
+            string label = "sandboxed " + m.key;
+            Program p = newProgram(PO_NEW_STYLE, m.value, label, sm);
+            checkRestricted(p, m.value, label, False);
+        }
+    }
+
+    tenantTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("tenant-9255-" + m.key);
+            string label = "tenant " + m.key;
+            Program p = newProgram(PO_NEW_STYLE, m.value, label, sm);
+            checkRestricted(p, m.value, label, True);
+        }
+    }
+
+    noExternalInfoTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            string label = "PO_NO_EXTERNAL_INFO " + m.key;
+            Program p = newProgram(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO, m.value, label);
+            checkRestricted(p, m.value, label, True);
+        }
+    }
+
+    unrestrictedProgramTest() {
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            string label = "unrestricted " + m.key;
+            Program p = newProgram(PO_NEW_STYLE, m.value, label);
+            int pid = p.getProgramId();
+
+            list<hash<CallStackInfo>> hs = get_thread_call_stack();
+            list<hash<CallStackInfo>> cs = p.callFunction("getStack");
+            checkFrames(cs, hs, label);
+            assertEq(label, cs[0].file, label + ": own frame file");
+            assertEq(lineOf("@STACK"), cs[0].line, label + ": own frame line");
+            assertEq(pid, cs[0].programid, label + ": own frame Program");
+            # the call of Program::callFunction() is located in the host's code
+            assertEq("Program::callFunction", cs[2].function, label);
+            assertEq(script_file, cs[2].file, label + ": the host's call site");
+            assertGt(0, cs[2].line, label + ": the line of the host's call site");
+            assertEq(host_pid, cs[2].programid, label + ": the Program of the host's call site");
+            assertEq((map $1.file, hs[1..]), (map $1.file, cs[3..]), label + ": the host's frames are unchanged");
+            *hash<CallStackInfo> loc = p.callFunction("getParent", 2);
+            assertEq(script_file, loc.file, label + ": the host's call site as caller location");
+
+            hash<auto> ex = p.callFunction("catchHost", host_throw);
+            assertEq("HOST-ERR", ex.err, label);
+            assertEq(script_file, ex.file, label + ": the location of the host's exception");
+            assertEq(lineOf("@HOST-THROW", ThreadCallStackRedactionSandboxTest::getSource()), ex.line,
+                label + ": the line of the host's exception");
+            assertEq(label, ex.callstack[0].file, label + ": its own call site in the exception");
+            assertEq(lineOf("@HOST-CALL"), ex.callstack[0].line, label + ": the line of its own call site");
+            assertEq(script_file, ex.callstack[2].file, label + ": the host's frame of the exception");
+            assertEq(host_pid, ex.callstack[2].programid, label + ": the host's Program in the exception");
+
+            hash<auto> chained = p.callFunction("catchHost", host_chain_set);
+            assertEq(script_file, chained.next.file, label + ": the host's chain location");
+            assertEq(42, chained.next.line, label + ": the host's chain line");
+        }
+    }
+
+    hostCatchesTest() {
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            foreach hash<auto> m in (Modes.pairIterator()) {
+                string label = cfg.label + " " + m.key;
+                Program p = newProgram(cfg.po, m.value, label, cfg.sm ? call_function(cfg.sm) : NOTHING);
+                try {
+                    p.callFunction("throwOwn");
+                    fail(label + ": no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("OWN-ERR", ex.err, label);
+                    assertEq(label, ex.file, label + ": the host gets the location in the restricted code");
+                    assertEq(lineOf("@OWN-THROW"), ex.line, label + ": the host gets the line");
+                    assertEq("throwOwn", ex.callstack[0].function, label);
+                    # the call of Program::callFunction(), located in the host's code
+                    assertEq("Program::callFunction", ex.callstack[1].function, label);
+                    assertEq(script_file, ex.callstack[1].file, label + ": the host gets its own location");
+                    assertGt(0, ex.callstack[1].line, label + ": the host gets its own line");
+                    assertEq(host_pid, ex.callstack[1].programid, label + ": the host gets its own Program");
+                    # the host's frames above the call are those of its own view of its stack (hs[0] is the call
+                    # of get_thread_call_stack()); a frame called from builtin code, such as the test method called
+                    # by QUnit, has the location <builtin> in both
+                    list<hash<CallStackInfo>> own = get_thread_call_stack();
+                    assertEq((map $1.function, own[1..]), (map $1.function, ex.callstack[2..]),
+                        label + ": the host gets its own frames");
+                    assertEq((map $1.file, own[1..]), (map $1.file, ex.callstack[2..]),
+                        label + ": the host gets the locations of its own frames");
+                    assertEq((map $1.programid, own[1..]), (map $1.programid, ex.callstack[2..]),
+                        label + ": the host gets the Programs of its own frames");
+                }
+                # the restricted code's view of the same frame, then the host's view of its own stack
+                hash<auto> rex = p.callFunction("catchOwn");
+                assertEq("Program::callFunction", rex.callstack[2].function, label);
+                assertEq("<builtin>", rex.callstack[2].file, label + ": premise: the restricted code's view");
+                list<hash<CallStackInfo>> hs = get_thread_call_stack();
+                assertEq(script_file, hs[0].file, label + ": the host's view is unchanged");
+                assertGt(0, hs[0].line, label + ": the host's view is unchanged (line)");
+            }
+        }
+    }
+
+    #! the restricted configurations: the label is also the parse label of the Program
+    private list<hash<auto>> getRestrictedConfigs() {
+        return (
+            {"label": "sandboxed", "po": PO_NEW_STYLE, "sm": SandboxManager sub () { return new SandboxManager(); }},
+            {"label": "tenant", "po": PO_NEW_STYLE, "sm": SandboxManager sub () {
+                SandboxManager sm();
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("tenant-9255-host");
+                return sm;
+            }},
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO},
+        );
+    }
+
+    #! checks what the restricted Program \a p sees; its parse label is \a label, and \a threads tells if it can
+    #! start threads
+    private checkRestricted(Program p, ExecMode mode, string label, bool threads) {
+        int pid = p.getProgramId();
+
+        # the same code in an unrestricted Program: the frames that the host's view has
+        Program up = newProgram(PO_NEW_STYLE, mode, label + " (unrestricted)");
+
+        # get_thread_call_stack(): every frame is kept, the own location is visible, the others are redacted
+        list<hash<CallStackInfo>> hs = get_thread_call_stack();
+        list<hash<CallStackInfo>> cs = p.callFunction("getStack");
+        list<hash<CallStackInfo>> ucs = up.callFunction("getStack");
+        checkFrames(cs, hs, label);
+        assertEq(ucs.size(), cs.size(), label + ": the frames of the unrestricted view");
+        assertEq((map $1.function, ucs), (map $1.function, cs), label + ": the functions of the unrestricted view");
+        assertEq(label, cs[0].file, label + ": own call-site file");
+        assertEq(lineOf("@STACK"), cs[0].line, label + ": own call-site line");
+        assertEq(pid, cs[0].programid, label + ": own call-site Program");
+        assertEq("getStack", cs[1].function, label + ": the frame of the function is kept");
+        checkRedacted(cs[1], label + ": the call of the function by the host");
+        assertEq(pid, cs[1].programid, label + ": the redacted frame of its own function has its Program");
+        assertEq("Program::callFunction", cs[2].function, label);
+        foreach hash<CallStackInfo> f in (cs[2..]) {
+            checkRedacted(f, label + ": host frame " + f.function);
+            assertFalse(exists f.programid, label + ": host frame " + f.function + " has no Program ID");
+        }
+        checkNoHostLocation(cs, label + ": get_thread_call_stack()");
+
+        # the offsets are those of get_caller_program_id()
+        hash<auto> ids = p.callFunction("getStackAndIds");
+        assertEq(cs.size(), ids.cs.size(), label + ": the frames of the same call depth");
+        assertEq(ids.cs[0].programid, ids.own_id, label + ": get_caller_program_id(0) is the own frame's Program");
+        assertTrue(exists ids.last_id, label + ": get_caller_program_id() has the outermost frame of the list");
+        assertNothing(ids.past_id, label + ": get_caller_program_id() has no frame past the list");
+
+        # the own thread in get_all_thread_call_stacks() is given with the same rule
+        hash<auto> both = p.callFunction("getBothStacks");
+        assertEq(both.cs.size(), both.all.size(), label + ": get_all_thread_call_stacks() has the same frames");
+        assertEq(both.cs[1..], both.all[1..], label + ": get_all_thread_call_stacks() gives the frames alike");
+
+        # get_parent_caller_location()
+        *hash<CallStackInfo> loc = p.callFunction("getParent", 0);
+        assertEq("get_parent_caller_location", loc.function, label + ": caller location 0");
+        assertEq(label, loc.file, label + ": caller location 0 file");
+        assertEq(lineOf("@PARENT"), loc.line, label + ": caller location 0 line");
+        loc = p.callFunction("getParent", 1);
+        assertEq("getParent", loc.function, label + ": caller location 1");
+        checkRedacted(loc, label + ": caller location 1");
+        assertEq(pid, loc.programid, label + ": caller location 1 Program");
+        loc = p.callFunction("getParent", 2);
+        checkRedacted(loc, label + ": caller location 2");
+        assertFalse(exists loc.programid, label + ": caller location 2 has no Program ID");
+        assertEq(cs[cs.size() - 1].function, p.callFunction("getParent", cs.size() - 1).function,
+            label + ": the outermost caller location");
+        assertNothing(p.callFunction("getParent", cs.size()), label + ": no caller location past the stack");
+        # the unrestricted view of the frame of the host's call site
+        loc = up.callFunction("getParent", 2);
+        assertEq(script_file, loc.file, label + ": unrestricted caller location 2");
+        assertEq(host_pid, loc.programid, label + ": unrestricted caller location 2 Program");
+
+        # its own exception: the location and its own call site are visible
+        hash<auto> ex = p.callFunction("catchOwn");
+        hash<auto> uex = up.callFunction("catchOwn");
+        assertEq("OWN-ERR", ex.err, label);
+        assertEq(label, ex.file, label + ": own exception file");
+        assertEq(lineOf("@OWN-THROW"), ex.line, label + ": own exception line");
+        assertEq("throwOwn", ex.callstack[0].function, label);
+        assertEq(label, ex.callstack[0].file, label + ": own exception call-site file");
+        assertEq(lineOf("@OWN-CALL"), ex.callstack[0].line, label + ": own exception call-site line");
+        assertEq(pid, ex.callstack[0].programid, label + ": own exception call-site Program");
+        assertEq("catchOwn", ex.callstack[1].function, label);
+        checkRedacted(ex.callstack[1], label + ": own exception: the call by the host");
+        assertEq(pid, ex.callstack[1].programid, label + ": own exception: the redacted own frame's Program");
+        assertEq("Program::callFunction", ex.callstack[2].function, label);
+        checkRedacted(ex.callstack[2], label + ": own exception: the host's call site");
+        assertFalse(exists ex.callstack[2].programid, label + ": own exception: no host Program ID");
+        assertEq(script_file, uex.callstack[2].file, label + ": own exception: the unrestricted view");
+        assertEq(uex.callstack.size(), ex.callstack.size(), label + ": own exception: the frames are kept");
+        assertEq((map $1.function, uex.callstack), (map $1.function, ex.callstack),
+            label + ": own exception: the functions are kept");
+        checkNoHostLocation(ex, label + ": own exception");
+
+        # an exception of host code: its location is redacted, the call site in its own code is visible
+        ex = p.callFunction("catchHost", host_throw);
+        uex = up.callFunction("catchHost", host_throw);
+        assertEq("HOST-ERR", ex.err, label);
+        assertEq("host error", ex.desc, label + ": the description is kept");
+        checkRedacted(ex, label + ": host exception");
+        assertEq(label, ex.callstack[0].file, label + ": host exception: the call site in its own code");
+        assertEq(lineOf("@HOST-CALL"), ex.callstack[0].line, label + ": host exception: own call-site line");
+        assertEq("catchHost", ex.callstack[1].function, label);
+        checkRedacted(ex.callstack[1], label + ": host exception: the call by the host");
+        checkRedacted(ex.callstack[2], label + ": host exception: the host's call site");
+        assertEq(script_file, uex.file, label + ": host exception: the unrestricted view");
+        assertEq(uex.callstack.size(), ex.callstack.size(), label + ": host exception: the frames are kept");
+        assertEq((map $1.function, uex.callstack), (map $1.function, ex.callstack),
+            label + ": host exception: the functions are kept");
+        checkNoHostLocation(ex, label + ": host exception");
+
+        # an exception that a builtin raises in host code: its location is the host's call of the builtin, taken
+        # from the first frame that is not a builtin's, and it is redacted as well
+        ex = p.callFunction("catchHost", host_builtin_throw);
+        uex = up.callFunction("catchHost", host_builtin_throw);
+        assertEq("REGEX-COMPILATION-ERROR", uex.err, label + ": premise: the builtin raises the exception");
+        assertEq(uex.err, ex.err, label + ": builtin exception in host code");
+        assertEq(script_file, uex.file, label + ": builtin exception in host code: the unrestricted view");
+        assertEq(lineOf("@HOST-BUILTIN-THROW", ThreadCallStackRedactionSandboxTest::getSource()), uex.line,
+            label + ": builtin exception in host code: the unrestricted view's line");
+        checkRedacted(ex, label + ": builtin exception in host code");
+        assertEq(1, (select ex.callstack, $1.file == label && $1.line == lineOf("@HOST-CALL")).size(),
+            label + ": builtin exception in host code: the call site in its own code");
+        checkNoHostLocation(ex, label + ": builtin exception in host code");
+
+        # a rethrown host exception: the rethrow is in its own code
+        ex = p.callFunction("catchRethrown", host_throw);
+        assertEq("HOST-ERR", ex.err, label);
+        checkRedacted(ex, label + ": rethrown host exception");
+        assertEq("rethrow", ex.callstack[0].type, label + ": the rethrow entry");
+        assertEq(label, ex.callstack[0].file, label + ": the rethrow entry file");
+        assertEq(lineOf("@DO-RETHROW"), ex.callstack[0].line, label + ": the rethrow entry line");
+        assertEq(label, ex.callstack[1].file, label + ": rethrown: the call site in its own code");
+        assertEq(lineOf("@RETHROWN-CALL"), ex.callstack[1].line, label + ": rethrown: own call-site line");
+        checkNoHostLocation(ex, label + ": rethrown host exception");
+
+        # a chained host exception (raised by a destructor of host code)
+        ex = p.callFunction("catchHost", host_dtor_chain);
+        assertEq("HOST-FIRST-ERR", ex.err, label);
+        assertEq("HOST-DTOR-ERR", ex.next.err, label + ": the chained exception");
+        checkRedacted(ex, label + ": chained host exception");
+        checkRedacted(ex.next, label + ": the chained exception");
+        assertTrue((map $1.file, ex.next.callstack).contains(label),
+            label + ": the chained exception has the call site in its own code");
+        checkNoHostLocation(ex, label + ": chained host exception");
+
+        # an exception chain that the host sets: its locations are the host's
+        ex = p.callFunction("catchHost", host_chain_set);
+        assertEq("HOST-ERR2", ex.err, label);
+        assertEq("HOST-CHAIN", ex.next.err, label + ": the chain that the host sets");
+        checkRedacted(ex.next, label + ": the chain that the host sets");
+        assertEq(host_chain_cs.size(), ex.next.callstack.size(), label + ": the chain's frames are kept");
+        assertEq((), (select ex.next.callstack, $1.file != "<builtin>"),
+            label + ": the chain's frames are the host's");
+        checkNoHostLocation(ex, label + ": the chain that the host sets");
+
+        # an exception chain that it sets itself: its locations are its own
+        ex = p.callFunction("catchOwnChain", host_throw);
+        assertEq("HOST-ERR", ex.err, label);
+        checkRedacted(ex, label + ": the exception whose chain it sets");
+        assertEq("OWN-CHAIN", ex.next.err, label + ": the chain that it sets");
+        assertEq("own-chain.q", ex.next.file, label + ": the location of the chain that it sets");
+        assertEq(7, ex.next.line, label + ": the line of the chain that it sets");
+        assertEq(label, ex.next.callstack[0].file, label + ": the frames of the chain that it sets");
+        assertEq(lineOf("@OWN-CHAIN"), ex.next.callstack[0].line, label + ": the line of its frame in its chain");
+        checkNoHostLocation(ex, label + ": the chain that it sets");
+
+        if (threads) {
+            # an exception of host code caught in a thread that it starts
+            ex = p.callFunction("catchInBackground", host_throw);
+            assertEq("HOST-ERR", ex.err, label);
+            checkRedacted(ex, label + ": host exception in its thread");
+            assertEq(label, ex.callstack[0].file, label + ": host exception in its thread: own call site");
+            assertEq(lineOf("@BG-CALL"), ex.callstack[0].line, label + ": host exception in its thread: line");
+            checkNoHostLocation(ex, label + ": host exception in its thread");
+        }
+
+        # the host's view is unchanged
+        list<hash<CallStackInfo>> hs2 = get_thread_call_stack();
+        assertEq(script_file, hs2[0].file, label + ": the host's view after the restricted calls");
+        assertEq(host_pid, hs2[0].programid, label + ": the host's Program after the restricted calls");
+    }
+
+    #! checks the frames \a cs of a call of getStack() by the test method whose own stack is \a hs: the frames of the
+    #! call of the function and of the call of Program::callFunction() are added to the host's frames, which are kept
+    private checkFrames(list<hash<CallStackInfo>> cs, list<hash<CallStackInfo>> hs, string label) {
+        assertEq(hs.size() + 2, cs.size(), label + ": every frame is kept");
+        assertEq("get_thread_call_stack", cs[0].function, label);
+        assertEq("getStack", cs[1].function, label);
+        assertEq((map $1.function, hs[1..]), (map $1.function, cs[3..]), label + ": the host's frames are kept");
+    }
+
+    #! checks that the location of the frame or the exception \a h is redacted
+    private checkRedacted(hash<auto> h, string label) {
+        assertEq("<builtin>", h.file, label + ": file");
+        assertEq(-1, h.line, label + ": line");
+        assertEq(-1, h.endline, label + ": endline");
+    }
+
+    #! checks that no string in \a v names this script, and no Program ID in it is the host's
+    private checkNoHostLocation(auto v, string label) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                assertEq(-1, v.find(script_name), sprintf("%s: %y names the host's script", label, v));
+                break;
+            case NT_LIST:
+                map checkNoHostLocation($1, label), v;
+                break;
+            case NT_HASH:
+                foreach hash<auto> i in (v.pairIterator()) {
+                    if (i.key == "programid") {
+                        assertNeq(host_pid, i.value, label + ": the host's Program ID");
+                    } else {
+                        checkNoHostLocation(i.value, label + "." + i.key);
+                    }
+                }
+                break;
+        }
+    }
+
+    #! catches the exception of \a c in the host
+    private hash<auto> catchIt(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("no exception");
+        return {};
+    }
+
+    #! returns a new Program with the code of the checks parsed with the label \a label, in the given mode
+    private Program newProgram(int po, ExecMode mode, string label, *SandboxManager sm) {
+        Program p(po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.setExecMode(mode);
+        p.parse(Src, label);
+        return p;
+    }
+
+    #! returns the line of the marker in \a src (the code of the Programs by default)
+    private static int lineOf(string marker, string src = Src) {
+        list<string> lines = src.split("\n");
+        for (int i = 0; i < lines.size(); ++i) {
+            if (lines[i].find(marker) >= 0) {
+                return i + 1;
+            }
+        }
+        throw "TEST-ERROR", sprintf("marker %y not found", marker);
+    }
+
+    #! returns the source of this script, for the markers of the host's code
+    private static string getSource() {
+        return ReadOnlyFile::readTextFile(get_script_path());
+    }
+}

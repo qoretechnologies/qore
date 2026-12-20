@@ -27,7 +27,7 @@
 %requires json
 %requires Mime
 %requires Util
-%requires Logger
+%requires Logger >= 1.3
 %requires DataProvider
 %requires HttpClientIo
 %requires HttpClientStreamingIo
@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.1";
+    version = "1.2";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -194,6 +194,11 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_2 McpClient v1.2
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection McpClient_1_1 McpClient v1.1
     - single-URL log and diagnostic sites now mask URLs with @ref Qore::get_masked_url() "get_masked_url()" before

@@ -28,9 +28,9 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.4
 %requires HttpUtil
-%requires RestClientIo >= 1.0
-%requires RestClient >= 1.4
-%requires ConnectionProvider
+%requires RestClientIo >= 1.3
+%requires RestClient >= 2.12
+%requires ConnectionProvider >= 3.9
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.1";
+    version = "1.2";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -102,6 +102,12 @@ ds.recvDataStream(
     @endcode
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_2 DataStreamClientIo v1.2
+    - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception redacts the request headers declared with the
+      \c sensitive_headers and \c redacted_headers options as well, and the clients of a
+      @ref DataStreamConnectionIo redact the header options that its information redacts
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
 
     @subsection datastreamclientiov1_1 DataStreamClientIo v1.1
     - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception has the response headers masked as by
@@ -440,7 +446,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 "response_body_raw": raw.body,
                 "request_method": method,
                 "request_path": path,
-                "request_headers": RestClient::RestDiagnostics::headers(hdr),
+                # the headers declared sensitive or redacted for this client are redacted too (qore#8748)
+                "request_headers": RestClient::RestDiagnostics::headers(hdr, getRequestHeaderSet()),
                 "request_body": prepared.serialized_body,
                 "protocol": raw.protocol,
             };
@@ -2012,7 +2019,14 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
         @return a @ref DataStreamClientIo object
     */
     private DataStreamClientIo getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DataStreamClientIo({"url": getHttpUrl()} + opts);
+        hash<auto> client_opts = {"url": getHttpUrl()} + opts;
+        # the client redacts in its diagnostics the header options that the information of the connection redacts
+        # (qore#8748)
+        *list<string> redacted_hdrs = getRedactedHeaderNames();
+        if (redacted_hdrs) {
+            client_opts.redacted_headers = redacted_hdrs;
+        }
+        return new DataStreamClientIo(client_opts);
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

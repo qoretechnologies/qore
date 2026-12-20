@@ -264,12 +264,17 @@ hash<auto> sub set_on(SandboxManager sm, string method, string key, int value) {
     loweredTest() {
         SandboxManager sm = manager();
         Program p = pgm(sm);
-        # the host lowers the limits during the call: the call keeps its own, but the code is capped by the new ones
+        # the host lowers the limits during the call: the call keeps its own, but the code is capped by the new ones;
+        # the CPU and stack limits are capped by the governing sandbox here, as the call's budgets keep the old ones
+        # (in every build, unlike lostBudgetTest)
         code lower = sub () {
             sm.setMemoryLimit(Caps.memory / 2);
             sm.setWallTimeLimit(Caps.wall / 2);
+            sm.setCPUTimeLimit(Caps.cpu / 2);
+            sm.setMaxStackSize(Caps.stack / 2);
         };
-        assertEq(Caps + {"memory": Caps.memory / 2, "wall": Caps.wall / 2}, p.callFunction("created_after", lower));
+        assertEq(Caps + {"memory": Caps.memory / 2, "wall": Caps.wall / 2, "cpu": Caps.cpu / 2,
+            "stack": Caps.stack / 2}, p.callFunction("created_after", lower));
     }
 
     restrictedTest() {

@@ -148,75 +148,6 @@ struct con_info {
         return true;
     }
 
-    //! Percent-decodes the user name or the password of a URL (RFC 3986 section 3.2.1; qore#9200)
-    /** User information without a '%' character is kept as it is, byte for byte, as before.  Otherwise it is decoded
-        as decode_url() decodes it: the text is converted from the encoding of the URL to UTF-8, then each '%' with
-        two hexadecimal digits gives the byte that they give ("%25" gives '%'), and a '%' without two hexadecimal
-        digits after it is kept; the result must be valid UTF-8.  The
-        credentials are written to the header of a Digest or Basic authorization: a line break, NUL or NEL character
-        in them, as given or decoded, would add header lines to the request or cut the credentials (qore#9093).  No
-        error gives the text of the credentials: the user name is treated as secret as the password is.
-
-        @param str the user name or the password as given in the URL, if any
-        @param enc the encoding of the text of the URL
-        @param out the decoded value
-        @param is_password true for the password, false for the user name
-        @param xsink for an HTTP-CLIENT-URL-ERROR exception
-
-        @return 0 for OK, -1 if an exception was raised
-    */
-    DLLLOCAL static int decode_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
-            bool is_password, ExceptionSink* xsink) {
-        out.clear();
-        if (!str || str->empty()) {
-            return 0;
-        }
-        const char* what = is_password ? "URL password" : "URL user name";
-        const char* whats = is_password ? "URL passwords" : "URL user names";
-        if (!memchr(str->c_str(), '%', str->size())) {
-            if (q_check_http_string(*str, what, whats, "HTTP-CLIENT-URL-ERROR", true, xsink)) {
-                return -1;
-            }
-            out.assign(str->c_str(), str->size());
-            return 0;
-        }
-        QoreString decoded(QCS_UTF8);
-        {
-            // the decoder's message is not given: it can say where an invalid byte is in the credentials
-            ExceptionSink decode_sink;
-            // the text is taken in the encoding of the URL (QoreURL gives its parts in the default encoding), and
-            // converted to UTF-8 before it is decoded
-            QoreString src(str->c_str(), str->size(), enc);
-            if (decoded.concatDecodeUrl(src, &decode_sink)) {
-                decode_sink.clear();
-                xsink->raiseException("HTTP-CLIENT-URL-ERROR", "invalid %s: percent-decoding it does not give "
-                    "valid UTF-8 text (RFC 3986 section 3.2.1)", what);
-                return -1;
-            }
-        }
-        if (q_check_http_string(decoded, what, whats, "HTTP-CLIENT-URL-ERROR", true, xsink)) {
-            return -1;
-        }
-        out.assign(decoded.c_str(), decoded.size());
-        return 0;
-    }
-
-    //! Appends a user name or a password to a URL, percent-encoding the characters that would end it or be decoded
-    /** The user information of a URL is percent-decoded when it is set (see decode_userinfo()), so it is encoded when
-        a URL is made from it, which then gives the same credentials (qore#9200)
-    */
-    DLLLOCAL static void concat_userinfo(QoreString& url, const std::string& str, bool is_password) {
-        for (unsigned char c : str) {
-            // characters that are not ASCII are kept: a URL in another encoding than UTF-8 can give them
-            if (c == '%' || c == '@' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' || c == '\\'
-                    || c <= ' ' || c == 0x7f || (!is_password && c == ':')) {
-                url.sprintf("%%%02X", (unsigned)c);
-            } else {
-                url.concat((char)c);
-            }
-        }
-    }
-
     //! Sets the connection from a URL
     /** @param url the URL
         @param port_set set to true if the URL gives the port
@@ -271,8 +202,8 @@ struct con_info {
         // proxy URL; the origin of a redirect and a TLS credential origin are set here too, but a redirect origin
         // never has user information), before they are sent (qore#9200)
         std::string new_username, new_password;
-        if (decode_userinfo(url.getUserName(), enc, new_username, false, xsink)
-            || decode_userinfo(url.getPassword(), enc, new_password, true, xsink)) {
+        if (q_decode_url_userinfo(url.getUserName(), enc, new_username, false, "HTTP-CLIENT-URL-ERROR", xsink)
+            || q_decode_url_userinfo(url.getPassword(), enc, new_password, true, "HTTP-CLIENT-URL-ERROR", xsink)) {
             return -1;
         }
         // a ':' ends the user-id of a Basic authorization (RFC 7617 section 2), which the client sends without a
@@ -322,7 +253,7 @@ struct con_info {
         if (opts & (UC_USERNAME | UC_PASSWORD)) {
             bool has_username_or_password = false;
             if (!username.empty() && (opts & UC_USERNAME)) {
-                concat_userinfo(*pstr, username, false);
+                q_concat_url_userinfo(*pstr, username, false);
                 has_username_or_password = true;
             }
             if (!password.empty() && (opts & UC_PASSWORD)) {
@@ -330,7 +261,7 @@ struct con_info {
                 if (opts & UC_MASK_PASSWORD) {
                     pstr->concat("<masked>");
                 } else {
-                    concat_userinfo(*pstr, password, true);
+                    q_concat_url_userinfo(*pstr, password, true);
                 }
                 if (!has_username_or_password) {
                     has_username_or_password = true;

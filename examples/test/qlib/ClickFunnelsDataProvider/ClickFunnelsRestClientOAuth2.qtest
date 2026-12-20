@@ -66,6 +66,7 @@ public class ClickFunnelsRestClientOAuth2Test inherits QUnit::Test {
         addTestCase("scheme", \schemeTest());
         addTestCase("OAuth2 connection", \oauth2ConnectionTest());
         addTestCase("workspace from the token response", \workspaceTest());
+        addTestCase("team URLs replace derived URLs only", \teamUrlTest());
         addTestCase("API token fallback", \apiTokenFallbackTest());
         addTestCase("requests to a stand-in", \standInRequestTest());
         set_return_value(main());
@@ -167,6 +168,75 @@ public class ClickFunnelsRestClientOAuth2Test inherits QUnit::Test {
         });
         assertEq("access-2", resp.token);
         assertNothing(resp.team);
+    }
+
+    #! A URL derived from a team, or the default URL, gives way to the URL of the current team; an explicit host or
+    #! port is kept (qore#9264)
+    teamUrlTest() {
+        # the default URL of the options of a connection without a team
+        assertEq("https://acme.myclickfunnels.com/api/v2", ClickFunnelsRestClientBase::getOptions({
+            "team": "acme",
+            "url": "https://myclickfunnels.com/api/v2",
+        }).url);
+        # the URL of the previous team
+        assertEq("https://beta.myclickfunnels.com/api/v2", ClickFunnelsRestClientBase::getOptions({
+            "team": "beta",
+            "url": "https://acme.myclickfunnels.com/api/v2",
+        }).url);
+        # an explicit host, and a workspace host with an explicit port, are kept
+        assertEq("http://127.0.0.1:8080/api/v2", ClickFunnelsRestClientBase::getOptions({
+            "team": "acme",
+            "url": "http://127.0.0.1:8080/api/v2",
+        }).url);
+        assertEq("https://acme.myclickfunnels.com:8443/api/v2", ClickFunnelsRestClientBase::getOptions({
+            "team": "beta",
+            "url": "https://acme.myclickfunnels.com:8443/api/v2",
+        }).url);
+        # a host that is not a single workspace label is explicit
+        assertEq("https://a.b.myclickfunnels.com/api/v2", ClickFunnelsRestClientBase::getOptions({
+            "team": "beta",
+            "url": "https://a.b.myclickfunnels.com/api/v2",
+        }).url);
+
+        # a token response that names another workspace moves the connection to it
+        ClickFunnelsRestConnection conn({
+            "name": "clickfunnels-team-switch",
+            "opts": {
+                "team": "acme",
+                "oauth2_client_id": "client-1",
+                "oauth2_client_secret": "secret-1",
+                "oauth2_redirect_url": "https://example.com/callback",
+            },
+        });
+        assertEq("clickfunnelsrest://acme.myclickfunnels.com/api/v2", conn.getConfigHash().url);
+        hash<auto> resp = conn.processOAuth2TokenResponse({
+            "access_token": "access-1",
+            "token_type": "Bearer",
+            "workspace_url": "https://beta.myclickfunnels.com",
+        });
+        assertEq("beta", resp.team);
+        assertEq("clickfunnelsrest://beta.myclickfunnels.com/api/v2", resp.url);
+
+        # a connection with an explicit host keeps it after the token response
+        conn = new ClickFunnelsRestConnection({
+            "name": "clickfunnels-stand-in",
+            "url": "clickfunnelsrest://127.0.0.1:8080/api/v2",
+            "opts": {
+                "team": "acme",
+                "oauth2_client_id": "client-1",
+                "oauth2_client_secret": "secret-1",
+                "oauth2_redirect_url": "https://example.com/callback",
+            },
+        });
+        assertEq("clickfunnelsrest://127.0.0.1:8080/api/v2", conn.getConfigHash().url);
+        resp = conn.processOAuth2TokenResponse({
+            "access_token": "access-1",
+            "token_type": "Bearer",
+            "workspace_url": "https://beta.myclickfunnels.com",
+        });
+        assertEq("beta", resp.team);
+        # the URL is not changed
+        assertNothing(resp.url);
     }
 
     #! An API token wins over OAuth2: the OAuth2 options are removed

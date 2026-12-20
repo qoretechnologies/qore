@@ -24,6 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 
@@ -43,12 +44,13 @@
 %requires AsyncSocketIo
 %requires HttpClientIo
 %requires HttpUtil
+%requires HttpServerUtil >= 1.12
 %requires Util
 
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.3";
+    version = "1.4";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -95,6 +97,15 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_4 DiscordWebSocketClient v1.4
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the masked headers under
+      \c headers if they cannot be masked as a hash, and the status message has the user information of its URLs
+      masked, in the description and in the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @subsection discordwebsocketclientv1_3 DiscordWebSocketClient v1.3
     - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the response headers
@@ -859,12 +870,14 @@ hash<auto> h = ws.getInfo();
         try {
             cancelHelloWatchdog(closed);
         } catch (hash<ExceptionInfo> ex) {
-            logError("closing connection %d: cannot cancel the HELLO watchdog: %s", closed, get_exception_string(ex));
+            logError("closing connection %d: cannot cancel the HELLO watchdog: %s", closed,
+                log_get_masked_exception_string(ex));
         }
         try {
             cancelResumeWatchdog(closed);
         } catch (hash<ExceptionInfo> ex) {
-            logError("closing connection %d: cannot cancel the RESUME watchdog: %s", closed, get_exception_string(ex));
+            logError("closing connection %d: cannot cancel the RESUME watchdog: %s", closed,
+                log_get_masked_exception_string(ex));
         }
         try {
             if (!stopHeartbeatThread(closed)) {
@@ -872,7 +885,8 @@ hash<auto> h = ws.getInfo();
                     getCurrentConnectionId());
             }
         } catch (hash<ExceptionInfo> ex) {
-            logError("closing connection %d: cannot stop the heartbeat: %s", closed, get_exception_string(ex));
+            logError("closing connection %d: cannot stop the heartbeat: %s", closed,
+                log_get_masked_exception_string(ex));
         }
     }
 
@@ -1000,7 +1014,7 @@ hash<auto> h = ws.getInfo();
                 started = reconnectIntern(cid >= 0 ? cid : NOTHING);
             } catch (hash<ExceptionInfo> ex) {
                 try {
-                    logError("zombie-connection reconnect failed: %s", get_exception_string(ex));
+                    logError("zombie-connection reconnect failed: %s", log_get_masked_exception_string(ex));
                 } catch (hash<ExceptionInfo> ex1) {
                     if (ex1.err != "OBJECT-ALREADY-DELETED") {
                         rethrow;
@@ -1053,7 +1067,8 @@ hash<auto> h = ws.getInfo();
         try {
             armHelloWatchdog(c.cid);
         } catch (hash<ExceptionInfo> ex) {
-            logError("cannot arm the HELLO watchdog of connection %d: %s: %s", c.cid, ex.err, ex.desc);
+            logError("cannot arm the HELLO watchdog of connection %d: %s: %s", c.cid, ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return c;
     }
@@ -1718,12 +1733,12 @@ hash<auto> h = ws.getInfo();
                 # the reconnect's thread cannot be started (e.g. the client is being destroyed): the reconnect is
                 # made on this thread instead, which ends its own heartbeat without waiting for itself
                 logError("cannot start the zombie-connection reconnect thread: %s; reconnecting on the heartbeat "
-                    "thread", get_exception_string(ex));
+                    "thread", log_get_masked_exception_string(ex));
                 bool started;
                 try {
                     started = reconnectIntern(h.cid >= 0 ? h.cid : NOTHING);
                 } catch (hash<ExceptionInfo> ex1) {
-                    logError("zombie-connection reconnect failed: %s", get_exception_string(ex1));
+                    logError("zombie-connection reconnect failed: %s", log_get_masked_exception_string(ex1));
                 }
                 if (!started) {
                     heartbeatHandoffFailed(h);
@@ -1735,7 +1750,7 @@ hash<auto> h = ws.getInfo();
             # send a heartbeat message on the connection that the heartbeat belongs to
             sendHeartbeat(h.cid);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Heartbeat failed: %y", get_exception_string(ex));
+            logError("Heartbeat failed: %y", log_get_masked_exception_string(ex));
         }
         return True;
     }
@@ -1938,10 +1953,15 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             "Accept": MimeTypeJson,
         });
         if (resp.status_code < 200 || resp.status_code >= 300) {
-            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885);
+            # http_mask_value() gives a string if it cannot mask them (qore#9392)
+            auto masked_hdr = http_mask_value(resp.headers ?? {});
+            # the status message can hold a URL with credentials too (qore#9392)
+            *string msg = exists resp.status_message ? http_mask_text_url_user_info(resp.status_message) : NOTHING;
             throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s",
-                resp.status_code, resp.status_message ?? "<no message>"), http_mask_value(resp.headers ?? {})
-                + resp{"status_code", "status_message", "body"};
+                resp.status_code, msg ?? "<no message>"),
+                (masked_hdr.typeCode() == NT_HASH ? masked_hdr : {"headers": masked_hdr})
+                + resp{"status_code", "body"} + {"status_message": msg};
         }
         *data body = resp.body;
         auto info;

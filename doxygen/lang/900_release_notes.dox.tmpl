@@ -90,6 +90,16 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+
+    @par Date Compound Assignments Use Timeout Values in Milliseconds
+    For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
+    milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
+    an ordinary integer instead (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>).
+
+    @par Percent Escapes in URL Login Data
+    @ref Qore::FtpClient::setURL() "FtpClient", Redis, SMTP, POP3 and IMAP clients now decode percent escapes
+    once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
+
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
     could set, also sandboxed code, was removed; set the default post-processing code of connections with
@@ -107,6 +117,12 @@
     @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
     call; a host gives a handler of restricted code its authenticator in the constructor and checks it before
     registering (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
+    @par AbstractDataProvider::ExtraExpressionImplementations Removed
+    The public static member \c AbstractDataProvider::ExtraExpressionImplementations of the DataProvider module, which
+    any code could change, was removed; trusted code registers and reads extra expression implementations with the
+    static methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider" (see @ref dataprovider_v3_24;
+    <a href="https://github.com/qoretechnologies/qore/issues/9497">issue 9497</a>).
 
     @par DataFrame Matrices and Vectors Now Have Typed Elements
     @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
@@ -147,6 +163,12 @@
     @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
     and threads running code compiled by their %Program, redacting foreign call-site locations to \c <builtin>:-1
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
+
+    @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
+    @ref Qore::get_thread_call_stack() "get_thread_call_stack()", @ref Qore::get_parent_caller_location()
+    "get_parent_caller_location()" and caught exceptions keep every frame but give sandboxed, tenant and
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other %Programs as \c <builtin>:-1
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
     Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
@@ -2893,10 +2915,10 @@
       @ref strict-warnings "%strict-warnings", \c --strict-warnings or \c WARN_STRICT
       (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
-    - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug"
-      (<a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>); their expressions cannot
-      declare local variables, so with @ref assume-local "%assume-local" an untyped <tt>$x</tt> in them is an error
-      (see @ref enable-debug; <a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
+    - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug", which
+      cannot declare global variables, nor local variables in their expressions (see @ref enable-debug;
+      <a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9184">9184</a>, <a href="https://github.com/qoretechnologies/qore/issues/9359">9359</a>)
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
@@ -3368,6 +3390,7 @@
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref awsrestclientv1_7)
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
@@ -3387,8 +3410,9 @@
       - see @ref bulksqlutil_v1_7 and @ref bulksqlutil_v1_6 for all changes
 
     - @ref cdsrestclientintro "CdsRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref cdsrestclientv2_3)
       - Microsoft Dynamics 365 Business Central connections (\c bcrests scheme)
-      - see @ref cdsrestclientv2_2 for all changes
+      - see @ref cdsrestclientv2_3 and @ref cdsrestclientv2_2 for all changes
 
     - @ref cdsrestdataproviderintro "CdsRestDataProvider" module
       - Business Central data providers, polling event providers for Dynamics 365 entities, and DataProvider
@@ -3417,6 +3441,7 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the tests of a module can check that the options of its connection schemes that hold credentials are declared
         sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
         <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
@@ -3450,9 +3475,13 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
-        @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3,
-        @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
+      - see @ref connectionprovider_3_9, @ref connectionprovider_3_8, @ref connectionprovider_3_7,
+        @ref connectionprovider_3_6, @ref connectionprovider_3_5, @ref connectionprovider_3_4,
+        @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all
+        changes
+
+        @ref connectionprovider_3_2 and
+        @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - actions whose caller supplies SQL text declare
@@ -3524,10 +3553,13 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21, @ref dataprovider_v3_20,
-        @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
-        @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all
-        changes
+      - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
+        \c uniqueHash() (see @ref dataprovider_v3_24;
+        <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+      - see @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+        @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
+        @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3547,8 +3579,8 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8, @ref dbdataprovider_v2_7,
-        @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_11, @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8,
+        @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3578,10 +3610,12 @@
       - see @ref Discorddataprovider_v2_1 for all changes
 
     - @ref discordrestclientintro "DiscordRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref discordrestclientv1_2)
       - see @ref discordrestclientv1_1 for all changes
 
     - @ref discordwebsocketclientintro "DiscordWebSocketClient" module
-      - see @ref discordwebsocketclientv1_2 for all changes
+      - see @ref discordwebsocketclientv1_4, @ref discordwebsocketclientv1_3 and @ref discordwebsocketclientv1_2
+        for all changes
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
 
@@ -3591,7 +3625,8 @@
       - see @ref elasticsearchdataprovider_v1_3 for all changes
 
     - @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider" module
-      - see @ref empathicbuildingdataprovider_v1_2 for all changes
+      - see @ref empathicbuildingdataprovider_v1_4, @ref empathicbuildingdataprovider_v1_3 and
+        @ref empathicbuildingdataprovider_v1_2 for all changes
 
     - @ref filedataproviderintro "FileDataProvider" module
       - the get request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -3603,6 +3638,7 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -3626,8 +3662,8 @@
       - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
         the read and write methods (see @ref filelocationhandler_option_defaults;
         <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
-      - see @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
-        @ref filelocationhandler_v3_0 for all changes
+      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2,
+        @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - uses the \c start_thread capability of the code that a host runs
@@ -3666,6 +3702,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - URL user information is decoded once and omitted from poller logs (see @ref ftppollerv2_4)
       - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
@@ -3697,7 +3734,7 @@
         (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
         \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
-      - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
+      - see @ref ftppollerv2_4, @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 
     - @ref ftppollerutilintro "FtpPollerUtil" module
       - added @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
@@ -3727,7 +3764,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
-      - see @ref httpclientdataprovider_v1_2 for all changes
+      - see @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
+        @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
       - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
@@ -3770,7 +3808,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3789,11 +3827,16 @@
       - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
         @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
         headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - added @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()", and the URLs in the
+        values of all headers have their user information masked (see @ref httputil1_12;
+        <a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
       - an authenticator can tell whether the server's own dispatch is authenticating the request with
         @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
-      - see @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
-        httputil1_6 for all changes
+      - the masking functions are implemented by those of the @ref loggerintro "Logger" module, with the same results
+        (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref httputil1_12, @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8,
+        @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3810,7 +3853,10 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - see @ref logger_v1_1 and @ref logger_v1_2 for all changes
+      - added functions that mask the credentials in log messages, values and exceptions, such as
+        @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()" (see @ref logger_masking;
+        <a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref logger_v1_1, @ref logger_v1_2 and @ref logger_v1_3 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -3847,7 +3893,9 @@
       - multipart boundaries, also those of the @ref mailmessageintro "MailMessage" module, are random and are
         replaced when a part contains them; they were made from the current time and were not checked against the
         parts (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
-      - see @ref mime_1_9 for all changes
+      - a \c multipart/form-data part name, filename or content type with a NUL, CR or LF character raises
+        \c PART-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+      - see @ref mime_1_10 and @ref mime_1_9 for all changes
 
     - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
       - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
@@ -3865,14 +3913,16 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - the conversation context store of a provider is changed only by its owner, under tenant isolation
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
-      - see @ref openaidataprovider_v1_7 for all changes
+      - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
+        (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+      - see @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
       - @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" is the base for any OpenAI-compatible backend
       - the clients, connections and LLM providers verify TLS peers by default (see
         @ref openairestclient_tls_verification)
-      - see @ref OpenAiRestClientv1_2 for all changes
+      - see @ref OpenAiRestClientv1_3 and @ref OpenAiRestClientv1_2 for all changes
 
     - @ref oraclesqlutilbaseintro "OracleSqlUtilBase" module
       - a date compared with a \c DATE or \c TIMESTAMP column is bound in the column's type, so an index on the
@@ -3909,9 +3959,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
         (RFC 1939 section 3) (<a href="https://github.com/qoretechnologies/qore/issues/6319">issue 6319</a>)
-      - see @ref pop3client_v2_1 for all changes
+      - see @ref pop3client_v2_2 and @ref pop3client_v2_1 for all changes
 
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
@@ -3933,6 +3984,8 @@
       - see @ref qdx_1_1_3 for all changes
 
     - @ref qunitintro "QUnit" module
+      - @ref QUnit::Test::main() "Test::main()" caps the exit status at 255 so a multiple of 256 failed cases
+        cannot appear to pass
       - the summary of a test lists the test cases that failed or ended with an error, with the failed assertion or
         the exception and where it was raised (see @ref unittestformats; issue #3134)
       - @ref QUnit::Test::assertContains() "Test::assertContains()" and
@@ -3976,6 +4029,10 @@
       - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - the clients of a REST connection redact the values of the headers of its \c headers and \c ping_headers
+        options that the connection information redacts, and the value of the header that a signed request is signed
+        with, where their request debug log and other diagnostics show the request headers (see
+        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
@@ -4006,8 +4063,8 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and
-        @ref restclientv2_7 for all changes
+      - see @ref restclientv2_12, @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9,
+        @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -4030,7 +4087,8 @@
       - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_2 and @ref salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_3, @ref salesforcerestdataprovider_v2_2 and @ref
+        salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files
@@ -4080,6 +4138,9 @@
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
       - see @ref servicenowrestdataprovider_v2_1 for all changes
+
+    - @ref smtpclientintro "SmtpClient" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
       - a column's \c NOT \c NULL constraint can be set or dropped with SQLite 3.53.0 and later (see
@@ -4185,7 +4246,8 @@
       - @ref Util::string_ends_with() "string_ends_with()" finds a suffix that ends with a multi-byte character
         (ex: <tt>string_ends_with("café", "é")</tt> is @ref True "True"), through the fix of
         @ref <string>::rfind() "<string>::rfind()" (issue #6246)
-      - see @ref util_3_1 and @ref util_3_0 for all changes
+      - see @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2, @ref util_3_1 and
+        @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
       - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
@@ -4245,7 +4307,8 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
-      - see @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - see @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and
+        @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
@@ -4615,6 +4678,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
+      absolute or relative date by the same amount as the corresponding binary operator
+      (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)
+
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
 
@@ -4680,6 +4747,10 @@
       debugger modules and others) mask the bodies, messages and URLs that they log with
       @ref HttpServer::http_mask_value() "http_mask_value()" and @ref HttpServer::http_mask_url() "http_mask_url()",
       or log only their size or type (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+    - the library modules log the exceptions of network and connection paths, the records of data provider pipelines
+      and mappers and the error logs of HTTP handlers only masked, with the masking functions of the
+      @ref loggerintro "Logger" module (see @ref logger_masking; each module's release notes list its changes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
@@ -4775,6 +4846,9 @@
       modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
       and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
+    - security fix: the \c arg of an \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Qore::HTTPClient "HTTPClient" for
+      an error status gave the URLs in the response headers with their passwords; their user information is masked
+      (see @ref httpclient_response_fields; <a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     - deserializing an object of a class with a @ref transient "transient" member whose initializer references
       another member, \c self, or a method now evaluates the initializer in the deserialized object's context
@@ -4994,6 +5068,9 @@
 
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
+
+    - floating-point conversions in @ref Qore::sprintf() "sprintf()" and related functions no longer append
+      \c ".0" to formatted integers, exponents, infinities or NaNs (issue #9482)
 
     - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
       other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform

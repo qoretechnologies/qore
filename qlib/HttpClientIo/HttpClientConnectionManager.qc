@@ -1536,7 +1536,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             cleanupIdleConnectionsIntern();
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "cleanupIdleConnections error: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -2569,7 +2569,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                                     "%s", ex.err));
                             } catch (hash<ExceptionInfo> ex1) {
                                 log(LoggerLevel::DEBUG, "closing the connection of a failed connection_ready "
-                                    "callback: %s: %s", ex1.err, ex1.desc);
+                                    "callback: %s: %s", ex1.err, log_get_masked_exception_desc(ex1));
                             }
                         }
                         rethrow;
@@ -3833,7 +3833,8 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                         HttpClientConnection timed_out_conn = HttpClientIoSocketAccess::connectionOf(stream);
                         log(LoggerLevel::DEBUG, "request timed out on pooled %s connection %d (%s), "
                             "evicting stale connection and retrying within the remaining %s (%d/%d)",
-                            timed_out_conn.getProtocol(), timed_out_conn.getConnectionId(), ex.desc,
+                            timed_out_conn.getProtocol(), timed_out_conn.getConnectionId(),
+                                log_get_masked_exception_desc(ex),
                             request_deadline
                                 ? sprintf("%d ms", (request_deadline - clock_get_monotonic_us()) / 1000)
                                 : "time (no deadline)",
@@ -4123,7 +4124,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             controller.cancelByOwner(owner: owner_id);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
 
         # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next;
@@ -4214,7 +4215,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                     conn.close();
                 } catch (hash<ExceptionInfo> ex) {
                     log(LoggerLevel::DEBUG, "closeAll: close error for %s: %s: %s",
-                        key, ex.err, ex.desc);
+                        key, ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -4488,7 +4489,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             dbg_attempt_failed_hook(ex, request_deadline);
         } catch (hash<ExceptionInfo> hex) {
-            log(LoggerLevel::ERROR, "the attempt-failed test hook raised an exception: %s", get_exception_string(hex));
+            log(LoggerLevel::ERROR, "the attempt-failed test hook raised an exception: %s",
+                log_get_masked_exception_string(hex));
         }
     }
 
@@ -4497,7 +4499,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             dbg_before_acquire_hook(url, deadline);
         } catch (hash<ExceptionInfo> hex) {
-            log(LoggerLevel::ERROR, "the before-acquire test hook raised an exception: %s", get_exception_string(hex));
+            log(LoggerLevel::ERROR, "the before-acquire test hook raised an exception: %s",
+                log_get_masked_exception_string(hex));
         }
     }
 
@@ -4507,7 +4510,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
             dbg_creation_claimed_hook(key);
         } catch (hash<ExceptionInfo> hex) {
             log(LoggerLevel::ERROR, "the creation-claimed test hook raised an exception: %s",
-                get_exception_string(hex));
+                log_get_masked_exception_string(hex));
         }
     }
 
@@ -4710,7 +4713,7 @@ printf("%d connection(s) migrated\n", migrated);
                     rethrow;
                 }
                 log(LoggerLevel::ERROR, "migration failed for connection %d to %s: %s: %s",
-                    item.conn.getConnectionId(), item.key, ex.err, ex.desc);
+                    item.conn.getConnectionId(), item.key, ex.err, log_get_masked_exception_desc(ex));
                 # a connection that cannot be migrated is drained, so new requests get a new connection
                 try {
                     item.conn.setDraining();
@@ -5904,7 +5907,7 @@ printf("%d connection(s) migrated\n", migrated);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
                     "TCP_USER_TIMEOUT could not be applied: %s: %s",
-                    ex.err, ex.desc);
+                    ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -6307,7 +6310,8 @@ printf("%d connection(s) migrated\n", migrated);
             h3conn.setManagerContext(self, key);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2", key, ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2", key, ex.err,
+                log_get_masked_exception_desc(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             # H3 not available — just return H2
@@ -6563,7 +6567,7 @@ printf("%d connection(s) migrated\n", migrated);
             heEndBackgroundRace(key, claim);
             in_flight.dec();
             log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s could not go on in the background: %s: %s", key,
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -6612,7 +6616,7 @@ printf("%d connection(s) migrated\n", migrated);
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "background race safety timer not armed at the end of the process: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
             return;
         }
         bool stale;
@@ -6763,7 +6767,7 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             heCloseLegs(h3conn, h2conn, h1conn);
             log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s that went on in the background failed: %s: %s",
-                key, ex.err, ex.desc);
+                key, ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -7754,7 +7758,7 @@ printf("%d connection(s) migrated\n", migrated);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG,
                 "happy eyeballs (async): H3 creation failed (%s: %s), using H2",
-                key, ex.err, ex.desc);
+                key, ex.err, log_get_masked_exception_desc(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             {
@@ -7958,7 +7962,7 @@ printf("%d connection(s) migrated\n", migrated);
             defer_thread_cancel(\heWatchAsyncRaceIntern(), race);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s", race.key,
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
             defer_thread_cancel(\heFailAsyncRace(), race, heAsyncRaceError(race.key, ex));
         }
     }
@@ -8010,7 +8014,7 @@ printf("%d connection(s) migrated\n", migrated);
                 rethrow;
             }
             log(LoggerLevel::DEBUG, "async race safety timer not armed at the end of the process: %s: %s", ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
             return;
         }
         bool stale;
@@ -8150,7 +8154,8 @@ printf("%d connection(s) migrated\n", migrated);
             try {
                 controller.cancelTimer(safety_timer);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
         # a race that ended (won, failed, abandoned or closed) has nothing left to step
@@ -8184,7 +8189,7 @@ printf("%d connection(s) migrated\n", migrated);
             # the step, also a cancellation of its thread, ends it here (idempotent)
             defer_thread_cancel(\abandonAsyncRaceLocked(), key, heAsyncRaceError(key, ex));
             log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s ended with %s: %s", key, ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
             return False;
         }
     }
@@ -8302,7 +8307,7 @@ printf("%d connection(s) migrated\n", migrated);
                 controller.cancelTimer(race.stagger_timer_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             remove race.stagger_timer_id;
         }
@@ -8317,7 +8322,7 @@ printf("%d connection(s) migrated\n", migrated);
                 controller.cancelTimer(race.race_recheck_timer_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             remove race.race_recheck_timer_id;
         }
@@ -8537,7 +8542,7 @@ printf("%d connection(s) migrated\n", migrated);
     private reportHandOutCleanupError(HttpClientConnection conn, hash<ExceptionInfo> ex, string what) {
         try {
             log(LoggerLevel::ERROR, "%s failed; connection %d is used: %s: %s", what, conn.getConnectionId(), ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
         } catch (hash<ExceptionInfo> lex) {
             if (HttpClientHandOutStopErrors{lex.err}) {
                 releaseUnhandedReservation(conn);
@@ -8751,7 +8756,8 @@ printf("%d connection(s) migrated\n", migrated);
             try {
                 controller.cancelTimer(safety_timer);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, ex.desc);
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -8884,7 +8890,7 @@ printf("%d connection(s) migrated\n", migrated);
 
         if (result.ex) {
             log(LoggerLevel::ERROR, "connection %d error: %s: %s",
-                conn.getConnectionId(), result.ex.err, result.ex.desc);
+                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
             recordH3FamilyFailure(key, conn, result.ex.err);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
@@ -8901,7 +8907,7 @@ printf("%d connection(s) migrated\n", migrated);
                 conn.close();
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
-                    conn.getConnectionId(), ex.err, ex.desc);
+                    conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
             }
             removeConnectionFromPool(key, conn);
             return;
@@ -8953,7 +8959,7 @@ printf("%d connection(s) migrated\n", migrated);
             op.continueReading();
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
-                conn.getConnectionId(), ex.err, ex.desc);
+                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
             recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err, ex.desc));
             try { conn.close(); } catch () {}
             removeConnectionFromPool(key, conn);

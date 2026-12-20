@@ -30,6 +30,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires Util >= 3.1
 %requires(reexport) ConnectionProvider
 %requires(reexport) DataProvider
 %requires mongodb

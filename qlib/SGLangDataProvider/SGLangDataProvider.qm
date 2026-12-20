@@ -30,11 +30,12 @@
 %requires(reexport) DataProvider
 %requires(reexport) SGLangRestClient
 %requires RestClientIo
+%requires Logger >= 1.3
 
 module SGLangDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for SGLang model servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -231,6 +232,11 @@ module SGLangDataProvider {
     underlying \c SGLangRestConnection.
 
     @section SGLangDataProviderRelnotes Release Notes
+
+    @subsection SGLangDataProviderv1_1 SGLangDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection SGLangDataProviderv1_0 SGLangDataProvider v1.0
     - initial release

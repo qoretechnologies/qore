@@ -12,8 +12,8 @@
           "message": "Conexión REST de GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
-          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nThis is the connection's defining option: the target URL and both OAuth2 endpoints are derived from it, and a stored URL that disagrees with it is ignored rather than allowed to decide where requests go.\n\nA bare host is given `https`.",
-          "message": "La URL base de la instalación de GitLab contra la que funciona esta conexión, por ejemplo `https://gitlab.com` o `https://gitlab.example.com`.\n\nEsta es la opción definitoria de la conexión: la URL objetivo y ambos puntos finales de OAuth2 se derivan de ella, y una URL almacenada que no coincida con esta se ignora en lugar de permitirse que determine a dónde van las solicitudes.\n\nUn host sin prefijo recibe `https`."
+          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nIt supplies both OAuth2 endpoints and the default API endpoint. A bare host is given `https`.",
+          "message": "La URL base de la instalación de GitLab contra la que funciona esta conexión, por ejemplo `https://gitlab.com` o `https://gitlab.example.com`.\n\nProporciona ambos puntos finales de OAuth2 y el punto final de API predeterminado. Un host sin prefijo recibe `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
           "source": "GitLab hostname",
