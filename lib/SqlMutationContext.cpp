@@ -39,6 +39,8 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreThreadList.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <cstdio>
 
@@ -100,12 +102,27 @@ void SqlMutationContext::setObserver(ResolvedCallReferenceNode* cb, int64 mask, 
     assert(cb);
     ReferenceHolder<ResolvedCallReferenceNode> old_cb(xsink);
     ValueHolder old_arg(xsink);
+    // the view of the code that registers the observer, which receives the driver exceptions (qore#9255)
+    std::shared_ptr<const QoreReceiverLocationView> view;
+    try {
+        auto v = std::make_shared<QoreReceiverLocationView>();
+        v->capture();
+        view = std::move(v);
+    } catch (const std::bad_alloc&) {
+        // the callback and the argument were handed over: they are released
+        old_cb = cb;
+        old_arg = arg;
+        qore_raise_allocation_failure(xsink, "Datasource::setMutationObserver()");
+        return;
+    }
     {
         AutoLocker al(m);
         old_cb = observer;
         old_arg = observer_arg;
         observer = cb;
         observer_arg = arg;
+        // the view that it replaces is released after the lock
+        observer_view.swap(view);
         event_mask.store(mask, std::memory_order_relaxed);
         observer_active.store(true, std::memory_order_relaxed);
     }
@@ -123,6 +140,7 @@ void SqlMutationContext::clearObserver(ExceptionSink* xsink) {
         old_arg = observer_arg;
         observer = nullptr;
         observer_arg = QoreValue();
+        observer_view.reset();
         event_mask.store(0, std::memory_order_relaxed);
         observer_active.store(false, std::memory_order_relaxed);
     }
@@ -345,6 +363,7 @@ int SqlMutationContext::dispatch(const SqlMutationEvent& ev, const Datasource& d
     ReferenceHolder<QoreHashNode> decl(xsink);
     ValueHolder arg(xsink);
     const int tid = q_gettid();
+    std::shared_ptr<const QoreReceiverLocationView> view;
 
     {
         AutoLocker al(m);
@@ -364,7 +383,10 @@ int SqlMutationContext::dispatch(const SqlMutationEvent& ev, const Datasource& d
         ++ts.depth;
         cb = observer->refRefSelf();
         arg = observer_arg.refSelf();
+        view = observer_view;
     }
+    // set with the observer, always
+    assert(view);
 
     // ensure the re-entrancy depth is always restored
     ON_BLOCK_EXIT_OBJ(*this, &SqlMutationContext::endDispatch, tid);
@@ -414,7 +436,14 @@ int SqlMutationContext::dispatch(const SqlMutationEvent& ev, const Datasource& d
         // the exception is read without being consumed; the driver outcome is not affected
         QoreException* e = qore_exception_sink_ops(ev.driver_xsink).getException();
         if (e) {
-            ph->setKeyValueIntern("ex", e->makeExceptionObject());
+            // as the code that registered the observer sees it, not as the code that runs the SQL (qore#9255)
+            try {
+                ph->setKeyValueIntern("ex", e->makeExceptionObjectForReceiver(*view));
+            } catch (const std::bad_alloc&) {
+                qore_raise_allocation_failure(&cb_xsink, "SQL mutation observer event");
+                xsink->assimilate(cb_xsink);
+                return ev.isAdmission() ? -1 : 0;
+            }
         }
     }
     ph->setKeyValueIntern("arg", arg.release());

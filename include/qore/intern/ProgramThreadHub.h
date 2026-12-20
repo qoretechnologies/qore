@@ -37,6 +37,7 @@
 
 #include <atomic>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -84,12 +85,62 @@ DLLLOCAL int64 program_thread_new_id();
 //! returns the number of exceptions in a sink
 DLLLOCAL int64 program_thread_count_exceptions(ExceptionSink& xsink);
 
-//! returns a hash<ExceptionInfo> for a lifecycle event of the exception at the given index in a sink, or nullptr
-/** The hash has no chained exceptions (\c next), and its \c err, \c desc and \c arg keys are left empty if their
-    value refers to objects or code: an event must not extend the life of the thread's values, and its values must
-    need no garbage-collection scan in the queues that receive it.
+struct QoreReceiverLocationView;
+
+//! The error of a lifecycle event of a thread, as each subscription sees it (qore#9255)
+/** Made by ProgramThreadHub::makeEventError() while the thread still has the exception: a hash<ExceptionInfo> for the
+    view of each subscription that takes FINISHED events (see QoreReceiverLocationView), so that a subscriber gets the
+    locations that it would see in an exception that it caught itself, and one that has no location of any code, for
+    a subscription made after that (fails closed).  Each hash has no chained exceptions (\c next), and its \c err,
+    \c desc and \c arg keys are left empty if their value refers to objects or code: an event must not extend the
+    life of the thread's values, and its values must need no garbage-collection scan in the queues that receive it.
 */
-DLLLOCAL QoreHashNode* program_thread_event_error(ExceptionSink& xsink, int64 index);
+class ProgramThreadEventError {
+public:
+    DLLLOCAL ProgramThreadEventError() = default;
+    DLLLOCAL ~ProgramThreadEventError() {
+        clear();
+    }
+    ProgramThreadEventError(const ProgramThreadEventError&) = delete;
+    ProgramThreadEventError& operator=(const ProgramThreadEventError&) = delete;
+
+    //! true if there is no error
+    DLLLOCAL bool empty() const {
+        return !fallback;
+    }
+
+    //! returns the hash for a subscription with the given view, without a new reference; nullptr if empty()
+    DLLLOCAL QoreHashNode* get(const QoreReceiverLocationView* view) const {
+        for (const auto& i : by_view) {
+            if (i.first.get() == view) {
+                return i.second;
+            }
+        }
+        return fallback;
+    }
+
+private:
+    friend class ProgramThreadHub;
+
+    //! the view of each subscription and its hash (shared by subscriptions with equal views), whose references are
+    //! held; the views are held as well, so that the view of a subscription made later cannot have the address of
+    //! one of them
+    std::vector<std::pair<std::shared_ptr<const QoreReceiverLocationView>, QoreHashNode*>> by_view;
+    //! the hash for a subscription without one of its view, whose reference is held, or nullptr if there is no error
+    QoreHashNode* fallback = nullptr;
+
+    //! releases the hashes, which refer to no objects or code
+    DLLLOCAL void clear() {
+        for (auto& i : by_view) {
+            i.second->deref(nullptr);
+        }
+        by_view.clear();
+        if (fallback) {
+            fallback->deref(nullptr);
+            fallback = nullptr;
+        }
+    }
+};
 
 //! the identity of a background thread, recorded by the thread that starts it
 struct ProgramThreadIdentity {
@@ -138,12 +189,21 @@ public:
 
         @param thread_id the thread's ID
         @param outcome how the thread ended
-        @param error the first exception that ended the thread, or nullptr; the reference is taken
+        @param error the first exception that ended the thread for each subscription, or empty
         @param exception_count the number of exceptions that ended the thread
-        @param cleanup_error the first exception raised by the thread's teardown, or nullptr; the reference is taken
+        @param cleanup_error the first exception raised by the thread's teardown for each subscription, or empty
     */
-    DLLLOCAL void threadFinished(int64 thread_id, ProgramThreadOutcome outcome, QoreHashNode* error,
-            int64 exception_count, QoreHashNode* cleanup_error);
+    DLLLOCAL void threadFinished(int64 thread_id, ProgramThreadOutcome outcome, const ProgramThreadEventError& error,
+            int64 exception_count, const ProgramThreadEventError& cleanup_error);
+
+    //! makes the error of a lifecycle event from the exception at the given index in a sink, if there is one, for
+    //! the views of the current subscriptions (see ProgramThreadEventError)
+    /** Called by the thread while it has the exception, without the hub's lock.
+
+        @throw std::bad_alloc if memory cannot be allocated, as when the error of the event could not be made before
+        (qore#9255); what was made is released by \a rv
+    */
+    DLLLOCAL void makeEventError(ExceptionSink& xsink, int64 index, ProgramThreadEventError& rv) const;
 
     //! publishes CANCEL_REQUESTED for a live thread, once for each claim; does nothing once the thread has published
     //! FINISHED
@@ -259,6 +319,9 @@ private:
         /** A transition at or below it is not delivered: the subscription's snapshot already reflects it
         */
         uint64_t activity_gen;
+        //! the view of the call-stack locations of the code that subscribed, captured when it subscribed: the errors of
+        //! its events are made for it (qore#9255)
+        std::shared_ptr<const QoreReceiverLocationView> view;
     };
 
     typedef std::map<int64, ThreadRecord> thread_map_t;
@@ -314,8 +377,12 @@ private:
         @param event the event
         @param gen for ACTIVITY, the transition's generation: a subscription whose snapshot is at least as recent
         is skipped
+        @param error for FINISHED, the error that each subscription's copy gets as \c error, or nullptr
+        @param cleanup_error for FINISHED, the error that each subscription's copy gets as \c cleanup_error, or
+        nullptr
     */
-    DLLLOCAL void publishIntern(int64 event_bit, QoreHashNode* event, uint64_t gen = 0);
+    DLLLOCAL void publishIntern(int64 event_bit, QoreHashNode* event, uint64_t gen = 0,
+            const ProgramThreadEventError* error = nullptr, const ProgramThreadEventError* cleanup_error = nullptr);
 
     //! publishes CLOSED and moves the subscriptions to the given list, whose queues must be released after the lock
     /** Must be called with the lock held.

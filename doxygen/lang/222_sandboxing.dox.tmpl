@@ -2345,7 +2345,12 @@ authenticate();
     "LoggerEvent::getLocationInfo()" and the \c %%F, \c %%L and \c %%M fields of
     @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern") is given with the same rule to the code that reads
     it: an appender in restricted code that a host's logger calls does not get the location of the host's code that
-    logged the event.
+    logged the event.  An exception that code receives later, in other code's context or from another thread, has the
+    locations that the code that registered for it sees, as it was when it registered: the \c ex key of the events of
+    an SQL mutation observer (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
+    @ref Qore::SQL::DatasourcePool::setMutationObserver() "DatasourcePool::setMutationObserver()"), and the \c error
+    and \c cleanup_error keys of the thread events of a subscription
+    (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()").
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request

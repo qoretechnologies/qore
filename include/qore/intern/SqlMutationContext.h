@@ -40,9 +40,12 @@
 #include <qore/QoreThreadLock.h>
 
 #include <atomic>
+#include <memory>
 #include <map>
 #include <string>
 #include <vector>
+
+struct QoreReceiverLocationView;
 
 /** @defgroup sql_mutation_event_codes SQL mutation observer event codes
 
@@ -265,6 +268,9 @@ public:
     }
 
     //! registers an observer; takes ownership of the callback reference and the argument
+    /** The view of the calling code is kept with the observer (qore#9255); if it cannot be captured (out of memory),
+        an exception is raised in \a xsink, the callback and the argument are released and nothing is changed
+    */
     DLLLOCAL void setObserver(ResolvedCallReferenceNode* cb, int64 mask, QoreValue arg, ExceptionSink* xsink);
 
     //! removes any registered observer
@@ -357,6 +363,10 @@ private:
 
     ResolvedCallReferenceNode* observer = nullptr;
     QoreValue observer_arg;
+    //! the view of the call-stack locations of the code that registered \a observer, captured when it registered:
+    //! the driver exceptions given to the observer are converted with it, not with the view of the code that runs
+    //! the SQL (qore#9255); set and read with \a m held, with \a observer
+    std::shared_ptr<const QoreReceiverLocationView> observer_view;
 
     //! fast-path flags; only ever written with the lock held
     std::atomic<bool> observer_active{false};

@@ -183,6 +183,35 @@ struct QoreThreadVisibility {
 
 struct QoreCallStackFramePids;
 
+//! The view of the call-stack locations of code that registers to receive exceptions later (qore#9255)
+/** Captured where the code registers (a task error callback of a ThreadPool, an SQL mutation observer, a
+    subscription to the thread events of a Program, an operation submitted to an AsyncIoController), and used to
+    convert the exceptions that it is given later on another thread or in other code's context
+    (QoreException::makeExceptionObjectForReceiver()), so that it sees the locations that it would see in an
+    exception that it caught itself
+*/
+struct QoreReceiverLocationView {
+    //! false: the receiver sees every location
+    bool restricted = false;
+    //! the tenant of the receiver, or empty
+    std::string tenant;
+    //! the scope Program of the receiver, or 0
+    qore_program_id_t scope_pgm_id = 0;
+    //! true if the receiver is restricted from external information (paths of the locations are restricted)
+    bool no_external_info = false;
+
+    //! Captures the view of the code running on the current thread
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL void capture();
+
+    //! true if both views see the same locations
+    DLLLOCAL bool operator==(const QoreReceiverLocationView& o) const {
+        return restricted == o.restricted && no_external_info == o.no_external_info
+            && (!restricted || (scope_pgm_id == o.scope_pgm_id && tenant == o.tenant));
+    }
+};
+
 //! What the calling code sees of the call-site locations of call stack frames (qore#9219, qore#9255)
 /** Code with a restricted view of the process (see qore_get_thread_visibility(); also code restricted with
     PO_NO_EXTERNAL_INFO, through a lent host Program as well) sees the location of a frame only if both the recorded
@@ -203,6 +232,11 @@ public:
 
     //! The view of the call stack of the calling thread given by \a vis
     DLLLOCAL explicit QoreCallStackLocationView(const QoreThreadVisibility& vis);
+
+    //! Creates the view of code that registered to receive exceptions (see QoreReceiverLocationView)
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL explicit QoreCallStackLocationView(const QoreReceiverLocationView& rv);
 
     QoreCallStackLocationView(const QoreCallStackLocationView&) = delete;
     QoreCallStackLocationView& operator=(const QoreCallStackLocationView&) = delete;

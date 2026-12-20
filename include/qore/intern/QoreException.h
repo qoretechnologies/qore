@@ -42,6 +42,7 @@
 // stack frame; qore#9219, qore#9255) is public: include/qore/qore_thread.h
 
 class QoreCallStackLocationView;
+struct QoreReceiverLocationView;
 
 // Forward declaration for loc_builtin fallback
 DLLLOCAL extern const class QoreProgramLocation loc_builtin;
@@ -330,6 +331,17 @@ public:
         @param level the level of the exception in the chain
     */
     DLLLOCAL QoreHashNode* makeExceptionObjectFor(bool no_external_info, int level = 0) const;
+
+    //! Returns the exception hash for code that registered to receive it (see QoreReceiverLocationView), with the
+    //! locations that that code sees, wherever the conversion runs (qore#9255)
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObjectForReceiver(const QoreReceiverLocationView& rv, int level = 0) const;
+
+    //! As makeExceptionObjectForReceiver(), without the chained exceptions (\c next)
+    /** @throw std::bad_alloc if memory cannot be allocated
+    */
+    DLLLOCAL QoreHashNode* makeExceptionObjectWithoutChainForReceiver(const QoreReceiverLocationView& rv) const;
     //! Returns a hash<ExceptionInfo> of this exception, for code restricted from external information or not
     /** @param view the view of the receiving code if it is restricted (qore#9255), or nullptr for every location
     */

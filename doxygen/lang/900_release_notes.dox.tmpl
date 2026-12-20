@@ -115,9 +115,9 @@
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
 
     @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
-    Call stacks, caller locations, caught exceptions and logging events give sandboxed, tenant and
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other %Programs as \c <builtin>:-1,
-    keeping every frame
+    Call stacks, caller locations, caught exceptions, logging events, SQL mutation observer events and thread events
+    give sandboxed, tenant and @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other
+    %Programs as \c <builtin>:-1, keeping every frame
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
