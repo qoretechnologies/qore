@@ -702,6 +702,7 @@ Tensor::constructor(auto data, *list<int> shape, *string dtype, bool zero_copy =
     if (*xsink) {
         return;
     }
+    holder->attachObject(self);
     self->setPrivate(CID_TENSOR, holder.release());
 }
 

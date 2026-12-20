@@ -293,7 +293,7 @@ nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED
         if (*xsink) {
             return QoreValue();
         }
-        if (out_tensor && out_tensor->hasSharedBacking()) {
+        if (out_tensor && out_tensor->isSharedOrBackedByShared(output)) {
             xsink->raiseException("SHARED-OBJECT-ERROR",
                 "code that is sandboxed or acts for sandboxed code cannot write ONNX output into a view of a shared "
                 "Tensor");

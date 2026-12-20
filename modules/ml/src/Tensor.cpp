@@ -277,6 +277,24 @@ QoreTensor::QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_sh
 }
 
 QoreTensor::~QoreTensor() {
+    std::shared_ptr<BackingGroup> grp;
+    const QoreObject* obj = nullptr;
+    {
+        std::lock_guard<std::mutex> lg(backing_group_mtx);
+        grp = std::move(backing_group);
+        obj = owner_obj;
+        owner_obj = nullptr;
+    }
+    if (grp && obj) {
+        std::lock_guard<std::mutex> lg(grp->mtx);
+        if (qore_object_is_shared(obj)) {
+            grp->shared.store(true, std::memory_order_release);
+        }
+        auto it = std::find(grp->members.begin(), grp->members.end(), obj);
+        if (it != grp->members.end()) {
+            grp->members.erase(it);
+        }
+    }
     if (buffer) {
         ExceptionSink xsink;
         buffer->deref(&xsink);
@@ -970,6 +988,7 @@ QoreValue QoreTensor::toList(ExceptionSink* xsink) const {
 QoreObject* qore_ml_tensor_to_object(QoreTensor* tensor, QoreProgram* pgm, ExceptionSink* xsink) {
     ReferenceHolder<QoreTensor> tensor_holder(tensor, xsink);
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_TENSOR, pgm), xsink);
+    tensor_holder->attachObject(*obj);
     (*obj)->setPrivate(CID_TENSOR, tensor_holder.release());
     return obj.release();
 }

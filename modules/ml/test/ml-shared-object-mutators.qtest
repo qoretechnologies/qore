@@ -29,6 +29,7 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
         addTestCase("MLPipeline step additions and fitting", \pipelineTest());
         addTestCase("ONNX classes (OnnxRunOptions, OnnxIoBinding, OnnxModel, OnnxSessionPool, OnnxSessionLease)", \onnxTest());
         addTestCase("shared Tensor views and tenant-parsed mutator calls (B1, N2)", \sharedTensorViewsAndTenantParsedTest());
+        addTestCase("live shared-backing for views created before shareObject() (S1)", \viewBeforeShareTest());
         set_return_value(main());
     }
 
@@ -682,6 +683,163 @@ string sub attack_empty_softmax_view(ML::OnnxModel m, ML::Tensor t) {
         shareObj(empty_t);
         assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_empty_softmax_view", model, empty_t),
             "0-element softmax() view of shared Tensor must be refused by bindOutputTensor()");
+    }
+
+    #! Views created BEFORE shareObject() must observe live shared-backing state in both directions (qore#9139 S1)
+    private viewBeforeShareTest() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ONNX Runtime not available");
+        }
+        string tenant_code = '
+%modern
+%requires ml
+string sub attack_view_direct(ML::OnnxModel m, ML::Tensor v) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+
+string sub attack_view_buffer(ML::OnnxModel m, ML::Tensor v) {
+    ML::Tensor alias(v.getBuffer(), v.getShape(), "float32", True);
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", alias);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+
+string sub attack_empty_view(ML::OnnxModel m, ML::Tensor v) {
+    ML::OnnxIoBinding b = m.createBinding();
+    try {
+        b.bindOutputTensor("a_out", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    return "bound";
+}
+';
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse(tenant_code, "tenant-view-before-share");
+
+        ML::OnnxModel model(identityModel(), <ML::OnnxSessionConfig>{"providers": ()});
+
+        # 1) Create each zero-copy view BEFORE shareObject(host_t); then share host_t; restricted code must be refused
+        foreach string how in (("reshape", "flatten", "squeeze", "unsqueeze", "sliceRows", "materialize", "chained")) {
+            ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor v;
+            switch (how) {
+                case "reshape": v = host_t.reshape((1, 1)); break;
+                case "flatten": v = host_t.flatten(); break;
+                case "squeeze": v = host_t.squeeze(); break;
+                case "unsqueeze": v = host_t.unsqueeze(0); break;
+                case "sliceRows": v = host_t.sliceRows(0, 1, True); break;
+                case "materialize": v = host_t.materialize(); break;
+                case "chained": v = host_t.reshape((1, 1)).sliceRows(0, 1, True).reshape((1, 1)); break;
+            }
+            # Share AFTER view creation!
+            shareObj(host_t);
+
+            string res = tenant.callFunction("attack_view_direct", model, v);
+            assertEq("refused:SHARED-OBJECT-ERROR", res,
+                sprintf("view-before-share '%s' must be refused by bindOutputTensor()", how));
+            assertEq(((1.0,),), host_t.toList(),
+                sprintf("shared Tensor unchanged after view-before-share '%s' direct attack", how));
+
+            # getBuffer() on the view must also detach because backing group is now shared
+            tenant.callFunction("attack_view_buffer", model, v);
+            assertEq(((1.0,),), host_t.toList(),
+                sprintf("shared Tensor unchanged after view-before-share '%s' getBuffer() attack", how));
+        }
+
+        # 2) 0-element softmax() view created BEFORE shareObject(empty_t)
+        {
+            ML::Tensor empty_t(data: new buffer<float32>(()), shape: (0, 2));
+            ML::Tensor empty_v = empty_t.softmax(1);
+            shareObj(empty_t);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_empty_view", model, empty_v),
+                "view-before-share 0-element softmax() view must be refused by bindOutputTensor()");
+        }
+
+        # 3) pinnedHost() view created BEFORE shareObject(host_t)
+        {
+            ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+            *ML::Tensor pinned;
+            try {
+                pinned = host_t.pinnedHost();
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "ML-TENSOR-DEVICE-ERROR") {
+                    rethrow;
+                }
+            }
+            if (exists pinned) {
+                shareObj(host_t);
+                string res_direct = tenant.callFunction("attack_view_direct", model, pinned);
+                if (PlatformOS == "Darwin") {
+                    assertEq("refused:SHARED-OBJECT-ERROR", res_direct,
+                        "view-before-share pinnedHost() on Metal must be refused by bindOutputTensor()");
+                }
+                assertEq(((1.0,),), host_t.toList(),
+                    "shared Tensor unchanged after view-before-share pinnedHost() direct attack");
+                tenant.callFunction("attack_view_buffer", model, pinned);
+                assertEq(((1.0,),), host_t.toList(),
+                    "shared Tensor unchanged after view-before-share pinnedHost().getBuffer() attack");
+            }
+        }
+
+        # 4) Reverse order: view v created from unshared host_t, then VIEW v is shared, restricted code attacks host_t
+        foreach string how in (("reshape", "sliceRows")) {
+            ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor v = how == "reshape" ? host_t.reshape((1, 1)) : host_t.sliceRows(0, 1, True);
+            shareObj(v);
+
+            string res = tenant.callFunction("attack_view_direct", model, host_t);
+            assertEq("refused:SHARED-OBJECT-ERROR", res,
+                sprintf("share-view-after-create '%s': attacking source must be refused", how));
+            assertEq(((1.0,),), v.toList(),
+                sprintf("share-view-after-create '%s': shared view data unchanged", how));
+
+            tenant.callFunction("attack_view_buffer", model, host_t);
+            assertEq(((1.0,),), v.toList(),
+                sprintf("share-view-after-create '%s': shared view data unchanged after getBuffer()", how));
+        }
+
+        # 5) Source shared then destroyed while sibling views survive: live shared state persists
+        {
+            ML::Tensor v1;
+            ML::Tensor v2;
+            {
+                ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+                v1 = host_t.reshape((1, 1));
+                v2 = host_t.sliceRows(0, 1, True);
+                shareObj(host_t);
+            }
+            string res = tenant.callFunction("attack_view_direct", model, v2);
+            assertEq("refused:SHARED-OBJECT-ERROR", res,
+                "sibling view must remain refused after shared source is destroyed");
+            assertEq(((1.0,),), v1.toList(), "sibling view data unchanged after shared source is destroyed");
+        }
+
+        # 6) Positive control: unshared source + unshared view remains writable by restricted code
+        {
+            ML::Tensor unshared_t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor unshared_v = unshared_t.reshape((1, 1));
+            string res = tenant.callFunction("attack_view_direct", model, unshared_v);
+            assertEq("ran", res, "unshared view of unshared Tensor must remain writable");
+            assertEq(((666.0,),), unshared_t.toList(), "unshared Tensor updated through unshared view");
+        }
     }
 
     private binary identityModel() {
