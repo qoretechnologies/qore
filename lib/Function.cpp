@@ -5599,8 +5599,9 @@ int64 qore_uncontrolled_api_implied_denied(const AbstractQoreFunctionVariant* va
 
     Called only for a call that entered another Program (the Program of \a user_dom_code is not \a pgm) or
     that is made through a call reference, and for a variant with functional domains (\a vflags).  A builtin function
-    and a variant that module code may call without the restrictions it inherits from its caller
-    (QCF_CALLER_RESTRICTION_RELIEF, which only static builtin methods have) are checked as before.
+    is checked here only when it is called through a call reference (qore#9212), and a variant that module code may
+    call without the restrictions it inherits from its caller (QCF_CALLER_RESTRICTION_RELIEF, which only static
+    builtin methods have) is checked as before.
 
     The uncontrolled API domain of a builtin method of a class that is owned by the Program the call runs in (\a pgm;
     see qore_class_private::ownedByProgramForCall()) is not checked against the caller: such a class was created for
@@ -5626,10 +5627,14 @@ static QORE_INTERN_NOINLINE int64 qore_get_entered_builtin_method_denied_domains
         return QDOM_DEFAULT;
     }
     const QoreClass* cls = variant->getClass();
-    if (!cls) {
+    // a builtin function has no class: it is checked here only when it is called through a call reference, whose
+    // creator's restrictions (user_dom_class_po is given only then) apply to it as they do to a builtin method, so
+    // that a reference that code created for a restricted caller is refused when other code calls it (qore#9212);
+    // any other call of a builtin function is checked as before
+    if (!cls && !user_dom_class_po) {
         return QDOM_DEFAULT;
     }
-    if ((vflags & QDOM_UNCONTROLLED_API) && qore_class_private::get(*cls)->ownedByProgramForCall(pgm)) {
+    if (cls && (vflags & QDOM_UNCONTROLLED_API) && qore_class_private::get(*cls)->ownedByProgramForCall(pgm)) {
         vflags &= ~QDOM_UNCONTROLLED_API;
         if (!vflags) {
             return QDOM_DEFAULT;
