@@ -4471,10 +4471,8 @@ public:
 
     QoreFunction* getFunction() const override { return callback->getFunction(); }
     QoreProgram* getProgram() const override { return callback->getProgram(); }
-    //! the callback that the thread runs, for the registration walks (qore_get_call_reference_held_callback())
-    const ResolvedCallReferenceNode* getCallback() const { return callback; }
-
-    //! the callback that the capability starts (qore#9492)
+    //! the callback that the capability starts (qore#9492), also for the registration walks
+    //! (qore_get_call_reference_held_callback(), qore#8245)
     const ResolvedCallReferenceNode* getCallback() const {
         return callback;
     }
