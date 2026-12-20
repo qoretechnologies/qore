@@ -2418,6 +2418,18 @@ public:
         declared_domain = dom;
     }
 
+    //! Returns true if the variant reads the implicit arguments of its own call (see reads_implicit_args)
+    DLLLOCAL bool readsImplicitArgs() const {
+        return reads_implicit_args;
+    }
+
+    //! Marks a variant read from an AOT image as one that reads the implicit arguments of its own call, as the parse of
+    //! its source does (qore#8601); must be called before the variant is first called, as the call paths that it
+    //! keeps the variant off are chosen at its first call
+    DLLLOCAL void setReadsImplicitArgs() {
+        reads_implicit_args = true;
+    }
+
     //! Returns the message of the \c deprecated("...") modifier of this variant, or nullptr if none was given
     /** the message is only set on a variant flagged QCF_DEPRECATED (qore#96)
     */

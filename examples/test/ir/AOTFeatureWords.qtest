@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+
+%exec-class AOTFeatureWordsTest
+
+#! qore#8615: the header of AOT metadata has a second word of required features
+/** Runs qore-aot-feature-words-test (aot_feature_words.cpp): the second word is written at bytes 60-67 of the 68-byte
+    header and read back; an image that requires a feature of either word that the reader does not know is refused,
+    and accepted by a reader that knows it; an image of the previous format version is refused by its version, also
+    one shorter than the header (design/aot-feature-words.md).
+*/
+class AOTFeatureWordsTest inherits QUnit::Test {
+    constructor() : Test("AOT feature words", "1.0", \ARGV) {
+        addTestCase("the second feature word of the AOT header", \nativeCheck());
+        set_return_value(main());
+    }
+
+    private nativeCheck() {
+        string native = ENV.QORE_AOT_FEATURE_WORDS_TEST
+            ?? dirname(TestInterpreter::qore_interpreter()) + "/qore-aot-feature-words-test";
+        if (!is_file(native)) {
+            testSkip("the native AOT feature word test executable is not available");
+            return;
+        }
+        string prefix;
+        foreach string name in (("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH")) {
+            if (ENV{name}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                prefix += name + "=" + shellQuote(ENV{name}) + " ";
+            }
+        }
+        int rc;
+        string output = backquote(prefix + shellQuote(native) + " 2>&1", \rc);
+        assertEq(0, rc, output);
+        assertRegex("^PASS: [0-9]+ AOT feature word checks\n$", output);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

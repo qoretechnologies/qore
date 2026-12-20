@@ -25,7 +25,7 @@
 #include <iterator>
 #include <vector>
 
-static constexpr size_t HeaderSize = 60;
+static constexpr size_t HeaderSize = 68;
 static constexpr size_t SectionEntrySize = 12;
 static constexpr unsigned ChecksumVersion = 43;
 static constexpr size_t ChecksumSize = 8;

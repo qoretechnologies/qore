@@ -19300,9 +19300,18 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the number of calls of user constructors made on the direct path (UserConstructorVariant::evalDirectConstructor()),
+//! which a test reads with dbg_direct_user_constructor_calls() (qore#8601)
+std::atomic<int64_t> qore_dbg_direct_user_constructor_calls{0};
+#endif
+
 bool UserConstructorVariant::evalDirectConstructor(const QoreClass& thisclass, QoreObject* self, QoreListNode* args,
         bool take_args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc, QoreProgram* exec_pgm,
         ExceptionSink* xsink) const {
+#ifdef DEBUG
+    qore_dbg_direct_user_constructor_calls.fetch_add(1, std::memory_order_relaxed);
+#endif
     // as UserVariantExecHelper(): the Program that the call runs in is entered, unless the expression of the
     // background operator makes the call itself (qore#7087), which is refused; then the frame boundary is set and the
     // parameters are instantiated
