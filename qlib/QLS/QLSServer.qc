@@ -1532,7 +1532,7 @@ public class QLSServer {
     }
 
     #! Background worker for asynchronous builtin metadata loading
-    private:internal loadBuiltinMetadataBackground(*string metadir, string cacheKey) {
+    private loadBuiltinMetadataBackground(*string metadir, string cacheKey) {
         on_exit {
             metadataLoadingCounter.dec();
         }
@@ -5732,7 +5732,7 @@ string param_doc = doc.params[0].description;
 
     #! Returns the parsed document for an indexed file, or @ref nothing if the file is not indexed or cannot be parsed
     private:internal *Document getIndexedDocument(string uri) {
-        *FileIndex index = workspaceIndex{uri} ?? stdModuleIndex{uri};
+        *FileIndex index = workspaceIndex{uri} ?? stdModuleIndex{uri} ?? stdIndexPartial{uri};
         if (!index) {
             return NOTHING;
         }
