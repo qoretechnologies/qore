@@ -128,13 +128,15 @@ public class ConnectServerStream {
         @param io_wake optional async I/O-thread wake closure; when set, write
         paths invoke it after enqueuing HTTP/2 frames so the I/O thread flushes
         promptly
-        @param send_timeout the maximum time that an HTTP/3 send may wait with the peer acknowledging no data of the
-        stream (see ConnectHelper::sendQuicStreamData()); a value less than or equal to zero waits without a limit
+        @param send_timeout the maximum time that an HTTP/2 or HTTP/3 send may wait with the peer taking no data of
+        the stream (see ConnectHelper::sendHttp2StreamData() and ConnectHelper::sendQuicStreamData()); a value less
+        than or equal to zero removes the send-timeout bound (with \a send_min_rate set to 0, a blocked send can wait
+        indefinitely)
         @param send_min_rate the minimum rate in bytes per second of the connection while the data of the stream waits
         for the client: while data that was handed to the stream at least one check interval before has not been taken
-        by the client, and on HTTP/3 also while a send waits for the stream's full send buffer (see
-        @ref connect_send_min_rate and ConnectHelper::sendQuicStreamData(); since Connect 1.4); 0 (the default)
-        disables the check
+        by the client, and on HTTP/2 and HTTP/3 also while a send waits for the stream's full send buffer (see
+        @ref connect_send_min_rate, ConnectHelper::sendHttp2StreamData() and ConnectHelper::sendQuicStreamData();
+        since Connect 1.4); 0 (the default) disables the check
         @param send_min_rate_window the window of the minimum rate (since Connect 1.4)
         @param warning_callback logs a warning of the checks of the minimum rate, such as an error adding the timer of
         a check, after which the stream goes on without the checks until a later send arms them; if not set, the
@@ -257,8 +259,8 @@ public class ConnectServerStream {
         @param frame the framed message
         @param end_stream ends the stream after the frame
 
-        @throw STREAM-SEND-TIMEOUT the client took less than the minimum rate of its connection, or (on HTTP/3) took no
-        data for the send timeout; the frame was not sent, and the stream was reset (HTTP/2) or cancelled (HTTP/3)
+        @throw STREAM-SEND-TIMEOUT the client took less than the minimum rate of its connection, or took no data for
+        the send timeout; the frame was not sent, and the stream was reset (HTTP/2) or cancelled (HTTP/3)
 
         @since Connect 1.5
     */

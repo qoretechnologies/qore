@@ -438,12 +438,16 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         return m_max_message_size;
     }
 
-    #! Sets the maximum time that a send on an HTTP/3 stream may wait with the client acknowledging no data
-    /** A response whose send makes no progress for this time fails with \c STREAM-SEND-TIMEOUT, and its stream is
-        cancelled, so that a client that takes no data cannot hold the handler's thread (see
-        ConnectHelper::sendQuicStreamData(), qoretechnologies/qore#7282)
+    #! Sets the maximum time that a send on an HTTP/2 or HTTP/3 stream may wait with the client taking no data
+    /** A server-streaming response whose send buffer fills up waits for the peer's flow-control window (HTTP/2) or
+        stream send buffer (HTTP/3); if the send makes no progress for this time, it fails with
+        \c STREAM-SEND-TIMEOUT and its stream is reset (HTTP/2) or cancelled (HTTP/3), so that a client that takes no
+        data cannot hold the handler's thread (see ConnectHelper::sendHttp2StreamData(),
+        ConnectHelper::sendQuicStreamData(), qoretechnologies/qore#7282, qoretechnologies/qore#9504).
 
-        @param send_timeout the time; a value less than or equal to zero waits without a limit; the default is
+        @param send_timeout the time; a value less than or equal to zero removes the send-timeout bound — on a
+        listener whose \c stream_send_min_rate is also 0, a blocked HTTP/2 or HTTP/3 send can wait indefinitely if the
+        client stops granting flow-control credit or acknowledging data; the default is
         @ref CONNECT_DEFAULT_SEND_TIMEOUT
 
         @since Connect 1.3
@@ -452,7 +456,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         m_send_timeout = send_timeout;
     }
 
-    #! Returns the maximum time that a send on an HTTP/3 stream may wait with the client acknowledging no data
+    #! Returns the maximum time that a send on an HTTP/2 or HTTP/3 stream may wait with the client taking no data
     /** @since Connect 1.3
     */
     timeout getSendTimeout() {
