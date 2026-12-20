@@ -4227,6 +4227,12 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     -# a bind policy of allow allows the bind: allowed IP ranges, which describe destinations, no longer apply to it
     -# otherwise the rules of connections decide, from the allowed IP ranges and the default policy
 
+    An @ref httpserverintro "HttpServer" that restricted code creates and to which only the code of its own %Program
+    adds listeners and handlers is that %Program's own: its handlers get the \c Authorization field of their requests,
+    which the server withholds from the handlers of restricted code otherwise, so that the clients of the %Program
+    can authenticate to its own server (see @ref httpserverutil_own_program_credentials,
+    <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).
+
     The bind policy is part of the state of a manager that a copy and a composition keep: a copy carries it (and the
     enforcement level, so an unset policy is never looser in a copy), and for a composition every member decides with
     its own policy and level, so a bind is allowed only if all of them allow it.  Raising the enforcement level of a
