@@ -3318,7 +3318,7 @@ nothing Program::setParseOptions(ParseOptions[QoreParseOptionsData] parse_option
         return QoreValue();
     }
     p->setParseOptions(parse_options->get(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Applies the parse options that the interpreter gives a source file by its name
@@ -3683,7 +3683,7 @@ nothing Program::setTimeZone(TimeZone[TimeZoneData] zone) [flags=NAMED_ARGS] {
         return QoreValue();
     }
    p->setTZ(zone->get());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns the default local time zone for the object
@@ -4241,7 +4241,7 @@ nothing Program::define(string parse_define, auto value) [flags=NAMED_ARGS] {
    TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
    if (t)
       qore_program_private::runTimeDefine(p, t->c_str(), value.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Unsets a @ref conditional_parsing "parse define" for the current Program
@@ -5216,7 +5216,7 @@ bool Program::setThreadInit(*code callback) [dom=THREAD_CONTROL; flags=NAMED_ARG
         return QoreValue();
     }
     bool rv = qore_program_private::setThreadInit(*p, callback, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
     return rv;
 }
 
@@ -5327,7 +5327,7 @@ bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
         return QoreValue();
     }
     bool rv = qore_program_private::setThreadEntryHandler(*p, on_enter, on_exit, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
     return rv;
 }
 
@@ -5429,7 +5429,7 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
     }
     // the hub takes the reference, also on error
     QoreValue rv = qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
     return rv;
 }
 
@@ -5462,7 +5462,7 @@ nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL
     if (qore_program_private::get(*p)->setOutput(getProgram(), *queue, xsink)) {
         queue.release();
     }
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes a subscription made with @ref Qore::Program::subscribeThreadEvents() "subscribeThreadEvents()"
@@ -5569,7 +5569,7 @@ nothing Program::setGlobalVarValue(string variable_name, auto value) [flags=NAME
         return QoreValue();
     }
    p->setGlobalVarValue(variable_name->c_str(), value.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! returns the variables of the %Program that have a value for each thread, with the current thread's values
@@ -5648,7 +5648,7 @@ nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGG
         return QoreValue();
     }
     qore_program_private::get(*p)->setThreadVarValue(variable_name->c_str(), value.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! finds all variants of a function or class method and returns a list of the results
@@ -6275,7 +6275,7 @@ nothing Program::saveObject(object obj) {
         return QoreValue();
     }
     qore_program_private::get(*p)->saveObject(const_cast<QoreObject*>(obj));
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes an object from the %Program's object cache and dereferences it

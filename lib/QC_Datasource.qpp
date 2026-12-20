@@ -2628,7 +2628,7 @@ Datasource::setOption(string option, auto value) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     ds->setOption(option_v->c_str(), value, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns the current value for the given option
@@ -2718,7 +2718,7 @@ nothing Datasource::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argumen
         return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which could cause internal I/O to freeze in the Datasource object if used; use a Queue object with no maximum size for datasource event monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
 
     ds->setEventQueue(queue.release(), argument.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Clears the queue object for DBI events on the datasource
@@ -2733,7 +2733,7 @@ nothing Datasource::clearEventQueue() {
         return QoreValue();
     }
     ds->setEventQueue(0, 0, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns an @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object based on the current database connection object
@@ -2832,7 +2832,7 @@ nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash
         return QoreValue();
     }
     ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes any registered mutation observer from the Datasource
@@ -2848,7 +2848,7 @@ nothing Datasource::clearMutationObserver() {
         return QoreValue();
     }
     ds->clearMutationObserver(xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns @ref True "True" if a mutation observer is registered on the Datasource
@@ -2877,7 +2877,7 @@ nothing Datasource::pushMutationDeclaration(hash<SqlMutationInfo> info) [flags=N
         return QoreValue();
     }
     ds->pushMutationDeclaration(info, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes the innermost mutation declaration for the current thread

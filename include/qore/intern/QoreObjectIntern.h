@@ -96,6 +96,7 @@ DLLLOCAL int qore_registered_values_check(const QoreValue* values, size_t count,
 DLLLOCAL int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
         std::string* desc, ExceptionSink* xsink);
 struct QoreRegisteredObjectList;
+class qore_object_private;
 
 //! Checks and marks the values that a builtin method stores in the private data of \a self, an object that a
 //! process-wide registration can have accepted; the one rule of every such setter (qore#6948)
@@ -133,26 +134,31 @@ DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const Qor
 
 //! The rule of every builtin method that stores values in the private data of an object that a process-wide
 //! registration can accept (qore#6948)
-/** A registration marks an object before it reads its private data (with the values visitor of the class), and a
-    method checks the values that it stores only if the object is registered, so a registration that accepted the
-    object between the check and the store would not see the values.  The object is therefore pinned from the check
-    to the end of the store (recheck(), or the destructor) when it was not registered at the check: the marking walk
-    of a registration waits for the pins of an object before it reads it (qore_registered_store_wait_unpinned()), so
-    it reads every value stored by a method that did not check it, and refuses the registration if it cannot be marked
-    (tenant code, for one).  The test of the mark and the pin are made under the lock of the pin table, which the walk
-    takes after it marked the object: either the method sees the mark (and checks the values), or the walk sees the
-    pin.  A walk of the thread that holds the pin (code that the store runs) or one that cannot wait fails closed
-    (\c QRMR_STORE_PENDING, \c QRMR_BUSY).  If the object was registered meanwhile, recheck() checks the values
-    as for a registered object before it releases the pin; if it refuses them, the walk that waits for the pin
-    fails too, so that the caller's error and the registration agree: the value stays in an object that no
-    registration accepted.  Usage:
+/** A method checks the values that it stores only if the object is registered, and a registration marks an object
+    before it reads its private data (with the values visitor of the class), so a registration that marked the object
+    between the check and the store would not have seen the object as registered when the values were checked.  The
+    object is therefore pinned from the check to the end of the store (end(), or the destructor) when it was not
+    registered at the check, and every walk that marks an object marks it only once no store pins it
+    (qore_registered_store_mark()): the test of the mark (here) and the mark (there) are made under the lock of the
+    entry of the pin table of the object, so either the method sees the mark, and checks its values before it stores
+    them (a refusal stores nothing), or the walk waits for the end of the store, and marks and reads the object with
+    the values stored, as for a store made before the registration (qore#6948, qore#9569).  A store is never refused
+    after it was made.  A walk that cannot wait fails closed (\c QRMR_STORE_PENDING, \c QRMR_BUSY): one of the thread
+    that holds the pin (code that the store runs), one with a lock held that it cannot release (it is retried with no
+    lock held), and one of a thread that holds a pin of its own, which could wait for a store that waits for it.
+
+    Lock order: the lock of an entry of the pin table is taken last: with it held, a thread takes no other lock but
+    for a try-lock of the object that is marked (qore_object_private::markRegisteredIfNothingToRead()), and runs no
+    Qore code.  A walk waits for a pin (on the condition variable of the entry, signalled when a pin of the entry is
+    released) only with no lock held that it cannot release and no pin held, so no store that it waits for waits for
+    it.  Usage:
     @code{.cpp}
 QoreRegisteredStore rs(self);
 if (rs.check(args, "set the event queue of", xsink)) {
     return QoreValue();
 }
 // store the values
-rs.recheck(args, xsink);
+rs.end();
     @endcode
 */
 #ifdef DEBUG
@@ -166,7 +172,8 @@ public:
     //! Pins \a self if it is not registered (see the class description)
     DLLLOCAL QoreRegisteredStore(const QoreObject* self);
 
-    //! Releases the pin if the method returned before recheck()
+    //! Releases the pin if the method returned before end(), also on an exception (a walk never waits for a store
+    //! that ended)
     DLLLOCAL ~QoreRegisteredStore() {
         if (pinned) {
             unpin();
@@ -188,13 +195,13 @@ public:
         return qore_registered_object_store_args(self, args, what, xsink, submit) ? -1 : checked(xsink);
     }
 
-    //! Ends the store: releases the pin, and marks the values again if the object was registered meanwhile (the
-    //! registration read them after the pin was released and refuses them if they cannot be marked); returns -1 if an
-    //! exception was raised
-    DLLLOCAL int recheck(const QoreValue* values, size_t count, ExceptionSink* xsink);
-
-    //! Ends the store of the arguments; see recheck(const QoreValue*, size_t, ExceptionSink*)
-    DLLLOCAL int recheck(const QoreListNode* args, ExceptionSink* xsink);
+    //! Ends the store: releases the pin, so that a walk that waits for it marks the object and reads the values stored
+    //! (see the class description)
+    DLLLOCAL void end() {
+        if (pinned) {
+            unpin();
+        }
+    }
 
     //! Ends a change that stores no value that a walk could judge (code or storage attached by name: an import, a
     //! load, a parse, a commit; or a removal) of an object that was not registered when the change was checked
@@ -209,10 +216,8 @@ public:
         recorded (fails closed).  A change that attaches nothing (\a attaches false: a removal, as of the pending code
         or of a saved object) records nothing either: it cannot put code in a registry.
 
-        @return 0 (kept for the callers: the change is never refused here)
     */
-    DLLLOCAL int recheck(QoreRegisteredChangeKind kind, const char* what, ExceptionSink* xsink,
-            bool attaches = true);
+    DLLLOCAL void endAttach(const char* what, bool attaches = true);
 
     //! Returns 2 if the calling thread pinned \a obj, 1 if another thread did, 0 if it is not pinned; called with the
     //! lock of the pin table of \a obj held
@@ -229,12 +234,10 @@ private:
 
     friend struct QoreRegisteredStorePinStripe;
 
-    //! Releases the pin; \a refused records that the recheck refused the values stored, which fails every walk created
-    //! before the refusal that reads the object, also each one that waits for the pin; \a governed_attach, if not
-    //! null, marks the object as one that governed code attached code to (the description of the change) before the
-    //! pin is released, so that every walk that reads the object after the pin sees the mark (qore#9569)
-    DLLLOCAL void unpin(bool refused = false, const char* governed_attach = nullptr);
-    DLLLOCAL bool registeredMeanwhile() const;
+    //! Releases the pin; \a governed_attach, if not null, marks the object as one that governed code attached code to
+    //! (the description of the change) before the pin is released, so that every walk that marks the object after the
+    //! pin sees the mark (qore#9569)
+    DLLLOCAL void unpin(const char* governed_attach = nullptr);
 
     //! after a check that passed: runs the debug hook of a test (qore_dbg_set_registered_store_hook())
     DLLLOCAL int checked(ExceptionSink* xsink) {
@@ -261,16 +264,15 @@ if (ra.check()) {
 class QoreRegisteredAttach : public QoreRegisteredStore {
 public:
     //! \a attaches is false for a change that attaches no code or storage (a removal: see
-    //! QoreRegisteredStore::recheck(QoreRegisteredChangeKind, const char*, ExceptionSink*, bool))
+    //! QoreRegisteredStore::endAttach())
     DLLLOCAL QoreRegisteredAttach(const QoreObject* self, const char* what, ExceptionSink* xsink,
             bool attaches = true) : QoreRegisteredStore(self), what(what), xsink(xsink), attaches(attaches) {
     }
 
-    //! Ends the change (see QoreRegisteredStore::recheck(QoreRegisteredChangeKind, const char*, ExceptionSink*,
-    //! bool))
+    //! Ends the change (see QoreRegisteredStore::endAttach())
     DLLLOCAL ~QoreRegisteredAttach() {
         if (passed) {
-            recheck(QRCK_ATTACH, what, xsink, attaches);
+            endAttach(what, attaches);
         }
     }
 
@@ -291,32 +293,45 @@ private:
     bool passed = false;
 };
 
-//! Waits until no builtin method of another thread is storing a value in \a obj that it did not check, as \a obj was
-//! not registered when it checked it (see QoreRegisteredStore); called by the marking walk after it marked \a obj and
-//! before it reads it (qore#6948)
-/** @param obj the object to read
+//! Marks \a obj for a registration once no builtin method of another thread is storing a value in it that it did not
+//! check, as \a obj was not registered when it checked it (see QoreRegisteredStore): \a mark is called with \a arg
+//! and the private data of \a obj under the lock of the entry of the pin table of \a obj, which a store takes to test
+//! the mark (qore#6948, qore#9569)
+/** Every walk that marks an object (the marking walk, and the marks of a governed registration) marks it here, so
+    that no store whose check did not see the mark stores in it after it is marked: the values that such a store
+    stores are in the object when it is marked and read, as those of a store made before the registration.
+
+    @param obj the object to mark
     @param no_wait true if the thread holds a lock that it cannot release: it does not wait
+    @param refuse_governed_attach true to leave \a obj unmarked and return -4 if code that a sandbox governs attached
+    code to it by name (an import, a load, a parse) when it was not registered, which no registration accepts
+    (qore#9569)
+    @param mark marks \a obj; it takes no lock (a try-lock of \a obj at most) and runs no Qore code
+    @param arg the argument of \a mark
 
-    @param refused_since the refusal generation that the walk sampled when it was created
-    (qore_registered_store_refusal_gen()) if it reads \a obj next, or -1 if it only waits before it reads it again: a
-    store of \a obj whose recheck refused its values after that, as \a obj was registered meanwhile, is then reported,
-    to every walk created before the refusal (not once: each of them may have marked \a obj), as is a refusal of an
-    object of its entry whose record could not be kept (fails closed)
-
-    @return 0 if no such store is pending, 1 if one of another thread is and \a no_wait is true, -1 if one of the
-    calling thread is (code that its store runs), -2 if one of another thread did not end within the wait limit, -3
-    if the store of another thread ended with a recheck that refused the values that it stored: the walk fails, as
-    the caller got the refusal (qore#6948), -4 if code that a sandbox governs attached code to \a obj by name (an
-    import, a load, a parse) when it was not registered: no registration accepts it (qore#9569; tested only when
-    \a refused_since is not negative, as the walk reads \a obj next then)
+    @return 0 if \a obj was marked, 1 if a store of another thread pins it and \a no_wait is true (the walk is retried
+    once the caller has waited for the store with qore_registered_store_wait_unpinned() with no lock held), -1 if a
+    store of the calling thread pins it (code that the store runs), -2 if the store of another thread did not end
+    within the wait limit, -3 if a store of another thread pins it and the calling thread holds a pin of its own (it
+    could wait for a store that waits for it), -4 (see \a refuse_governed_attach); \a obj is marked only if 0 is
+    returned
 */
-DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, int64 refused_since);
+DLLLOCAL int qore_registered_store_mark(const QoreObject* obj, bool no_wait, bool refuse_governed_attach,
+        void (*mark)(qore_object_private* opriv, void* arg), void* arg);
+
+//! Waits until no builtin method of another thread is storing a value in \a obj that it did not check (see
+//! QoreRegisteredStore), with no lock held, before a walk that could not wait for it is retried (qore#6948)
+/** @return 0 if no store of another thread pins \a obj (any more), -1 if a store of the calling thread does, -2 if the
+    store of another thread did not end within the wait limit, -3 if one of another thread does and the calling thread
+    holds a pin of its own
+*/
+DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj);
 
 //! Marks \a obj as an object that code that a sandbox governs attached code to by name (an import, a module load, a
 //! parse or a commit into a Program, by any path) when it was not registered, with the description of the change
 //! and the ID of the governed Program (qore#9569)
 /** Set once, never cleared: the walk of every registration that reaches the object fails
-    (qore_registered_store_wait_unpinned() returns -4), so that no registered object holds code that governed code
+    (qore_registered_store_mark() returns -4), so that no registered object holds code that governed code
     attached.  Called with the lock of the pin table of \a obj held, before the pin of the change is released; does
     not throw (the mark is set even if the description cannot be kept)
 */
@@ -330,18 +345,12 @@ DLLLOCAL std::string qore_object_governed_attach_desc(const QoreObject* obj);
 //! qore_object_mark_governed_attach(); qore#9569)
 DLLLOCAL bool qore_object_has_governed_attach(const QoreObject* obj);
 
-//! Returns the generation of the refusals of stores by their recheck, sampled by a marking walk when it is created
-//! (qore#6948; see qore_registered_store_wait_unpinned())
-DLLLOCAL int64 qore_registered_store_refusal_gen();
-
 //! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
 DLLLOCAL int64 qore_registered_store_pin_waiters();
 
 #ifdef DEBUG
-//! Returns the index of the entry of the pin table of \a obj; if \a lose_refusals is true, first overwrites a record
-//! of a refused store of the entry, as more refusals than the entry keeps would, so that every marking walk created
-//! before then that reads an object of the entry fails (closed) (tests, qore#9569)
-DLLLOCAL int qore_dbg_registered_store_stripe(const QoreObject* obj, bool lose_refusals);
+//! Returns the index of the entry of the pin table of \a obj (tests, qore#9569)
+DLLLOCAL int qore_dbg_registered_store_stripe(const QoreObject* obj);
 #endif
 
 //! the results of qore_object_private::getMemberValuesForCheck() that are not 0 (qore#7882)
