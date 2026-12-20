@@ -964,41 +964,61 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
     #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
     private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
-        switch (v.typeCode()) {
-            case NT_HASH: {
-                auto node = v;
-                # An ordinary hash with no reference or discriminator only has children to visit. Walk them in
-                # document order without allocating a pair for every field. Strings cannot contain references.
-                if (node instanceof hash && !exists node."$ref" && !exists node.discriminator
-                        && !exists node.pairIterator) {
-                    foreach string key in (keys node) {
-                        if (!(node{key} instanceof string)) {
-                            OpenApi3Schema::addExtRefs(node{key}, \refs);
+        # Walk ordinary containers on a work list. Push in reverse so a nested reference is still
+        # recorded before its following siblings. A custom iterator must resume only after its child.
+        list<auto> pending();
+        push pending, v;
+        while (pending) {
+            auto node = pop pending;
+            switch (node.typeCode()) {
+                case NT_HASH: {
+                    # A lone string reference has no children or iterator override.
+                    if (node instanceof hash && elements node == 1 && node."$ref" instanceof string) {
+                        if (node."$ref" !~ /^#/) {
+                            refs{node."$ref"} = True;
+                        }
+                        break;
+                    }
+                    if (node instanceof hash && !exists node."$ref" && !exists node.discriminator
+                            && !exists node.pairIterator) {
+                        foreach string key in (reverse(keys node)) {
+                            auto child = node{key};
+                            if (child instanceof hash || child instanceof list || child instanceof object) {
+                                push pending, child;
+                            }
+                        }
+                        break;
+                    }
+                    foreach hash<auto> i in (node.pairIterator()) {
+                        if (i.key == "$ref") {
+                            if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
+                                refs{i.value} = True;
+                            }
+                        } else {
+                            # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                            # also be the name of a property
+                            if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                                && i.value.mapping.typeCode() == NT_HASH) {
+                                map refs{$1} = True, i.value.mapping.iterator(),
+                                    $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                            }
+                            OpenApi3Schema::addExtRefs(i.value, \refs);
                         }
                     }
                     break;
                 }
-                foreach hash<auto> i in (node.pairIterator()) {
-                    if (i.key == "$ref") {
-                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
-                            refs{i.value} = True;
+                case NT_LIST:
+                    if (node instanceof list) {
+                        foreach auto child in (reverse(node)) {
+                            if (child instanceof hash || child instanceof list || child instanceof object) {
+                                push pending, child;
+                            }
                         }
                     } else {
-                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
-                        # also be the name of a property
-                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
-                            && i.value.mapping.typeCode() == NT_HASH) {
-                            map refs{$1} = True, i.value.mapping.iterator(),
-                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
-                        }
-                        OpenApi3Schema::addExtRefs(i.value, \refs);
+                        map OpenApi3Schema::addExtRefs($1, \refs), node;
                     }
-                }
-                break;
+                    break;
             }
-            case NT_LIST:
-                map OpenApi3Schema::addExtRefs($1, \refs), v;
-                break;
         }
     }
 
