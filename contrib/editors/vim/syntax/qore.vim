@@ -29,7 +29,9 @@ syn keyword qoreStructure class namespace hashdecl typedef enum module inherits
 syn keyword qoreModifier abstract final static synchronized deprecated transient public private const our my thread_local reexport
 syn match qoreModifier /\<private:\(internal\|hierarchy\)\>/
 syn match qoreModifier /@\(override\|debug\|assert\|discard\)\>/
-syn keyword qoreOperator new cast background delete remove exists elements keys shift pop chomp trim push unshift splice extract map select foldl foldr find in where iterate instanceof not and or first any all count take drop takewhile takeuntil
+syn keyword qoreOperator new cast background delete remove exists elements keys shift pop chomp trim push unshift splice extract map select foldl foldr find in where iterate instanceof first any all take drop takewhile takeuntil
+" count is a soft keyword. Avoid member access, calls and assignments.
+syn match qoreOperator /\%(\.\s*\)\@<!\<count\>\ze\s\+[[:alnum:]_$("'[]/
 syn keyword qoreKeyword context summarize by sortBy sortDescendingBy
 
 " Types

@@ -3,7 +3,7 @@
 <!-- KSyntaxHighlighting definition for Qore (https://qore.org) -->
 <!-- Copyright (C) 2026 Qore Technologies, s.r.o. -->
 <language name="Qore"
-          version="1"
+          version="2"
           kateversion="5.79"
           section="Sources"
           extensions="*.q;*.qm;*.qr;*.qtest;*.qc;*.ql;*.qsd;*.qfd;*.qwf;*.qjob;*.qclass;*.qconst;*.qconn;*.qsm;*.qstep;*.qmc"
@@ -79,9 +79,6 @@
       <item>where</item>
       <item>iterate</item>
       <item>instanceof</item>
-      <item>not</item>
-      <item>and</item>
-      <item>or</item>
       <item>first</item>
       <item>any</item>
       <item>all</item>

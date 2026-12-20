@@ -2,12 +2,32 @@
 
 ## Syntax Highlighting
 
-Sublime Text reads TextMate `.tmLanguage` grammars natively:
+Sublime Text 4 needs a TextMate plist and a file association. Open **Preferences → Browse Packages** to find the Packages directory. From the root of [qore-vscode](https://github.com/qoretechnologies/qore-vscode), run the following command with your Packages path.
 
-1. Copy `syntaxes/qore.tmLanguage.json` from [qore-vscode](https://github.com/qoretechnologies/qore-vscode) (or convert to `.tmLanguage` plist via `plistlib`/PackageDev if using older Sublime builds) into your Sublime `Packages/User/Qore/` directory.
+```bash
+python3 - "/path/to/Packages/User/Qore" <<'PYTHON'
+import json
+import plistlib
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+out.mkdir(parents=True, exist_ok=True)
+grammar = json.loads(Path("syntaxes/qore.tmLanguage.json").read_text(encoding="utf-8"))
+(out / "qore.tmLanguage").write_bytes(plistlib.dumps(grammar))
+extensions = "q qm qr qtest qc ql qsd qfd qwf qjob qclass qconst qconn qsm qstep qmc".split()
+(out / "qore.sublime-settings").write_text(json.dumps({"extensions": extensions}), encoding="utf-8")
+PYTHON
+```
+
+Reopen a `.qr` file and check that the syntax selector shows **Qore**.
 
 ## LSP (`qls`)
 
 1. Install the **LSP** package via Package Control.
 2. Open **Preferences → Package Settings → LSP → Settings** and merge [LSP-qls.sublime-settings](LSP-qls.sublime-settings).
 3. Ensure `qls` is on your `PATH`. Sublime's `LSP` package automatically uses QLS's `textDocument/semanticTokens` for semantic highlighting as well as completion, hover, diagnostics, and go-to-definition.
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.
