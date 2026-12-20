@@ -2071,11 +2071,14 @@ authenticate();
       %Qore 3.0); a %Program that host code attached code to, or that such code only removed something from (a
       rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
       which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
-      @ref sandbox_process_wide_registries), while the parse is refused in a %Program registered before it.  A registration that accepts the %Program while
-      such a method runs waits for its end, and fails if the method attached code then (the method is not refused: it
-      was made to a %Program that was not registered); it waits at most 5 seconds, so a registration made while such a
-      method runs longer (a long parse or module load into the %Program) fails as busy
-      (\c SANDBOX-REGISTRATION-ERROR) and can be retried
+      @ref sandbox_process_wide_registries), unless such code attached code to it before the parse, while the parse is
+      refused in a %Program registered before it.  A registration that reaches an object while a builtin method
+      stores a value in it, or attaches code to it, marks the object only once the method has ended, and then reads
+      the value stored, or fails if the method attached code that a sandbox governs (the method is not refused: it was
+      made to an object that was not registered); a method that sees the mark checks its value before it stores it,
+      so a refusal stores nothing.  A registration waits at most 5 seconds, and not at all from the code that such a
+      method runs, so a registration made while such a method runs longer (a long parse or module load into the
+      %Program) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
       its use, which stays allowed.  The host code of a capability that such code calls
