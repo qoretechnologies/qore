@@ -7289,8 +7289,12 @@ private:
 #ifdef DEBUG
         if (!qore_dbg_registration_contents_hook)
 #endif
-        // not for a checked walk, which reads the contents of a queue too
-        if (!checked && opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
+        // not for a checked walk, which reads the contents of a queue too, nor for a Program: a builtin method can be
+        // attaching code to it by name (QoreRegisteredAttach), which the read of the object waits for, and the read
+        // refuses a Program that code that a sandbox governs attached code to (qore#9569); done at once, it would be
+        // registered with that code
+        if (!checked && !obj->getClass()->getClass(CID_PROGRAM)
+                && opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
             // kept referenced with the visited nodes, as every node visited is, so that its address is not reused for
             // another object while the walk runs; the entry first, so that a failed allocation leaves no reference
             keep.push_back(QoreValue());
