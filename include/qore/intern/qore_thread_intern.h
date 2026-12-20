@@ -3011,6 +3011,13 @@ DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);
 DLLLOCAL bool qore_dbg_wait_thread_finish_held(int timeout_ms);
 //! Releases a thread that qore_dbg_hold_next_thread_tls_exit() holds, if it is held (qore#6433)
 DLLLOCAL void qore_dbg_release_thread_finish_hold();
+//! Holds the thread reaper for up to \a ms milliseconds where it is about to release the OS-thread count of the next
+//! thread that it has joined (qore#9437)
+DLLLOCAL void qore_dbg_hold_next_reaper_release(int ms);
+//! Waits until the reaper is held by qore_dbg_hold_next_reaper_release(); returns false on timeout
+DLLLOCAL bool qore_dbg_wait_reaper_release_held(int timeout_ms);
+//! Releases the reaper that qore_dbg_hold_next_reaper_release() holds, if it is held, and returns when it continued
+DLLLOCAL void qore_dbg_release_reaper_release_hold();
 //! Waits until the background thread count (thread_counter) is at most \a count; returns false on timeout
 /** A thread leaves the count when it has been joined (qore#6412), so a test can tell when a thread was joined
     (qore#6433)

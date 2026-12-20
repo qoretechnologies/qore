@@ -38275,6 +38275,15 @@ static QoreValue f_dbg_sandbox_os_thread_release(const QoreListNode* params, Run
     return QoreValue();
 }
 
+//! Waits until at least a number of thread starts wait for the OS threads of a sandbox to be joined, or a timeout has
+//! passed; returns False on timeout
+/** The wait is on the start that begins to wait, not a poll */
+static QoreValue f_dbg_sandbox_os_thread_wait_waiters(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_sandbox_manager_ops::waitOsThreadWaitersImpl(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        HARD_QORE_VALUE_INT(params, 1));
+}
+
 //! Waits until at most a number of OS threads are counted against a sandbox, or a timeout has passed
 /** The wait is on the release of a count, not a poll.  @return the number counted when the wait ended */
 static QoreValue f_dbg_sandbox_os_thread_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -60670,6 +60679,27 @@ static QoreValue f_dbg_wait_thread_finish_held(const QoreListNode* params, Runti
     return qore_dbg_wait_thread_finish_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
+//! Holds the thread reaper for up to the given milliseconds where it is about to release the OS-thread count of the
+//! next thread that it has joined (qore#9437)
+static QoreValue f_dbg_hold_next_reaper_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_next_reaper_release(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Waits until the reaper is held by dbg_hold_next_reaper_release(); returns False on timeout (qore#9437)
+static QoreValue f_dbg_wait_reaper_release_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_reaper_release_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
+//! Releases the reaper held by dbg_hold_next_reaper_release() (qore#9437)
+static QoreValue f_dbg_release_reaper_release_hold(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_release_reaper_release_hold();
+    return QoreValue();
+}
+
 //! Releases a thread held by dbg_hold_next_thread_tls_exit() (qore#6433)
 static QoreValue f_dbg_release_thread_finish_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -64015,6 +64045,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_thread_finish_hold", f_dbg_release_thread_finish_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_next_reaper_release", f_dbg_hold_next_reaper_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_wait_reaper_release_held", f_dbg_wait_reaper_release_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_release_reaper_release_hold", f_dbg_release_reaper_release_hold, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_wait_thread_reapers_named", f_dbg_wait_thread_reapers_named, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,
@@ -65704,6 +65740,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
     qns.addBuiltinVariant("dbg_sandbox_os_thread_charge", f_dbg_sandbox_os_thread_charge, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_wait_waiters", f_dbg_sandbox_os_thread_wait_waiters,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "count", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_sandbox_os_thread_release", f_dbg_sandbox_os_thread_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
     qns.addBuiltinVariant("dbg_sandbox_os_thread_wait", f_dbg_sandbox_os_thread_wait, QCF_NO_FLAGS,

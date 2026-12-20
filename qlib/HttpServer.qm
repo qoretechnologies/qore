@@ -1405,7 +1405,7 @@ public hashdecl HttpServerOptionInfo {
         limit.  Where the affinity mask cannot be read, the CPUs of the host (\c sysconf(SC_NPROCESSORS_ONLN)) are
         used, at most a quota that can be read.  For code that may not read external information (see
         @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), and where nothing can be read, the default is twice
-        the CPUs of the host, as before version 1.9, or HttpServer::DefaultIdleThreads on systems without
+        the CPUs of the host, as before version 1.10, or HttpServer::DefaultIdleThreads on systems without
         \c sysconf(SC_NPROCESSORS_ONLN).  Limits that this does not see (cgroup hierarchies mounted elsewhere, CPU
         limits of other systems) are not applied; set the count explicitly there.
 
@@ -6668,8 +6668,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return cached_date_header;
     }
 
-    #! Common constructor code
-    #! Returns the default idle thread count from the CPUs of the host, as before version 1.9
+    #! Returns the default idle thread count from the CPUs of the host, as before version 1.10
     private:internal static int hostIdleThreads() {
 %ifndef NO_SYSCONF
         int cpus = sysconf(SC_NPROCESSORS_ONLN);
@@ -6803,6 +6802,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
+    #! Common constructor code
     private init(hash<HttpServerOptionInfo> opts) {
         # a server that restricted code creates is that code's own: see @ref httpserverutil_own_program_credentials
         # (qore#9583); unknown callers own nothing

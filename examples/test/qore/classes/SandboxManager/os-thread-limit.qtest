@@ -44,6 +44,14 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         addTestCase("a pool of the module code that asks for more threads than the limit is refused and released",
             \moduleRefusalTest());
         addTestCase("the limit is available again after the threads have ended", \reuseTest());
+        addTestCase("a background thread that has ended but is not joined yet is counted, and a start waits for it",
+            \unjoinedBackgroundTest());
+        addTestCase("a thread pool worker that has ended but is not joined yet is counted", \unjoinedPoolWorkerTest());
+        addTestCase("the reaper releases a count without holding its lock, so threads and pools can start",
+            \reaperReleaseTest());
+        addTestCase("a thread that starts a thread while it ends does not wait for its own join",
+            \teardownStartTest());
+        addTestCase("a raised limit lets a start that waits for the count go on", \raiseLimitTest());
         set_return_value(main());
     }
 
@@ -85,6 +93,59 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         return dbg_sandbox_os_thread_wait(sm, max_count, ReleaseTimeout.durationMilliseconds());
 %else
         return -1;
+%endif
+    }
+
+    #! waits until at least \a n starts wait for the OS threads of a sandbox to be joined; they register when they begin
+    #! to wait, so this does not poll
+    private bool waitWaiters(int n) {
+%ifdef QoreDebug
+        return dbg_sandbox_os_thread_wait_waiters(n, ReleaseTimeout.durationMilliseconds());
+%else
+        return False;
+%endif
+    }
+
+    #! holds the next thread that ends after its function has returned and before it is joined
+    private holdNextThreadEnd() {
+%ifdef QoreDebug
+        dbg_hold_next_thread_tls_exit(ReleaseTimeout.durationMilliseconds());
+%endif
+    }
+
+    private bool waitThreadHeld() {
+%ifdef QoreDebug
+        return dbg_wait_thread_finish_held(ReleaseTimeout.durationMilliseconds());
+%else
+        return False;
+%endif
+    }
+
+    private releaseThreadHold() {
+%ifdef QoreDebug
+        dbg_release_thread_finish_hold();
+%endif
+    }
+
+    #! holds the reaper where it is about to release the count of the next thread that it has joined
+    private holdNextReaperRelease() {
+%ifdef QoreDebug
+        # held for longer than any wait of a test, so that a wait that ends first is a failure and not a race
+        dbg_hold_next_reaper_release(2 * ReleaseTimeout.durationMilliseconds());
+%endif
+    }
+
+    private bool waitReaperHeld() {
+%ifdef QoreDebug
+        return dbg_wait_reaper_release_held(ReleaseTimeout.durationMilliseconds());
+%else
+        return False;
+%endif
+    }
+
+    private releaseReaperHold() {
+%ifdef QoreDebug
+        dbg_release_reaper_release_hold();
 %endif
     }
 
@@ -164,6 +225,10 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
             done.dec();
         }();
         started.waitForZero();
+        # the start waits at the limit: it does not go on, and it does not count itself over the limit
+        assertTrue(waitWaiters(1), "the start waits for a count to be released");
+        assertEq(1, done.getCount());
+        assertEq(2, charged(sm));
         release(sm);
         # the start goes on after a release, whether it was already waiting or not; a release that it misses would
         # leave it waiting
@@ -271,6 +336,181 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
             delete server;
         }
         assertEq(0, waitCount(sm, 0), "the count of the pool is released");
+    }
+
+    unjoinedBackgroundTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager(1);
+        Program p = newProgram(sm);
+        p.parse('%modern
+sub noop() {}
+sub go1() { background noop(); }
+sub go2(Counter started) { background started.dec(); }
+', "t");
+        # the first thread has returned from its function and has not been joined: it is held after that
+        holdNextThreadEnd();
+        on_exit releaseThreadHold();
+        p.callFunction("go1");
+        assertTrue(waitThreadHeld());
+        assertEq(1, charged(sm), "an OS thread that has ended and is not joined is counted");
+        # a second start waits for the first thread to be joined: at the limit, it does not start
+        Counter started(1);
+        Counter done(1);
+        hash<auto> result;
+        background sub () {
+            try {
+                p.callFunction("go2", started);
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err;
+            }
+            done.dec();
+        }();
+        assertTrue(waitWaiters(1), "the second start waits");
+        assertEq(1, started.getCount());
+        assertEq(1, charged(sm));
+        releaseThreadHold();
+        assertEq(0, done.waitForZero(ReleaseTimeout));
+        assertEq(NOTHING, result.err);
+        assertEq(0, started.waitForZero(ReleaseTimeout));
+        assertEq(0, waitCount(sm, 0), "every count is released when the threads are joined");
+    }
+
+    unjoinedPoolWorkerTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager();
+        Program p = newProgram(sm);
+        # a pool that keeps no idle thread: each task runs in a worker that ends with its task
+        p.parse('%modern
+ThreadPool sub make() { return new ThreadPool(0, 0, 0, 0); }
+sub run(ThreadPool tp, Counter c) { tp.submit(sub () { c.dec(); }); }
+', "t");
+        ThreadPool tp = p.callFunction("make");
+        int before = charged(sm);
+        holdNextThreadEnd();
+        on_exit releaseThreadHold();
+        Counter c(1);
+        p.callFunction("run", tp, c);
+        assertEq(0, c.waitForZero(ReleaseTimeout));
+        # the worker has returned from its function and is not joined: its count stays until the join
+        assertTrue(waitThreadHeld());
+        assertEq(before + 1, charged(sm), "the OS thread of a pool worker is counted until it is joined");
+        releaseThreadHold();
+        tp.stopWait();
+        delete tp;
+        assertEq(0, waitCount(sm, 0), "every count of the pool is released");
+    }
+
+    reaperReleaseTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager();
+        Program p = newProgram(sm);
+        p.parse('%modern
+sub noop() {}
+sub go() { background noop(); }
+# a pool starts a worker with its own lock held, and a start takes the lock of the reaper
+sub pool_task(Counter done) {
+    ThreadPool tp(0, 0, 0, 0);
+    tp.submit(sub () { done.dec(); });
+    tp.stopWait();
+}
+', "t");
+        # the thread that starts a pool and a thread while the reaper is held exists before the hold, as starting it
+        # takes the lock of the reaper too
+        Counter proceed(1);
+        Counter done(1);
+        Counter finished(1);
+        hash<auto> result;
+        background sub () {
+            try {
+                proceed.waitForZero();
+                p.callFunction("pool_task", done);
+                p.callFunction("go");
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err;
+            }
+            finished.dec();
+        }();
+        # the reaper joins the thread of go() and is held where it releases the count of the thread, which is where a
+        # lock that it holds would be taken by the pool waiting for a slot of the sandbox
+        holdNextReaperRelease();
+        on_exit releaseReaperHold();
+        p.callFunction("go");
+        assertTrue(waitReaperHeld());
+        proceed.dec();
+        # the hold lasts longer than this wait: a start that waits for the lock of the reaper fails it
+        assertEq(0, finished.waitForZero(ReleaseTimeout), "threads and pools start while the reaper releases a count");
+        assertEq(NOTHING, result.err);
+        assertEq(0, done.getCount());
+        releaseReaperHold();
+        assertEq(0, waitCount(sm, 0));
+    }
+
+    teardownStartTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        # a thread starts a thread in its teardown (the destructor of a value of its thread data), after it has
+        # released its slot and before it is joined.  It keeps its own count until the join, so at limit 1 the start
+        # cannot go on and must fail instead of waiting for the join of the thread that waits; at limit 2 it starts
+        foreach hash<auto> h in (({"limit": 1, "expected": "THREAD-CREATION-FAILURE"}, {"limit": 2, "expected": "started"})) {
+            SandboxManager sm = newManager(h.limit);
+            Program p = newProgram(sm);
+            p.parse('%modern
+class D {
+    private { Queue res; }
+    constructor(Queue r) { res = r; }
+    destructor() {
+        try {
+            background noop();
+            res.push("started");
+        } catch (hash<ExceptionInfo> ex) {
+            res.push(ex.err);
+        }
+    }
+}
+sub noop() {}
+sub t(Queue r) { save_thread_data("x", new D(r)); }
+sub go(Queue r) { background t(r); }
+', "t");
+            Queue res();
+            p.callFunction("go", res);
+            assertEq(h.expected, res.get(ReleaseTimeout), sprintf("limit %d", h.limit));
+            assertEq(0, waitCount(sm, 0), sprintf("limit %d: every count is released", h.limit));
+        }
+    }
+
+    raiseLimitTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager(1);
+        assertTrue(tryCharge(sm));
+        Counter done(1);
+        hash<auto> result;
+        background sub () {
+            try {
+                charge(sm);
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err;
+            }
+            done.dec();
+        }();
+        assertTrue(waitWaiters(1), "the start waits at the limit");
+        assertEq(1, done.getCount());
+        # a raised limit lets it go on, without a release
+        sm.setMaxThreads(2);
+        assertEq(0, done.waitForZero(ReleaseTimeout));
+        assertEq(NOTHING, result.err);
+        assertEq(2, charged(sm));
+        release(sm);
+        release(sm);
+        assertEq(0, charged(sm));
     }
 
     reuseTest() {

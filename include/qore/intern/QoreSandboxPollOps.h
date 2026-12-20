@@ -203,6 +203,9 @@ public:
         return tryChargeOsThreadImpl(b);
     }
 
+    //! Wakes the threads waiting in chargeOsThread(), which check the limit again (it was changed)
+    DLLLOCAL static void wakeOsThreadWaitersImpl();
+
     //! Stops counting an OS thread counted with chargeOsThread(), once it was joined, and wakes the threads waiting
     //! in chargeOsThread() and the thread pools waiting for a slot
     DLLLOCAL static void releaseOsThreadImpl(QoreSandboxManager* b);
@@ -217,6 +220,8 @@ public:
         return getOsThreadCountImpl(b);
     }
 
+    //! Waits until at least \a count starts wait in chargeOsThread() (for the tests); false on timeout
+    DLLLOCAL static bool waitOsThreadWaitersImpl(int count, int64_t timeout_ms);
     //! Waits until at most \a max_count OS threads are counted against this sandbox or \a timeout_ms has passed (for
     //! the tests); returns the count
     DLLLOCAL static int waitOsThreadCountImpl(QoreSandboxManager* b, int max_count, int64_t timeout_ms);

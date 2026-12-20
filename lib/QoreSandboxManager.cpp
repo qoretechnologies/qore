@@ -2921,7 +2921,9 @@ bool QoreSandboxManager::isEnforcementLevelFixed() const {
 
 void QoreSandboxManager::setMaxThreads(int count) {
     max_threads = count;
-    // a raised limit frees slots for the thread pools waiting for one
+    // a raised limit lets the starts of threads that wait for the OS threads of the sandbox to be joined go on
+    qore_sandbox_manager_ops::wakeOsThreadWaitersImpl();
+    // and frees slots for the thread pools waiting for one
     qore_sandbox_manager_ops(this).notifyThreadSlotReleased();
 }
 
@@ -3229,6 +3231,8 @@ struct QoreOsThreadTable {
     std::mutex lck;
     std::condition_variable cond;
     std::unordered_map<const QoreSandboxManager*, int> counts;
+    //! the number of starts waiting in chargeOsThreadImpl(), so that a test can tell that a start is waiting
+    int waiters = 0;
 };
 static QoreNeverDestroyed<QoreOsThreadTable> os_thread_table_storage;
 static QoreOsThreadTable& os_thread_table = os_thread_table_storage.value;
@@ -3291,12 +3295,23 @@ int qore_sandbox_manager_ops::chargeOsThreadImpl(QoreSandboxManager* b, Exceptio
     // the threads that fill the limit and are not running (acquireThreadSlot() has counted the new thread, so fewer
     // than the limit are) have ended and are joined by a reaper, which wakes this wait; the wait does not poll
     while (!tryChargeOsThreadLocked(b)) {
-        if (qore_cond_wait_cancellable(t.cond, l, nullptr, xsink, "sandbox thread start")
-                == QORE_COND_RESULT_INTERRUPTED) {
+        // registered under the lock: waitOsThreadWaitersImpl() sees this wait before it can end
+        ++t.waiters;
+        t.cond.notify_all();
+        int rc = qore_cond_wait_cancellable(t.cond, l, nullptr, xsink, "sandbox thread start");
+        --t.waiters;
+        if (rc == QORE_COND_RESULT_INTERRUPTED) {
             return -1;
         }
     }
     return 0;
+}
+
+void qore_sandbox_manager_ops::wakeOsThreadWaitersImpl() {
+    QoreOsThreadTable& t = os_thread_table;
+    // the waiting threads check the limit under the lock: one that saw the old limit is waiting when this wakes it
+    std::lock_guard<std::mutex> lck(t.lck);
+    t.cond.notify_all();
 }
 
 void qore_sandbox_manager_ops::releaseOsThreadImpl(QoreSandboxManager* b) {
@@ -3322,6 +3337,13 @@ int qore_sandbox_manager_ops::getOsThreadCountImpl(QoreSandboxManager* b) {
     std::lock_guard<std::mutex> lck(os_thread_table.lck);
     auto i = os_thread_table.counts.find(b);
     return i == os_thread_table.counts.end() ? 0 : i->second;
+}
+
+bool qore_sandbox_manager_ops::waitOsThreadWaitersImpl(int count, int64_t timeout_ms) {
+    QoreOsThreadTable& t = os_thread_table;
+    std::unique_lock<std::mutex> l(t.lck);
+    // a start that begins to wait notifies under the lock, so the wait sees every start that waits
+    return t.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&]() { return t.waiters >= count; });
 }
 
 int qore_sandbox_manager_ops::waitOsThreadCountImpl(QoreSandboxManager* b, int max_count, int64_t timeout_ms) {

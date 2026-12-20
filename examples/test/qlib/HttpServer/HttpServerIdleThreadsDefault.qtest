@@ -181,7 +181,7 @@ int sub get() {
         }
         *string first = (ReadOnlyFile::readTextFile("/proc/self/status") =~ x/Cpus_allowed_list:\s*([0-9]+)/)[0];
         assertNeq(NOTHING, first, "the first CPU of the affinity mask");
-        string out = backquote(sprintf("%s -c %s %s %s 2>&1", taskset, first, quote(TestInterpreter::qore_interpreter()),
+        string out = backquote(sprintf("%s -c %s %s %s", taskset, first, quote(TestInterpreter::qore_interpreter()),
             quote(get_script_dir() + "/HttpServerIdleThreadsDefault/idle-threads-child.q")));
         assertEq("2", out, "twice the one CPU of the affinity mask");
     }
