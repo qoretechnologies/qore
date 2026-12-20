@@ -846,7 +846,7 @@ conn.checkSandboxAccess(True);
         certificate, a malformed certificate or a certificate in DER format, or is larger than 8 MiB; the exception
         names the option, but neither the path nor the content of the file
 
-        @since ConnectionProvider 3.11
+        @since ConnectionProvider 3.10
     */
     private static checkCaFileOption(*string location) {
         if (!location.val() || SandboxManager::isLentToRestricted(DOM_FILESYSTEM) || SandboxManager::isRestricted()) {

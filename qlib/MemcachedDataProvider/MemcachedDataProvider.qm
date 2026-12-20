@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) ConnectionProvider >= 3.11
+%requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) DataProvider
 
 module MemcachedDataProvider {

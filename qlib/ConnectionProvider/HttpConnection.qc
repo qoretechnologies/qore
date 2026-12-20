@@ -75,7 +75,7 @@ public namespace ConnectionProvider {
       a file that holds a private key, no certificate in PEM format or a malformed certificate, or that is larger
       than 8 MiB, is refused with \c CONNECTION-OPTION-ERROR naming the option, but neither the location nor the
       content: a file at a path when the connection is created, by every connection that takes this option, and a
-      location with a scheme when its client is created (since %ConnectionProvider 3.11)
+      location with a scheme when its client is created (since %ConnectionProvider 3.10)
     - \c "ssl_ca_path": a directory with CA certificates in PEM format named by the hash of their subject names that
       the server's certificate is verified against instead of the default CA certificates of the system (since
       %ConnectionProvider 3.2)

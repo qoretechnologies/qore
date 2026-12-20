@@ -30,7 +30,7 @@
 %requires HttpUtil
 %requires RestClientIo >= 1.3
 %requires RestClient >= 2.12
-%requires ConnectionProvider >= 3.11
+%requires ConnectionProvider >= 3.10
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.4";
+    version = "1.3";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -103,7 +103,7 @@ ds.recvDataStream(
 
     @section datastreamclientiorelnotes Release Notes
 
-    @subsection datastreamclientiov1_4 DataStreamClientIo v1.4
+    @subsection datastreamclientiov1_3 DataStreamClientIo v1.3
     - a connection refuses an \c ssl_ca_file that holds a private key or no PEM certificate when it is created, as
       @ref ConnectionProvider::HttpConnection "HttpConnection" does
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)

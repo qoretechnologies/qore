@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.3
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.14
+%requires(reexport) RestClient >= 2.13
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.5";
+    version = "1.4";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,7 +251,7 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
-    @subsection restclientio_v1_5 Version 1.5
+    @subsection restclientio_v1_4 Version 1.4
     - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
       of the read with a message that names the option and the cause but not the location, which is a path of the
       system that runs the client; the error number of a system error is kept as the argument

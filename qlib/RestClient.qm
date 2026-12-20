@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.11
+%requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.14";
+    version = "2.13";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -341,9 +341,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_14 RestClient v2.14
+    @section restclientv2_13 RestClient v2.13
     - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of
-      @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" (ConnectionProvider 3.11), which finds a
+      @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" (ConnectionProvider 3.10), which finds a
       private key as OpenSSL reads the file, where they had a check of their own that missed some forms of a key and
       read a \c file:// location as a path (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
