@@ -658,7 +658,17 @@ list<auto> DataFrame::getColumn(string name) [flags=RET_VALUE_ONLY] {
     represented as a dense buffer
 */
 auto DataFrame::getColumnBuffer(string name) [flags=RET_VALUE_ONLY] {
-    return df->getColumnBuffer(dataFrameStdString(name), xsink);
+    ReferenceHolder<QoreBufferNode> buf(df->getColumnBuffer(dataFrameStdString(name), xsink), xsink);
+    if (*xsink || !buf) {
+        return QoreValue();
+    }
+    // Register this DataFrame QoreObject on the buffer's storage root and return a detached copy to
+    // restricted callers when this DataFrame or the backing storage is shared (qore#9576)
+    buf->registerSharedOwner(self);
+    if ((qore_object_is_shared(self) || buf->hasSharedOwner()) && !qore_caller_creates_shared_objects()) {
+        return buf->copy(xsink);
+    }
+    return buf.release();
 }
 
 //! Returns a row as a hash

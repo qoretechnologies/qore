@@ -1402,10 +1402,69 @@ QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable
 }
 
 QoreBufferNode::~QoreBufferNode() {
+    for (const QoreObject* owner : shared_owners) {
+        const_cast<QoreObject*>(owner)->tDeref();
+    }
+    shared_owners.clear();
     if (view_parent) {
         --view_parent->view_ref_count;
         view_parent->deref(nullptr);
     }
+}
+
+void QoreBufferNode::registerSharedOwner(const QoreObject* obj) const {
+    if (!obj) {
+        return;
+    }
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (qore_object_is_shared(obj)) {
+        root->shared_owner_latched.store(true, std::memory_order_release);
+    }
+    if (std::find(root->shared_owners.begin(), root->shared_owners.end(), obj) == root->shared_owners.end()) {
+        root->shared_owners.push_back(obj);
+        obj->tRef();
+    }
+}
+
+void QoreBufferNode::unregisterSharedOwner(const QoreObject* obj) const {
+    if (!obj) {
+        return;
+    }
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    const QoreObject* removed = nullptr;
+    {
+        std::lock_guard<std::mutex> lg(root->storage_mutex);
+        if (qore_object_is_shared(obj)) {
+            root->shared_owner_latched.store(true, std::memory_order_release);
+        }
+        auto it = std::find(root->shared_owners.begin(), root->shared_owners.end(), obj);
+        if (it != root->shared_owners.end()) {
+            removed = *it;
+            root->shared_owners.erase(it);
+        }
+    }
+    if (removed) {
+        const_cast<QoreObject*>(removed)->tDeref();
+    }
+}
+
+bool QoreBufferNode::hasSharedOwner() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    if (root->shared_owner_latched.load(std::memory_order_acquire)) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (root->shared_owner_latched.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    for (const QoreObject* owner : root->shared_owners) {
+        if (qore_object_is_shared(owner)) {
+            root->shared_owner_latched.store(true, std::memory_order_release);
+            return true;
+        }
+    }
+    return false;
 }
 
 void qore_buffer_node_private::normalizeDecimalMetadataImpl(QoreBufferNode* b) {

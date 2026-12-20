@@ -9,6 +9,9 @@
 %requires QUnit
 %requires ml
 %requires QoreOnnxExport
+%try-module dataframe
+%define NoDataFrame
+%endtry
 
 %exec-class MlSharedObjectMutatorsTest
 
@@ -32,6 +35,8 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
         addTestCase("live shared-backing for views created before shareObject() (S1)", \viewBeforeShareTest());
         addTestCase("backing group stays valid when QoreTensor outlives QoreObject (qore#9574)",
             \backingGroupOutlivedObjectTest());
+        addTestCase("buffer-level aliases (B2a/B2b/B2c) and bind->share->run TOCTOU (SF1) (qore#9576)",
+            \bufferAliasAndRunToctouTest());
         set_return_value(main());
     }
 
@@ -957,6 +962,152 @@ string sub try_bind_output(ML::OnnxModel m, ML::Tensor v) {
             b_in.clearInputs();
             assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind_output", model, v2),
                 "view chain leaf view remains refused after clearInputs (latch persisted)");
+        }
+    }
+
+    bufferAliasAndRunToctouTest() {
+        binary model_bytes = identityModel();
+        ML::OnnxModel model(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires ml
+
+string sub attack_buffer(ML::OnnxModel m, auto buf) {
+    ML::Tensor alias(buf, (1, 1), NOTHING, True);
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", alias);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+
+string sub attack_tensor(ML::OnnxModel m, ML::Tensor t) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", t);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+
+ML::OnnxIoBinding sub prepare_binding(ML::OnnxModel m, ML::Tensor t) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    b.bindOutputTensor("a_out", t);
+    b.bindOutput("b_out");
+    return b;
+}
+
+string sub run_binding(ML::OnnxIoBinding b) {
+    try {
+        b.run();
+        return "ran";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+}
+
+string sub run_bound_via_model(ML::OnnxModel m, ML::OnnxIoBinding b) {
+    try {
+        m.runBound(b);
+        return "ran";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+}
+', "tenant-9576");
+
+        # B2a: host takes Buffer value from Tensor, shares Tensor, passes Buffer to tenant
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            auto buf = t.getBuffer();
+            shareObj(t);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_buffer", model, buf),
+                "B2a: zero-copy Tensor over host Buffer of shared Tensor must be refused");
+            assertEq(((1.0,),), t.toList(), "B2a: shared Tensor data unchanged");
+        }
+
+        # B2b: host creates zero-copy Tensor alias over Buffer BEFORE sharing source Tensor
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor alias(t.getBuffer(), (1, 1), "float32", True);
+            shareObj(t);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_tensor", model, alias),
+                "B2b: zero-copy Tensor alias created before shareObject() must be refused");
+            assertEq(((1.0,),), t.toList(), "B2b: shared Tensor data unchanged");
+        }
+
+        # B2c: shared DataFrame dense column buffer (direct, host-obtained before share, and slice view)
+%ifndef NoDataFrame
+        {
+            DataFrame df({"x": new buffer<float32>((1.0,))});
+            auto host_col_buf = df.getColumnBuffer("x");
+            DataFrame sliced = df.slice(0, 1);
+            shareObj(df);
+
+            # Host-obtained buffer before share -> refused at bindOutputTensor
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_buffer", model, host_col_buf),
+                "B2c (host colbuf before share): must be refused");
+            assertEq((1.0,), df.getColumn("x"), "B2c (host colbuf): shared DataFrame unchanged");
+
+            # Tenant calls df.getColumnBuffer("x") directly -> receives detached copy, shared DataFrame unchanged
+            auto tenant_buf = restricted.callFunction("run_call", auto sub (auto o) { return o.getColumnBuffer("x"); }, df);
+            tenant.callFunction("attack_buffer", model, tenant_buf);
+            assertEq((1.0,), df.getColumn("x"), "B2c (tenant getColumnBuffer): shared DataFrame unchanged");
+
+            # Tenant gets column buffer from a pre-share slice of the shared DataFrame -> refused / unchanged
+            auto slice_buf = restricted.callFunction("run_call", auto sub (auto o) { return o.getColumnBuffer("x"); }, sliced);
+            tenant.callFunction("attack_buffer", model, slice_buf);
+            assertEq((1.0,), df.getColumn("x"), "B2c (slice of shared DataFrame): shared DataFrame unchanged");
+        }
+%endif
+
+        # SF1: bind -> host shares -> tenant calls run() / runBound() (both view and direct)
+        foreach string how in (("view", "direct")) {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor target = how == "view" ? t.reshape((1, 1)) : t;
+            ML::OnnxIoBinding b = tenant.callFunction("prepare_binding", model, target);
+            shareObj(t);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("run_binding", b),
+                sprintf("SF1 (%s): b.run() after shareObject() must be refused", how));
+            assertEq(((1.0,),), t.toList(), sprintf("SF1 (%s): shared Tensor unchanged after b.run()", how));
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("run_bound_via_model", model, b),
+                sprintf("SF1 (%s): model.runBound(b) after shareObject() must be refused", how));
+            assertEq(((1.0,),), t.toList(), sprintf("SF1 (%s): shared Tensor unchanged after runBound()", how));
+        }
+
+        # Positive control (N1 preserved): host binds shared Tensor on host binding -> restricted run() allowed
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            shareObj(t);
+            ML::OnnxIoBinding b = model.createBinding();
+            b.bindInputs({"a_in": ((9.0,),), "b_in": ((2.0,),)});
+            b.bindOutputTensor("a_out", t);
+            b.bindOutput("b_out");
+            assertEq("ran", tenant.callFunction("run_binding", b),
+                "N1 control: host-bound shared output tensor remains runnable by restricted caller");
+            assertEq(((9.0,),), t.toList(), "N1 control: host-bound output updated");
+        }
+
+        # Positive control: unshared buffer alias remains writable by restricted caller
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor alias(t.getBuffer(), (1, 1), "float32", True);
+            assertEq("ran", tenant.callFunction("attack_tensor", model, alias),
+                "unshared buffer alias remains writable by restricted caller");
+            assertEq(((666.0,),), t.toList(), "unshared Tensor updated through alias");
         }
     }
 

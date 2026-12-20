@@ -53,13 +53,14 @@ public:
 
     DLLLOCAL virtual ~QoreTensor();
 
-    //! Creates a zero-copy Tensor view sharing @a src's backing buffer and propagating shared-backing status
-    //! structurally from (@a src, @a src_obj) (qore#9139)
+    //! Creates a zero-copy Tensor view sharing @a src's backing buffer (buffer-level shared-owner tracking
+    //! ensures every alias shares the same backing record on QoreBufferNode's storage root; qore#9139, qore#9576)
     DLLLOCAL static QoreTensor* createSharedView(const QoreTensor* src, const QoreObject* src_obj,
             std::vector<int64_t> n_shape) {
-        QoreTensor* view = new QoreTensor(src->getBuffer(), std::move(n_shape));
-        view->propagateSharedBackingFrom(src, src_obj);
-        return view;
+        if (src_obj) {
+            src->attachObject(src_obj);
+        }
+        return new QoreTensor(src->getBuffer(), std::move(n_shape));
     }
 
     //! Creates a tensor from a Qore value and optional shape and dtype metadata.
@@ -144,167 +145,51 @@ public:
         return static_cast<int64_t>(shape.size());
     }
 
-    //! Returns true if this tensor's live backing group is shared (qore#9139)
-    DLLLOCAL bool hasSharedBacking() const {
-        return isSharedOrBackedByShared(nullptr);
-    }
-
-    //! Associates this QoreTensor with its owning QoreObject so the live backing group can query
-    //! qore_object_is_shared() across all zero-copy views in any order (qore#9139, qore#9574)
+    //! Associates this QoreTensor with its owning QoreObject and registers it on the backing buffer's storage root
+    //! so every alias sharing the same buffer storage observes when any owner is shared (qore#9139, qore#9574, qore#9576)
     DLLLOCAL void attachObject(const QoreObject* obj) const {
         if (!obj) {
             return;
         }
-        std::shared_ptr<BackingGroup> grp;
         const QoreObject* prev_obj = nullptr;
         {
-            std::lock_guard<std::mutex> lg(backing_group_mtx);
+            std::lock_guard<std::mutex> lg(owner_mtx);
             if (owner_obj != obj) {
                 prev_obj = owner_obj;
                 obj->tRef();
                 owner_obj = obj;
             }
-            grp = backing_group;
         }
         if (prev_obj) {
+            if (buffer) {
+                buffer->unregisterSharedOwner(prev_obj);
+            }
             const_cast<QoreObject*>(prev_obj)->tDeref();
         }
-        if (grp) {
-            addMemberToGroup(grp, obj);
+        if (buffer) {
+            buffer->registerSharedOwner(obj);
         }
     }
 
-    //! Joins a newly constructed zero-copy view to (@a src, @a src_obj)'s live shared-backing group so that sharing
-    //! either the source or any view before or after view creation is immediately visible to every view (qore#9139)
-    DLLLOCAL void propagateSharedBackingFrom(const QoreTensor* src, const QoreObject* src_obj) {
-        if (!src) {
-            return;
-        }
-        std::shared_ptr<BackingGroup> grp = src->getOrCreateBackingGroup(src_obj);
-        const QoreObject* my_obj = nullptr;
-        {
-            std::lock_guard<std::mutex> lg(backing_group_mtx);
-            backing_group = grp;
-            my_obj = owner_obj;
-            if (my_obj) {
-                my_obj->tRef();
-            }
-        }
-        if (my_obj) {
-            WeakObjGuard guard{my_obj};
-            addMemberToGroup(grp, my_obj);
-        }
-    }
-
-    //! Returns true if \a self is shared or any live or previously-shared Tensor in this backing group is shared
-    //! (qore#9139)
+    //! Returns true if \a self is shared or any live or previously-shared owner of this tensor's backing buffer
+    //! storage root is shared (qore#9139, qore#9576)
     DLLLOCAL bool isSharedOrBackedByShared(const QoreObject* self) const {
-        std::shared_ptr<BackingGroup> grp;
-        {
-            std::lock_guard<std::mutex> lg(backing_group_mtx);
-            grp = backing_group;
-        }
         if (self && qore_object_is_shared(self)) {
-            if (grp) {
-                grp->shared.store(true, std::memory_order_release);
+            if (buffer) {
+                buffer->registerSharedOwner(self);
             }
             return true;
         }
-        if (!grp) {
-            return false;
-        }
-        if (grp->shared.load(std::memory_order_acquire)) {
-            return true;
-        }
-        std::lock_guard<std::mutex> lg(grp->mtx);
-        if (grp->shared.load(std::memory_order_relaxed)) {
-            return true;
-        }
-        for (const QoreObject* member : grp->members) {
-            if (qore_object_is_shared(member)) {
-                grp->shared.store(true, std::memory_order_release);
-                return true;
-            }
-        }
-        return false;
+        return buffer && buffer->hasSharedOwner();
     }
 
 private:
-    //! RAII guard for a weak (tRef) QoreObject reference (qore#9574)
-    struct WeakObjGuard {
-        const QoreObject* obj;
-        ~WeakObjGuard() {
-            if (obj) {
-                const_cast<QoreObject*>(obj)->tDeref();
-            }
-        }
-    };
-
-    //! Live shared-backing group shared by a Tensor and all of its zero-copy views (qore#9139, qore#9574).
-    //! Members are weak (tRef/tDeref) QoreObject references so the QoreObject and its qore_object_private remain
-    //! valid to query via qore_object_is_shared() even when a QoreTensor outlives its QoreObject (e.g. held by
-    //! OnnxBoundOrtValue), without creating strong reference cycles; unregistered in ~QoreTensor() and released in
-    //! ~BackingGroup().  Once any member is observed shared (monotone), \c shared is latched so the state persists
-    //! even if that member is later destroyed.
-    struct BackingGroup {
-        std::mutex mtx;
-        std::atomic<bool> shared{false};
-        std::vector<const QoreObject*> members;
-
-        ~BackingGroup() {
-            for (const QoreObject* m : members) {
-                const_cast<QoreObject*>(m)->tDeref();
-            }
-        }
-    };
-
-    DLLLOCAL static void addMemberToGroup(const std::shared_ptr<BackingGroup>& grp, const QoreObject* obj) {
-        if (!grp || !obj) {
-            return;
-        }
-        std::lock_guard<std::mutex> lg(grp->mtx);
-        if (qore_object_is_shared(obj)) {
-            grp->shared.store(true, std::memory_order_release);
-        }
-        if (std::find(grp->members.begin(), grp->members.end(), obj) == grp->members.end()) {
-            grp->members.push_back(obj);
-            obj->tRef();
-        }
-    }
-
-    DLLLOCAL std::shared_ptr<BackingGroup> getOrCreateBackingGroup(const QoreObject* self_obj) const {
-        std::shared_ptr<BackingGroup> grp;
-        const QoreObject* reg_obj = nullptr;
-        {
-            std::lock_guard<std::mutex> lg(backing_group_mtx);
-            if (!owner_obj && self_obj) {
-                self_obj->tRef();
-                owner_obj = self_obj;
-            }
-            if (!backing_group) {
-                backing_group = std::make_shared<BackingGroup>();
-            }
-            grp = backing_group;
-            reg_obj = owner_obj ? owner_obj : self_obj;
-            if (reg_obj) {
-                reg_obj->tRef();
-            }
-        }
-        if (reg_obj) {
-            WeakObjGuard guard{reg_obj};
-            addMemberToGroup(grp, reg_obj);
-        }
-        return grp;
-    }
-
-    //! Private zero-copy constructor over an existing buffer: callers outside QoreTensor must use createSharedView()
-    //! so shared-backing status is propagated structurally (qore#9139)
+    //! Private zero-copy constructor over an existing buffer
     DLLLOCAL QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_shape);
 
     QoreBufferNode* buffer = nullptr;
     std::vector<int64_t> shape;
-    mutable std::mutex backing_group_mtx;
-    mutable std::shared_ptr<BackingGroup> backing_group;
+    mutable std::mutex owner_mtx;
     mutable const QoreObject* owner_obj = nullptr;
 
     DLLLOCAL static int parseShape(const QoreListNode* shape, std::vector<int64_t>& out,

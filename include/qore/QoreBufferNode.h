@@ -700,6 +700,18 @@ public:
      */
     DLLEXPORT QoreBufferNode* sliceRange(size_t start, size_t stop, ExceptionSink* xsink) const;
 
+    //! Registers a weak (tRef) QoreObject owner on this buffer's storage root so aliases sharing the same
+    //! underlying buffer storage observe when any owning object is shared (qore#9576)
+    DLLEXPORT void registerSharedOwner(const QoreObject* obj) const;
+
+    //! Unregisters a previously registered QoreObject owner from this buffer's storage root, latching shared
+    //! state if the object is shared (qore#9576)
+    DLLEXPORT void unregisterSharedOwner(const QoreObject* obj) const;
+
+    //! Returns true if any live or previously-unregistered QoreObject owner of this buffer's storage root
+    //! is shared (qore#9576)
+    DLLEXPORT bool hasSharedOwner() const;
+
 protected:
     //! @copydoc AbstractQoreNode::~AbstractQoreNode()
     DLLEXPORT virtual ~QoreBufferNode();
@@ -731,6 +743,10 @@ private:
     QoreBufferNode* view_parent = nullptr;
     size_t view_offset = 0;
     mutable std::atomic_int view_ref_count{0};
+    //! Monotone latch: true once any QoreObject registered on this root buffer has been observed shared (qore#9576)
+    mutable std::atomic<bool> shared_owner_latched{false};
+    //! Weak (tRef) QoreObject owners registered on this root buffer, guarded by storage_mutex (qore#9576)
+    mutable std::vector<const QoreObject*> shared_owners;
 
     DLLLOCAL QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t length);
     DLLLOCAL QoreBufferNode(QoreBufferElementType element_type, bool nullable_elements, size_t length,

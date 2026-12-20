@@ -277,30 +277,16 @@ QoreTensor::QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_sh
 }
 
 QoreTensor::~QoreTensor() {
-    std::shared_ptr<BackingGroup> grp;
     const QoreObject* obj = nullptr;
     {
-        std::lock_guard<std::mutex> lg(backing_group_mtx);
-        grp = std::move(backing_group);
+        std::lock_guard<std::mutex> lg(owner_mtx);
         obj = owner_obj;
         owner_obj = nullptr;
     }
-    const QoreObject* removed_member = nullptr;
-    if (grp && obj) {
-        std::lock_guard<std::mutex> lg(grp->mtx);
-        if (qore_object_is_shared(obj)) {
-            grp->shared.store(true, std::memory_order_release);
-        }
-        auto it = std::find(grp->members.begin(), grp->members.end(), obj);
-        if (it != grp->members.end()) {
-            removed_member = *it;
-            grp->members.erase(it);
-        }
-    }
-    if (removed_member) {
-        const_cast<QoreObject*>(removed_member)->tDeref();
-    }
     if (obj) {
+        if (buffer) {
+            buffer->unregisterSharedOwner(obj);
+        }
         const_cast<QoreObject*>(obj)->tDeref();
     }
     if (buffer) {
@@ -935,11 +921,10 @@ QoreTensor* QoreTensor::sliceRows(int64_t offset, int64_t count, bool zero_copy,
 
     std::vector<int64_t> n_shape = old_shape;
     n_shape[0] = count;
-    QoreTensor* rv = new QoreTensor(n_buffer.release(), std::move(n_shape));
-    if (zero_copy) {
-        rv->propagateSharedBackingFrom(this, self);
+    if (zero_copy && self) {
+        attachObject(self);
     }
-    return rv;
+    return new QoreTensor(n_buffer.release(), std::move(n_shape));
 }
 
 QoreBufferNode* QoreTensor::refBuffer() const {

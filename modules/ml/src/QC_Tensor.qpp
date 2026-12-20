@@ -1400,7 +1400,8 @@ int Tensor::size() [flags=CONSTANT] {
 }
 
 //! Returns the dense backing buffer
-/** @return a \c buffer<T> containing the flat tensor data
+/** @return a \c buffer<T> containing the flat tensor data; restricted callers receive a detached copy when the
+    tensor or its backing buffer is shared
 */
 auto Tensor::getBuffer() [flags=RET_VALUE_ONLY] {
     // Restricted callers receive a detached copy when the tensor is shared or shares backing storage with a shared

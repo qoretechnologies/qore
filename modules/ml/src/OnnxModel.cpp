@@ -727,6 +727,8 @@ struct OnnxBoundOrtValue {
     std::vector<int64_t> shape;
     std::vector<std::unique_ptr<HeldQoreValue>> value_refs;
     QoreTensor* tensor_ref = nullptr;
+    //! True when this output tensor was bound by a restricted caller (must be re-checked at run() time; qore#9576)
+    bool bound_by_restricted = false;
 
     std::unique_ptr<std::vector<float>> floats;
     std::unique_ptr<std::vector<double>> doubles;
@@ -4638,6 +4640,7 @@ void QoreOnnxIoBinding::bindOutputTensorUnlocked(const char* name, const QoreObj
     if (*xsink) {
         return;
     }
+    bound->bound_by_restricted = !qore_caller_creates_shared_objects();
     try {
         binding->BindOutput(name, bound->value);
     } catch (const Ort::Exception& e) {
@@ -4693,6 +4696,18 @@ QoreHashNode* QoreOnnxIoBinding::run(const QoreObject* options_obj, bool return_
         xsink->raiseException("ML-ONNX-BINDING-ERROR",
             "cannot run ONNX binding without bound outputs");
         return nullptr;
+    }
+
+    // Re-check bound output tensors bound by restricted callers (closes bind -> share -> run TOCTOU; qore#9576)
+    if (!qore_caller_creates_shared_objects()) {
+        for (const auto& out : bound_outputs) {
+            if (out && out->bound_by_restricted && out->tensor_ref
+                    && out->tensor_ref->isSharedOrBackedByShared(nullptr)) {
+                xsink->raiseException("SHARED-OBJECT-ERROR",
+                    "cannot write ONNX output into a shared Tensor or a Tensor backed by shared storage");
+                return nullptr;
+            }
+        }
     }
 
     ReferenceHolder<QoreOnnxRunOptions> options_holder(xsink);
