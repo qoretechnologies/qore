@@ -1,0 +1,180 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The media types of the responses of an OpenAPI 3 operation come from the content of its responses, and are the
+# response types of a client request and the Accept header of an example request (qore#9587)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires Mime
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%exec-class OpenApi3ResponseContentTypesTest
+
+class OpenApi3ResponseContentTypesTest inherits QUnit::Test {
+    private {
+        const Item = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+        };
+
+        const Api = {
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1.0"},
+            "paths": {
+                "/json": {
+                    "get": {
+                        "responses": {
+                            "200": {"description": "ok", "content": {"application/json": {"schema": Item}}},
+                        },
+                    },
+                    "post": {
+                        "requestBody": {"content": {"application/json": {"schema": Item}}},
+                        "responses": {
+                            "201": {"description": "ok", "content": {"application/json": {"schema": Item}}},
+                        },
+                    },
+                },
+                "/mixed": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "text/plain": {"schema": {"type": "string"}},
+                                    "application/json": {"schema": Item},
+                                },
+                            },
+                            "404": {
+                                "description": "not found",
+                                "content": {
+                                    "application/yaml": {"schema": Item},
+                                    "text/plain": {"schema": {"type": "string"}},
+                                },
+                            },
+                            "default": {
+                                "description": "error",
+                                "content": {"application/problem+json": {"schema": Item}},
+                            },
+                        },
+                    },
+                },
+                "/yaml": {
+                    "get": {
+                        "responses": {
+                            "200": {"description": "ok", "content": {"application/yaml": {"schema": Item}}},
+                        },
+                    },
+                },
+                # only a default response
+                "/default": {
+                    "get": {
+                        "responses": {
+                            "default": {"description": "ok", "content": {"text/csv": {"schema": {"type": "string"}}}},
+                        },
+                    },
+                },
+                "/empty": {
+                    "delete": {
+                        "responses": {
+                            "204": {"description": "deleted"},
+                        },
+                    },
+                },
+                # JSON only in an error response: the type of the successful response is preferred
+                "/error-json": {
+                    "get": {
+                        "responses": {
+                            "200": {"description": "ok", "content": {"application/yaml": {"schema": Item}}},
+                            "400": {"description": "bad", "content": {"application/json": {"schema": Item}}},
+                            "201": {"description": "ok", "content": {"text/plain": {"schema": {"type": "string"}}}},
+                        },
+                    },
+                },
+                # JSON types with a structured syntax suffix come after application/json and before the other types
+                "/vendor": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "text/plain": {"schema": {"type": "string"}},
+                                    "application/vnd.api+json": {"schema": Item},
+                                    "application/json": {"schema": Item},
+                                    "application/hal+json": {"schema": Item},
+                                    # not a JSON type
+                                    "application/xml": {"schema": Item},
+                                },
+                            },
+                        },
+                    },
+                },
+                # a "produces" field (Swagger 2 style) takes precedence over the content of the responses
+                "/produces": {
+                    "get": {
+                        "produces": ("application/yaml", "application/vnd.x+json", "application/json"),
+                        "responses": {
+                            "200": {"description": "ok", "content": {"text/plain": {"schema": {"type": "string"}}}},
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    constructor() : Test("OpenApi3ResponseContentTypes", "1.0", \ARGV) {
+        addTestCase("operation response content types", \operationTest());
+        addTestCase("client request response content", \processRequestTest());
+        addTestCase("example request accept header", \exampleRequestTest());
+        set_return_value(main());
+    }
+
+    private OpenApi3::OperationObject getOp(OpenApi3Schema schema, string method, string path) {
+        return schema.paths.match(path).getOperation(method, path);
+    }
+
+    operationTest() {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(make_yaml(Api));
+        assertEq((MimeTypeJson,), getOp(schema, "get", "/json").getResponseContentTypes());
+        # the types of the successful responses first, then those of the other responses (here the 404 and the default
+        # responses), each group with JSON first, then the other JSON types, then the others in the order of the
+        # document, once each
+        assertEq((MimeTypeJson, MimeTypeText, "application/problem+json", MimeTypeYaml),
+            getOp(schema, "get", "/mixed").getResponseContentTypes());
+        # JSON only in an error response does not come before the types of the successful responses
+        assertEq((MimeTypeYaml, MimeTypeText, MimeTypeJson),
+            getOp(schema, "get", "/error-json").getResponseContentTypes());
+        assertEq((MimeTypeJson, "application/vnd.api+json", "application/hal+json", MimeTypeText, "application/xml"),
+            getOp(schema, "get", "/vendor").getResponseContentTypes());
+        assertEq((MimeTypeYaml,), getOp(schema, "get", "/yaml").getResponseContentTypes());
+        assertEq(("text/csv",), getOp(schema, "get", "/default").getResponseContentTypes());
+        assertNothing(getOp(schema, "delete", "/empty").getResponseContentTypes());
+        # all "produces" types, ranked: not only JSON when it is one of them, as the response validation accepts each
+        assertEq((MimeTypeJson, "application/vnd.x+json", MimeTypeYaml),
+            getOp(schema, "get", "/produces").getResponseContentTypes());
+        # OpenAPI 3 has no "produces" field
+        assertFalse(boolean(getOp(schema, "get", "/mixed").produces));
+    }
+
+    processRequestTest() {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(make_yaml(Api));
+        assertEq((MimeTypeJson,), schema.processRequest("GET", "/json", NOTHING).response_content);
+        assertEq((MimeTypeJson,), schema.processRequest("POST", "/json", {"name": "x"}).response_content);
+        assertEq((MimeTypeYaml,), schema.processRequest("GET", "/yaml", NOTHING).response_content);
+        assertEq((MimeTypeYaml, MimeTypeText, MimeTypeJson),
+            schema.processRequest("GET", "/error-json", NOTHING).response_content);
+        assertNothing(schema.processRequest("DELETE", "/empty", NOTHING).response_content);
+    }
+
+    exampleRequestTest() {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(make_yaml(Api));
+        hash<RestExampleRequestInfo> ex = schema.getExampleRequest("POST", "/json");
+        assertEq(MimeTypeJson, ex.hdr.Accept);
+    }
+}

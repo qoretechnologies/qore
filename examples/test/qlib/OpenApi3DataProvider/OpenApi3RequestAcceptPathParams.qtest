@@ -1,0 +1,513 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# An OpenAPI 3 request data provider sends an Accept header with the media types of the operation's responses, which
+# OpenAPI 3 declares in the content of each response, and its request type has the path parameters that its URI path
+# leaves open (qore#9587)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires yaml
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestHandler
+%requires RestClient
+%requires OpenApi3
+%requires OpenApi3DataProvider
+%requires RestSchemaDataProvider
+
+%exec-class OpenApi3RequestAcceptPathParamsTest
+
+# the requests that the server received
+class RequestLog {
+    private {
+        list<hash<auto>> requests = ();
+        Mutex m();
+    }
+
+    add(hash<auto> cx) {
+        m.lock();
+        on_exit m.unlock();
+        push requests, {"path": "/" + cx.hdr.path, "raw_path": cx.raw_path, "accept": cx.hdr.accept};
+    }
+
+    hash<auto> last() {
+        m.lock();
+        on_exit m.unlock();
+        return requests.last();
+    }
+
+    int size() {
+        m.lock();
+        on_exit m.unlock();
+        return requests.size();
+    }
+}
+
+# a REST class that answers GET with the given body; the RestHandler serializes it in the type that the client
+# prefers
+class TestRestClass inherits AbstractRestClass {
+    private {
+        string name;
+        RequestLog log;
+        code body;
+        *code sub_class;
+    }
+
+    constructor(string name, RequestLog log, code body, *code sub_class) {
+        self.name = name;
+        self.log = log;
+        self.body = body;
+        self.sub_class = sub_class;
+    }
+
+    string name() {
+        return name;
+    }
+
+    *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> ah) {
+        return sub_class ? sub_class(name) : NOTHING;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        log.add(cx);
+        return RestHandler::makeResponse(200, body());
+    }
+
+    hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
+        log.add(cx);
+        return RestHandler::makeResponse(204, NOTHING);
+    }
+}
+
+# the API, without a schema: it answers in the type that the Accept header of a request prefers (YAML for the
+# default Accept header of a REST client)
+class TestApiHandler inherits RestHandler {
+    constructor(RequestLog log) {
+        list<hash<auto>> orders = (
+            {"id": 1, "region": "EU", "amount": 120},
+            {"id": 2, "region": "US", "amount": 340},
+        );
+        addClass(new TestRestClass("orders", log, auto sub () { return orders; },
+            AbstractRestClass sub (string name) {
+                int id = name.toInt();
+                return new TestRestClass(name, log, auto sub () { return orders[id - 1]; });
+            }));
+        addClass(new TestRestClass("report", log, auto sub () { return {"total": 460}; }));
+        addClass(new TestRestClass("mixed", log, auto sub () { return {"value": "mixed"}; }));
+        addClass(new TestRestClass("files", log, auto sub () { return {}; },
+            AbstractRestClass sub (string name) {
+                return new TestRestClass(name, log, auto sub () { return {"name": name}; });
+            }));
+        addClass(new TestRestClass("empty", log, auto sub () { return {}; }));
+        # each echoes the (decoded) value of its path parameter
+        foreach string name in ("tags", "points", "epoints", "labels") {
+            addClass(new TestRestClass(name, log, auto sub () { return {}; },
+                AbstractRestClass sub (string value) {
+                    return new TestRestClass(value, log, auto sub () { return {"name": value}; });
+                }));
+        }
+    }
+}
+
+# a REST client that keeps the headers of the last raw request that it sends: an HTTP client sends one header of
+# each name, whatever its case, so the headers that the server receives cannot show two Accept headers in the request
+class CaptureRestClient inherits RestClient {
+    public {
+        *hash<auto> last_hdr;
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    hash<RestResponseInfo> restDoRawRequestTarget(string method, hash<RestRequestTarget> target, *data body,
+            *hash<auto> hdr) {
+        last_hdr = hdr;
+        return RestClient::restDoRawRequestTarget(method, target, body, hdr);
+    }
+}
+
+class OpenApi3RequestAcceptPathParamsTest inherits QUnit::Test {
+    private {
+        HttpServer http;
+        RequestLog log();
+        string url;
+
+        const Order = {
+            "type": "object",
+            "required": ("id", "region", "amount"),
+            "properties": {
+                "id": {"type": "integer"},
+                "region": {"type": "string"},
+                "amount": {"type": "integer"},
+            },
+        };
+
+        const Point = {
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+        };
+
+        const NameResponse = {
+            "200": {
+                "description": "the value",
+                "content": {
+                    "application/json": {"schema": {"type": "object", "properties": {"name": {"type": "string"}}}},
+                },
+            },
+        };
+
+        const Api = {
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1.0"},
+            "paths": {
+                "/orders": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "the orders",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "array", "items": {"$ref": "#/components/schemas/Order"}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                "/orders/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "schema": {"type": "integer"}},
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "the order",
+                                "content": {
+                                    "application/json": {"schema": {"$ref": "#/components/schemas/Order"}},
+                                },
+                            },
+                        },
+                    },
+                },
+                # only YAML
+                "/report": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "the report",
+                                "content": {
+                                    "application/yaml": {
+                                        "schema": {"type": "object", "properties": {"total": {"type": "integer"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                # JSON in the second place of the first response, and more types in the default response
+                "/mixed": {
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "the value",
+                                "content": {
+                                    "text/plain": {"schema": {"type": "string"}},
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"value": {"type": "string"}}},
+                                    },
+                                },
+                            },
+                            "default": {
+                                "description": "an error",
+                                "content": {
+                                    "application/yaml": {"schema": {"type": "object"}},
+                                    "text/plain": {"schema": {"type": "string"}},
+                                },
+                            },
+                        },
+                    },
+                },
+                # a partial template
+                "/files/{name}.json": {
+                    "parameters": (
+                        {"name": "name", "in": "path", "required": True, "schema": {"type": "string"}},
+                    ),
+                    "get": {
+                        "responses": {
+                            "200": {
+                                "description": "the file",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"type": "object", "properties": {"name": {"type": "string"}}},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+                # path parameters of the simple style (the default style of path parameters), and of the label style
+                "/tags/{ids}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "ids", "in": "path", "required": True,
+                                "schema": {"type": "array", "items": {"type": "string"}}},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                "/points/{pt}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "pt", "in": "path", "required": True, "schema": Point},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                "/epoints/{pt}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "pt", "in": "path", "required": True, "explode": True, "schema": Point},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                "/labels/{id}": {
+                    "get": {
+                        "parameters": (
+                            {"name": "id", "in": "path", "required": True, "style": "label",
+                                "schema": {"type": "string"}},
+                        ),
+                        "responses": NameResponse,
+                    },
+                },
+                # no content
+                "/empty": {
+                    "delete": {
+                        "responses": {
+                            "204": {"description": "deleted"},
+                        },
+                    },
+                },
+            },
+            "components": {
+                "schemas": {
+                    "Order": Order,
+                },
+            },
+        };
+    }
+
+    constructor() : Test("OpenApi3RequestAcceptPathParams", "1.0", \ARGV) {
+        addTestCase("accept header", \acceptTest());
+        addTestCase("rest schema data provider accept header", \restSchemaAcceptTest());
+        addTestCase("accept header of the request in any case", \requestAcceptCaseTest());
+        addTestCase("path parameter request type", \pathParamTypeTest());
+        addTestCase("path parameter requests", \pathParamRequestTest());
+        addTestCase("path parameter request errors", \pathParamErrorTest());
+        addTestCase("path parameter styles", \pathParamStyleTest());
+
+        http = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_error http.stop();
+        http.setDefaultHandler("api", new TestApiHandler(log));
+        url = sprintf("http://127.0.0.1:%d", http.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+
+        set_return_value(main());
+    }
+
+    destructor() {
+        http.stop();
+    }
+
+    private OpenApi3DataProvider getProvider() {
+        return new OpenApi3DataProvider({"schema": make_yaml(Api), "url": url});
+    }
+
+    acceptTest() {
+        OpenApi3DataProvider prov = getProvider();
+
+        # a JSON-only operation: JSON is accepted, and the JSON response is validated
+        hash<auto> resp = prov.getChildProviderPath("orders/GET").doRequest();
+        assertEq(MimeTypeJson, log.last().accept);
+        assertEq((1, 2), (map $1.id, resp.body));
+        assertEq("US", resp.body[1].region);
+
+        # a YAML-only operation: YAML is accepted
+        resp = prov.getChildProviderPath("report/GET").doRequest();
+        assertEq(MimeTypeYaml, log.last().accept);
+        assertEq({"total": 460}, resp.body);
+
+        # every type of every response, JSON first, then the others in the order of the document
+        resp = prov.getChildProviderPath("mixed/GET").doRequest();
+        assertEq(MimeTypeJson + "," + MimeTypeText + "," + MimeTypeYaml, log.last().accept);
+        assertEq({"value": "mixed"}, resp.body);
+
+        # the Accept header of the request is kept
+        assertThrows("DESERIALIZATION-ERROR", "content type \"application/yaml\" is not accepted",
+            \prov.getChildProviderPath("orders/GET").doRequest(), (NOTHING, {"hdr": {"Accept": MimeTypeYaml}}));
+        assertEq(MimeTypeYaml, log.last().accept);
+
+        # an operation whose responses have no content sends the default Accept header of the REST client
+        prov.getChildProviderPath("empty/DELETE").doRequest();
+        assertEq(RestClient::DefaultHeaders.Accept, log.last().accept);
+    }
+
+    restSchemaAcceptTest() {
+        RestSchemaDataProvider prov({"schema": make_yaml(Api), "url": url});
+        hash<auto> resp = prov.getChildProviderPath("orders/GET").doRequest();
+        assertEq(MimeTypeJson, log.last().accept);
+        assertEq((1, 2), (map $1.id, resp.body));
+
+        resp = prov.getChildProviderPath("report/GET").doRequest();
+        assertEq(MimeTypeYaml, log.last().accept);
+        assertEq({"total": 460}, resp.body);
+    }
+
+    # an Accept header of the request, in any case of the name, is the only one sent
+    requestAcceptCaseTest() {
+        foreach string key in ("Accept", "accept", "ACCEPT") {
+            foreach AbstractDataProvider prov in (getProvider(),
+                    new RestSchemaDataProvider({"schema": make_yaml(Api), "url": url})) {
+                string label = sprintf("%s: request %s", prov.className(), key);
+                hash<auto> resp = prov.getChildProviderPath("mixed/GET").doRequest(NOTHING,
+                    {"hdr": {key: MimeTypeJson}});
+                assertEq(MimeTypeJson, log.last().accept, label);
+                assertEq({"value": "mixed"}, resp.body, label);
+            }
+            # the request that the data provider makes has one Accept header, the request's
+            CaptureRestClient rest({"url": url});
+            foreach AbstractDataProvider prov in (
+                    new OpenApi3DataProvider({"schema": make_yaml(Api), "restclient": rest}),
+                    new RestSchemaDataProvider({"schema": make_yaml(Api), "restclient": rest})) {
+                string label = sprintf("%s: request %s", prov.className(), key);
+                prov.getChildProviderPath("mixed/GET").doRequest(NOTHING, {"hdr": {key: MimeTypeJson}});
+                assertEq({key: MimeTypeJson}, (map {$1.key: $1.value}, rest.last_hdr.pairIterator(),
+                    $1.key.lwr() == "accept"), label);
+            }
+        }
+    }
+
+    pathParamTypeTest() {
+        OpenApi3DataProvider prov = getProvider();
+
+        # the wildcard and the template segment leave the parameter open
+        foreach string path in ("orders/*/GET", "orders/{id}/GET") {
+            AbstractDataProvider get_order = prov.getChildProviderPath(path);
+            AbstractDataProviderType req_type = get_order.getRequestType();
+            *AbstractDataField path_field = req_type.getField("path");
+            assertTrue(exists path_field, path);
+            # the field is optional, as the value can also be given in the path_vars option
+            assertFalse(path_field.isMandatory(), path);
+            *AbstractDataField id_field = path_field.getType().getField("id");
+            assertTrue(exists id_field, path);
+            assertTrue(id_field.isMandatory(), path);
+            assertEq("int", id_field.getType().getBaseTypeName(), path);
+            assertEq(("id",), keys path_field.getType().getFields(), path);
+            # the URI path of the request has the template
+            assertEq("/orders/{id}", cast<OpenApi3RequestDataProvider>(get_order).uri_path, path);
+        }
+
+        # a value in the path leaves nothing open
+        AbstractDataProvider get_order = prov.getChildProviderPath("orders/2/GET");
+        *AbstractDataProviderType req_type = get_order.getRequestType();
+        assertFalse(exists req_type.getField("path"));
+        assertEq("/orders/2", cast<OpenApi3RequestDataProvider>(get_order).uri_path);
+
+        # a partial template, with a parameter of the path item
+        AbstractDataProvider get_file = prov.getChildProviderPath("files/{name}.json/GET");
+        *AbstractDataField name_field = get_file.getRequestType().getField("path").getType().getField("name");
+        assertTrue(exists name_field);
+        assertEq("string", name_field.getType().getBaseTypeName());
+
+        # an operation without path parameters has no path field
+        assertFalse(exists prov.getChildProviderPath("orders/GET").getRequestType().getField("path"));
+    }
+
+    pathParamRequestTest() {
+        OpenApi3DataProvider prov = getProvider();
+
+        foreach string path in ("orders/*/GET", "orders/{id}/GET") {
+            hash<auto> resp = prov.getChildProviderPath(path).doRequest({"path": {"id": 2}});
+            assertEq("/orders/2", log.last().path, path);
+            assertEq({"id": 2, "region": "US", "amount": 340}, resp.body, path);
+
+            # the path_vars request option gives the value too
+            resp = prov.getChildProviderPath(path).doRequest(NOTHING, {"path_vars": {"id": 1}});
+            assertEq("/orders/1", log.last().path, path);
+            assertEq(1, resp.body.id, path);
+        }
+
+        # a value in the path
+        hash<auto> resp = prov.getChildProviderPath("orders/2/GET").doRequest();
+        assertEq("/orders/2", log.last().path);
+        assertEq(2, resp.body.id);
+
+        # a value is one path segment: its reserved characters are escaped, so the server gets one segment, and no
+        # query
+        resp = prov.getChildProviderPath("files/{name}.json/GET").doRequest({"path": {"name": "a b/c?d"}});
+        assertEq("a b/c?d.json", resp.body.name);
+    }
+
+    pathParamStyleTest() {
+        OpenApi3DataProvider prov = getProvider();
+
+        # an array in the simple style: its elements separated by commas, each escaped, the commas not
+        hash<auto> resp = prov.getChildProviderPath("tags/*/GET").doRequest({"path": {"ids": ("a,b", "c d", "e")}});
+        assertEq("/tags/a%2Cb,c%20d,e", log.last().raw_path);
+        assertEq("a,b,c d,e", resp.body.name);
+        prov.getChildProviderPath("tags/*/GET").doRequest({"path": {"ids": ("x",)}});
+        assertEq("/tags/x", log.last().raw_path);
+
+        # an object value is not supported, with or without explode, as the request validation cannot read it from a
+        # path, and nothing is sent
+        int count = log.size();
+        foreach string path in ("points/*/GET", "epoints/*/GET") {
+            assertThrows("INVALID-REQUEST", "path parameter \"pt\" has an object value",
+                \prov.getChildProviderPath(path).doRequest(), {"path": {"pt": {"x": 1, "y": 2}}}, path);
+        }
+        assertEq(count, log.size());
+
+        # the label style is not supported in the path field, and nothing is sent
+        assertThrows("INVALID-REQUEST", "path parameter \"id\" has style \"label\"",
+            \prov.getChildProviderPath("labels/*/GET").doRequest(), {"path": {"id": "a"}});
+        assertEq(count, log.size());
+        # the path_vars request option gives its serialized value
+        resp = prov.getChildProviderPath("labels/*/GET").doRequest(NOTHING, {"path_vars": {"id": ".a"}});
+        assertEq("/labels/.a", log.last().raw_path);
+        assertEq(".a", resp.body.name);
+    }
+
+    pathParamErrorTest() {
+        OpenApi3DataProvider prov = getProvider();
+        int count = log.size();
+
+        AbstractDataProvider get_order = prov.getChildProviderPath("orders/*/GET");
+        # no value
+        assertThrows("INVALID-REQUEST", "missing a value for path parameter \"id\"", \get_order.doRequest());
+        # a value of the wrong type
+        assertThrows("TYPE-VALUE-ERROR", \get_order.doRequest(), {"path": {"id": "x"}});
+        # an unknown parameter
+        assertThrows("TYPE-VALUE-ERROR", "unsupported fields in value: \\[\"other\"\\]", \get_order.doRequest(),
+            {"path": {"id": 1, "other": 2}});
+
+        # no path parameter is left open by a path with a value
+        OpenApi3RequestDataProvider get_two = cast<OpenApi3RequestDataProvider>(
+            prov.getChildProviderPath("orders/2/GET"));
+        get_two.disableRequestTypeCheck();
+        assertThrows("INVALID-REQUEST", "\"id\" is not a path parameter that the URI path leaves open",
+            \get_two.doRequest(), {"path": {"id": 1}});
+
+        # no request reached the server
+        assertEq(count, log.size());
+    }
+}
