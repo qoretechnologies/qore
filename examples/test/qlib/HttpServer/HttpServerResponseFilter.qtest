@@ -1842,9 +1842,11 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             object handler = p.callFunction("tenant_socket_handler");
             handler.results = new Queue();
             hs.setDefaultHandler("tenant", handler);
-            hash<auto> t = protoStart(hs, proto);
+            hash<auto> t = startTls(hs, proto);
             on_exit hs.stopImmediate();
-            HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            # the client's timeout is longer than the waits of the case: a stream that is not reset fails the wait
+            # for the result, never as a timeout of the client that could be taken for the server's
+            HttpClientIo::HttpClientConnectionManager mgr = newClient(proto, Timeout * 2);
             on_exit mgr.closeAll();
 
             foreach string end in ("reply", "raise", "code") {
@@ -2321,12 +2323,12 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         return {"url": "https://127.0.0.1:" + port};
     }
 
-    private HttpClientIo::HttpClientConnectionManager newClient(string proto) {
+    private HttpClientIo::HttpClientConnectionManager newClient(string proto, timeout request_timeout = Timeout) {
         return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "ssl_verify_mode": SSL_VERIFY_NONE,
             "protocol": proto,
             "logger": new Logger("filter-" + proto + "-client", LoggerLevel::getLevelFatal()),
-            "request_timeout": Timeout,
+            "request_timeout": request_timeout,
             "connect_timeout": 10s,
         });
     }
