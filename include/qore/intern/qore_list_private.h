@@ -461,13 +461,21 @@ struct qore_list_private {
         // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller with a
         // long-lived sink silently drops elements after an unrelated error
         ScopedTypeCheckSink ts(xsink);
-        if constexpr (Mode == ConvertNative) {
-            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
-                qore_get_native_semantic_policy(), QLVTS_List);
-        } else if constexpr (Mode == ConvertPolicy) {
-            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
-        } else {
-            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
+        try {
+            if constexpr (Mode == ConvertNative) {
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
+                    qore_get_native_semantic_policy(), QLVTS_List);
+            } else if constexpr (Mode == ConvertPolicy) {
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
+            } else {
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
+            }
+        } catch (const std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(*ts, "the conversion of a value for a list");
+            return -1;
         }
         if (ts.raised()) {
             (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
@@ -483,9 +491,15 @@ struct qore_list_private {
             case NT_HASH: {
                 // the outcome must reflect only this strip (the deref of the old value); see checkVal() above
                 ScopedTypeCheckSink ts(xsink);
-                {
+                try {
                     ValueHolder v(holder.release(), *ts);
                     holder = copy_strip_complex_types(*v);
+                } catch (const std::bad_alloc&) {
+                    if (!xsink) {
+                        throw;
+                    }
+                    qore_raise_allocation_failure(*ts, "the conversion of a value for a list");
+                    return -1;
                 }
                 return ts.raised() ? -1 : 0;
             }
@@ -698,10 +712,20 @@ struct qore_list_private {
         obj_count = orig_obj_count;
     }
 
+    //! Returns true if \a xsink holds a MEMORY-ALLOCATION-ERROR exception (qore#9557)
+    DLLLOCAL static bool isAllocationError(ExceptionSink* xsink) {
+        if (!xsink || !*xsink) {
+            return false;
+        }
+        QoreValue err = xsink->getExceptionErr();
+        return err.getType() == NT_STRING
+            && !strcmp(err.get<const QoreStringNode>()->c_str(), "MEMORY-ALLOCATION-ERROR");
+    }
+
     //! Exception-safe list merge shared by merge(), merge(..., policy), and mergeNative() (qore#9557):
     //! validates, checks overflow, reserves storage upfront with \a xsink, keeps the already-converted prefix on
-    //! element conversion rejection (qore#6009) or cancellation, and rolls back appended entries only on allocation
-    //! failure in pushHeld() (such as weak-shared copy allocation failure)
+    //! ordinary element conversion rejection (qore#6009) or cancellation, and rolls back appended entries on any
+    //! allocation failure (during conversion, type stripping, storage growth, or weak-shared copy)
     template <MergeMode Mode>
     DLLLOCAL int mergeImpl(const QoreListNode* list, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
         // a list freed under a weak reference cannot be changed (qore#7199)
@@ -728,14 +752,22 @@ struct qore_list_private {
             }
             ValueHolder holder(list->getReferencedEntry(idx), xsink);
             int rc;
-            if constexpr (Mode == MergeMode::Lexical) {
-                rc = checkVal(holder, nullptr, xsink, policy);
-            } else if constexpr (Mode == MergeMode::Native) {
-                rc = checkValNative(holder, xsink);
-            } else {
-                rc = checkVal(holder, xsink);
+            try {
+                if constexpr (Mode == MergeMode::Lexical) {
+                    rc = checkVal(holder, nullptr, xsink, policy);
+                } else if constexpr (Mode == MergeMode::Native) {
+                    rc = checkValNative(holder, xsink);
+                } else {
+                    rc = checkVal(holder, xsink);
+                }
+            } catch (const std::bad_alloc&) {
+                rollbackMerge(orig_len, orig_obj_count, xsink);
+                throw;
             }
             if (rc) {
+                if (isAllocationError(xsink)) {
+                    rollbackMerge(orig_len, orig_obj_count, xsink);
+                }
                 return -1;
             }
             if (pushHeld(holder, xsink)) {

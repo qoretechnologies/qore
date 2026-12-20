@@ -18364,7 +18364,11 @@ load_local_done:
                                         && !qore_list_private::get(*l)->checkValid(xsink)
                                         && !qore_list_private::get(*l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
-                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    try {
+                                        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    } catch (const std::bad_alloc&) {
+                                        qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+                                    }
                                 }
                             } else if (entry.isPointer()) {
                                 strip_untyped_list_element(vti, entry, xsink);
@@ -18445,7 +18449,11 @@ load_local_done:
                                 if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
                                         && !qore_list_private::get(*new_l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
-                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    try {
+                                        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    } catch (const std::bad_alloc&) {
+                                        qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+                                    }
                                 }
                             } else if (entry.isPointer()) {
                                 strip_untyped_list_element(vti, entry, xsink);

@@ -6354,10 +6354,14 @@ void LValueHelper::keepFailedInput(QoreValue& n) noexcept {
     }
 }
 
-__attribute__((cold, noinline)) void LValueHelper::rethrowKeepingInput(QoreValue& n) {
+__attribute__((cold, noinline)) int LValueHelper::failAllocationKeepingInput(QoreValue& n, const char* context) {
     keepFailedInput(n);
     rollbackVivification();
-    throw;
+    if (!vl.xsink) {
+        throw std::bad_alloc();
+    }
+    qore_raise_allocation_failure(vl.xsink, context);
+    return -1;
 }
 
 __attribute__((cold, noinline)) void LValueHelper::growTempsKeeping(QoreValue n) {
@@ -6475,7 +6479,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
             try {
                 lockWeakAssignmentSource(n);
             } catch (std::bad_alloc&) {
-                rethrowKeepingInput(n);
+                return failAllocationKeepingInput(n, "a weak assignment");
             }
         }
     }
@@ -6578,7 +6582,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
             }
         }
     } catch (std::bad_alloc&) {
-        rethrowKeepingInput(n);
+        return failAllocationKeepingInput(n, "the conversion of a value for an assignment");
     }
 
     // a weakly designated container is assigned as a copy of its own (qore#7342): to a local variable while another
@@ -6618,7 +6622,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
         try {
             QoreTypeInfo::applyNoNarrowCoercion(typeInfo, n, vl.xsink, this);
         } catch (std::bad_alloc&) {
-            rethrowKeepingInput(n);
+            return failAllocationKeepingInput(n, "the conversion of a value for an assignment");
         }
     }
 
@@ -6645,7 +6649,7 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                 }
             }
         } catch (std::bad_alloc&) {
-            rethrowKeepingInput(n);
+            return failAllocationKeepingInput(n, "a weak assignment");
         }
     }
 
@@ -6692,14 +6696,23 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                 }
             }
         } catch (std::bad_alloc&) {
-            rethrowKeepingInput(n);
+            return failAllocationKeepingInput(n, "a weak assignment");
         }
     }
 
     // perform assignment; room for the save of the value replaced first, if it holds a node (the value that
     // takeIfNode() gives), so that a failure changes nothing (qore#8081); an immediate value needs none; tested inline
     if (val ? val->getInternalNode() != nullptr : qv->isPointer()) {
-        reserveTempKeeping(n);
+        try {
+            reserveTempKeeping(n);
+        } catch (std::bad_alloc&) {
+            rollbackVivification();
+            if (!vl.xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(vl.xsink, "an assignment");
+            return -1;
+        }
     }
     if (val) {
         saveTemp(val->assignAssume(n));
