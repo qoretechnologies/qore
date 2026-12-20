@@ -4243,8 +4243,12 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             build_lock.lock();
             on_exit build_lock.unlock();
             # a catalog resolution in the build collects no publication batch, which would take the lock of another
-            # schema with this one held (see runPublication())
-            return runWithSchemaLock(auto sub () { return runLockedTypeBuild(build, tenant); });
+            # schema with this one held (see runPublication()); recorded in this frame, not in a call of the
+            # DataProvider module, whose frame between the schema modules' frames would end the walk that gives what a
+            # tenant's build creates to the tenant (qore#6947, qore#8966)
+            enterSchemaLock();
+            on_exit leaveSchemaLock();
+            return runLockedTypeBuild(build, tenant);
         }
 
         #! Runs a type build that is not nested in another of this schema; the type build lock is held

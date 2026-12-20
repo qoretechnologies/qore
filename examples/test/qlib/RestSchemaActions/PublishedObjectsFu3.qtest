@@ -14,6 +14,19 @@
 
 %exec-class PublishedObjectsFu3Test
 
+#! Holds the sandboxed Program's readers that N2's trusted deferred initializations call
+/** A static member, read when the initialization runs, so that the initialization that trusted code registers holds
+    nothing of the sandboxed Program: the registration of a deferred initialization refuses one that captures a
+    closure of a sandboxed Program (DataProviderSandboxState::checkTrustedInitialization(), qore#8245), while trusted
+    code may still call sandboxed code when it runs (qore#6947)
+*/
+class N2Slot {
+    public {
+        static *code reader;
+        static *code reader2;
+    }
+}
+
 class PubHolder {
     public {
         auto val;
@@ -500,10 +513,11 @@ code sub make_inner_reader(string a) {
     return auto sub () { return DataProviderActionCatalog::getActions(a, False); };
 }
 ", "n2-sandbox");
-        code inner_reader = sb.callFunction("make_inner_reader", inner_app);
+        N2Slot::reader = sb.callFunction("make_inner_reader", inner_app);
+        on_exit remove N2Slot::reader;
 
         DataProviderActionCatalog::registerLazyAppActions(outer_app, sub () {
-            inner_reader();
+            N2Slot::reader();
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": outer_app,
                 "action": "outer-act",
@@ -547,9 +561,10 @@ code sub make_inner_reader(string a) {
                 "action_code": DPAT_API,
             });
         });
-        code inner_reader2 = sb.callFunction("make_inner_reader", inner_app2);
+        N2Slot::reader2 = sb.callFunction("make_inner_reader", inner_app2);
+        on_exit remove N2Slot::reader2;
         DataProviderActionCatalog::registerLazyAppActions(outer_app2, sub () {
-            inner_reader2();
+            N2Slot::reader2();
             DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
                 "app": outer_app2,
                 "action": "outer-act-2",

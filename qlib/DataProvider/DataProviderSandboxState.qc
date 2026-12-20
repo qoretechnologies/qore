@@ -152,7 +152,7 @@ class DataProviderSandboxState {
                 removal ? "remove" : "register", what, name);
         }
         if (publication) {
-            DataProvider::checkPublication(value);
+            DataProviderSandboxState::checkPublishable(what, name, value);
         }
     }
 
@@ -231,6 +231,31 @@ class DataProviderSandboxState {
     static publish(string what, string name, auto value, list<string> classes) {
         try {
             SandboxManager::freezePublishedObjects(value, classes);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "SANDBOX-REGISTRATION-BUSY") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be published in the process-wide "
+                    "data provider catalog: %s: %s", what, name, ex.err, ex.desc);
+            }
+            rethrow;
+        }
+    }
+
+    #! Checks a factory, type or value that a registry will publish, before the registry runs any of its code (qore#6947)
+    /** Walks \a value as publish() does, without marking anything, so that a value that the caller may not publish
+        is refused before the registry calls a method of it; the refusal is given as publish() gives it, so that a
+        registration gives the same error whether the check or the publication refuses the value
+
+        @param what the kind of registration, for the error
+        @param name the name registered
+        @param value the value to check
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the publication of \a value would be refused, also because another
+        thread holds a lock that the walk needs (\c SANDBOX-REGISTRATION-BUSY in the message); the message gives its
+        cause
+    */
+    static checkPublishable(string what, string name, auto value) {
+        try {
+            SandboxManager::checkPublication(value);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SANDBOX-REGISTRATION-ERROR" || ex.err == "SANDBOX-REGISTRATION-BUSY") {
                 throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y cannot be published in the process-wide "

@@ -524,11 +524,10 @@ invoice.addField(new QoreDataField("approved", "Approval status", BoolOrNothingT
         @endcode
     */
     HashDataType addField(AbstractDataField field) {
-        bool is_shared = shared_object || SandboxManager::isSharedObject(self);
-        if (is_shared && !DataProviderSandboxState::mayChangeShared(self)) {
-            DataProviderSandboxState::refuseSharedChange(sprintf("change the fields of data type %y", getName()));
-        }
-        if (frozen || is_shared) {
+        # refuses a change of a shared type and one of a type of another tenant (qore#8966)
+        checkChange("fields");
+        # a field added to a frozen or shared type is shared as well (qore#7728)
+        if (frozen || shared_object || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
         }
         postProcessAddedField(fields{field.getName()} = field);
@@ -653,11 +652,10 @@ response.setFieldList((id_field, name_field));
 
     #! Adds or replaces a field with a new definition
     HashDataType addOrReplaceField(AbstractDataField field) {
-        bool is_shared = shared_object || SandboxManager::isSharedObject(self);
-        if (is_shared && !DataProviderSandboxState::mayChangeShared(self)) {
-            DataProviderSandboxState::refuseSharedChange(sprintf("change the fields of data type %y", getName()));
-        }
-        if (frozen || is_shared) {
+        # refuses a change of a shared type and one of a type of another tenant (qore#8966)
+        checkChange("fields");
+        # a field added to a frozen or shared type is shared as well (qore#7728)
+        if (frozen || shared_object || SandboxManager::isSharedObject(self)) {
             freezeHeld(field);
         }
         postProcessAddedField(fields{field.getName()} = field);

@@ -7693,10 +7693,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
             # Only host registrations retain callbacks.  A governed or restricted reader had the catalog worker
             # resolve them above; one that gets here is the catalog worker, which a sandboxed closure that it runs can
-            # govern (see doInitIntern()): it calls no callback, and it cannot wait for a worker (qore#6947)
+            # govern (see doInitIntern()): it calls no callback, and it cannot wait for a worker (qore#6947).  The
+            # worker's own thread is not checked with a resolution of its sandbox, which fails closed when the sandbox
+            # cannot be determined and would refuse the readers that the worker serves for that reason; what it builds
+            # is checked when it is published.  Any other caller is (fail closed)
             if (DataProviderActionCatalog::isGoverned() || (Program::getCallerCapabilityMask() & PO_NO_UNCONTROLLED_APIS)
                     || SandboxManager::isCallerRestricted(DOM_UNCONTROLLED_API)
-                    || !SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
+                    || (!DataProviderActionCatalog::isLazyWorker()
+                        && !SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
                 throw "DATA-PROVIDER-LAZY-INIT-ERROR", "cannot wait for output types from this catalog context";
             }
 

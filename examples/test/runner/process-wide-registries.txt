@@ -455,6 +455,7 @@ gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::c
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::callerHasTenant
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkPublicationOf
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkPublishable
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationAdmission
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkRegistrationOf
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::checkSharedRegistration
@@ -471,6 +472,7 @@ gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::o
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::attachPathEntry
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkSharedCandidate
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear data-provider-type-cache  # stores no object: a removal
 share - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::constructor data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::copy data-provider-type-cache  # stores no object: a copy for trusted code
@@ -499,6 +501,8 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProv
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntry data-provider-type-cache  # stores no object: a removal
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEntryEx data-provider-type-cache  # stores no object: a removal
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEx data-provider-type-cache  # stores no object: a removal
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::setEntryTypeIntern
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::setOrReplaceEntryTypeIntern
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::addChild data-provider-type-cache
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::checkChange
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::clear data-provider-type-cache  # stores no object: a removal
@@ -511,6 +515,7 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getFreeFormInfo data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getInfo data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getType data-provider-type-cache
+helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeChildren
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getTypeEx data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lock data-provider-type-cache  # stores no object: a lock
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::lockAll data-provider-type-cache  # stores no object: a lock

@@ -379,7 +379,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         }
         # a type that the caller may not publish in a shared entry is refused before any of its code runs (qore#6947)
         if (shared) {
-            DataProvider::checkPublication(type);
+            DataProviderSandboxState::checkPublishable("data provider type", path, type);
         }
         # an entry that is not in a type cache is changed alone; the name of the type is read first, for a refusal,
         # which calls no method of a type (qore#8950)
@@ -434,7 +434,10 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         # an entry that is not in a type cache is changed alone; a type that the caller may not publish in a shared
         # entry is refused before any of its code runs (qore#6947)
         if (shared) {
-            DataProvider::checkPublication((type, info));
+            DataProviderSandboxState::checkPublishable("data provider type", path, type);
+            if (info) {
+                DataProviderSandboxState::checkPublishable("data provider type information", path, info);
+            }
         }
         DataProviderTypeEntryPrivate::checkReplaceType(self, type);
         # everything that can fail is done before the entry changes, so that a failure leaves it unchanged: the
@@ -782,7 +785,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         if (fields) {
             # the fields that the type gives are checked before their code runs (their types; qore#6947)
             if (shared) {
-                DataProvider::checkPublication(fields);
+                DataProviderSandboxState::checkPublishable("data provider type", path, fields);
             }
             # the entries of the fields of the type are marked shared if this entry is (issue #7674)
             rv.type_children = map {$1.key: new DataProviderTypeEntry(path, $1.key, $1.value.getType(), shared)},

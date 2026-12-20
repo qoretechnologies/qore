@@ -161,15 +161,33 @@ public class PublishedSchemaObject inherits Qore::Serializable {
         @since DataProvider 3.25
     */
     private static auto runWithSchemaLock(code code) {
-        _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
-        on_exit {
-            if (_dp_schema_locks > 1) {
-                --_dp_schema_locks;
-            } else {
-                remove _dp_schema_locks;
-            }
-        }
+        PublishedSchemaObject::enterSchemaLock();
+        on_exit PublishedSchemaObject::leaveSchemaLock();
         return code();
+    }
+
+    #! Records that the calling thread holds a lock that excludes the writers of a schema object; see runWithSchemaLock()
+    /** For a subclass whose code runs with the lock in its own frame: the calling frame ends the record with
+        leaveSchemaLock() on every path out of it (\c on_exit).  A tenant's type build of a schema module runs so,
+        as a frame of this module between the schema modules' frames would end the walk that classifies what the
+        build creates for the tenant (see
+        @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()";
+        qore#6947, qore#8966).  As for runWithSchemaLock(), code that a sandbox governs cannot call it
+
+        @since DataProvider 3.25
+    */
+    private static enterSchemaLock() {
+        _dp_schema_locks = (_dp_schema_locks ?? 0) + 1;
+    }
+
+    #! Ends a record of enterSchemaLock() of the calling thread
+    /** @since DataProvider 3.25 */
+    private static leaveSchemaLock() {
+        if (_dp_schema_locks > 1) {
+            --_dp_schema_locks;
+        } else {
+            remove _dp_schema_locks;
+        }
     }
 }
 
@@ -1368,9 +1386,10 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Returns @ref True if the calling thread holds a lock recorded by PublishedSchemaObject::runWithSchemaLock()
-    /** A schema module records its lock only through that method, which is private and whose record ends with its
-        call; code that a sandbox governs cannot call it (a class that sandboxed code declares cannot use the private
-        methods of a class that trusted code declared), so it can neither add nor end a record of a thread
+    /** A schema module records its lock only through that method or PublishedSchemaObject::enterSchemaLock() and
+        PublishedSchemaObject::leaveSchemaLock(), which are private and whose record ends with the call or the frame
+        that made it; code that a sandbox governs cannot call them (a class that sandboxed code declares cannot use the
+        private methods of a class that trusted code declared), so it can neither add nor end a record of a thread
 
         @since DataProvider 3.25
     */
@@ -1621,7 +1640,7 @@ class MyProvider {
             # code that a trusted sandbox governs, whose registration runs detached (qore#6947)
             if (!DataProviderSandboxState::inTrustedDeferredInit()
                     && !DataProviderSandboxState::inCheckedRegistration()) {
-                DataProvider::checkPublication(type);
+                DataProviderSandboxState::checkPublishable("data provider type", path, type);
             }
         } catch (hash<ExceptionInfo> ex) {
             SandboxPublication::explainRefusal(type, "type", ex);

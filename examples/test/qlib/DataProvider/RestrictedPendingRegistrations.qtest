@@ -1296,7 +1296,8 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         }
         hash<auto> app_deep = newApp("uncheckable-deep");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app_deep.name);
-        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a value that is nested too deeply",
+        # the refusal names the bound that the value passed (its depth, qore#6947)
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a value nested more than [0-9]+ levels deep",
             \DataProviderActionCatalog::registerPendingApp(), (app_deep.name, sub () { auto v = deep; }), "deep");
         assertEq("none", read("host", app_deep.name), "deep: not registered");
 

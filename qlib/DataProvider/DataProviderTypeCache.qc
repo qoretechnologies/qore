@@ -187,7 +187,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         checkChange(path);
         # a type that the caller may not publish is refused before any of its code runs, such as getPath() below
         # (qore#6947)
-        checkSharedCandidate(type, NOTHING);
+        checkSharedCandidate(path, type, NOTHING);
         list<string> type_path = DataProvider::getPathList(\path);
 
         # a failure clears only the path that this call set, not the path of a type that is registered at it
@@ -278,7 +278,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         checkChange(path);
         # a type that the caller may not publish is refused before any of its code runs, such as getPath() below
         # (qore#6947)
-        checkSharedCandidate(type, info);
+        checkSharedCandidate(path, type, info);
         list<string> type_path = DataProvider::getPathList(\path);
 
         # a failure clears only the path that this call set, not the path of a type that is registered at it
@@ -372,12 +372,15 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     #! Checks a type, and the information stored with it, that the process-wide cache would store, before the cache
     #! runs any of the type's code (its path, name and fields; qore#6947)
     /** The check walks the value as its publication does, and marks nothing: a value that the caller may not publish
-        is refused with \c DATA-PROVIDER-REGISTRATION-DENIED (see DataProvider::checkPublication()); the publication
-        checks the value again when it is stored
+        is refused with \c DATA-PROVIDER-REGISTRATION-DENIED as its publication would refuse it
+        (DataProviderSandboxState::checkPublishable()); the publication checks the value again when it is stored
     */
-    private:internal checkSharedCandidate(AbstractDataProviderType type, *hash<auto> info) {
+    private:internal checkSharedCandidate(string path, AbstractDataProviderType type, *hash<auto> info) {
         if (shared) {
-            DataProvider::checkPublication((type, info));
+            DataProviderSandboxState::checkPublishable("data provider type", path, type);
+            if (info) {
+                DataProviderSandboxState::checkPublishable("data provider type information", path, info);
+            }
         }
     }
 
@@ -421,7 +424,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         entered = True;
         # a type that the caller may not publish is refused before any of its code runs, such as getPath() below
         # (qore#6947)
-        checkSharedCandidate(type, NOTHING);
+        checkSharedCandidate(entry.getPath(), type, NOTHING);
         bool needs_lock = writeLockIntern();
         on_exit if (needs_lock) {
             rwlock.writeUnlock();
@@ -462,7 +465,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         entered = True;
         # a type that the caller may not publish is refused before any of its code runs, such as getPath() below
         # (qore#6947)
-        checkSharedCandidate(type, info);
+        checkSharedCandidate(entry.getPath(), type, info);
         bool needs_lock = writeLockIntern();
         on_exit if (needs_lock) {
             rwlock.writeUnlock();
