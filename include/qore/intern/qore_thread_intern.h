@@ -1791,10 +1791,15 @@ DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_p
 /** Decided in the context of the calling code, before the call switches to \a target; see QoreLentProgramInfoHelper.
     The record is removed with ThreadData::lent_program_info.pop_back() when the call ends
 
+    @param dedupe true if a record that names the same target and the same borrower is already the innermost one (the
+    Program API made it before the call entered the Program's context): none is pushed; a record of another borrower
+    is not the same, as the caller that re-enters the Program is another one (qore#8703)
+
     @return 1 if a record was pushed, 0 if none was needed, -1 if it could not be made (an exception was raised in
     \a xsink and the call must not be made)
 */
-DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink);
+DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink,
+        bool dedupe = false);
 
 class QoreLentProgramInfoHelper {
 public:

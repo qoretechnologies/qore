@@ -10850,14 +10850,17 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     // the Program that module code created is kept by the module for all of its callers: the code of its objects,
     // closures and destructors runs for the caller that uses them, as the code of a lent Program does (qore#8703); the
     // record is decided in the context of the calling code, so before the switch below, and left with the context
-    // (finishExitWork()); a call that the Program API made has recorded it already; not in a process where no Program
-    // ever had a restriction (see QoreLentProgramInfoHelper)
-    if (pp->isModuleCreated() && qore_program_restrictions_seen.load(std::memory_order_relaxed)
-            && (td->lent_program_info.empty() || td->lent_program_info.back().target != pgm)) {
+    // (finishExitWork()); a call that the Program API made has recorded it already for the same borrower (a call of
+    // another borrower gets a record of its own); not in a process where no Program ever had a restriction (see
+    // QoreLentProgramInfoHelper)
+    if (pp->isModuleCreated() && qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
         int rc;
         try {
-            rc = qore_push_lent_program_record(td, pgm, xsink);
+            rc = qore_push_lent_program_record(td, pgm, xsink, true);
         } catch (...) {
+            // defensive: the function reports the one failure that it expects (std::bad_alloc of the push) through the
+            // exception sink; this guards the thread count against any other exception that the walks of the
+            // restrictions that it makes could throw (they allocate)
             // nothing was recorded, and the destructor of this helper does not run: the thread count is released here
             releaseThreadCount(td, pgm);
             throw;
@@ -15584,7 +15587,7 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     }
 }
 
-int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink) {
+int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink, bool dedupe) {
     // the code of a Program that is not a module's and is not restricted from external information, with no other
     // source of restrictions on the thread, may read external information: decided on the Program alone, as
     // qore_caller_may_read_external_info() would decide it, without the walk (the common case of trusted code
@@ -15626,6 +15629,15 @@ int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionS
             return 0;
         }
         borrower = nullptr;
+    }
+    // the record that the Program API made before the call entered the Program's context is this one when it names the
+    // same borrower; the caller that re-enters the Program (an event bus that calls the closure of another tenant,
+    // which calls the module again) is another borrower, and its call gets a record of its own (qore#8703)
+    if (dedupe && !t->lent_program_info.empty()) {
+        const ThreadData::LentProgramInfo& last = t->lent_program_info.back();
+        if (last.target == target && last.borrower == borrower) {
+            return 0;
+        }
     }
     try {
         t->lent_program_info.push_back({target, borrower});

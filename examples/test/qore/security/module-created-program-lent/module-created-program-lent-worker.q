@@ -14,6 +14,9 @@
 %requires ModuleCreatedProgramProbe
 
 const Refused = "INVALID-FUNCTION-ACCESS";
+# the temporary directories of the two restricted callers: existing directories of the test's own (its argument)
+string TempDir1 = ARGV[1] + DirSep + "tenant-1";
+string TempDir2 = ARGV[1] + DirSep + "tenant-2";
 const Allowed = "ALLOWED";
 
 const Modes = {
@@ -35,7 +38,11 @@ const SandboxCode = "%modern\n%requires ModuleCreatedProgramProbe\n"
     "string sub t_throwing() { return ModuleCreatedProgramProbe::Maker::callThrowingMethod(); }\n"
     "string sub t_drop() { return ModuleCreatedProgramProbe::Maker::dropObject(); }\n"
     "string sub t_control() { return ModuleCreatedProgramProbe::Maker::callControlChild(); }\n"
-    "string sub t_direct() { return ModuleCreatedProgramProbe::Maker::direct(); }\n";
+    "string sub t_direct() { return ModuleCreatedProgramProbe::Maker::direct(); }\n"
+    "string sub t_who() { return ModuleCreatedProgramProbe::Maker::who(); }\n"
+    "string sub t_relay(code c) { return ModuleCreatedProgramProbe::Maker::relay(c); }\n"
+    "string sub t_run() { return ModuleCreatedProgramProbe::Maker::runProbe(); }\n"
+    "code sub mk_closure() { return string sub() { return ModuleCreatedProgramProbe::Maker::who(); }; }\n";
 
 ExecMode mode = Modes{ARGV[0] ?? ""} ?? EM_AST;
 
@@ -46,9 +53,9 @@ sub check(string name, auto expected, auto actual) {
 }
 
 #! calls the function of the restricted Program; returns the error if it raises one
-string sub call(Program sb, string name) {
+string sub call(Program sb, string name, *auto arg) {
     try {
-        return sb.callFunction(name);
+        return exists arg ? sb.callFunction(name, arg) : sb.callFunction(name);
     } catch (hash<ExceptionInfo> ex) {
         return "raised " + ex.err;
     }
@@ -87,6 +94,33 @@ check("restricted-returned-object", Refused, call(sb, "t_returned_object"));
 check("restricted-returned-nested", Refused, call(sb, "t_returned_nested"));
 check("restricted-drop", Refused, call(sb, "t_drop"));
 check("restricted-control", Refused, call(sb, "t_control"));
+
+# two restricted callers, each with a temporary directory of its own: the caller that re-enters the module's Program
+# from inside a call of the Program that another caller made is its own borrower (qore#8703): the first caller's
+# record is not kept for it
+Program sb2(PO_MODERN | PO_NO_EXTERNAL_INFO);
+sb2.setSandboxManager(new SandboxManager());
+sb2.setExecMode(mode);
+sb2.setTempDir(TempDir2);
+sb2.parse(SandboxCode, "sandbox2");
+sb.setTempDir(TempDir1);
+
+check("one-caller-who", TempDir1, call(sb, "t_who"));
+check("other-caller-who", TempDir2, call(sb2, "t_who"));
+# the closure belongs to the second caller and is run by the Program's code for the first one: it sees the second
+# caller's directory, and the Program's code sees the first caller's again after the closure returns
+check("two-callers-relay", TempDir2 + "|" + TempDir1, call(sb, "t_relay", sb2.callFunction("mk_closure")));
+check("two-callers-relay-reversed", TempDir1 + "|" + TempDir2, call(sb2, "t_relay", sb.callFunction("mk_closure")));
+# the closure of the first caller runs for the first caller: the answer of a caller that re-enters the Program is the
+# same with or without the record that the dedupe skips (control row for the two-caller rows above; it cannot tell the
+# skipped record from a stacked one, the two-caller rows are what the dedupe by borrower is checked with)
+check("same-caller-relay", TempDir1 + "|" + TempDir1, call(sb, "t_relay", sb.callFunction("mk_closure")));
+
+# code that module code adds to its long-lived Program and runs while a restricted caller is on the stack would run
+# with no record of the caller (the commit and run switches push none): the code-creation check refuses the parse
+# instead, so no such code runs for a restricted caller (see the limits in design/sandbox-provenance.md)
+check("unrestricted-reparse", Allowed, ModuleCreatedProgramProbe::Maker::runProbe());
+check("restricted-reparse-refused", "raised SANDBOX-ACCESS-ERROR", call(sb, "t_run"));
 
 # a method that fails leaves nothing behind: the record of the restricted call is removed with the exception
 check("restricted-throwing", "INNER-ERROR", call(sb, "t_throwing"));
