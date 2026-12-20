@@ -149,7 +149,7 @@ rc.bulkJobClose(h.id);
     @section salesforcerestclientrelnotes Release Notes
 
     @subsection salesforcerestclientv2_3 SalesforceRestClient v2.3
-    - server-supplied Salesforce \c instance_url values with user information are now refused with
+    - server-supplied and option-supplied Salesforce \c instance_url values with user information are now refused with
       \c SALESFORCE-INSTANCE-ERROR across
       @ref SalesforceRestClient::SalesforceRestClient "SalesforceRestClient",
       @ref SalesforceRestClient::SalesforceRestConnection "SalesforceRestConnection", and

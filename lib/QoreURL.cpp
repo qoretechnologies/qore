@@ -58,6 +58,9 @@ static bool q_url_has_port_text(const char* p) {
 // RFC 3986 section 2.3: an unreserved character (defined below with the other character classes of RFC 3986)
 static inline bool uri_is_unreserved(unsigned char c);
 
+// WHATWG-forbidden host code points after percent-decoding (defined below; qore#9545)
+static bool q_url_has_invalid_decoded_host_char(const char* str, size_t len);
+
 // returns the value of a hexadecimal digit, or -1 if the character is not one
 static int q_url_hex_value(char c) {
     if (c >= '0' && c <= '9') {
@@ -425,13 +428,14 @@ private:
                 }
                 return;
             }
-            // percent-decoding a host can reintroduce a backslash or ASCII control character (ex: "%5C", "%0D%0A");
-            // apply the same non-file, non-socket host check after decoding while keeping decoded userinfo allowed
+            // percent-decoding a host can reintroduce a backslash, ASCII control character, space, or WHATWG-forbidden
+            // host delimiter (ex: "%5C", "%0D%0A", "%2F", "%40", "%3A"); apply the decoded-host check on non-file,
+            // non-socket, non-IP-literal hosts while keeping decoded userinfo and comma-separated host lists allowed
             // (qore#9545)
             if (host && !socket_host && !ip_literal_host
                     && ((protocol && qore_ascii_strcasecmp(protocol->c_str(), "file"))
                         || username || password || port_given)
-                    && q_url_has_invalid_authority_char(host->c_str(), host->size())) {
+                    && q_url_has_invalid_decoded_host_char(host->c_str(), host->size())) {
                 if (xsink) {
                     xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
                 }
@@ -1083,6 +1087,37 @@ bool q_url_has_invalid_authority_char(const char* str, size_t len) {
         unsigned char c = static_cast<unsigned char>(str[i]);
         if (c == '\\' || c < 0x20 || c == 0x7f) {
             return true;
+        }
+    }
+    return false;
+}
+
+// returns true if a percent-decoded host contains a WHATWG-forbidden host code point
+// (C0/DEL, space, '\', '@', ':', '/', '?', '#', '[', ']', '%', '<', '>', '^', '|'); keeps ',' for host lists
+// (qore#9545)
+static bool q_url_has_invalid_decoded_host_char(const char* str, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(str[i]);
+        if (c <= 0x20 || c == 0x7f) {
+            return true;
+        }
+        switch (c) {
+            case '\\':
+            case '@':
+            case ':':
+            case '/':
+            case '?':
+            case '#':
+            case '[':
+            case ']':
+            case '%':
+            case '<':
+            case '>':
+            case '^':
+            case '|':
+                return true;
+            default:
+                break;
         }
     }
     return false;
