@@ -24930,6 +24930,23 @@ QoreHashNode* qore_get_parent_caller_location_pids(size_t offset, QoreCallStackF
     return rv;
 }
 
+//! Returns \a loc as code with \a view sees it: redacted if the view does not see it, and with the file names only for
+//! code restricted from external information, as get_thread_call_stack() gives it (qore#7507, qore#9255); throws
+//! std::bad_alloc
+static QoreHashNode* qore_get_location_for_view(const QoreHashNode& loc, const QoreCallStackFramePids& pids,
+        QoreCallStackLocationView& view, bool no_external_info) {
+    if (view.isRestricted() && !view.keepLocation(pids)) {
+        return QoreCallStackLocationView::getRedactedHash(loc, view.redactedProgramId(pids));
+    }
+    if (!no_external_info) {
+        return loc.hashRefSelf();
+    }
+    // the directories of the sources are external information
+    ReferenceHolder<QoreHashNode> rv(loc.copy(), nullptr);
+    qore_restrict_location_paths(**rv);
+    return rv.release();
+}
+
 QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
         ExceptionSink* xsink) {
     if (!loc) {
@@ -24938,12 +24955,43 @@ QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCa
     try {
         // the view of the code that receives the location, as for the exceptions that it catches (qore#9255)
         QoreCallStackLocationView view;
-        if (!view.isRestricted() || view.keepLocation(pids)) {
-            return loc->hashRefSelf();
-        }
-        return QoreCallStackLocationView::getRedactedHash(*loc, view.redactedProgramId(pids));
+        return qore_get_location_for_view(*loc, pids, view, runtime_no_external_info());
     } catch (const std::bad_alloc&) {
         qore_raise_allocation_failure(xsink, "qore_get_location_for_caller()");
+        return nullptr;
+    }
+}
+
+//! The public form of QoreReceiverLocationView (qore#9255)
+struct QoreLocationReceiverView {
+    QoreReceiverLocationView view;
+};
+
+QoreLocationReceiverView* qore_location_receiver_view_capture(ExceptionSink* xsink) {
+    try {
+        std::unique_ptr<QoreLocationReceiverView> rv(new QoreLocationReceiverView);
+        rv->view.capture();
+        return rv.release();
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "qore_location_receiver_view_capture()");
+        return nullptr;
+    }
+}
+
+void qore_location_receiver_view_delete(QoreLocationReceiverView* view) {
+    delete view;
+}
+
+QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
+        const QoreLocationReceiverView& rv, ExceptionSink* xsink) {
+    if (!loc) {
+        return nullptr;
+    }
+    try {
+        QoreCallStackLocationView view(rv.view);
+        return qore_get_location_for_view(*loc, pids, view, rv.view.no_external_info);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "qore_get_location_for_receiver()");
         return nullptr;
     }
 }

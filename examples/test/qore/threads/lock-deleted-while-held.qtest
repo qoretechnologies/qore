@@ -125,7 +125,9 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
         }
     }
 
-    #! restricted code that deletes a lock that its own code took gets the location of its own code
+    #! restricted code that deletes a lock that its own code took gets the location of its own code, as its call stack
+    #! gives it: the file name only to code restricted from external information, as the directories of the sources
+    #! are external information (qore#7507)
     restrictedOwnSiteTest() {
         foreach hash<auto> cfg in (getRestrictedConfigs()) {
             Program p = newProgram(cfg);
@@ -134,7 +136,10 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
             check(l, "Mutex", hash<LockSite> sub () {
                 p.callFunction("take", l);
                 # the lock is taken on the second line of the Program's code
-                return <LockSite>{"file": cfg.label, "line": 2};
+                return <LockSite>{
+                    "file": (cfg.po & PO_NO_EXTERNAL_INFO) ? basename(ownPath(cfg)) : ownPath(cfg),
+                    "line": 2,
+                };
             }, sub () {
                 l.unlock();
             }, NOTHING, sub (object lock) {
@@ -143,7 +148,12 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
         }
     }
 
-    #! the restricted configurations: the label is also the parse label of the Program
+    #! the parse label of the restricted Program of \a cfg: with directories, which are external information
+    private string ownPath(hash<auto> cfg) {
+        return sprintf("/lock-9255/src/%s.q", cfg.label);
+    }
+
+    #! the restricted configurations
     private list<hash<auto>> getRestrictedConfigs() {
         return (
             {"label": "lock-sandboxed", "po": PO_NEW_STYLE, "sm": SandboxManager sub () {
@@ -166,7 +176,7 @@ class LockDeletedWhileHeldTest inherits QUnit::Test {
             p.setSandboxManager(call_function(cfg.sm));
         }
         p.parse("sub take(Mutex m) {\n    m.lock();\n}\nsub del(Mutex m) {\n    delete m;\n}\n"
-            "Mutex sub new_mutex() {\n    return new Mutex();\n}\n", cfg.label);
+            "Mutex sub new_mutex() {\n    return new Mutex();\n}\n", ownPath(cfg));
         return p;
     }
 

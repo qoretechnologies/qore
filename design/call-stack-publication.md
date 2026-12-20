@@ -206,13 +206,25 @@ view of the code that reads it.  The `Logger` module (`modules/logger_bin`) does
 event: `LoggerEvent::getLocationInfo()` and the `%F`, `%L` and `%M` fields of `LoggerLayoutPattern` give it as the
 reading code (an appender, a layout) would get it from the call stack, so a restricted appender on a host's logger
 does not get the host's locations; a location that Qore code gives to the `LoggerEvent` constructor is its own
-choice and given as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
+choice and given as it is.  Code restricted from external information gets the file name of a location that it sees,
+as in its call stack (qore#7507).
+
+A module that formats a location for Qore code while other code runs on the thread captures the view of that code
+when it registers, with `qore_location_receiver_view_capture()`, and gives the location with
+`qore_get_location_for_receiver()` (`_QORE_HAS_CALLER_LOCATION_VIEWS`).  The builtin formatting of an appender's layout
+(`LoggerAppenderWithLayout`) runs in the thread of the code that logs: the appender captures the view of the code that
+sets its layout, as it decides the host's values of `%h`, `%P` and `%E` for that code (qore#7586), and the location of
+an event is given with that view while the layout formats it (also by the `format()` of a layout in Qore code).  An
+event made again from another event keeps the Programs of its location only through `LoggerEvent::copyWithMessage()`
+(as `MaskingLoggerWrapper::logEvent()` does); one made with the constructor from the location that
+`getLocationInfo()` gave has a location that every reader gets as it is.  `qore_get_parent_caller_location()`, without the Programs, is for module-internal
 uses that give Qore code no location (ex: `QC_AsyncIoController.qpp`'s cleanup-hold description).
 
 A debug build of the library records where Qore code took a smart lock (`Mutex`, `RWLock`; `lib/AbstractSmartLock.cpp`)
 with the Programs of that frame, and the `LOCK-ERROR` raised when another thread deletes the lock while it is held
 names that location (`taken at <file>:<line>`) only to a deleting thread whose view sees it, as it would see that
-frame in a call stack; restricted code that deletes a lock that host code holds gets the error without it.
+frame in a call stack (the file name only for code restricted from external information); restricted code that
+deletes a lock that host code holds gets the error without it.
 
 ## Regression coverage
 

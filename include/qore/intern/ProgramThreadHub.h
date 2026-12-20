@@ -110,6 +110,10 @@ public:
     }
 
     //! returns the hash for a subscription with the given view, without a new reference; nullptr if empty()
+    /** A linear search, made for each subscription when an event is published under the hub's lock: the number of
+        subscriptions of a Program and of the distinct views among them is small (one per subscribing code); a map
+        keyed by the view would serve many subscriptions better
+    */
     DLLLOCAL QoreHashNode* get(const QoreReceiverLocationView* view) const {
         for (const auto& i : by_view) {
             if (i.first.get() == view) {

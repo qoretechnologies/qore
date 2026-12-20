@@ -119,15 +119,23 @@ private:
 */
 class QoreLoggerAppenderFormatHelper {
 public:
-    DLLLOCAL QoreLoggerAppenderFormatHelper(bool host_info);
+    /** @param host_info if the appender may format the host's values
+        @param view the view of the call-site locations of the code that set the appender's layout, with which the
+        locations of events are given while it formats (qore#9255); nullptr: the view of the code running
+    */
+    DLLLOCAL QoreLoggerAppenderFormatHelper(bool host_info, const QoreLocationReceiverView* view);
     DLLLOCAL ~QoreLoggerAppenderFormatHelper();
 
     //! returns true if an appender that may format the host's values formats in this thread
     DLLLOCAL static bool active();
 
+    //! returns the view of the locations for the appender that formats in this thread, if any (qore#9255)
+    DLLLOCAL static const QoreLocationReceiverView* locationView();
+
 private:
     bool prev;
     bool suppressing;
+    const QoreLocationReceiverView* prev_view;
 };
 
 #endif

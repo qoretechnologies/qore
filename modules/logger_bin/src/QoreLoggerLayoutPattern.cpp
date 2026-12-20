@@ -52,6 +52,8 @@ void QoreLoggerLayoutPattern::del() {
 static thread_local int logger_host_info_suppressed = 0;
 // true while an appender formats in this thread
 static thread_local bool logger_appender_formats = false;
+// the view of the locations for the appender that formats in this thread (qore#9255)
+static thread_local const QoreLocationReceiverView* logger_appender_location_view = nullptr;
 
 QoreLoggerHostInfoHelper::QoreLoggerHostInfoHelper() {
     if (!logger_appender_formats && !QoreLoggerLayoutPattern::callerMayReadExternalInfo()) {
@@ -70,9 +72,10 @@ bool QoreLoggerHostInfoHelper::suppressed() {
     return logger_host_info_suppressed > 0 && !logger_appender_formats;
 }
 
-QoreLoggerAppenderFormatHelper::QoreLoggerAppenderFormatHelper(bool host_info) : prev(logger_appender_formats),
-        suppressing(!host_info) {
+QoreLoggerAppenderFormatHelper::QoreLoggerAppenderFormatHelper(bool host_info, const QoreLocationReceiverView* view)
+        : prev(logger_appender_formats), suppressing(!host_info), prev_view(logger_appender_location_view) {
     logger_appender_formats = host_info;
+    logger_appender_location_view = view;
     if (suppressing) {
         ++logger_host_info_suppressed;
     }
@@ -83,10 +86,15 @@ QoreLoggerAppenderFormatHelper::~QoreLoggerAppenderFormatHelper() {
         --logger_host_info_suppressed;
     }
     logger_appender_formats = prev;
+    logger_appender_location_view = prev_view;
 }
 
 bool QoreLoggerAppenderFormatHelper::active() {
     return logger_appender_formats;
+}
+
+const QoreLocationReceiverView* QoreLoggerAppenderFormatHelper::locationView() {
+    return logger_appender_location_view;
 }
 
 QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEvent* ev, const QoreStringNode* key,

@@ -219,6 +219,54 @@ DLLEXPORT QoreHashNode* qore_get_parent_caller_location_pids(size_t offset, Qore
 DLLEXPORT QoreHashNode* qore_get_location_for_caller(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
         ExceptionSink* xsink);
 
+//! The view of the call-site locations of code that a module gives locations to later, in another code's context
+/** Opaque; made with qore_location_receiver_view_capture() and freed with qore_location_receiver_view_delete().  A
+    module that formats a location for Qore code while other code runs on the thread (ex: the builtin formatting of a
+    logging event for an appender, which runs in the thread of the code that logs) captures the view of that Qore code
+    when it registers, and gives the location with qore_get_location_for_receiver()
+
+    @since %Qore 3.0
+*/
+struct QoreLocationReceiverView;
+
+//! Returns the view of the call-site locations of the code running on the current thread (qore#9255)
+/** @return the view, which the caller frees with qore_location_receiver_view_delete(), or nullptr if an exception
+    was raised in \a xsink
+
+    @throw ALLOCATION-ERROR memory could not be allocated
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreLocationReceiverView* qore_location_receiver_view_capture(ExceptionSink* xsink);
+
+//! Frees a view returned by qore_location_receiver_view_capture(); \a view may be nullptr
+/** @since %Qore 3.0
+*/
+DLLEXPORT void qore_location_receiver_view_delete(QoreLocationReceiverView* view);
+
+//! Returns a call-site location as the code whose view is \a view sees it (qore#9255)
+/** As qore_get_location_for_caller(), with the view of the code that \a view was captured for instead of the code
+    running on the current thread
+
+    @param loc a CallStackInfo hash from qore_get_parent_caller_location_pids()
+    @param pids the Programs that qore_get_parent_caller_location_pids() gave with \a loc
+    @param view the view of the code that receives the location
+
+    @return a new reference to \a loc if the code sees the location, else a new CallStackInfo hash with the location
+    redacted to \c <builtin>:-1 (keeping the function name and call type); nullptr if \a loc is nullptr or an
+    exception was raised in \a xsink
+
+    @throw ALLOCATION-ERROR memory could not be allocated
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
+        const QoreLocationReceiverView& view, ExceptionSink* xsink);
+
+//! defined if qore_get_parent_caller_location_pids(), qore_get_location_for_caller() and the receiver views
+//! (qore_location_receiver_view_capture(), qore_get_location_for_receiver()) are available (qore#9255)
+#define _QORE_HAS_CALLER_LOCATION_VIEWS 1
+
 //! Gets the ID of the Program of the entry of the current thread's call stack at the given offset, if any
 /** Gives only the Program ID of the entry that get_thread_call_stack() lists at \a offset (\c 0 is the location of
     the current call, \c 1 that of the caller of the current function, and so on), without building a CallStackInfo

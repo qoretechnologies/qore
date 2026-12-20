@@ -43,8 +43,29 @@ QoreLoggerAppenderWithLayout::QoreLoggerAppenderWithLayout(QoreObject* self, con
     setLayout(xsink, layout);
 }
 
+//! Returns the view of the call-site locations of the code running on the current thread, or an empty pointer if an
+//! exception was raised in \a xsink
+static std::shared_ptr<QoreLocationReceiverView> qore_logger_capture_location_view(ExceptionSink* xsink) {
+    QoreLocationReceiverView* view = qore_location_receiver_view_capture(xsink);
+    if (!view) {
+        return std::shared_ptr<QoreLocationReceiverView>();
+    }
+    try {
+        return std::shared_ptr<QoreLocationReceiverView>(view, qore_location_receiver_view_delete);
+    } catch (const std::bad_alloc&) {
+        // the deleter has freed the view
+        xsink->outOfMemory();
+        return std::shared_ptr<QoreLocationReceiverView>();
+    }
+}
+
 //! Assigns a layout to the appender
 void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObject* layout) {
+    // the view of the locations of the code that sets the layout, which the layout formats for (qore#9255)
+    std::shared_ptr<QoreLocationReceiverView> view = qore_logger_capture_location_view(xsink);
+    if (!view) {
+        return;
+    }
     // the private data of a pattern layout, for the optimized formatting
     ReferenceHolder<QoreLoggerLayoutPattern> new_llp(xsink);
     if (layout->getClass()->isEqual(*QC_LOGGERLAYOUTPATTERN)) {
@@ -67,13 +88,14 @@ void QoreLoggerAppenderWithLayout::setLayout(ExceptionSink* xsink, const QoreObj
         if (sm.registeredMeanwhile()) {
             continue;
         }
-        setLayoutLocked(xsink, layout, new_llp, displaced);
+        setLayoutLocked(xsink, layout, new_llp, displaced, view);
         return;
     }
 }
 
 void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout,
-        ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced) {
+        ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced,
+        std::shared_ptr<QoreLocationReceiverView>& view) {
     assert(!owns_refs);
     displaced = this->layout ? this->layout->objectRefSelf() : nullptr;
     // the reference to the layout is held by the layout internal member, where the garbage collector can follow it:
@@ -91,6 +113,9 @@ void QoreLoggerAppenderWithLayout::setLayoutLocked(ExceptionSink* xsink, const Q
 
     // the values of the host only for an appender whose layout code that may read them set (qore#7586)
     host_info = QoreLoggerLayoutPattern::callerMayReadExternalInfo();
+    // and the locations that the code that set the layout sees (qore#9255); the view released is freed after the
+    // lock with the caller's holder
+    location_view.swap(view);
 }
 
 //! Returns the layout for the appender
@@ -104,10 +129,13 @@ QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, cons
     ReferenceHolder<QoreObject> layout(xsink);
     // the private data of a pattern layout, read with the layout: setLayout() can change both meanwhile
     ReferenceHolder<QoreLoggerLayoutPattern> lp(xsink);
+    // the view of the locations of the code that set the layout, read with the layout
+    std::shared_ptr<QoreLocationReceiverView> view;
     {
         QoreAutoRWReadLocker awl(lock);
         assert(this->layout);
         layout = this->layout->objectRefSelf();
+        view = location_view;
         if (e && llp) {
             llp->ref();
             lp = llp;
@@ -115,8 +143,9 @@ QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, cons
     }
     // the layout formats the event for the appender: an appender of the host keeps its fields whatever code logs
     // through it, and an appender whose layout code restricted from external information set gets none of them
-    // (qore#7586)
-    QoreLoggerAppenderFormatHelper appender_format_helper(host_info);
+    // (qore#7586); the location of the event is given as the code that set the layout sees it, not as the code that
+    // logs sees it (qore#9255)
+    QoreLoggerAppenderFormatHelper appender_format_helper(host_info, view.get());
     if (lp) {
         return lp->format(xsink, event, event, e);
     }

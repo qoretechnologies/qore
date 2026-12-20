@@ -33,6 +33,7 @@
 #define _QORE_MODULE_LOGGER_LOGGERAPPENDERWITHLAYOUT_H
 
 #include <atomic>
+#include <memory>
 
 // forward references
 class QoreLoggerLayoutPattern;
@@ -51,8 +52,11 @@ protected:
     /** @param new_llp the private data of a pattern layout, taken if the layout is set
         @param displaced set to the layout that the member held, which the caller releases after the lock (qore#7950)
     */
+    /** @param view the view of the locations of the code that sets the layout, taken if the layout is set
+    */
     DLLLOCAL void setLayoutLocked(ExceptionSink* xsink, const QoreObject* layout,
-            ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced);
+            ReferenceHolder<QoreLoggerLayoutPattern>& new_llp, ReferenceHolder<QoreObject>& displaced,
+            std::shared_ptr<QoreLocationReceiverView>& view);
 
     //! Adds the layout; called with values_m held (qore#7848, qore#8061)
     DLLLOCAL virtual void addValuesForCheckLocked(QoreListNode& l) const override {
@@ -78,6 +82,12 @@ protected:
         of the host (qore#7586)
     */
     std::atomic<bool> host_info{false};
+    //! the view of the call-site locations of the code that set the layout, with which the layout formats the
+    //! location of an event for this appender; read and changed with the lock held
+    /** The formatting runs in the thread of the code that logs: an appender of code with a restricted view gets the
+        locations that it would get from its own call stack, whatever code logs through it (qore#9255)
+    */
+    std::shared_ptr<QoreLocationReceiverView> location_view;
 
     using QoreLoggerAppender::derefIntern;
     DLLLOCAL virtual void derefIntern(ExceptionSink* xsink) override;

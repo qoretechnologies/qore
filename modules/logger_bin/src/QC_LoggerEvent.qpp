@@ -139,6 +139,25 @@ string LoggerEvent::getFullQualifiedClassname() {
     return event->getLocationInfo(xsink);
 }
 
+//! Returns a new event with the given message and throwable and the other values of this event
+/** The new event has the logger class name, category, level, location, thread ID and time stamp of this event, but
+    not its logger.  Its location is the location of this event with the Programs that decide which code sees it: as
+    with this event, code that reads it gets it as it would get it from its own call stack (see getLocationInfo()),
+    whereas an event made with the constructor from the location that getLocationInfo() returns gives every reader
+    that location as it is
+
+    @param message The payload as format for @ref Qore::sprintf() "sprintf()"
+    @param msg_args The arguments for formatting
+    @param throwable The throwable @ref Qore::ExceptionInfo "ExceptionInfo" of the new event
+
+    @return a new event with the given message and throwable and the other values of this event
+
+    @since logger_bin 3.0
+*/
+LoggerEvent LoggerEvent::copyWithMessage(string message, *list<auto> msg_args, *hash<ExceptionInfo> throwable) {
+    return event->copyWithMessage(message, msg_args, throwable, xsink);
+}
+
 //! Returns the level of this event
 /**
 */

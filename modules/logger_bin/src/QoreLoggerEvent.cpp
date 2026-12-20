@@ -33,6 +33,7 @@
 #include "QC_LoggerEvent.h"
 #include "QC_LoggerLevel.h"
 #include "QoreLoggerEvent.h"
+#include "QoreLoggerLayoutPattern.h"
 
 static QoreNeverDestroyed<SimpleRefHolder<DateTimeNode>> logger_event_startTime_storage;
 SimpleRefHolder<DateTimeNode>& QoreLoggerEvent::startTime = logger_event_startTime_storage.value;
@@ -86,11 +87,30 @@ QoreHashNode* QoreLoggerEvent::getLocationInfo(ExceptionSink* xsink) const {
     if (!locationInfo) {
         return nullptr;
     }
-    // a location taken from the call stack is given as the reading code would get it from the call stack (qore#9255)
+    // a location taken from the call stack is given as the reading code would get it from the call stack (qore#9255):
+    // while an appender's layout formats the event, that is the code that set the layout, as the formatting runs in
+    // the thread of the code that logs
     if (hasLocationPids) {
+        if (const QoreLocationReceiverView* view = QoreLoggerAppenderFormatHelper::locationView()) {
+            return qore_get_location_for_receiver(locationInfo, locationPids, *view, xsink);
+        }
         return qore_get_location_for_caller(locationInfo, locationPids, xsink);
     }
     return locationInfo->hashRefSelf();
+}
+
+QoreObject* QoreLoggerEvent::copyWithMessage(const QoreStringNode* message, const QoreListNode* msg_args,
+        const QoreHashNode* throwable, ExceptionSink* xsink) const {
+    ReferenceHolder<QoreObject> rv(new QoreObject(QC_LOGGEREVENT, getProgram()), xsink);
+    // the level object of the copy is made from the level when it is read (see getLevel())
+    QoreLoggerEvent* ev = new QoreLoggerEvent(fqcn ? fqcn->stringRefSelf() : new QoreStringNode, *categoryName,
+        nullptr, lvl, message, msg_args, 0, locationInfo, hasLocationPids ? &locationPids : nullptr, threadId,
+        *timeStamp, throwable);
+    rv->setPrivate(CID_LOGGEREVENT, ev);
+    if (ev->bind(*rv, xsink)) {
+        return nullptr;
+    }
+    return rv.release();
 }
 
 //! Returns the level of this event
