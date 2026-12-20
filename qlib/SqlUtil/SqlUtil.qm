@@ -940,6 +940,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       (see @ref sandbox_lent_ownership); @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and
       @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" no longer change what a borrower gets
       and are kept for compatibility until they are removed
+    - @ref SqlUtil::AbstractTable::getAddCheckConstraintSql() "AbstractTable::getAddCheckConstraintSql()" only gives
+      the SQL, as the other \c get*Sql() methods do: it no longer creates and commits the check constraint in the
+      database when the table is in the database, and adds the constraint to the table object only with the
+      @ref sql_callback_executed "sql_callback_executed" option
 
     @section sqlutilv3_17_0 SqlUtil v3.17.0
     - code that a registered datasource serializer refuses for an object of its own is code restricted from external
