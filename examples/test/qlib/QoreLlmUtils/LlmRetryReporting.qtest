@@ -180,6 +180,7 @@ public class LlmRetryReportingTest inherits QUnit::Test {
         addTestCase("the retry events of an asynchronous call", \asyncTest());
         addTestCase("the helper searches the cause chain", \helperChainTest());
         addTestCase("the helper returns nothing for an error without a record", \helperNoRecordTest());
+        addTestCase("a long provider error code is cut", \longProviderCodeTest());
         set_return_value(main());
     }
 
@@ -393,6 +394,20 @@ public class LlmRetryReportingTest inherits QUnit::Test {
         *hash<LlmTelemetryEvent> error_event = rec.getError();
         assertEq("LLM-ERROR", error_event.error.err);
         assertEq(record, error_event.error.retry, "the error event gives the retry record");
+    }
+
+    longProviderCodeTest() {
+        EventRecorder rec();
+        LlmBackend llm = backend("http", {"telemetry_observer": rec.observer()});
+        string long_code = strmul("x", 1000);
+        handler.script((openAiError(429, long_code), openAiError(400, long_code)));
+        hash<ExceptionInfo> ex = callError(sub () { llm.complete("system", "user"); });
+        string cut = strmul("x", AbstractLlmProvider::MaxProviderCodeLength);
+        list<hash<LlmTelemetryEvent>> retries = rec.getRetries();
+        assertEq(1, retries.size());
+        assertEq(cut, retries[0].attributes.provider_code, "the code in the retry event is cut");
+        *hash<auto> record = LlmBackend::getRetryRecord(ex);
+        assertEq((cut, cut), map $1.provider_code, record.failures, "the codes in the record are cut");
     }
 
     retryAfterTooLongTest() {

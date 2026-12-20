@@ -1253,6 +1253,16 @@ public const LlmTlsOptionTypes = {
     Thread-safe: implementations must allow concurrent calls.
 */
 public class AbstractLlmProvider {
+    public {
+        #! The maximum length in characters of a provider's error code in a retry record or event
+        /** A longer code is cut to this length (see @ref getRetryFailureEvidence()), so that an endpoint that
+            answers with a long error code cannot make retry records and telemetry events as large as its response.
+
+            @since QoreLlmUtils 1.1
+        */
+        const MaxProviderCodeLength = 128;
+    }
+
     private {
         #! The backend configuration passed at construction
         hash<LlmBackendConfig> config_h;
@@ -1822,7 +1832,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         The event's @ref LlmTelemetryEvent::attributes "attributes" are:
 
         |!Key|!Type|!Description
-        |\c attempt|\c int|the number of the request that failed, starting with 1
+        |\c attempt|\c int|the requests made when the request failed (@c attempts of the record), from 1
         |\c wait_ms|\c int|the wait in milliseconds before the next request
         |\c status|\c int|the HTTP status of the failed request, when it has one
         |\c provider_code|\c string|the provider's own error code, when it gives one
@@ -1915,7 +1925,8 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
     /** @param ex the request's error
 
         @return @c status (the HTTP status, if the error has one), @c provider_code (the provider's own error code:
-        a Google @c error.status such as @c RESOURCE_EXHAUSTED, else an @c error.code or @c error.type string),
+        a Google @c error.status such as @c RESOURCE_EXHAUSTED, else an @c error.code or @c error.type string, cut
+        to @ref MaxProviderCodeLength characters),
         @c quota_detail (True when the provider's error details include a @c QuotaFailure) and @c retry_after_ms
         (a positive @c Retry-After in seconds, as milliseconds); each only when present
     */
@@ -1942,6 +1953,9 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
                 rv.provider_code = error.code;
             } else if (error.type.typeCode() == NT_STRING && error.type.val()) {
                 rv.provider_code = error.type;
+            }
+            if (rv.provider_code && rv.provider_code.length() > MaxProviderCodeLength) {
+                rv.provider_code = rv.provider_code.substr(0, MaxProviderCodeLength);
             }
             if (error.details.typeCode() == NT_LIST) {
                 foreach auto detail in (error.details) {
