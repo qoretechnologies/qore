@@ -287,6 +287,9 @@ string sub clear_object() { return run(sub () { return host_program().clearObjec
         assertEq("\"done\"", t.callFunction("parse_code"));
         assertEq("PARSED", hp.callFunction("parsed_fn"));
         assertGovernedAttach(registerEx("restricted-parse", hp), "parse code into", t);
+        # the decision that marks nothing refuses it too: no marking walk tests the mark for it (qore#9569)
+        assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(hp),
+            "restricted-parse: the decision refuses it");
     }
 
     #! host code attaches as before: a registration accepts the Program
