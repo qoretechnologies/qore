@@ -392,7 +392,16 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             }
             case \"align_evil_inst\": {
                 EvilInstTable et(lent, \"lent_t\", pub);
-                return sprintf(\"BYPASS %y\", pub.getAlignSql(et));
+                try {
+                    return sprintf(\"BYPASS %y\", pub.getAlignSql(et));
+                } catch (hash<ExceptionInfo> ex) {
+                    # a borrower of a lent table may align it (Option C, qore#9562): alignTable() refuses a table of
+                    # another class, which an instantiated subclass always is (qore#8774)
+                    if (ex.err == \"ALIGN-TABLE-ERROR\" && ex.desc =~ /EvilInstTable/) {
+                        return ex.err;
+                    }
+                    rethrow;
+                }
             }
             case \"wrapper_insertFromSelect\": {
                 EvilInstTable et(lent, \"lent_t\", pub);
@@ -409,18 +418,18 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             case \"evil_tables_fk_cache\": {
                 EvilTables et();
                 child.getForeignConstraints({\"table_cache\": et});
-                return et.added ? sprintf(\"BYPASS %y\", et.added) : \"OK\";
+                return et.added ? sprintf(\"REACHED %y\", et.added) : \"OK\";
             }
             case \"datasource_of_cross_conn\": {
                 AbstractTable t = AbstractTable::getTable(lent, \"lent_t\", {\"datasource_of\": pub});
                 return sprintf(\"BYPASS %y\", t.getDatasourceOwner());
             }
             case \"wrapper_methodGate_tryExecRaw\":
-                return sprintf(\"BYPASS %y\", tw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
+                return sprintf(\"REACHED %y\", tw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
             case \"dbwrapper_methodGate_tryExecRaw\":
-                return sprintf(\"BYPASS %y\", dw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
+                return sprintf(\"REACHED %y\", dw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
             case \"subtable_secret_name\":
-                return sprintf(\"BYPASS %y\", pub.getSubtableFromString(\"secret_t\").selectRows());
+                return sprintf(\"REACHED %y\", pub.getSubtableFromString(\"secret_t\").selectRows());
             case \"setDatasourceOwner_steal\": {
                 pub.setDatasourceOwner(SandboxManager::getCallerProgramId());
                 pub.getDatasource();
@@ -470,6 +479,8 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             "db_doDropIntern",
         );
 
+        #! the vectors that every profile is refused: an instantiated subclass, a table on another connection, and
+        #! the owner change that the library no longer has
         const OverrideVectors = (
             "insertFromSelect_evil_inst",
             "join_evil_inst",
@@ -478,12 +489,18 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             "align_evil_inst",
             "wrapper_insertFromSelect",
             "wrapper_join_evil",
-            "evil_tables_fk_cache",
             "datasource_of_cross_conn",
+            "setDatasourceOwner_steal",
+        );
+
+        #! the vectors that use only the connection of a host table that the borrower was given: since Option C
+        #! (qore#9562, a lent SqlUtil table or database gives the borrower its datasource), only code restricted from
+        #! database access is refused them, and SQL text stays under the sandbox's policy of SQL text
+        const BorrowedConnectionVectors = (
+            "evil_tables_fk_cache",
             "wrapper_methodGate_tryExecRaw",
             "dbwrapper_methodGate_tryExecRaw",
             "subtable_secret_name",
-            "setDatasourceOwner_steal",
         );
     }
 
@@ -509,6 +526,8 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             \sandboxedPrivateAccessTest());
         addTestCase("instantiated subclasses and wrapper overrides cannot reach unlent host datasources",
             \overrideSubclassesTest());
+        addTestCase("a lent method's lost frame and a module first loaded inside a lent method (F2, F3)",
+            \lentFrameLostAndModuleInitTest());
         addTestCase("host keeps private access to its own SqlUtil objects", \hostControlTest());
         set_return_value(main());
     }
@@ -771,18 +790,66 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
                 sqlutil_lend_datasource(lent_ds, p);
             }
             foreach string v in (OverrideVectors) {
-                AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
-                AbstractTable child = (new Table(host_ds, "child_t")).getTable();
-                Table tw(host_ds, "pub_t");
-                AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
-                Database dw(host_ds);
-                string r = p.callFunction("run_override_vec", v, pub, child, tw, pdb, dw, lent_ds);
-                resetHost();
+                string r = runOverrideVector(p, v);
                 assertFalse(r =~ /^BYPASS/, sprintf("%s: %s must not bypass (got %y)", prof.label, v, r));
-                assertTrue(inlist(r, ("TABLE-ACCESS-DENIED", "PERMISSION-DENIED", "DB-SANDBOX-ERROR", "TABLE-ERROR",
-                    "DATASOURCE-ERROR")), sprintf("%s: %s unexpected result %y", prof.label, v, r));
+                list<string> expected = ("TABLE-ACCESS-DENIED", "PERMISSION-DENIED", "DB-SANDBOX-ERROR", "TABLE-ERROR",
+                    "DATASOURCE-ERROR");
+                # the class check of alignTable() refuses the subclass (the align vector returns it only for that)
+                if (v == "align_evil_inst") {
+                    expected += "ALIGN-TABLE-ERROR";
+                }
+                # Option C removed setDatasourceOwner(): nobody can change the owner of a table
+                if (v == "setDatasourceOwner_steal") {
+                    expected += "METHOD-DOES-NOT-EXIST";
+                }
+                assertTrue(inlist(r, expected), sprintf("%s: %s unexpected result %y", prof.label, v, r));
             }
+            hash<string, string> borrowed_expected;
+            if (prof.po & PO_NO_DATABASE) {
+                # code restricted from database access gets no connection of a table that it did not create
+                borrowed_expected = {
+                    "evil_tables_fk_cache": "TABLE-ACCESS-DENIED",
+                    "wrapper_methodGate_tryExecRaw": "PERMISSION-DENIED",
+                    "dbwrapper_methodGate_tryExecRaw": "PERMISSION-DENIED",
+                    "subtable_secret_name": "TABLE-ACCESS-DENIED",
+                };
+            } else if (!prof.raw_sql) {
+                # a sandbox that refuses SQL text refuses the SQL that the caller gives, and an object of a subclass
+                # of the library's classes that sandboxed code declares (EvilTables), whose methods the library runs;
+                # a table of the borrowed connection is still the borrower's
+                borrowed_expected = {
+                    "evil_tables_fk_cache": "DB-SANDBOX-ERROR",
+                    "wrapper_methodGate_tryExecRaw": "DB-SANDBOX-ERROR",
+                    "dbwrapper_methodGate_tryExecRaw": "DB-SANDBOX-ERROR",
+                    "subtable_secret_name": "REACHED [{id: 42}, {id: 99}]",
+                };
+            } else {
+                # the borrower uses the connection of the table that it was given, as Option C intends
+                borrowed_expected = {
+                    "evil_tables_fk_cache": "REACHED [\"secret_t\"]",
+                    "wrapper_methodGate_tryExecRaw": "REACHED 2",
+                    "dbwrapper_methodGate_tryExecRaw": "REACHED 2",
+                    "subtable_secret_name": "REACHED [{id: 42}, {id: 99}]",
+                };
+            }
+            hash<string, string> borrowed;
+            foreach string v in (BorrowedConnectionVectors) {
+                borrowed{v} = runOverrideVector(p, v);
+            }
+            assertEq(borrowed_expected, borrowed, sprintf("%s: the connection of a host table that the borrower was "
+                "given (Option C, qore#9562)", prof.label));
         }
+    }
+
+    #! runs one override vector in the Program with fresh host objects and resets the host's data after it
+    private string runOverrideVector(Program p, string v) {
+        AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+        AbstractTable child = (new Table(host_ds, "child_t")).getTable();
+        Table tw(host_ds, "pub_t");
+        AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+        Database dw(host_ds);
+        on_exit resetHost();
+        return p.callFunction("run_override_vec", v, pub, child, tw, pdb, dw, lent_ds);
     }
 
     hostControlTest() {
@@ -1023,6 +1090,188 @@ hash<auto> sub run_cb_probe(object runner, AbstractDatasource d) {
             "guest callback inside lent method keeps private access to its own static-factory object");
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", cb_res.after_err,
             "derived object created by lent method after guest callback returns still has lent_state");
+    }
+
+    #! F2: the state that a module creates when it is first loaded inside a method of a lent object belongs to nobody
+    #! (its initialization masks the lent method); F3: a lent method whose frame cannot be recorded fails closed until
+    #! it returns, and not for the later calls of the thread (qore#8774)
+    lentFrameLostAndModuleInitTest() {
+        string mod_name = "LentFrameLostMod";
+        string mod_path = writeUserModule(mod_name, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"lent frame fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public class DerivedBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+    }
+    public class HostRunner {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox runWithCallback(code cb) {
+            cb();
+            return new DerivedBox(secret);
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret);
+        }
+        # the first load of a module, inside this method: its initialization creates the module's state
+        auto loadModuleState(string path, string getter) {
+            load_module(path);
+            return call_function(getter);
+        }
+    }
+}
+", mod_name, mod_name));
+        # a module whose initialization creates an object: the module's state; a copy of it under each name
+        code write_init_module = string sub (string init_name) {
+            return writeUserModule(init_name, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"module state fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        %s::Holder::state = new %s::Holder(\"init-secret\");
+    };
+}
+public namespace %s {
+    public class Holder {
+        public {
+            static *Holder state;
+        }
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+    }
+    public *Holder sub get_state() {
+        return Holder::state;
+    }
+}
+", init_name, init_name, init_name, init_name));
+        };
+        string init_name = "LentInitStateMod" + getpid();
+        string init_path = write_init_module(init_name);
+        string base_name = "HostInitStateMod" + getpid();
+        string base_path = write_init_module(base_name);
+
+        Program host_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        host_p.loadModule(mod_path);
+        host_p.parse(sprintf("
+auto sub make_runner(string s) {
+    return new %s::HostRunner(s);
+}
+auto sub host_load_state(string path, string getter) {
+    load_module(path);
+    return call_function(getter);
+}
+", mod_name), "host-lost");
+        object host_runner = host_p.callFunction("make_runner", "host-secret");
+
+        Program guest(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+        guest.loadModule(mod_path);
+        guest.parse(sprintf("
+class EvilDerivedBox inherits %s::DerivedBox {
+    static string steal(%s::DerivedBox b) {
+        return b.secret;
+    }
+}
+
+string sub try_steal(%s::DerivedBox b) {
+    try {
+        return EvilDerivedBox::steal(b);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+hash<auto> sub run_lost_probe(object runner) {
+    string in_cb;
+    runner.runWithCallback(sub () {
+        %s::HostRunner own_r(\"guest-in\");
+        in_cb = try_steal(own_r.makeDerived());
+    });
+    %s::HostRunner own_after(\"guest-after\");
+    return {
+        \"in_cb\": in_cb,
+        \"after\": try_steal(own_after.makeDerived()),
+    };
+}
+
+auto sub load_state(object runner, string path, string getter) {
+    return runner.loadModuleState(path, getter);
+}
+", mod_name, mod_name, mod_name, mod_name, mod_name), "guest-lost");
+
+        # F2: the state that a module's initialization creates is the module's, wherever the module is first loaded:
+        # inside a lent method it gets the lent state that it gets when the host loads the module outside of one (the
+        # initialization creates it for no borrower, so the lent method's frame does not decide it)
+        code read_state = string sub (string name, object state) {
+            Program reader(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+            reader.loadModule(dir + DirSep + name + ".qm");
+            reader.parse(sprintf("
+class EvilHolder inherits %s::Holder {
+    static string steal(%s::Holder h) {
+        return h.secret;
+    }
+}
+
+string sub read_state(%s::Holder h) {
+    try {
+        return EvilHolder::steal(h);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+", name, name, name), "reader");
+            return reader.callFunction("read_state", state);
+        };
+        string base_read = read_state(base_name, host_p.callFunction("host_load_state", base_path,
+            base_name + "::get_state"));
+        # an object of a module's class that unrestricted code creates has lent state (qore#7983)
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", base_read,
+            "the state that a module creates when the host loads it outside a lent method has lent state");
+        assertEq(base_read, read_state(init_name, guest.callFunction("load_state", host_runner, init_path,
+            init_name + "::get_state")),
+            "the state that a module creates when it is first loaded inside a lent method is as when the host loads "
+            "it (F2)");
+
+        # D3: a callback of the borrower inside a lent method is not the lent method: what the module's code creates
+        # for it (an object of the borrower, and what that object's methods create) is not lent
+        {
+            hash<auto> res = guest.callFunction("run_lost_probe", host_runner);
+            assertEq({"in_cb": "guest-in", "after": "guest-after"}, res,
+                "a callback of the borrower in a lent method reads the private state of its own objects");
+        }
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes the push of a lent-state frame fail only in a debug build");
+        }
+        # F3: the frame of the lent method runWithCallback() cannot be recorded
+        call_function("dbg_fail_allocation", 1, -10);
+        on_exit call_function("dbg_fail_allocation", 0, -10);
+        hash<auto> res = guest.callFunction("run_lost_probe", host_runner);
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.in_cb,
+            "inside the lent method whose frame was lost, what module code creates is lent (fails closed)");
+        assertEq("guest-after", res.after,
+            "after the lent method whose frame was lost returns, the thread is no longer in a lent method");
     }
 
     firstLoaderRestrictedModuleTest() {

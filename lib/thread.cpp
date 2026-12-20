@@ -1986,8 +1986,13 @@ public:
         uint64_t seq;
     };
     std::vector<LentStateMethodFrame> lent_state_method_frames;
-    //! fails closed if a lent-state method frame could not be recorded due to out-of-memory
-    bool lent_state_method_lost = false;
+    //! the helper of the outermost lent-state method whose frame could not be recorded (std::bad_alloc), or nullptr
+    /** While it is set, the thread is treated as inside a lent-state method (fails closed); it is cleared when that
+        helper leaves its context, so that one allocation failure does not affect the later calls of the thread
+        (qore#8774).  The contexts are left in the reverse order of their entry, so a frame entered after it (whose
+        own failure is not recorded) has been left by then.
+    */
+    const void* lent_state_method_lost_helper = nullptr;
     //! a call into a host Program that a Program object lent to code restricted from external information names
     //! (qore#7678): the Program's code answers the requests of information of the host as the borrower would
     struct LentProgramInfo {
@@ -7851,6 +7856,19 @@ static ThreadLocalProgramData* get_program_context_tlpd(ThreadData* td, QoreProg
         : qore_program_private::findThreadVarDataIfEntered(pgm, td->tpd, td->tid);
 }
 
+#ifdef DEBUG
+//! the pushes of lent-state method frames left in this thread before one fails; 0: none fails (qore#8774)
+static thread_local int64 qore_dbg_lent_state_frame_fail_countdown = 0;
+
+void qore_dbg_fail_lent_state_frame(int64 n) {
+    qore_dbg_lent_state_frame_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_lent_state_frame_fails() {
+    return qore_dbg_lent_state_frame_fail_countdown && !--qore_dbg_lent_state_frame_fail_countdown;
+}
+#endif
+
 namespace {
 //! Records entry into an object's method context for lent-state derivation tracking (qore#8774)
 /** Out of line so hot call paths pay only a relaxed load of qore_program_restrictions_seen when no Program ever
@@ -7864,9 +7882,17 @@ QORE_INTERN_NOINLINE void qore_lent_state_method_enter_slow(ThreadData* td, cons
     const qore_object_private* priv = qore_object_private::get(*obj);
     if (priv->lent_state && td->current_pgm && qore_program_is_module_inline(td->current_pgm)) {
         try {
+#ifdef DEBUG
+            if (qore_dbg_lent_state_frame_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
             td->lent_state_method_frames.push_back({helper, ++td->grant_seq});
         } catch (std::bad_alloc&) {
-            td->lent_state_method_lost = true;
+            // fails closed until this helper leaves its context (see qore_lent_state_method_leave_slow())
+            if (!td->lent_state_method_lost_helper) {
+                td->lent_state_method_lost_helper = helper;
+            }
         }
     } else if (!priv->theclass->isSystem() && !td->lent_state_method_frames.empty()
             && td->lent_state_method_frames.back().seq != 0) {
@@ -7892,8 +7918,13 @@ QORE_INTERN_NOINLINE void qore_lent_state_method_mask_slow(ThreadData* td, const
     }
 }
 
-//! Removes the lent-state method frame recorded by \a helper, if any
+//! Removes the lent-state method frame recorded by \a helper, if any, or ends the failed state of the thread that its
+//! entry started (qore#8774)
 QORE_INTERN_NOINLINE void qore_lent_state_method_leave_slow(ThreadData* td, const void* helper) noexcept {
+    if (td->lent_state_method_lost_helper == helper) {
+        td->lent_state_method_lost_helper = nullptr;
+        return;
+    }
     if (!td->lent_state_method_frames.empty() && td->lent_state_method_frames.back().helper == helper) {
         td->lent_state_method_frames.pop_back();
     }
@@ -7915,7 +7946,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_lent_state_method_mask_program(ThreadData* t
 }
 
 QORE_INTERN_ALWAYS_INLINE void qore_lent_state_method_leave(ThreadData* td, const void* helper) noexcept {
-    if (__builtin_expect(!td->lent_state_method_frames.empty(), 0)) {
+    if (__builtin_expect(!td->lent_state_method_frames.empty() || td->lent_state_method_lost_helper, 0)) {
         qore_lent_state_method_leave_slow(td, helper);
     }
 }
@@ -7923,7 +7954,7 @@ QORE_INTERN_ALWAYS_INLINE void qore_lent_state_method_leave(ThreadData* td, cons
 //! Returns true if the current execution is inside a method of a lent-state object (not masked by a non-lent object,
 //! non-module Program, foreign non-module code, or module initialization; qore#8774)
 bool qore_in_lent_state_method(const ThreadData* td) {
-    if (td->lent_state_method_lost) {
+    if (td->lent_state_method_lost_helper) {
         return true;
     }
     if (td->runtime_po_state.code_pgm && !qore_program_is_module_inline(td->runtime_po_state.code_pgm)) {

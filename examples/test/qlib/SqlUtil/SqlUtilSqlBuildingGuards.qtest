@@ -589,7 +589,7 @@ hash<string, string> sub run(AbstractTable t) {
                 continue;
             }
             # Option C (qore#9562): borrowers of a lent Table (both PO_NO_DATABASE and sandboxed tenant) may call
-            # describe(); the core still refuses both the private *ForLibrary() accessors (qore#8774)
+            # describe(); the core still refuses both of them the private *ForLibrary() accessors (qore#8774)
             assertEq("ok", res.describe, kind);
             foreach string k in (keys res) {
                 if (k == "describe") {

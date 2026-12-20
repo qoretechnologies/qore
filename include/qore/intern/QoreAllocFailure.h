@@ -149,6 +149,13 @@ DLLLOCAL void qore_dbg_fail_call_setup(int64 n);
 //! true if the debug hook armed with qore_dbg_fail_call_setup() makes this allocation of the setup of a call fail
 DLLLOCAL bool qore_dbg_call_setup_fails();
 
+//! Makes the \a n th push of a lent-state method frame (the entry into a method of a lent object) that follows in the
+//! current thread fail with std::bad_alloc (debug builds only; qore#8774); 0 disarms it
+DLLLOCAL void qore_dbg_fail_lent_state_frame(int64 n);
+
+//! true if the debug hook armed with qore_dbg_fail_lent_state_frame() makes this push of a lent-state method frame fail
+DLLLOCAL bool qore_dbg_lent_state_frame_fails();
+
 //! Makes the \a n th allocation of a block of a thread's local or closure variable stack that follows in the current
 //! thread fail with std::bad_alloc (debug builds only; qore#8106); 0 disarms it; see qore_dbg_stack_block_fails()
 DLLLOCAL void qore_dbg_fail_stack_block(int64 n);

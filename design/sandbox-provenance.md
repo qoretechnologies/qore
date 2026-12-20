@@ -417,7 +417,9 @@ across `CalleeContextHelper`, `ObjectSubstitutionHelper`, and `CodeContextHelper
 lent-state frame into plain functions of restricted modules), masked on entry to a non-builtin non-lent object or
 non-module Program (`ProgramThreadCountContextHelper`, `QoreProgramContextHelper`), so builtin helpers such as
 `Reflection::Class::newObject()` called inside a lent method preserve derivation, and cleared across module
-initialization (`td->module_init_seq`) — keep `lent_state` regardless of which subset of
+initialization (`td->module_init_seq`); a lent-state frame that cannot be recorded (`std::bad_alloc`) treats the thread
+as inside a lent-state method until the helper that failed to record it leaves its context
+(`ThreadData::lent_state_method_lost_helper`, fails closed for that call only) — keep `lent_state` regardless of which subset of
 `QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS` the caller restricts and regardless of any restrictions that a non-library
 module inherited from its first loader, closing the partial-overlap fail-open case where a module loaded first by
 `PO_NO_NETWORK` code is later used by a `PO_NO_NETWORK | PO_NO_DATABASE` borrower; `AbstractTable::getTable()` with the
