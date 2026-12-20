@@ -243,7 +243,7 @@ public class DpqlActionSession {
         logger = l;
         # the logger is passed on only to an object that the caller may change (issue 7035)
         if (provider && SandboxManager::isObjectOwnedByCaller(provider)) {
-            provider.setLogger(l);
+            Logger::LoggerWrapper::setLoggerOf(provider, l);
         }
     }
 
@@ -378,7 +378,7 @@ public class DpqlActionSession {
         AbstractDataProvider next_provider = getProviderFromSpec(args.provider, args.subtype);
         # the logger is passed on only to an object that the caller may change (issue 6842)
         if (logger && SandboxManager::isObjectOwnedByCaller(next_provider)) {
-            next_provider.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(next_provider, logger);
         }
 
         *hash<string, AbstractDataField> next_fields = getRecordType(next_provider, rtype, args.options,

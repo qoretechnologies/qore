@@ -47,7 +47,7 @@ public class OpenApi3DataProviderCommon inherits DataProvider::AbstractDataProvi
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
         if (rest) {
-            rest.setLogger(logger);
+            Logger::LoggerWrapper::setLoggerOf(rest, logger);
         }
     }
 

@@ -2860,7 +2860,7 @@ if (action.data_provider_info) {
                     object conn = call_function("get_connection", info.name);
                     # the logger is passed on only to an object that the caller may change (issue 6842)
                     if (logger && SandboxManager::isObjectOwnedByCaller(conn)) {
-                        conn.setLogger(logger);
+                        Logger::LoggerWrapper::setLoggerOf(conn, logger);
                     }
                     return info.subtype.val() ? conn.getDataProvider(info.subtype) : conn.getDataProvider();
                 } catch (hash<ExceptionInfo> ex) {

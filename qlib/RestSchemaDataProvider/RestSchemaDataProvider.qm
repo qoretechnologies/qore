@@ -33,6 +33,7 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider >= 3.12
+%requires Logger >= 1.5
 %requires(reexport) RestSchemaValidator
 %requires(reexport) RestClientIo >= 1.5
 %requires(reexport) Swagger
@@ -41,7 +42,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.4";
+    version = "2.5";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -92,6 +93,12 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_5 RestSchemaDataProvider v2.5
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection restschemamdataprovider_v2_4 RestSchemaDataProvider v2.4
     - initial release
