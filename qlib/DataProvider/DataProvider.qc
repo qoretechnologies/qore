@@ -1617,6 +1617,12 @@ class MyProvider {
         # the type (see DataProviderTypeEntry::freezeShared())
         try {
             DataProviderSandboxState::checkPublicationOf("data provider type", path, type);
+            # the type is walked as its publication walks it before the type cache runs any of its code, also for
+            # code that a trusted sandbox governs, whose registration runs detached (qore#6947)
+            if (!DataProviderSandboxState::inTrustedDeferredInit()
+                    && !DataProviderSandboxState::inCheckedRegistration()) {
+                DataProvider::checkPublication(type);
+            }
         } catch (hash<ExceptionInfo> ex) {
             SandboxPublication::explainRefusal(type, "type", ex);
             rethrow;
