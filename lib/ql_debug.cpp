@@ -37458,6 +37458,10 @@ thread_local bool dbg_dup2_keep_holder = false;
 std::atomic<int> dbg_dup2_keep_read_fd{-1};
 //! 1 if the pipe had its end of file while the window was held, 0 if not, -1 if the hook was not called
 std::atomic<int> dbg_dup2_keep_eof_in_window{-1};
+//! 1 if the close-on-exec window was unlocked right before keep was closed, 0 if still held, -1 if hook not called
+std::atomic<int> dbg_dup2_keep_close_window_unlocked{-1};
+//! 1 if the pipe already had EOF right before keep was closed, 0 if still open, -1 if hook not called
+std::atomic<int> dbg_dup2_keep_eof_before_close{-1};
 
 //! returns 1 if the pipe's write end is closed (end of file), 0 if it is open (nothing to read), or -1 on error
 int dbg_pipe_read_eof(int rfd) {
@@ -37477,6 +37481,16 @@ void dbg_dup2_keep_hook(const int* fds) {
         return;
     }
     dbg_dup2_keep_eof_in_window.store(dbg_pipe_read_eof(dbg_dup2_keep_read_fd.load()));
+}
+
+//! the keep-close hook of dbg_dup2_cloexec_keep_check(): verifies the window is released and the pipe is still open
+//! right before ::close(keep) runs (qore#8844)
+void dbg_dup2_keep_close_hook(int keep_fd) {
+    if (!dbg_dup2_keep_holder) {
+        return;
+    }
+    dbg_dup2_keep_close_window_unlocked.store(qore_dbg_cloexec_window_is_unlocked() ? 1 : 0);
+    dbg_dup2_keep_eof_before_close.store(dbg_pipe_read_eof(dbg_dup2_keep_read_fd.load()));
 }
 }
 
@@ -37505,13 +37519,17 @@ static QoreValue f_dbg_dup2_cloexec_keep_check(const QoreListNode* params, Runti
         struct KeepCheckHelper {
             bool old_fallback = qore_dbg_sock_cloexec_fallback.exchange(true);
             void (*old_hook)(const int*) = qore_dbg_cloexec_window_hook.exchange(dbg_dup2_keep_hook);
+            void (*old_close_hook)(int) = qore_dbg_cloexec_keep_close_hook.exchange(dbg_dup2_keep_close_hook);
             KeepCheckHelper(int rfd) {
                 dbg_dup2_keep_read_fd.store(rfd);
                 dbg_dup2_keep_eof_in_window.store(-1);
+                dbg_dup2_keep_close_window_unlocked.store(-1);
+                dbg_dup2_keep_eof_before_close.store(-1);
                 dbg_dup2_keep_holder = true;
             }
             ~KeepCheckHelper() {
                 dbg_dup2_keep_holder = false;
+                qore_dbg_cloexec_keep_close_hook.store(old_close_hook);
                 qore_dbg_cloexec_window_hook.store(old_hook);
                 qore_dbg_sock_cloexec_fallback.store(old_fallback);
                 dbg_dup2_keep_read_fd.store(-1);
@@ -37528,6 +37546,9 @@ static QoreValue f_dbg_dup2_cloexec_keep_check(const QoreListNode* params, Runti
     rv->setKeyValue("rc", drc == p[1], xsink);
     rv->setKeyValue("eof_in_window", dbg_dup2_keep_eof_in_window.load() == 1, xsink);
     rv->setKeyValue("hooked", dbg_dup2_keep_eof_in_window.load() >= 0, xsink);
+    rv->setKeyValue("keep_close_hooked", dbg_dup2_keep_close_window_unlocked.load() >= 0, xsink);
+    rv->setKeyValue("window_unlocked_at_keep_close", dbg_dup2_keep_close_window_unlocked.load() == 1, xsink);
+    rv->setKeyValue("eof_before_keep_close", dbg_dup2_keep_eof_before_close.load() == 1, xsink);
     rv->setKeyValue("eof_after", eof_after == 1, xsink);
     rv->setKeyValue("cloexec", fdfl >= 0 && (fdfl & FD_CLOEXEC), xsink);
     return rv.release();

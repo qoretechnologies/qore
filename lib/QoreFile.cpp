@@ -1832,6 +1832,7 @@ int q_move_from_standard_descriptor_intern(int fd) {
 std::atomic<bool> qore_dbg_pipe2_fallback{false};
 std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_hook{nullptr};
 std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook{nullptr};
+std::atomic<void (*)(int keep_fd)> qore_dbg_cloexec_keep_close_hook{nullptr};
 std::atomic<bool> qore_dbg_sock_cloexec_fallback{false};
 #endif
 
@@ -1988,7 +1989,10 @@ int qore_socket_cloexec_fallback(int family, int type, int protocol) {
 int qore_accept_cloexec_fallback(int fd, struct sockaddr* addr, socklen_t* size) {
     // the window must never be held while accept() waits for a connection, which fork() would wait for: the library
     // accepts only on non-blocking sockets (OptionalNonBlockingHelper, qore_socket_hold_port_by_connection()), and a
-    // blocking socket is refused in every build, before the window is taken
+    // blocking socket is refused in every build, before the window is taken.
+    // Note: F_GETFL and accept() are two separate calls; a process that already shares this open file description
+    // could clear O_NONBLOCK between them (TOCTOU), which can only delay this process's own forks and cannot bypass
+    // close-on-exec (qore#8844).
     int fl = fcntl(fd, F_GETFL);
     if (fl < 0) {
         return -1;
@@ -2074,12 +2078,27 @@ int qore_dup2_cloexec(int fd, int target) {
     int err = errno;
     pthread_rwlock_unlock(&qore_cloexec_window);
     if (keep >= 0) {
+#ifdef DEBUG
+        if (void (*hook)(int) = qore_dbg_cloexec_keep_close_hook.load(std::memory_order_acquire)) {
+            hook(keep);
+        }
+#endif
         // the final close of the description that target referred to, if it is the last reference, outside the window
         ::close(keep);
     }
     errno = err;
     return rc;
 }
+
+#ifdef DEBUG
+bool qore_dbg_cloexec_window_is_unlocked() {
+    if (!pthread_rwlock_trywrlock(&qore_cloexec_window)) {
+        pthread_rwlock_unlock(&qore_cloexec_window);
+        return true;
+    }
+    return false;
+}
+#endif
 
 //! creates a pipe whose ends are close-on-exec (and non-blocking) when they are created, if the running system has
 //! pipe2(); returns 1 if it has not (nothing is created then), else 0 or -1 (errno set) as pipe2() does

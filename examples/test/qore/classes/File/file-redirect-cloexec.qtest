@@ -10,6 +10,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../../TestInterpreter.qm
 
 %exec-class FileRedirectCloexecTest
 
@@ -27,6 +28,8 @@ class FileRedirectCloexecTest inherits QUnit::Test {
             \fallbackTest());
         addTestCase("the replaced descriptor's file is closed after the close-on-exec window, not in it",
             \keepTest());
+        addTestCase("redirecting a standard descriptor (stdin, stdout, stderr) keeps it inheritable across exec",
+            \stdDescriptorInheritableTest());
         set_return_value(main());
     }
 
@@ -91,8 +94,81 @@ class FileRedirectCloexecTest inherits QUnit::Test {
         assertTrue(h.rc, "the descriptor was duplicated");
         assertTrue(h.hooked, "the pipe was checked while the window was held");
         assertFalse(h.eof_in_window, "the replaced file was not closed while the window was held");
+        assertTrue(h.keep_close_hooked, "the keep-close hook ran before the replaced file was closed");
+        assertFalse(h.eof_before_keep_close, "the replaced file was still open right before keep was closed");
+        assertTrue(h.window_unlocked_at_keep_close, "the close-on-exec window was released before keep was closed");
         assertTrue(h.eof_after, "the replaced file was closed when the call returned");
         assertTrue(h.cloexec, "the descriptor is close-on-exec");
+    }
+
+    #! redirecting stdin (0), stdout (1) or stderr (2) with File::redirect() keeps the descriptor inheritable by
+    #! child processes (not close-on-exec), both on the native dup3() path and the fallback path (qore#8844)
+    stdDescriptorInheritableTest() {
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+        string mode;
+        switch (new Program(PO_MODERN).getExecMode()) {
+            case ExecMode::EM_AST:
+                mode = "ast";
+                break;
+            case ExecMode::EM_IR:
+                mode = "ir";
+                break;
+            case ExecMode::EM_JIT:
+                mode = "jit";
+                break;
+            case ExecMode::EM_TIERED:
+                mode = "tiered";
+                break;
+        }
+        string sig_flag = Option::HAVE_SIGNAL_HANDLING ? "" : "-b ";
+        string qore_bin = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        list<bool> fallbacks = Option::HAVE_LIBRARY_DEBUGGING ? (False, True) : (False,);
+        foreach bool fb in (fallbacks) {
+            TmpDir dir();
+            string in_path = dir.path + "/in.txt";
+            string out_path = dir.path + "/out.txt";
+            string err_path = dir.path + "/err.txt";
+            string cat_path = dir.path + "/cat.txt";
+            {
+                File f();
+                f.open2(in_path, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write("std-in-ok");
+            }
+            string script_path = dir.path + "/child.qr";
+            {
+                File sf();
+                sf.open2(script_path, O_CREAT | O_WRONLY | O_TRUNC);
+                string fb_code = fb
+                    ? "%ifdef QoreDebug\ncall_function(\"dbg_sock_cloexec_fallback\", True);\n%endif\n"
+                    : "";
+                sf.write(
+                    "%modern\n"
+                    + fb_code
+                    + sprintf(
+                        "File fi(); fi.open2(%y, O_RDONLY); stdin.redirect(fi);\n"
+                        "File fo(); fo.open2(%y, O_CREAT | O_WRONLY | O_TRUNC); stdout.redirect(fo);\n"
+                        "File fe(); fe.open2(%y, O_CREAT | O_WRONLY | O_TRUNC); stderr.redirect(fe);\n"
+                        "int rc1 = system(\"printf std-out-ok\");\n"
+                        "int rc2 = system(\"printf std-err-ok >&2\");\n"
+                        "string got_in = backquote(\"cat\");\n"
+                        "File fc(); fc.open2(%y, O_CREAT | O_WRONLY | O_TRUNC); fc.write(got_in);\n"
+                        "if (rc1 || rc2) { exit(1); }\n",
+                        in_path, out_path, err_path, cat_path));
+            }
+            string cmd = sprintf("'%s' %s--exec-mode=%s '%s'", qore_bin, sig_flag, mode,
+                replace(script_path, "'", "'\\''"));
+            int rc = system(cmd);
+            string tag = fb ? "fallback" : "native";
+            assertEq(0, rc, tag + ": child exited cleanly");
+            assertEq("std-out-ok", ReadOnlyFile::readTextFile(out_path),
+                tag + ": redirected stdout (fd 1) was inherited by child process");
+            assertEq("std-err-ok", ReadOnlyFile::readTextFile(err_path),
+                tag + ": redirected stderr (fd 2) was inherited by child process");
+            assertEq("std-in-ok", ReadOnlyFile::readTextFile(cat_path),
+                tag + ": redirected stdin (fd 0) was inherited by child process");
+        }
     }
 
     private checkDebug() {
