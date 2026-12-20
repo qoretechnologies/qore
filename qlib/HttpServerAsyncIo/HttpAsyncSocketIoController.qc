@@ -433,6 +433,11 @@ public class HttpAsyncSocketIoController {
         */
         HttpAcceptErrorBackoff accept_backoff();
 
+        #! The failed TLS handshakes of each listener, for the level at which each one is logged
+        /** Protected by #m; see handleSslResult() (qore#9470)
+        */
+        HttpHandshakeFailureLog handshake_failures();
+
         #! The IDs of the timers that delay the accept operations of each listener (listener hash -> set of timer IDs)
         /** A timer is recorded when it is added, and forgotten when it fires or is canceled with its listener's stop,
             its removal or the controller's stop; protected by #m (qore#8029)
@@ -2140,6 +2145,7 @@ public class HttpAsyncSocketIoController {
                 accept_timer_ids += takeAcceptTimers(owner);
             }
             accept_backoff.clear();
+            handshake_failures.clear();
         }
         # cancelled outside the lock, before the repeated stop returns
         cancelAcceptTimers(accept_timer_ids);
@@ -3682,6 +3688,17 @@ public class HttpAsyncSocketIoController {
         }
     }
 
+    #! Returns the address and the port of a listener from its socket info, or only its address if it has no port
+    /** A UNIX socket has no port; returns @ref nothing if the info has no address
+    */
+    private:internal static *string describeListener(hash<auto> si) {
+        *string addr = si.address_desc ?? si.address;
+        if (!addr) {
+            return;
+        }
+        return si.port ? sprintf("%s:%d", addr, si.port) : addr;
+    }
+
     #! Adds an HTTP listener to be managed
     /** @param listener the listener socket
         @param target the target to receive HTTP events
@@ -3709,6 +3726,14 @@ public class HttpAsyncSocketIoController {
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
         string lhash = get_object_unique_hash(listener);
         int registration;
+        # the listener's address is read once here, so that the messages of failed TLS handshakes, a flood of which a
+        # scanner can cause, do not take the socket's lock and build its info hash each time
+        *string desc;
+        try {
+            desc = HttpAsyncSocketIoController::describeListener(listener.getSocketInfo(False));
+        } catch () {
+            # a socket that cannot tell its address is named by its hash
+        }
 
         {
             AutoWriteLock al(m_pin);
@@ -3733,6 +3758,7 @@ public class HttpAsyncSocketIoController {
                 "max_request_body_size": max_request_body_size,
                 "http_listener": http_listener,
                 "http_listener_hash": http_listener ? get_object_unique_hash(http_listener) : NOTHING,
+                "desc": desc,
             };
             # a listener added again is no longer removed
             remove removed_listeners{http_listener ? get_object_unique_hash(http_listener) : lhash};
@@ -4062,6 +4088,7 @@ public class HttpAsyncSocketIoController {
                 # the delayed accept operations of the listener and its series of errors end with its stop
                 retry_timers = takeAcceptTimers(lhash);
                 accept_backoff.forget(lhash);
+                handshake_failures.forget(lhash);
                 # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the
                 # drain of the listener from here on, before the operation can end (qore#7692)
                 *HttpListenerDrainState lds = listener_states{lhash};
@@ -4718,6 +4745,7 @@ public class HttpAsyncSocketIoController {
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
             accept_backoff.forget(lhash);
+            handshake_failures.forget(lhash);
             retry_timers = takeAcceptTimers(lhash);
         }
         cancelAcceptTimers(retry_timers);
@@ -6912,7 +6940,7 @@ public class HttpAsyncSocketIoController {
             HttpAsyncSocketIoController ctrl @= self;
             auto wrapped_op = new DelegatingPollOperation(ssl_op,
                 sub (hash<SocketPollResultInfo> result) {
-                    ctrl.handleSslResult(result, uh, linfo, http_version);
+                    ctrl.handleSslResult(result, uh, linfo, http_version, owner);
                 });
             controller.submit(<SocketPollOperationInfo>{
                 "sock": sock,
@@ -6932,8 +6960,10 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Handles SSL handshake result
+    /** @param owner the unique hash of the listener that accepted the connection
+    */
     private handleSslResult(hash<SocketPollResultInfo> result, string uh,
-            hash<HttpListenerInfo> linfo, string http_version) {
+            hash<HttpListenerInfo> linfo, string http_version, string owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         if (result.canceled) {
@@ -6953,14 +6983,26 @@ public class HttpAsyncSocketIoController {
 
         if (result.ex) {
             # a failed handshake is caused by the peer (no TLS, an aborted or refused handshake, or its deadline),
-            # and is no error of the listener: it is logged at INFO, as any peer can cause it at any rate
-            logIntern(LoggerLevel::INFO, "SSL handshake error for %s: %s: %s",
-                uh, result.ex.err, log_get_masked_exception_desc(result.ex));
+            # which any peer can cause at any rate, or by the server (a certificate or key that no client accepts):
+            # the first failure of the listener in an interval is logged at WARN, the others at INFO (see
+            # HttpHandshakeFailureLog)
             *hash<HttpActiveConnectionInfo> cinfo;
+            hash<HttpHandshakeFailureLevelInfo> level_info;
             {
                 AutoWriteLock al(m_pin);
                 cinfo = remove connections{uh};
+                # a failure that ends after its listener stopped or was removed is not recorded, as the listener's
+                # record was forgotten then and would not be again
+                level_info = (stopping || stopped_accepting{owner} || !exists listeners{owner})
+                    ? <HttpHandshakeFailureLevelInfo>{"level": LoggerLevel::INFO}
+                    : handshake_failures.record(owner);
             }
+            # the listener is named, so that a listener whose every handshake fails can be told from the others
+            logIntern(level_info.level, "SSL handshake error for %s on listener %s: %s: %s%s",
+                uh, linfo.desc ?? owner, result.ex.err, log_get_masked_exception_desc(result.ex), level_info.info_count
+                    ? sprintf(" (%d more failed TLS handshake%s of the listener logged at INFO since the last one "
+                        "logged at WARN)", level_info.info_count, level_info.info_count == 1 ? "" : "s")
+                    : "");
             if (cinfo) {
                 dispatchOnError(cinfo.target, result.sock, result.ex, cinfo.listener, cinfo.cx, uh,
                     "SSL error");
@@ -12503,6 +12545,10 @@ hashdecl HttpListenerInfo {
 
     #! Numeric local socket info captured when the listener is registered
     *hash<auto> socket_info;
+
+    #! The address (and port) of the listener, read when a TCP listener is registered, which names it in the
+    #! messages of failed TLS handshakes; not set if its socket could not tell it then
+    *string desc;
 
     #! The Http3ServerPollOperation accepting QUIC connections (QUIC listeners only)
     /** Used by reloadListenerCertificateByHttpListener() to stage a TLS-material
