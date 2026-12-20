@@ -242,7 +242,7 @@ public namespace TestConnectionCount {
         return acceptVerified(listener, expected, t);
     }
 
-    #! Skips unrelated connections within a single timeout for a one-shot IPv4 loopback listener
+    #! Skips unrelated connections within a single timeout for a one-shot loopback listener
     public Socket sub acceptOwn(Socket listener, timeout t) {
         return acceptVerified(listener, NOTHING, t);
     }
@@ -351,6 +351,27 @@ public namespace TestConnectionCount {
             throw "TEST-ACCEPT-ERROR", "expected an IPv4 loopback socket";
         }
         return sprintf("%02X%02X%02X%02X:%04X", int(a[3]), int(a[2]), int(a[1]), int(a[0]), info.port);
+    }
+
+    #! Whether the reverse endpoint has already been closed by the application, as for a queued FTP upload.
+    public bool sub clientFinished(Socket accepted) {
+        hash<auto> peer = accepted.getPeerInfo(False);
+        hash<auto> local = accepted.getSocketInfo(False);
+        if (PlatformOS == "Linux") {
+            string table = ReadOnlyFile::readTextFile(
+                peer.address == "::1" ? "/proc/self/net/tcp6" : "/proc/self/net/tcp");
+            int pos = table.find(procEndpoint(peer) + " " + procEndpoint(local) + " ");
+            if (pos < 0) {
+                return False;
+            }
+            list<string> fields = select table.substr(pos, table.find("\n", pos) - pos).split(" "), $1 !== "";
+            # FIN_WAIT1 or FIN_WAIT2, with no socket inode left in a descriptor table.
+            return (fields[2] == "04" || fields[2] == "05") && fields[8] == "0";
+        }
+        int rc;
+        string out = backquote(sprintf("lsof -nP -a -p %d -iTCP:%d -sTCP:CLOSE_WAIT -Fn 2>/dev/null",
+            getpid(), local.port), \rc);
+        return !rc && ("\n" + out + "\n").find("\nn" + connectionKey(local, peer) + "\n") >= 0;
     }
 
     #! Closes and rejects a loopback socket unless the specified process owns the client end

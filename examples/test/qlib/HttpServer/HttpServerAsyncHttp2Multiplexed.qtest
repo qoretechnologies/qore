@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -30,6 +31,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -362,15 +364,17 @@ class TcpAbortProxy {
     private acceptLoop() {
         on_exit wg.done();
         *Socket c;
-        try {
-            # no timeout: listener.close() in stop() wakes a blocked accept() deterministically
-            c = listener.accept();
-        } catch () {
-            return;
-        }
-        if (!c) {
-            return;
-        }
+        do {
+            try {
+                # listener.close() in stop() wakes a blocked accept()
+                c = listener.accept();
+            } catch () {
+                return;
+            }
+            if (!c) {
+                return;
+            }
+        } while (TestConnectionCount::rejectForeign(c));
         Socket u();
         try {
             u.connect(target, 10s);

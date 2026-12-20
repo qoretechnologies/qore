@@ -1,4 +1,5 @@
 #!/usr/bin/env qore
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -133,7 +134,7 @@ class HttpServerRequestEncodingTest inherits QUnit::Test {
         Socket sender();
         sender.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), 5000);
         on_exit sender.close();
-        Socket receiver = listener.accept(5000);
+        Socket receiver = TestConnectionCount::acceptOwn(listener, 5000);
         on_exit receiver.close();
         foreach string encoding in ("UTF-8", "ISO-8859-1", "UTF-16LE", "UTF-16BE") {
             foreach bool response in (False, True) {

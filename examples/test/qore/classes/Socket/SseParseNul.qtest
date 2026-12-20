@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  SseParseNul.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -32,6 +33,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class SseParseNulTest
@@ -114,7 +116,7 @@ public class SseParseNulTest inherits QUnit::Test {
         hash<auto> info = server.getSocketInfo(False);
         Socket client();
         client.connectINET(info.address, info.port, 30s, info.family);
-        Socket conn = server.accept(30s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 30s);
         conn.send(Stream);
         # the readers of the event stream (this one, and those of the HTTP clients) parse events in the same way
         checkEvent(client.readServerSentEvent(NOTHING, 30s), "socket");

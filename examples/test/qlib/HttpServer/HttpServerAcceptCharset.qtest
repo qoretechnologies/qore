@@ -167,7 +167,7 @@ class HttpServerAcceptCharsetTest inherits QUnit::Test {
         Socket client();
         client.connect(sprintf("127.0.0.1:%d", sport));
         on_exit client.close();
-        Socket conn = listener.accept();
+        Socket conn = TestConnectionCount::acceptOwn(listener, 30s);
         on_exit conn.close();
         client.send("GET / HTTP/1.1\r\nHost: x\r\nAccept-Charset: utf-8;q=0 , iso-8859-2;q=0.3\r\n\r\n");
         hash<auto> info;

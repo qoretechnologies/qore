@@ -8,6 +8,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../../TestSocketDir.qm
@@ -376,7 +377,7 @@ class SocketTest inherits QUnit::Test {
             }();
 
             # Accept the connection
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
 
             # Read the request using HTTP-aware methods
             hash<auto> req = conn.readHTTPHeader(5s);
@@ -426,7 +427,7 @@ class SocketTest inherits QUnit::Test {
                 cnt.dec();
             }();
 
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             conn.readHTTPHeader(5s);
 
             SocketPollOperation spop = conn.startPollSendHttpResponse(204, "No Content", "1.1", {}, NOTHING);
@@ -460,7 +461,7 @@ class SocketTest inherits QUnit::Test {
                 cnt.dec();
             }();
 
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             conn.readHTTPHeader(5s);
 
             binary bin_body = <48656c6c6f>; # "Hello" in hex
@@ -497,7 +498,7 @@ class SocketTest inherits QUnit::Test {
                 cnt.dec();
             }();
 
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             conn.readHTTPHeader(5s);
 
             # Pass wrong Content-Length - should be ignored and replaced with correct value
@@ -532,7 +533,7 @@ class SocketTest inherits QUnit::Test {
             cnt.dec();
         }();
 
-        Socket conn = server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 5s);
         string header = conn.readHTTPHeaderString(5s);
         assertTrue(conn.isDataAvailable(5s));
         assertEq("hello", conn.recv(5, 5s));
@@ -577,7 +578,7 @@ class SocketTest inherits QUnit::Test {
                 string label = sprintf("%s (%s)", i.ct, async ? "async" : "sync");
                 Socket client();
                 client.connectINET(server_info.address, server_info.port, 10s, server_info.family);
-                Socket conn = server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(server, 5s);
                 # set an encoding that no case expects, so the assertions show that the header set it
                 conn.setEncoding("ISO-8859-5");
                 client.send(sprintf("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: %s\r\n"
@@ -631,7 +632,7 @@ class SocketTest inherits QUnit::Test {
             ) {
             Socket client();
             client.connectINET(server_info.address, server_info.port, 10s, server_info.family);
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             hash<auto> info;
             conn.sendHTTPResponseHeader(200, "OK", "1.1", i.hdr, \info, 5s);
             conn.send2("hello", 5s);
@@ -655,7 +656,7 @@ class SocketTest inherits QUnit::Test {
         {
             Socket client();
             client.connectINET(server_info.address, server_info.port, 10s, server_info.family);
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             assertThrows("SOCKET-SENDHTTPRESPONSE-STATUS-ERROR", \conn.sendHTTPResponseHeader(), (99, "X", "1.1",
                 {}));
         }
@@ -664,7 +665,7 @@ class SocketTest inherits QUnit::Test {
         {
             Socket client();
             client.connectINET(server_info.address, server_info.port, 10s, server_info.family);
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             assertThrows("SOCKET-STARTPOLLSENDHTTPRESPONSEWITHSTREAM-ERROR", "must not be negative",
                 \conn.startPollSendHttpResponseWithStream(), (200, "OK", "1.1", {},
                 new BinaryInputStream(binary("x")), -1));
@@ -678,7 +679,7 @@ class SocketTest inherits QUnit::Test {
         {
             Socket client();
             client.connectINET(server_info.address, server_info.port, 10s, server_info.family);
-            Socket conn = server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(server, 5s);
             Queue owned();
             Queue release();
             background sub () {
@@ -719,7 +720,7 @@ class SocketTest inherits QUnit::Test {
             cnt.dec();
         }();
 
-        Socket conn = server.accept(5s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 5s);
         conn.sendHTTPChunkedBodyTrailer({"X-Trailer": "done"}, 5s);
         cnt.waitForZero(5s);
         assertEq("0\r\nX-Trailer: done\r\n\r\n", received);
@@ -738,7 +739,7 @@ class SocketTest inherits QUnit::Test {
             cnt.dec();
         }();
 
-        conn = server2.accept(5s);
+        conn = TestConnectionCount::acceptOwn(server2, 5s);
         StringInputStream input_stream("hello");
         conn.sendHTTPChunkedBodyFromInputStream(input_stream, 2, 5s, hash<auto> sub () {
             return {"X-Trailer": "done"};
@@ -762,7 +763,7 @@ class SocketTest inherits QUnit::Test {
             cnt.dec();
         }();
 
-        conn = server3.accept(5s);
+        conn = TestConnectionCount::acceptOwn(server3, 5s);
         int callback_pos = 0;
         hash<auto> info;
         conn.sendHTTPResponseWithCallback(auto sub () {
@@ -802,7 +803,7 @@ class SocketTest inherits QUnit::Test {
             }
         }();
 
-        Socket guard_conn = guard_server.accept(5s);
+        Socket guard_conn = TestConnectionCount::acceptOwn(guard_server, 5s);
         guard_conn.readHTTPHeader(5s);
         background sub () {
             try {
@@ -838,7 +839,7 @@ class SocketTest inherits QUnit::Test {
                 server4.listen();
                 q.push(server4.getSocketInfo(False));
 
-                Socket peer = server4.accept(5s);
+                Socket peer = TestConnectionCount::acceptOwn(server4, 5s);
                 peer.send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
                     "2\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: done\r\n\r\n", 5s);
                 q.push(True);
@@ -868,7 +869,7 @@ class SocketTest inherits QUnit::Test {
                 server5.listen();
                 q.push(server5.getSocketInfo(False));
 
-                Socket peer = server5.accept(5s);
+                Socket peer = TestConnectionCount::acceptOwn(server5, 5s);
                 peer.send("2\r\nhe\r\n0\r\nX-Trailer: done\r\n\r\n", 5s);
                 q.push(True);
             } catch (hash<ExceptionInfo> ex) {
@@ -897,7 +898,7 @@ class SocketTest inherits QUnit::Test {
                 server6.listen();
                 q.push(server6.getSocketInfo(False));
 
-                Socket peer = server6.accept(5s);
+                Socket peer = TestConnectionCount::acceptOwn(server6, 5s);
                 peer.send("2\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: done\r\n\r\n", 5s);
                 q.push(True);
             } catch (hash<ExceptionInfo> ex) {
@@ -925,7 +926,7 @@ class SocketTest inherits QUnit::Test {
                 server7.listen();
                 q.push(server7.getSocketInfo(False));
 
-                Socket peer = server7.accept(5s);
+                Socket peer = TestConnectionCount::acceptOwn(server7, 5s);
                 peer.send("2\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: done\r\n\r\n", 5s);
                 q.push(True);
             } catch (hash<ExceptionInfo> ex) {
@@ -957,7 +958,7 @@ class SocketTest inherits QUnit::Test {
                 server8.listen();
                 q.push(server8.getSocketInfo(False));
 
-                Socket peer = server8.accept(5s);
+                Socket peer = TestConnectionCount::acceptOwn(server8, 5s);
                 peer.send("2\r\nhe\r\n3\r\nllo\r\n0\r\nX-Trailer: done\r\n\r\n", 5s);
                 q.push(True);
             } catch (hash<ExceptionInfo> ex) {
@@ -3876,7 +3877,7 @@ class SocketTest inherits QUnit::Test {
 
         Socket client();
         client.connectINET("127.0.0.1", port);
-        Socket accepted = server.accept();
+        Socket accepted = TestConnectionCount::acceptOwn(server, 30s);
         on_exit {
             client.close();
             accepted.close();

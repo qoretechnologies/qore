@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*  SseStreamTruncation.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -42,6 +43,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -894,7 +896,7 @@ public class SseStreamTruncationTest inherits QUnit::Test {
         background sub () {
             on_exit served.dec();
             try {
-                *Socket s = listener.accept(HangGuard);
+                *Socket s = TestConnectionCount::acceptOwn(listener, HangGuard);
                 if (!s) {
                     throw "TEST-ERROR", "no connection was accepted";
                 }

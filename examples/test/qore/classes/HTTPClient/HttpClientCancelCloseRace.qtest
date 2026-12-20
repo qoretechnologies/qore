@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientCancelCloseRaceTest
@@ -72,7 +74,7 @@ class HttpClientCancelCloseRaceTest inherits QUnit::Test {
             }
         }();
 
-        Socket peer = listener.accept(HangTimeout);
+        Socket peer = TestConnectionCount::acceptOwn(listener, HangTimeout);
         on_exit peer.close();
         # once the peer has read the request, the requesting thread waits for the response
         hash<auto> hdr = peer.readHTTPHeader(HangTimeout);
@@ -166,7 +168,7 @@ class HttpClientCancelCloseRaceTest inherits QUnit::Test {
         HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port), "timeout": HangTimeout});
         on_exit client.disconnect();
         client.connect();
-        Socket peer = listener.accept(HangTimeout);
+        Socket peer = TestConnectionCount::acceptOwn(listener, HangTimeout);
         on_exit peer.close();
 
         # the uploading thread starts the upload once the hold is armed for it

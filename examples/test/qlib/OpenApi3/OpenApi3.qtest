@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -10,6 +11,7 @@
 %define NoXml
 %endtry
 
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires yaml
 %requires Util
@@ -76,7 +78,7 @@ class HttpTestServer {
 
     private startListener(Socket s) {
         on_exit listener_done.dec();
-        Socket s1 = s.accept(2s);
+        Socket s1 = TestConnectionCount::acceptOwn(s, 2s);
         hash<auto> h = s1.readHTTPHeader(2s);
         if (h."content-length") {
             body = s1.recv(h."content-length");

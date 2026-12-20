@@ -417,6 +417,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         Socket data();
         Counter dcnt();
         bool dataquit;
+        *bool upload;
 
         # port data connection pending
         hash<auto> port_info;
@@ -456,14 +457,16 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 }
                 remove port_info;
                 termWaitData(data, dcnt, \dataquit);
-                doEpsv(ns, \data, dcnt, \dataquit, prot_p);
+                upload = NOTHING;
+                doEpsv(ns, \data, dcnt, \dataquit, \upload, prot_p);
                 continue;
             }
 
             if (cmd =~ /^PASV$/i) {
                 remove port_info;
                 termWaitData(data, dcnt, \dataquit);
-                doPasv(ns, \data, dcnt, \dataquit, prot_p);
+                upload = NOTHING;
+                doPasv(ns, \data, dcnt, \dataquit, \upload, prot_p);
                 continue;
             }
 
@@ -510,6 +513,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 # Poll for data-accept completion; abort on shutdown so
                 # serv.shutdown() doesn't hang when the client never
                 # opens the data connection (e.g. after a failed put).
+                upload = True;
                 while (dcnt.getCount() > 0) {
                     if (quit) {
                         dataquit = True;
@@ -580,6 +584,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     continue;
                 }
 
+                upload = False;
                 while (dcnt.getCount() > 0) {
                     if (quit) {
                         dataquit = True;
@@ -652,6 +657,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                         continue;
                     }
                 }
+                upload = False;
                 while (dcnt.getCount() > 0) {
                     if (quit) {
                         dataquit = True;
@@ -906,7 +912,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }
     }
 
-    private doEpsv(Socket ns, reference data, Counter dcnt, reference dataquit, bool secure_data = False) {
+    private doEpsv(Socket ns, reference data, Counter dcnt, reference dataquit, reference upload,
+            bool secure_data = False) {
         # get the local address and family from the control connection to bind the data socket
         # to the same address family; this prevents a mismatch where the control connection is
         # IPv6 but the data socket is IPv4-only, which would cause the client to connect to the
@@ -923,10 +930,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         ftpSend(ns, 229, "Entering Extended Passive Mode (|||%d|)", dport);
 
         dcnt.inc();
-        background doDataConnection(\data, dcnt, \dataquit, secure_data);
+        background doDataConnection(\data, dcnt, \dataquit, \upload, secure_data);
     }
 
-    private doPasv(Socket ns, reference data, Counter dcnt, reference dataquit, bool secure_data = False) {
+    private doPasv(Socket ns, reference data, Counter dcnt, reference dataquit, reference upload,
+            bool secure_data = False) {
         # bind on random port; NOTE: PASV only supports IPv4, so we can't bind on "localhost",
         # which might resolve to an IPv6 address
         data.bindINET("127.0.0.1", 0, True);
@@ -939,7 +947,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         }
 
         dcnt.inc();
-        background doDataConnection(\data, dcnt, \dataquit, secure_data);
+        background doDataConnection(\data, dcnt, \dataquit, \upload, secure_data);
     }
 
     private doPort(Socket ns, string arg, reference<hash> port_info) {
@@ -957,12 +965,45 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         ftpSend(ns, 200, "PORT command successful");
     }
 
-    private doDataConnection(reference data, Counter dcnt, reference dataquit, bool secure_data = False) {
+    # A plain FTP put can queue the whole file and close its socket before STOR even arrives.
+    # Check for a live owner first, since the client can also finish during that check.
+    private bool acceptPlainData(Socket ns, reference upload, reference dataquit) {
+        try {
+            if (TestConnectionCount::ownsClient(ns.getPeerInfo(False), ns.getSocketInfo(False))) {
+                return True;
+            }
+            if (!TestConnectionCount::clientFinished(ns)) {
+                return False;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SOCKET-NOT-OPEN" || ex.err == "SOCKET-GETPEERINFO-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
+        # Only a STOR on our verified control connection can use a finished sender.
+        date deadline = microseconds(clock_get_monotonic_us()) + 10s;
+        while (!exists upload && !quit && !dataquit && microseconds(clock_get_monotonic_us()) < deadline) {
+            usleep(1ms);
+        }
+        return upload ?? False;
+    }
+
+    private doDataConnection(reference data, Counter dcnt, reference dataquit, reference upload,
+            bool secure_data = False) {
         on_exit dcnt.dec();
 
         while (!dataquit) {
             *Socket ns = data.accept(PollInterval);
-            if (ns && !foreignPeer(ns)) {
+            if (ns) {
+                if (secure_data || client_pid_file) {
+                    if (foreignPeer(ns)) {
+                        continue;
+                    }
+                } else if (!acceptPlainData(ns, \upload, \dataquit)) {
+                    ns.close();
+                    continue;
+                }
                 if (secure_data) {
                     # PROT P was negotiated: the client upgrades the data connection as soon as it
                     # connects, so the server has to meet it there or both sides wait for each other

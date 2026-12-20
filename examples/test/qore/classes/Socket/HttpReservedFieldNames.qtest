@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -75,7 +76,7 @@ public class HttpReservedFieldNamesTest inherits QUnit::Test {
     list<Socket> connect() {
         Socket client();
         client.connectINET(server_info.address, server_info.port, 30s, server_info.family);
-        Socket conn = server.accept(30s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 30s);
         return (client, conn);
     }
 
@@ -160,7 +161,7 @@ public class HttpReservedFieldNamesTest inherits QUnit::Test {
         hash<auto> li = listener.getSocketInfo(False);
         Socket c();
         c.connectINET(li.address, li.port, 30s, li.family);
-        Socket accepted = listener.accept(30s);
+        Socket accepted = TestConnectionCount::acceptOwn(listener, 30s);
         assertFalse(accepted.getHttpFieldsAtTopLevel(), "the accepted socket takes the listener's setting");
     }
 

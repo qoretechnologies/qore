@@ -420,7 +420,7 @@ class EarlyAnswerPeer {
         }
         try {
             {
-                Socket conn = listener.accept(PeerTimeout);
+                Socket conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
                 on_exit {
                     try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
                 }
@@ -442,7 +442,7 @@ class EarlyAnswerPeer {
             }
 
             # the client must not reuse the connection: the recovery request comes on a new one
-            Socket conn = listener.accept(PeerTimeout);
+            Socket conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
             on_exit {
                 try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
             }

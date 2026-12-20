@@ -1619,11 +1619,10 @@ class FtpPollerTest inherits QUnit::Test {
         check runs in a child process whose main Program does not load the module
     */
     private restrictedCapabilityTest() {
-        int port = getPort();
-        FtpServer serv(port, m_options.verbose - 1, "127.0.0.1");
-        on_exit serv.shutdown();
-        port = serv.getPort();
         TmpDir dir("FtpPollerRestricted-");
+        FtpServer serv(getPort(), m_options.verbose - 1, "127.0.0.1", dir.path + "/.ftp-pid");
+        on_exit serv.shutdown();
+        int port = serv.getPort();
         serv.setPwd(dir.path);
         string script = dir.path + "/restricted.q";
         File f();
@@ -1659,6 +1658,10 @@ object sub make(string dir, int port) {
         \\\"sleep\\\": sub (softint s) {}});
 }\", \"restricted\");
 string dir = ARGV[0];
+File pid_file();
+pid_file.open2(dir + \"/.ftp-pid\", O_CREAT | O_TRUNC | O_WRONLY);
+pid_file.write(getpid().toString());
+pid_file.close();
 int port = ARGV[1].toInt();
 try {
     p.callFunction(\"make\", dir, port);

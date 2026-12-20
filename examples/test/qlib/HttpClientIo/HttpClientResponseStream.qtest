@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -271,7 +272,7 @@ class RawServer {
     private serve() {
         on_exit done.dec();
         # the client connects as soon as the test has started; the limits only end a failing test
-        Socket s = listener.accept(30s);
+        Socket s = TestConnectionCount::acceptOwn(listener, 30s);
         string req = "";
         while (req !~ /\r\n\r\n/) {
             req += s.recv(-1, 30s);

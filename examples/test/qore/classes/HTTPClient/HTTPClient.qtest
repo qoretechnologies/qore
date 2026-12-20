@@ -683,6 +683,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                     # no connection within the accept timeout
                     continue;
                 }
+                if (TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
                 if (tls) {
                     if (hold_tls) {
                         tls_gate.get();
@@ -809,7 +812,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             on_exit done.dec();
             *Socket conn;
             try {
-                conn = listener.accept(30s);
+                conn = TestConnectionCount::acceptOwn(listener, 30s);
             } catch (hash<ExceptionInfo> ex) {
                 # the client may give up before the accept completes
             }
@@ -900,7 +903,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         background sub () {
             on_exit done.dec();
             try {
-                Socket conn = server.accept(30s);
+                Socket conn = TestConnectionCount::acceptOwn(server, 30s);
                 on_exit conn.close();
 
                 req = conn.readHTTPHeader(5s);
@@ -1513,7 +1516,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
                 server.listen();
                 q.push(server.getSocketInfo().port);
 
-                Socket peer = server.accept(15s);
+                Socket peer = TestConnectionCount::acceptOwn(server, 15s);
                 q.push(True);
                 peer.recv(1, 15s);
                 peer.close();

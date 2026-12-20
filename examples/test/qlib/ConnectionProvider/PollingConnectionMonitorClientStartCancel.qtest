@@ -5,6 +5,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires AsyncSocketIo
 %requires ConnectionProvider
@@ -133,7 +134,7 @@ class PollingConnectionMonitorClientStartCancelTest inherits QUnit::Test {
         assertEq("pcm-client", m.entered.get(EventWait));
 
         # the client connected and sent its TLS hello: its request waits for the connection to become ready
-        Socket s = listener.accept(EventWait);
+        Socket s = TestConnectionCount::acceptOwn(listener, EventWait);
         on_exit s.close();
         assertGt(0, s.recv(1, EventWait).size());
 

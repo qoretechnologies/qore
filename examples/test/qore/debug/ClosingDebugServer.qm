@@ -105,19 +105,32 @@ public class ClosingDebugServer {
     private static serve(Socket listener, bool welcome, bool answer, Queue done) {
         bool client = False;
         on_exit done.push(client);
-        Socket s = listener.accept();
+        # The debug adapter can run in another process. Ignore unrelated HTTP requests until
+        # its WebSocket handshake or the empty wake connection from finish().
+        Socket s;
+        *string key;
+        date deadline = microseconds(clock_get_monotonic_us()) + 60s;
+        while (!key) {
+            date left = deadline - microseconds(clock_get_monotonic_us());
+            if (left <= 0us) {
+                return;
+            }
+            s = listener.accept(left);
+            if (!s) {
+                return;
+            }
+            try {
+                hash<auto> hdr = s.readHTTPHeader(left);
+                key = hdr."sec-websocket-key";
+            } catch (hash<ExceptionInfo> ex) {
+                s.close();
+                return;
+            }
+            if (!key) {
+                s.close();
+            }
+        }
         on_exit s.close();
-        hash<auto> hdr;
-        try {
-            hdr = s.readHTTPHeader();
-        } catch (hash<ExceptionInfo> ex) {
-            # the connection of finish(), after a client that ended without connecting
-            return;
-        }
-        *string key = hdr."sec-websocket-key";
-        if (!key) {
-            return;
-        }
         client = True;
         string accept = ws_get_response_key(key);
         s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
