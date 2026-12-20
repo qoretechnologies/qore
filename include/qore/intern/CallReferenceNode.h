@@ -1356,6 +1356,44 @@ DLLLOCAL int qore_call_reference_code_parse_options(const ResolvedCallReferenceN
 // declared in QoreSandboxProvenance.h: the callback that a sandbox-bound call reference wraps, otherwise nullptr
 DLLLOCAL const ResolvedCallReferenceNode* qore_get_sandbox_bound_callback(const AbstractQoreNode* callback);
 
+//! The kinds of call reference that the check of a registration of code that a sandbox governs tells apart (qore#8245)
+/** See qore_call_reference_registration_kind()
+*/
+enum qore_call_ref_reg_kind_e : unsigned char {
+    //! a reference to a function or to a static method: bound to no object
+    QCRK_UNBOUND,
+    //! a closure: the Program of its code, the values that it captured and the object that it is bound to are checked
+    QCRK_CLOSURE,
+    //! a reference to a pseudo-method: the value that it calls the pseudo-method of is checked
+    QCRK_PSEUDO_METHOD,
+    //! a bound callback or a capability: the callback that it calls is checked
+    //! (qore_get_call_reference_held_callback(), which must return it: a holder without one is refused)
+    QCRK_HOLDER,
+    //! a reference to a method bound to an object (or called on the current object): refused
+    QCRK_BOUND_METHOD,
+    //! a class that the check does not know (also a call reference class of a module): refused, as the check cannot
+    //! see what it calls
+    QCRK_UNKNOWN,
+};
+
+//! Returns the kind of a call reference for the check of a registration of code that a sandbox governs (qore#8245)
+/** The exact class of the reference is looked up in a table of the call reference classes of the library: a class
+    that the table does not have, also a subclass of a class that it has, is QCRK_UNKNOWN, so that the check fails
+    closed for a class that is added without being classified (examples/test/runner/test_call_reference_kinds.py
+    checks that every class is classified)
+*/
+DLLLOCAL qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCallReferenceNode* ref);
+
+//! Returns the callback that a bound callback or a capability calls, otherwise nullptr (qore#8245)
+/** The callback of a bound callback or of a system-policy or trusted build capability (as
+    qore_get_sandbox_bound_callback() returns it), of a system thread capability
+    (SandboxManager::createSystemThreadCall()) and the code of the guard of a thread capability
+    (get_thread_capability()): every later caller of the reference reaches it, so the registration walks follow it.
+    Unlike qore_get_sandbox_bound_callback(), whose users tell a binding apart from a plain callback, it returns the
+    callback of the capabilities that are not bindings too
+*/
+DLLLOCAL const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const ResolvedCallReferenceNode* ref);
+
 //! Returns the node as a ResolvedCallReferenceNodeIntern if its class is one of the final classes of the call
 //! reference values that the library creates, otherwise nullptr (also for a closure)
 /** The type tests of qore_get_resolved_call_reference_intern() without its fallback: a nullptr result does not mean

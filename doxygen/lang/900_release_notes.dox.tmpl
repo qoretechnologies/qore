@@ -352,6 +352,12 @@
     \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
+    @par The Deferred Data Provider Registrations of Restricted Code Run at Once
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and the other deferred
+    registrations of restricted code now run at once, and other code cannot register an initialization that reaches
+    what restricted code created (\c DATA-PROVIDER-REGISTRATION-DENIED; see @ref sandbox_deferred_registrations;
+    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
     A deleted object or a freed weak list or hash is @ref nothing for a type that accepts it (ex: \c *int) and a type
     error otherwise (ex: a class type), also to select a variant, for a scalar <tt>cast&lt;&gt;</tt> and \c instanceof
@@ -2582,8 +2588,8 @@
     @par Process-Wide Registrations by Trusted (Governed) Code
     Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
-    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
-    (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()") and accept only callbacks bound to no object or closures built in trusted code,
+    not the callables of the modules of other languages (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
@@ -4618,6 +4624,8 @@
     - @ref restclientiointro "RestClientIo": REST client over HTTP/1.1, HTTP/2 and HTTP/3 with asynchronous I/O
     - @ref restschemaactionsintro "RestSchemaActions": data provider actions from selected REST schema operations
     - @ref restschemadataproviderintro "RestSchemaDataProvider": data provider for Swagger 2.0 and OpenAPI 3 schemas
+    - @ref sandboxpublicationintro "SandboxPublication": explains why the publication of a value to every
+      %Program was refused, naming the module that declares its class and the remedy
     - @ref searchindexdataproviderintro "SearchIndexDataProvider": common REST search-index data provider helpers
     - @ref segmentdataproviderintro "SegmentDataProvider": data provider for Twilio Segment
     - @ref segmentrestclientintro "SegmentRestClient": REST client for the Twilio Segment API

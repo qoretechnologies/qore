@@ -43,6 +43,18 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/CallReferenceNode.h"
 #include "qore/intern/WeakReferenceNode.h"
+#include "qore/intern/WeakHashReferenceNode.h"
+#include "qore/intern/WeakListReferenceNode.h"
+// the classes whose private data holds no values, for the check of a restricted origin (qore#8245)
+#include "qore/intern/QC_AbstractThreadResource.h"
+#include "qore/intern/QC_CancellationScope.h"
+#include "qore/intern/QC_HostAttestation.h"
+#include "qore/intern/QC_ProgramControl.h"
+#include "qore/intern/QC_RegexMatchIterator.h"
+#include "qore/intern/QC_Scanner.h"
+#include "qore/intern/QC_StringCharIterator.h"
+#include "qore/intern/QC_StringRegexSplitIterator.h"
+#include "qore/intern/QC_StringSplitIterator.h"
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreSandboxMemory.h"
@@ -5393,19 +5405,169 @@ thread_local int64 qore_dbg_registered_change_check_count = 0;
 thread_local bool qore_dbg_registered_change_check_stop = false;
 #endif
 
-//! true if \a ctx, the provenance of an object or a call reference, records only the restrictions of the code that
-//! created it: no sandbox manager, no sandboxed or restricted creator, only origin restrictions or the restrictions
-//! for the creation of Programs that the creating thread carried (qore#8245: code with restricting parse options and
-//! no sandbox)
-static bool qore_provenance_records_restrictions_only(const QoreSandboxContext& ctx) {
-    return !ctx.manager && !ctx.policy_manager && !ctx.provenance_manager && !ctx.provenance_policy_manager
-        && !ctx.restricted && !ctx.origin_sandboxed && !ctx.capturer_sandboxed && ctx.program_ids.empty()
-        && (ctx.origin_restrictions || ctx.program_creation.carries());
+//! Appends the names of the parse options of \a po to \a str, separated by \c "|" (qore#8245)
+/** An option is named by its constant, else by its parse directive, else by its bit number; may throw std::bad_alloc
+*/
+static void qore_append_parse_option_names(std::string& str, const QoreParseOptions& po) {
+    bool first = true;
+    for (unsigned i = 0; i < 128; ++i) {
+        int64 bit = static_cast<int64>(uint64_t(1) << (i % 64));
+        QoreParseOptions opt = i < 64 ? QoreParseOptions(bit) : QoreParseOptions(0, bit);
+        if ((po & opt).empty()) {
+            continue;
+        }
+        if (!first) {
+            str += "|";
+        }
+        first = false;
+        // the name of the constant (ex: PO_NO_TERMINAL_IO), else that of the parse directive
+        const char* name = nullptr;
+        if (i < 64) {
+            auto it = pomaps.pomap.find(bit);
+            if (it != pomaps.pomap.end()) {
+                name = it->second;
+            }
+        }
+        if (!name) {
+            name = ParseOptionMap::find_name(opt);
+        }
+        if (name) {
+            str += name;
+        } else {
+            str += "bit ";
+            str += std::to_string(i);
+        }
+    }
+}
+
+namespace {
+//! The cause of a refusal that names the origin of a value (qore#8245): \c arg.cause of the exception of a refused
+//! Qore::SandboxManager::checkPublication()
+enum QoreRefusedOriginCause : unsigned char {
+    QRO_NONE = 0,
+    //! the value records the restrictions (parse options) of the code that created it or declared its class
+    QRO_CREATOR_RESTRICTIONS,
+    //! the value records the provenance of restricted code whose restrictions are not parse options
+    QRO_RESTRICTED_PROVENANCE,
+    //! the value records the provenance of a sandbox
+    QRO_SANDBOX_PROVENANCE,
+    //! the value runs the code of a sandboxed Program or is of a class that sandboxed code declared
+    QRO_SANDBOXED_CODE,
+};
+
+//! Returns the name of a cause, as documented for Qore::SandboxManager::checkPublication()
+const char* qore_refused_origin_cause_name(QoreRefusedOriginCause cause) {
+    switch (cause) {
+        case QRO_CREATOR_RESTRICTIONS: return "creator-restrictions";
+        case QRO_RESTRICTED_PROVENANCE: return "restricted-provenance";
+        case QRO_SANDBOX_PROVENANCE: return "sandbox-provenance";
+        case QRO_SANDBOXED_CODE: return "sandboxed-code";
+        default: return nullptr;
+    }
+}
+
+//! Receives the cause of the last refusal that named the origin of a value on this thread, with the description that
+//! it gave, so that a caller takes the cause only for the description that it raises
+struct QoreRefusedOriginSink {
+    QoreRefusedOriginCause cause = QRO_NONE;
+    std::string desc;
+};
+
+//! the sink of the current thread's publication check, if any
+thread_local QoreRefusedOriginSink* qore_refused_origin_sink = nullptr;
+
+//! Sets the sink of the current thread for the lifetime of the object, and restores the previous one
+class QoreRefusedOriginSinkScope {
+public:
+    QoreRefusedOriginSinkScope(QoreRefusedOriginSink* sink) : prev(qore_refused_origin_sink) {
+        qore_refused_origin_sink = sink;
+    }
+
+    ~QoreRefusedOriginSinkScope() {
+        qore_refused_origin_sink = prev;
+    }
+
+    QoreRefusedOriginSinkScope(const QoreRefusedOriginSinkScope&) = delete;
+    QoreRefusedOriginSinkScope& operator=(const QoreRefusedOriginSinkScope&) = delete;
+
+private:
+    QoreRefusedOriginSink* prev;
+};
+}
+
+//! Appends to \a desc why a value that its creator or its code makes governed or restricted is refused (qore#8245)
+/** Each cause gives the remedy that applies to it: a value that records the provenance of a sandbox is created in
+    Qore::SandboxManager::callDetached(); one that runs the code of a sandboxed Program, with code that no sandbox
+    governs; one that records restrictions, in code without them, as a value records the restrictions of the code
+    that creates it and of the code that declares its class.  May throw std::bad_alloc.
+
+    @param desc the description of the value, to which the cause is appended
+    @param provenance true if the value records the provenance of a sandbox
+    @param sandboxed_code true if the value runs the code of a sandboxed Program or is of a class that sandboxed code
+    declared
+    @param restrictions the restrictions of the code that created the value or that declared its class
+*/
+static void qore_append_refused_origin(std::string& desc, bool provenance, bool sandboxed_code,
+        const QoreParseOptions& restrictions) {
+    QoreRefusedOriginCause cause;
+    if (provenance) {
+        cause = QRO_SANDBOX_PROVENANCE;
+        desc += " that records the provenance of a sandbox (create the value in SandboxManager::callDetached())";
+    } else if (sandboxed_code) {
+        cause = QRO_SANDBOXED_CODE;
+        desc += " that runs the code of a sandboxed Program or is of a class that sandboxed code declared (create the "
+            "value with code and classes that no sandbox governs)";
+    } else if (restrictions.empty()) {
+        // restricted code whose restrictions are not recorded as parse options
+        cause = QRO_RESTRICTED_PROVENANCE;
+        desc += " that records the provenance of restricted code (create the value, and declare its class, in code "
+            "that is not restricted: a module's classes are declared by the code that loads the module first, unless "
+            "it is in a directory of library code)";
+    } else {
+        cause = QRO_CREATOR_RESTRICTIONS;
+        desc += " that records the restrictions of the code that created it or declared its class (";
+        qore_append_parse_option_names(desc, restrictions);
+        desc += "; create the value, and declare its class, in code without these restrictions: a module's classes "
+            "are declared by the code that loads the module first, unless it is in a directory of library code)";
+    }
+    if (qore_refused_origin_sink) {
+        qore_refused_origin_sink->desc = desc;
+        qore_refused_origin_sink->cause = cause;
+    }
+}
+
+//! Returns true if the provenance that a value records names a sandbox, false if it records only the restrictions of
+//! the code that created it (qore#8245)
+/** Restricted code without a sandbox that creates an object of a library class, or a call reference to library code,
+    records a provenance with its restrictions and no sandbox (QoreSandboxContext::origin_restrictions, qore#6520)
+*/
+static bool qore_provenance_names_sandbox(const QoreSandboxContext& ctx) {
+    return ctx.manager || ctx.policy_manager || ctx.provenance_manager || ctx.provenance_policy_manager
+        || ctx.origin_sandboxed || ctx.capturer_sandboxed || !ctx.program_ids.empty();
 }
 
 //! the longest chain of references (a variable that holds a reference to a variable that holds one ...) that the
 //! walks follow from a reference that the value holds (qore#9043)
 constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
+
+//! Returns true if the private data of the builtin class \a cid, which declares no rule for the walks, holds no
+//! values: no Qore value, object or code that the check of a restricted origin would have to read (qore#8245)
+/** The check of a restricted origin (QoreDetachedValueCheck::setRestrictedOrigin()) accepts such private data, and
+    refuses the private data of every other class with no rule, which can hold what restricted code created (fails
+    closed).  A class is listed here only if its private data holds only scalars, strings, handles of the operating
+    system, its own object or the private data of other classes listed here; the classes whose private data declares
+    a rule (\c noQoreValues or a visitor, such as Mutex, Counter, Queue or File) are not listed, as their rule
+    decides, and neither is Program, which the check judges by its own restrictions.  The rest of the builtin classes
+    with private data and no rule (the iterators of lists and hashes, the streams that wrap other streams, Socket,
+    Datasource and the poll operations, for example) can hold values and are refused.
+*/
+static bool qore_private_data_holds_no_values(qore_classid_t cid) {
+    return cid == CID_EVENTNOTIFIER || cid == CID_SANDBOXMANAGER || cid == CID_SANDBOXNETWORKLEASE
+        || cid == CID_ABSTRACTTHREADRESOURCE || cid == CID_CANCELLATIONSCOPE || cid == CID_HOSTATTESTATION
+        || cid == CID_HOSTATTESTATIONSNAPSHOT || cid == CID_REGEXMATCHITERATOR || cid == CID_SCANNER
+        || cid == CID_STRINGCHARITERATOR || cid == CID_STRINGITERATOR || cid == CID_STRINGREGEXSPLITITERATOR
+        || cid == CID_STRINGSPLITITERATOR;
+}
 
 class QoreDetachedValueCheck {
 public:
@@ -5470,6 +5632,46 @@ public:
         return busy_found;
     }
 
+    //! Makes the check the check of a registration or publication of code that a sandbox governs (qore#8245)
+    /** A callback is then accepted only if it is of a kind that the check knows to be bound to no object (a function
+        or a static method), a closure built by code that no sandbox governs, a pseudo-method reference whose value
+        passes, or a bound callback or capability whose callback passes (qore_call_reference_registration_kind()): a
+        method reference bound to an object (also to a pseudo-method of an object) and a call reference of a class
+        that the check does not know are refused (see boundCallback()), also as the callback of a bound callback or
+        capability; fails closed
+    */
+    void setGovernedRegistration() {
+        governed_registration = true;
+    }
+
+    //! true if the check failed for a callback bound to an object, or of a kind that it does not know (see
+    //! setGovernedRegistration())
+    bool boundCallback() const {
+        return bound_callback_found;
+    }
+
+    //! Makes the check the check of the restricted origin of a value that trusted code registers to run later as its
+    //! own code (qore_check_unrestricted_origin_intern(); qore#8245)
+    /** It answers only whether the value reaches anything that restricted code created, whatever sandbox provenance
+        the value has: an object or callback is refused only for the restrictions of the code that created it, that
+        declared its class or whose code it runs (also the creator of a sandboxed Program, whose restrictions the
+        Program keeps), or for the provenance of restricted code; the provenance of a sandbox and the code of a
+        sandboxed Program are accepted.  The walk reaches everything that the value can run with: references (also
+        those that a closure captured) and weak references to lists and hashes are followed, the contents of a Queue
+        are read, and the objects that closures and method references are bound to are walked, the host's own
+        included.  The private data of a builtin class with no rule is accepted only for a class that holds no values
+        (qore_private_data_holds_no_values()).  It fails closed: a value nested too deeply or holding too many values,
+        a stopped check, a lock that another thread holds and data that cannot be read now refuse it.  No lock is
+        waited for, and the cancellation and the interrupts of the thread are checked every 4096 values.
+    */
+    void setRestrictedOrigin() {
+        no_wait = true;
+        publication = true;
+        pub_governed = false;
+        pub_host = false;
+        restricted_origin = true;
+    }
+
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
         size_t& n = shared_count ? *shared_count : count;
@@ -5531,10 +5733,10 @@ public:
                 return !obj || checkObject(obj, depth);
             }
             case NT_REFERENCE:
-                // a publication of host code follows any reference that the value holds to the storage that it
-                // designates, as the marking walk of a host registration does (checkReference(), qore#9043); the
-                // other checks refuse it
-                if (pub_host) {
+                // a publication of host code and the check of a restricted origin follow any reference that the value
+                // holds to the storage that it designates, as the marking walk of a host registration does
+                // (checkReference(), qore#9043, qore#8245); the other checks refuse it
+                if (pub_host || restricted_origin) {
                     if (seen(v.getInternalNode())) {
                         return true;
                     }
@@ -5543,6 +5745,11 @@ public:
                 return fail("a reference");
             case NT_WEAKREF_HASH:
             case NT_WEAKREF_LIST:
+                // the check of a restricted origin follows a weak reference to the list or hash, if it still exists
+                // (qore#8245)
+                if (restricted_origin) {
+                    return checkWeakContainer(v, depth);
+                }
                 // not followed by a publication of host code, as by the marking walk of a host registration
                 // (qore#6945)
                 if (pub_host) {
@@ -5621,11 +5828,16 @@ private:
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
     //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
     bool deep;
-    //! the containers, objects and call references visited (collected, if the walk collects objects)
-    std::unordered_set<const void*> visited;
-    //! the containers, objects and call references that a collecting walk visited only as the contents of a Queue,
-    //! which are walked again, and their objects collected, if the walk reaches them outside a Queue's contents
-    std::unordered_set<const void*> visited_channel;
+    //! per-node visit flags: a node visited only under trusted capture (or only inside a Queue's contents) must be
+    //! revisited when reached at depth 0 (or outside a Queue, where objects and captured variables are collected)
+    //! (qore#9573)
+    enum : uint8_t {
+        VISITED_RELAXED = 1,    //!< checked with bound callbacks allowed (trusted capture or non-governed)
+        VISITED_STRICT = 2,     //!< checked with bound callbacks refused (governed registration at depth 0)
+        VISITED_COLLECTED = 4,  //!< collected into `collect` (outside a Queue's contents)
+    };
+    //! the containers, objects and call references visited, with the contexts in which each was checked/collected
+    std::unordered_map<const void*, uint8_t> visited;
     size_t count = 0;
     //! the count of values shared with a walk, or nullptr (see shareBudget())
     size_t* shared_count = nullptr;
@@ -5653,24 +5865,38 @@ private:
         return fail(what);
     }
 
-    //! returns true if the node was visited already in the way that the walk visits it now
-    /** The contents of a Queue are checked but not collected: a node that a collecting walk reaches first there is
-        visited again when the walk reaches it through the graph itself (a member, a hash, a list, a closure), where its
-        objects are collected; a node that it collected is checked already.  Each node is so visited at most twice.
+    bool failBoundCallback(const char* what) {
+        bound_callback_found = true;
+        return fail(what);
+    }
+
+    //! returns true if the node was visited already in a context at least as strict as the current one (and collected
+    //! if the walk collects here); otherwise records the current context and returns false.  If \a should_collect is
+    //! given, sets it to true iff this visit should collect the node (not yet collected, and collecting here).
+    /** The contents of a Queue are checked but not collected, and a node reached inside a trusted closure's capture
+        is checked with bound callbacks allowed: a node reached first in either weaker context is visited again when
+        reached outside a Queue (to collect its objects/cells, once) or at depth 0 of a governed registration (to
+        refuse bound callbacks; qore#9573).  Each node is so visited at most three times, and cycles terminate in every
+        context.
     */
-    bool seen(const void* p) {
-        if (collect && no_collect) {
-            if (visited.find(p) != visited.end()) {
-                return true;
-            }
-            return !visited_channel.insert(p).second;
+    bool seen(const void* p, bool* should_collect = nullptr) {
+        bool strict = governed_registration && !trusted_capture_depth;
+        bool collecting = collect && !no_collect;
+        uint8_t need = (strict ? (VISITED_STRICT | VISITED_RELAXED) : VISITED_RELAXED)
+            | (collecting ? VISITED_COLLECTED : 0);
+        uint8_t& flags = visited[p];
+        if ((flags & need) == need) {
+            return true;
         }
-        return !visited.insert(p).second;
+        if (should_collect) {
+            *should_collect = collecting && !(flags & VISITED_COLLECTED);
+        }
+        flags |= need;
+        return false;
     }
 
     //! a value that fails: refused
     bool fail(const char* what) {
-        origin_restricted = false;
         if (desc) {
             *desc = what;
         }
@@ -5703,7 +5929,6 @@ private:
     }
 
     bool failObject(const QoreObject* obj, const char* suffix = nullptr) {
-        origin_restricted = false;
         if (desc) {
             *desc = "an object of class '";
             *desc += obj->getClassName();
@@ -5715,23 +5940,46 @@ private:
         return false;
     }
 
+    //! an object that its creator or its code makes governed or restricted: the description names the cause
+    //! (qore#8245); may throw std::bad_alloc
+    bool failObjectOrigin(const QoreObject* obj, bool provenance, bool sandboxed_code,
+            const QoreParseOptions& restrictions) {
+        failObject(obj);
+        if (desc) {
+            qore_append_refused_origin(*desc, provenance, sandboxed_code, restrictions);
+        }
+        return false;
+    }
+
     bool checkObject(const QoreObject* obj, size_t depth) {
-        if (seen(obj)) {
+        bool should_collect = false;
+        if (seen(obj, &should_collect)) {
             return true;
         }
-        collectObject(obj);
-        // the provenance of a sandbox, or the code of a class of a sandboxed Program, which that Program's sandbox
-        // governs whoever calls it; a provenance that records only the restrictions of the code that created it
-        // (restricting parse options, no sandbox), which it applies to its code for every later caller, and those
-        // restrictions alone, are reported as such (qore#8245)
-        const QoreSandboxContext* prov = qore_object_private::get(*obj)->sandbox_provenance;
-        if (qore_object_program_is_sandboxed(obj) || (prov && !qore_provenance_records_restrictions_only(*prov))) {
-            return failObject(obj);
+        if (should_collect) {
+            collectObject(obj);
         }
-        if (prov || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
-            failObject(obj);
-            origin_restricted = true;
-            return false;
+        // the provenance of a sandbox (or the restrictions of the code that created it), or the code of a class of a
+        // sandboxed Program, which that Program's sandbox governs whoever calls it
+        if (restricted_origin) {
+            if (!checkObjectRestrictedOrigin(obj)) {
+                return false;
+            }
+        } else {
+            const QoreSandboxContext* prov_ctx = qore_object_private::get(*obj)->sandbox_provenance;
+            // a provenance that records only the restrictions of the creating code is refused for them
+            bool provenance = prov_ctx && qore_provenance_names_sandbox(*prov_ctx);
+            bool sandboxed_code = !provenance && qore_object_program_is_sandboxed(obj);
+            QoreParseOptions restrictions;
+            if (!provenance && !sandboxed_code) {
+                restrictions = qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj)));
+                if (prov_ctx) {
+                    restrictions = restrictions | prov_ctx->origin_restrictions;
+                }
+            }
+            if (prov_ctx || sandboxed_code || !restrictions.empty()) {
+                return failObjectOrigin(obj, provenance, sandboxed_code, restrictions);
+            }
         }
         // an object that describes a class (a reflection object of a class): the class's code, which a registry that
         // creates objects of it runs for every later user; fails closed for one whose class is not known
@@ -5739,9 +5987,12 @@ private:
             qore_classid_t cid = sandbox_class_descriptor_cid.load(std::memory_order_relaxed);
             if (obj->getClass()->getClass(cid)) {
                 const QoreClass* described = fn(obj);
-                if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
-                        nullptr)) {
-                    return failObject(obj);
+                if (!described) {
+                    return failObject(obj, " that describes a class that cannot be identified");
+                }
+                if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described), nullptr)) {
+                    return failObject(obj, " that describes a class that sandboxed code declared (a registry that "
+                        "creates objects of the class runs its code for every later user)");
                 }
             }
         }
@@ -5801,6 +6052,26 @@ private:
             }
             q_private_data_values_t visitor = nullptr;
             int rule = private_data_rule(i.first, visitor);
+            // the check of a restricted origin accepts the private data of a class with no rule only if it holds no
+            // values (qore#8245)
+            if (!rule && restricted_origin && qore_private_data_holds_no_values(i.first)) {
+                continue;
+            }
+            // a Program is judged by its own restrictions, as code that it runs is: its values are its global state,
+            // which no walk follows (as the static variables of a class), and the code that reaches them is checked as
+            // itself when it runs (qore#8245)
+            if (!rule && restricted_origin && (i.first == CID_PROGRAM || i.first == CID_PROGRAMCONTROL)) {
+                QoreParseOptions pgm_restrictions
+                    = qore_program_authored_restrictions_po(static_cast<const QoreProgram*>(i.second));
+                if (!pgm_restrictions.empty()) {
+                    failObject(obj, " for a Program");
+                    if (desc) {
+                        qore_append_refused_origin(*desc, false, false, pgm_restrictions);
+                    }
+                    return false;
+                }
+                continue;
+            }
             if (!rule) {
                 // a publication of host code does not read it, as the marking walk of a host registration does not
                 // (qore#6945)
@@ -5900,22 +6171,65 @@ public:
         return private_data_not_walked;
     }
 
-    //! Returns true if the value was refused only because an object or a call reference records the restrictions
-    //! of the code that created it (its origin restrictions: restricting parse options of the creating Program), with
-    //! no sandbox provenance and no code of a sandboxed Program (qore#8245)
-    bool originRestricted() const {
-        return origin_restricted;
-    }
-
 private:
     //! set when the value is refused for the private data of a builtin class that declares no rule
     bool private_data_not_walked = false;
-    //! see originRestricted()
-    bool origin_restricted = false;
+    //! true for the check of a registration of code that a sandbox governs (qore#8245)
+    bool governed_registration = false;
+    //! set when the value is refused for a callback bound to an object (qore#8245)
+    bool bound_callback_found = false;
+    //! more than 0 while the walk checks what a closure captured (its variables and the object that it is bound to)
+    //! that code built which no sandbox governs, outside a detached call: that code chose them, so a call reference
+    //! bound to an object there that such code also created is not refused as a callback that governed code registers
+    //! (see checkCallReference())
+    int trusted_capture_depth = 0;
+    //! true for the check of a restricted origin (see setRestrictedOrigin())
+    bool restricted_origin = false;
 
-    //! For a publication of host code: checks the storage that a reference that the value holds designates (one that
-    //! a closure captured, an element of a list or a hash or a member of an object), as the marking walk follows it
-    //! (QoreRegisteredGraphMarker::followReference(); qore#9043)
+    //! For the check of a restricted origin: refuses an object that restricted code created or whose class restricted
+    //! code declared, or that records the provenance of restricted code; the provenance of a sandbox and the code of
+    //! a sandboxed Program are accepted (qore#8245); may throw std::bad_alloc
+    bool checkObjectRestrictedOrigin(const QoreObject* obj) {
+        const QoreSandboxContext* prov_ctx = qore_object_private::get(*obj)->sandbox_provenance;
+        QoreParseOptions restrictions = qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj)));
+        if (prov_ctx) {
+            restrictions = restrictions | prov_ctx->origin_restrictions;
+        }
+        if (!restrictions.empty() || (prov_ctx && !qore_provenance_names_sandbox(*prov_ctx))) {
+            return failObjectOrigin(obj, false, false, restrictions);
+        }
+        return true;
+    }
+
+    //! For the check of a restricted origin: checks the list or hash that a weak reference designates, if it still
+    //! exists (qore#8245); may throw std::bad_alloc
+    bool checkWeakContainer(const QoreValue v, size_t depth) {
+        // the entry first, so that a failed allocation leaves no reference behind
+        held.values.push_back(QoreValue());
+        if (v.getType() == NT_WEAKREF_HASH) {
+            QoreHashNode* h = v.get<const WeakHashReferenceNode>()->lock();
+            if (!h) {
+                held.values.pop_back();
+                return true;
+            }
+            held.values.back() = QoreValue(h);
+        } else {
+            assert(v.getType() == NT_WEAKREF_LIST);
+            QoreListNode* l = v.get<const WeakListReferenceNode>()->lock();
+            if (!l) {
+                held.values.pop_back();
+                return true;
+            }
+            held.values.back() = QoreValue(l);
+        }
+        // copied: a nested check can add to held, which can move its elements
+        QoreValue c = held.values.back();
+        return check(c, depth + 1);
+    }
+
+    //! For a publication of host code and the check of a restricted origin (qore#8245): checks the storage that a
+    //! reference that the value holds designates (one that a closure captured, an element of a list or a hash or a
+    //! member of an object), as the marking walk follows it (QoreRegisteredGraphMarker::followReference(); qore#9043)
     bool checkReference(const ReferenceNode* ref, size_t depth) {
         // the variables of the chain, so that a cycle ends the check of the chain
         std::vector<const ClosureVarValue*> chain;
@@ -5972,32 +6286,96 @@ private:
 
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
-        if (seen(ref)) {
+        bool should_collect = false;
+        if (seen(ref, &should_collect)) {
             return true;
         }
+        // code that a sandbox governs registers no callback bound to an object, whoever created it: the
+        // callback would let every later caller reach the object that governed code chose; only a function, a static
+        // method or a closure built by code that no sandbox governs (checked below) is registered, and a pseudo-method
+        // reference, a bound callback or a capability whose value or callback passes (checked below); the check
+        // fails closed: a class that it does not know is refused, as it cannot see what it calls (qore#8245).  What
+        // such a closure captured (the object of the method that created it, for example, with the method references
+        // that its members hold) was chosen by that code, not by the governed code: a call reference bound to an
+        // object there is not refused for that if such code created it too, outside a detached call; one created in a
+        // detached call is governed code's choice (it may have stored it in an object of the host), and is refused;
+        // an unknown call-reference class is always refused
+        if (governed_registration) {
+            switch (qore_call_reference_registration_kind(ref)) {
+                case QCRK_BOUND_METHOD:
+                    if (!trusted_capture_depth || qore_call_reference_created_detached(ref)) {
+                        return failBoundCallback("a call reference to a method bound to an object");
+                    }
+                    break;
+                case QCRK_UNKNOWN:
+                    return failBoundCallback("a call reference of a kind that the check does not know");
+                case QCRK_PSEUDO_METHOD:
+                    // a reference to a pseudo-method of an object (\o.className()) is made as a method reference,
+                    // refused above; a pseudo-method reference holds plain data, whose value is checked below
+                    assert(static_cast<const RunTimePseudoMethodReferenceNode*>(ref)->getValue().getType()
+                        != NT_OBJECT);
+                    break;
+                case QCRK_HOLDER:
+                    // a holder is accepted only through its callback, which is checked below: one whose callback
+                    // the check cannot see is refused (fails closed)
+                    if (!qore_get_call_reference_held_callback(ref)) {
+                        return failBoundCallback("a bound callback or capability whose callback the check cannot "
+                            "see");
+                    }
+                    break;
+                case QCRK_UNBOUND:
+                case QCRK_CLOSURE:
+                    break;
+            }
+        }
         QoreSandboxContext* creation = qore_get_call_reference_provenance(ref);
-        // a provenance that records only the restrictions of the creating code (see originRestricted(), qore#8245)
-        bool creation_restrictions_only = false;
+        // whether the provenance names a sandbox, and the restrictions that it records, read before it is released
+        // (qore#8245)
+        bool creation_sandbox = false;
+        QoreParseOptions creation_restrictions;
         if (creation) {
             // the host attestation's tag alone is not a provenance for this check (qore#8257)
             if (creation->isAttestTagOnly()) {
                 creation->deref();
                 creation = nullptr;
             } else {
-                creation_restrictions_only = qore_provenance_records_restrictions_only(*creation);
+                creation_sandbox = qore_provenance_names_sandbox(*creation);
+                creation_restrictions = creation->origin_restrictions;
                 creation->deref();
             }
         }
-        // the code that the reference runs: a closure's, function's or method's Program
-        const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
-        if ((creation && !creation_restrictions_only) || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
-            return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
-        }
-        // the restrictions of the code that created it alone (see originRestricted(), qore#8245)
-        if (creation || !qore_callable_origin_restrictions_po(v).empty()) {
-            fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
-            origin_restricted = true;
-            return false;
+        // the callback that a capability or bound callback calls (also a system thread capability and the guard of a
+        // thread capability, which are not bindings: qore#8245)
+        const ResolvedCallReferenceNode* bound = qore_get_call_reference_held_callback(ref);
+        // the code that the reference runs: a closure's, function's or method's Program; the code of a bound callback
+        // is its callback's, which a deep check judges below on its own (qore#8245: the Program of the wrapper is the
+        // one that created its callback, not the one whose code it runs)
+        const QoreProgram* code_pgm = bound && deep ? nullptr : qore_call_reference_code_program(ref);
+        if (restricted_origin) {
+            // only a restricted origin refuses it: the restrictions of the code that created it, of the code that it
+            // runs and of the Program of its object, or the provenance of restricted code (qore#8245)
+            QoreParseOptions restrictions = qore_callable_origin_restrictions_po(v) | creation_restrictions;
+            if (!restrictions.empty() || (creation && !creation_sandbox)) {
+                if (desc) {
+                    *desc = v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference";
+                    qore_append_refused_origin(*desc, false, false, restrictions);
+                }
+                return false;
+            }
+        } else {
+            // a provenance that records only the restrictions of the creating code is refused for them
+            bool sandboxed_code = !creation_sandbox && code_pgm && qore_program_is_sandboxed(code_pgm);
+            QoreParseOptions restrictions;
+            if (!creation_sandbox && !sandboxed_code) {
+                restrictions = qore_callable_origin_restrictions_po(v) | creation_restrictions;
+            }
+            if (creation || sandboxed_code || !restrictions.empty()) {
+                if (desc) {
+                    *desc = v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference";
+                    qore_append_refused_origin(*desc, creation_sandbox, sandboxed_code, restrictions);
+                }
+                return false;
+            }
         }
         if (!deep) {
             return true;
@@ -6007,14 +6385,17 @@ private:
         if (const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(ref)) {
             // the variables that it captured are marked as registered with the objects, once the walk has passed: a
             // later write to one of them is checked (qore#7937)
-            collectCells(closure);
+            if (should_collect) {
+                collectCells(closure);
+            }
             ValueList captured;
             // a publication waits for no lock; one of host code follows the references that the closure captured,
             // as its marking walk does (qore#6945, qore#9043)
             const ClosureVarValue* busy_var = nullptr;
             // the bound object of a publication of host code is checked below, by the rule of its marking walk
+            // the check of a restricted origin follows the references and walks the bound object too (qore#8245)
             int crc = closure->getCapturedValuesForCheck(captured.values,
-                pub_host ? QoreCapturedReferenceMode::Give : QoreCapturedReferenceMode::Fail,
+                pub_host || restricted_origin ? QoreCapturedReferenceMode::Give : QoreCapturedReferenceMode::Fail,
                 no_wait ? &busy_var : nullptr, !pub_host);
             if (crc == -2) {
                 return failBusy("a closure whose captured variable another thread holds locked");
@@ -6023,8 +6404,27 @@ private:
                 return fail("a closure whose captured values cannot be read now");
             }
             size_t start = hold(captured.values);
-            // a captured reference (given only to a publication of host code): check() follows it to the storage
-            // that it designates, which the marking walk registers and walks (qore#9043)
+            // outside the check of a restricted origin, the closure passed the checks of its origin above: code that
+            // no sandbox governs and that has no restrictions built it, so what it captured is that code's choice (see
+            // trusted_capture_depth), unless it was built in a detached call, which governed code makes; restored
+            // however the check ends
+            struct TrustedCaptureHelper {
+                int& depth;
+                bool on;
+                TrustedCaptureHelper(int& d, bool o) : depth(d), on(o) {
+                    if (on) {
+                        ++depth;
+                    }
+                }
+                ~TrustedCaptureHelper() {
+                    if (on) {
+                        --depth;
+                    }
+                }
+            } trusted_capture(trusted_capture_depth, !restricted_origin && !qore_call_reference_created_detached(ref));
+            // a captured reference (given only to a publication of host code and to the check of a restricted origin):
+            // check() follows it to the storage that it designates, which the marking walk registers and walks
+            // (qore#9043, qore#8245)
             if (!checkHeld(start, held.values.size(), depth + 1)) {
                 return false;
             }
@@ -6036,7 +6436,7 @@ private:
             }
         }
         // the callback that a capability or bound callback calls
-        if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        if (bound) {
             if (!check(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)), depth + 1)) {
                 return false;
             }
@@ -7066,10 +7466,11 @@ private:
                 return -1;
             }
         }
-        if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        // the callback of a bound callback or capability, which the check follows too (qore#8245)
+        if (const ResolvedCallReferenceNode* bound = qore_get_call_reference_held_callback(ref)) {
             work.push_back(QoreValue(const_cast<ResolvedCallReferenceNode*>(bound)));
             if (qore_registered_mark_trace) [[unlikely]] {
-                traceEdge(work.back(), v.getInternalNode(), " -> <the callback of a bound callback>");
+                traceEdge(work.back(), v.getInternalNode(), " -> <the callback of a bound callback or capability>");
             }
         }
         // the object that the code runs with: the object of a method reference, or the object that a closure is bound
@@ -7330,7 +7731,8 @@ bool qore_caller_under_isolation_domain() {
 //! refused under an isolation domain, 3 a value refused (\a desc set), 4 the sandboxes cannot be resolved, 5 a value
 //! refused for the private data of a builtin class that declares no rule, which cannot be walked (\a desc set;
 //! qore#7882); with \a publication (qore_freeze_published_objects(), qore#6945) the check of the values waits for no
-//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set)
+//! lock: 7 a lock held by another thread (\a desc set), 8 the check was stopped (\a desc set); 11 a callback bound to
+//! an object or of an unknown kind that governed code registers (\a desc set; qore#8245)
 int qore_process_wide_registration_decision(const QoreValue* values, size_t count, std::string* desc,
         QoreRegisteredObjectList* collect, bool* governed, bool publication) {
     assert(values || !count);
@@ -7361,6 +7763,7 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
         if (publication) {
             check->setPublication(true, false);
         }
+        check->setGovernedRegistration();
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
                 if (check->busy()) {
@@ -7368,6 +7771,9 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
                 }
                 if (check->stopped()) {
                     return 8;
+                }
+                if (check->boundCallback()) {
+                    return 11;
                 }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
@@ -7380,9 +7786,17 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 }
 }
 
-bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep) {
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool governed,
+        bool* bound_callback) {
     QoreDetachedValueCheck check(desc, deep);
-    return check.check(v, 0);
+    if (governed) {
+        check.setGovernedRegistration();
+    }
+    bool rv = check.check(v, 0);
+    if (bound_callback) {
+        *bound_callback = !rv && check.boundCallback();
+    }
+    return rv;
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
@@ -7548,10 +7962,9 @@ public:
                 return true;
             }
             if (desc) {
-                *desc = "a registered object that records the provenance of a sandbox or runs the code of a "
-                    "sandboxed Program (";
+                // the description of the registration check names the cause (qore#8245)
+                *desc = "a registered object that the registration check refuses: ";
                 *desc += odesc;
-                *desc += ")";
             }
             return false;
         }
@@ -8127,9 +8540,8 @@ struct QorePublication {
 };
 
 //! The check of a publication (qore#6945): returns 0 if \a values pass, else a code of
-//! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), or 10 for a value refused only for the restrictions
-//! of the code that created it (qore#8245), with \a desc set; collects the objects that it visits in \a collect if
-//! not nullptr
+//! qore_process_wide_registration_decision() (3, 5, 7, 8 or 4), with \a desc set; collects the objects that it visits
+//! in \a collect if not nullptr
 int qore_publication_check(const QoreValue* values, size_t count, bool governed, QoreRegisteredObjectList* collect,
         std::string& desc) {
     try {
@@ -8144,9 +8556,6 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
                 if (check->stopped()) {
                     return 8;
                 }
-                if (check->originRestricted()) {
-                    return 10;
-                }
                 return check->privateDataNotWalked() ? 5 : 3;
             }
         }
@@ -8157,11 +8566,13 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
 }
 
 //! Raises the exception of a refused registration or publication: \a rc is a code of
-//! qore_process_wide_registration_decision(), 6 for a value that kept changing, 9 for a governed publication of a
-//! detached object whose creator cannot be compared with the publisher (qore#8574), or 10 for a publication of a value
-//! that records the restrictions of the code that created it (qore#8245)
+//! qore_process_wide_registration_decision(), 6 for a value that kept changing, or 9 for a governed publication of a
+//! detached object whose creator cannot be compared with the publisher (qore#8574)
+/** \a cause, if given, is the cause of a refusal for the origin of a value (\a rc 3), which the exception gives as
+    \c arg.cause (qore#8245)
+*/
 void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, const char* cause = nullptr) {
     switch (rc) {
         case 1:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
@@ -8174,17 +8585,21 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 what);
             return;
         case 3:
+            // the description names the cause of the refusal and its remedy (qore#8245)
             if (publication) {
-                xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the provenance "
-                    "of a sandbox, is of a class that sandboxed code declared, or runs the code of a sandboxed "
-                    "Program, or that cannot be checked: a published value is shared by the code of every Program in "
-                    "the process; nothing was marked as shared", what, desc.c_str());
+                QoreValue arg;
+                if (cause) {
+                    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+                    arg = h;
+                    h->setKeyValue("cause", new QoreStringNode(cause), nullptr);
+                }
+                xsink->raiseExceptionArg("SANDBOX-REGISTRATION-ERROR", arg, "cannot %s with %s: a published value is "
+                    "shared by the code of every Program in the process; nothing was marked as shared", what,
+                    desc.c_str());
                 return;
             }
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s that "
-                "records the provenance of a sandbox or runs the code of a sandboxed Program, or that cannot be "
-                "checked: a process-wide registry is shared by the code of every Program in the process; create the "
-                "value in SandboxManager::callDetached()", what, desc.c_str());
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: a "
+                "process-wide registry is shared by the code of every Program in the process", what, desc.c_str());
             return;
         case 6:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s: the value "
@@ -8217,14 +8632,13 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 "sandboxes), so the publication can neither freeze it nor leave it to another sandbox; nothing was "
                 "marked as shared", what, desc.c_str());
             return;
-        case 10:
-            // the cause and the remedy (qore#8245): the restrictions travel with the value, whoever publishes it
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s that records the restrictions of "
-                "the code that created it (the parse options of its Program that restrict it, ex: PO_NO_FILESYSTEM): "
-                "a published value is shared by the code of every Program in the process, and its code would run "
-                "with those restrictions for every later user; create it in code whose Program has no restricting "
-                "parse options (such as the host's code) and give it to the restricted code; nothing was marked as "
-                "shared", what, desc.c_str());
+        case 11:
+            // a callback bound to an object or of an unknown kind that governed code registers (qore#8245)
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s with %s: a "
+                "registered callback is called by the code of every Program in the process, which would reach the "
+                "object that it is bound to, or what a callback of a kind that the check does not know holds; register "
+                "a function, a static method or a closure built in trusted code%s",
+                what, desc.c_str(), publication ? "; nothing was marked as shared" : "");
             return;
         default:
             xsink->outOfMemory();
@@ -8494,16 +8908,74 @@ int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink) {
     std::string desc;
     QoreRegisteredObjectList walked;
     bool governed = false;
-    int rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked, &governed, true);
-    walked.release(xsink);
-    if (!rc && !governed) {
-        rc = qore_publication_check(&value, 1, false, nullptr, desc);
+    // the cause of a refusal for the origin of the value, given as arg.cause of the exception (qore#8245)
+    // (the checks return 4 for a std::bad_alloc that recording the cause raises)
+    QoreRefusedOriginSink sink;
+    int rc;
+    {
+        QoreRefusedOriginSinkScope sink_scope(&sink);
+        rc = qore_process_wide_registration_decision(&value, 1, &desc, &walked, &governed, true);
+        walked.release(xsink);
+        if (!rc && !governed) {
+            rc = qore_publication_check(&value, 1, false, nullptr, desc);
+        }
     }
     if (rc) {
-        qore_registration_raise(rc, "publish a value", desc, true, xsink);
+        // the cause is that of the description raised, which the last refusal for an origin gave
+        const char* cause = rc == 3 && sink.cause != QRO_NONE && sink.desc == desc
+            ? qore_refused_origin_cause_name(sink.cause)
+            : nullptr;
+        qore_registration_raise(rc, "publish a value", desc, true, xsink, cause);
         return -1;
     }
     return *xsink ? -1 : 0;
+}
+
+int qore_check_unrestricted_origin_intern(const QoreValue value, ExceptionSink* xsink) {
+    assert(xsink);
+    std::string desc;
+    // the cause of a refusal for the origin of the value, given as arg.cause of the exception
+    QoreRefusedOriginSink sink;
+    // 0: passed, 3: refused for an origin, 5: private data that cannot be read, 7: a lock held, 8: stopped, 9: another
+    // value that cannot be checked
+    int rc = 0;
+    try {
+        QoreRefusedOriginSinkScope sink_scope(&sink);
+        QoreDetachedValueCheck check(&desc);
+        check.setRestrictedOrigin();
+        if (!check.check(value, 0)) {
+            if (check.busy()) {
+                rc = 7;
+            } else if (check.stopped()) {
+                rc = 8;
+            } else if (check.privateDataNotWalked()) {
+                rc = 5;
+            } else if (sink.cause != QRO_NONE && sink.desc == desc) {
+                rc = 3;
+            } else {
+                rc = 9;
+            }
+        }
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    if (!rc) {
+        return *xsink ? -1 : 0;
+    }
+    if (rc == 3) {
+        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        QoreValue arg(h);
+        h->setKeyValue("cause", new QoreStringNode(qore_refused_origin_cause_name(sink.cause)), nullptr);
+        xsink->raiseExceptionArg("SANDBOX-REGISTRATION-ERROR", arg, "the value holds %s: code that is not "
+            "restricted cannot run what restricted code created as its own code", desc.c_str());
+        return -1;
+    }
+    xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "the value cannot be checked for what restricted code "
+        "created (%s%s), so it is refused: code that is not restricted cannot run what restricted code created as "
+        "its own code", desc.c_str(), rc == 5 ? ", whose private data cannot be read"
+            : (rc == 7 ? ", as another thread holds a lock that the check needs" : ""));
+    return -1;
 }
 
 int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,

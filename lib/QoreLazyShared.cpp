@@ -245,13 +245,24 @@ private:
     the code that created it, or of a class of a sandboxed Program, is refused, so that no value that a tenant made
     becomes the value of every caller
 */
-int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
+int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool governed, ExceptionSink* xsink) {
     // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
-    // restrictions of the creating code, no code of a sandboxed Program; fails closed
+    // restrictions of the creating code, no code of a sandboxed Program; for a value that code which a sandbox
+    // governs created, also no callback bound to an object or of a kind that the check does not know, as for a
+    // registration of such code (qore#8245): every caller of get() reaches it; fails closed
     try {
         std::string desc;
-        if (qore_sandbox_value_is_detached(v, &desc, deep)) {
+        bool bound_callback = false;
+        if (qore_sandbox_value_is_detached(v, &desc, deep, governed, &bound_callback)) {
             return 0;
+        }
+        if (bound_callback) {
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s that code which a sandbox governs created "
+                "returned %s: a process-shared value is shared by the code of every Program in the process, which "
+                "would reach the object that it is bound to, or what a callback of a kind that the check does not "
+                "know holds; return a function, a static method or a closure built in trusted code; it is not "
+                "published", what, desc.c_str());
+            return -1;
         }
         xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
             "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
@@ -494,7 +505,7 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     if (!*xsink && build_cap) {
         // a value that code which a sandbox governs created: also what the value holds, as for a process-wide
         // registration of such code (qore#7745)
-        lazy_shared_check_value(*value, what, deep_publish, xsink);
+        lazy_shared_check_value(*value, what, deep_publish, created_by_sandboxed, xsink);
         // the process-shared commit publishes the value: it is registered and the objects of the classes selected
         // are frozen before it is stored; a refusal stores nothing (qore#6945).  The classes are read without the
         // lock: they are set only while no build runs (see setPublicationClasses())

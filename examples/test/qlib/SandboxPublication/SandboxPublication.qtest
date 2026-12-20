@@ -1,0 +1,123 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SandboxPublication
+%requires FsUtil
+
+%exec-class SandboxPublicationTest
+
+#! a class that belongs to no module
+class NoModule {
+}
+
+#! The explanation of a refused publication (qore#8245): SandboxPublication::explainRefusal() adds the module that
+#! declares the value's class, its file and the remedy when the class can be the cause, and otherwise returns so that
+#! the caller raises the refusal unchanged
+class SandboxPublicationTest inherits QUnit::Test {
+    public {
+        #! the refusal that the tests explain
+        const Refusal = <ExceptionInfo>{
+            "err": "SANDBOX-REGISTRATION-ERROR",
+            "desc": "cannot publish a value",
+            "arg": "arg",
+        };
+
+        #! the code of a Program with a restricting parse option that explains a refusal itself
+        const RestrictedSource = "%requires SandboxPublication
+string sub explain(object value, hash<ExceptionInfo> ex) {
+    try {
+        SandboxPublication::explainRefusal(value, 'thing', ex);
+        return 'returned';
+    } catch (hash<ExceptionInfo> ex1) {
+        return 'raised: ' + ex1.desc;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxPublicationTest", "1.0", \ARGV) {
+        addTestCase("a class of no module is not explained", \noModuleTest());
+        addTestCase("a busy publication is not explained", \busyTest());
+        addTestCase("the class of a module outside of library code is explained", \outOfLibraryTest());
+        addTestCase("a caller that may not register process-wide is not explained", \restrictedCallerTest());
+        set_return_value(main());
+    }
+
+    noModuleTest() {
+        assertEq("returned", explain(new NoModule()));
+    }
+
+    busyTest() {
+        hash<ExceptionInfo> ex = cast<hash<ExceptionInfo>>(Refusal + {"desc": "SANDBOX-REGISTRATION-BUSY: a lock is held"});
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        assertEq("returned", explain(newModuleObject(dir, "Q8245SpBusy"), ex));
+    }
+
+    outOfLibraryTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = "Q8245SpOut";
+        object value = newModuleObject(dir, mod);
+        string path = dir + DirSep + mod + ".qm";
+        try {
+            SandboxPublication::explainRefusal(value, "thing", Refusal);
+            fail("not raised");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(Refusal.err, ex.err, "the error is kept");
+            assertEq(Refusal.arg, ex.arg, "the argument is kept");
+            assertTrue(ex.desc.find(Refusal.desc + "; the thing's class is declared by module") == 0,
+                "the refusal comes first: " + ex.desc);
+            assertTrue(ex.desc.find(sprintf("module %y (%s)", mod, path)) >= 0, "the module and its file: " + ex.desc);
+            assertRegex("install the module in a directory of library code", ex.desc, "the remedy");
+            assertRegex("or load it first from code that is not restricted", ex.desc, "the other remedy");
+        }
+    }
+
+    restrictedCallerTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        object value = newModuleObject(dir, "Q8245SpRestricted");
+        # the same value is explained for this unrestricted caller
+        assertRegex("^raised: ", explain(value));
+        # a caller with a restricting parse option can be the cause itself
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        p.parse(RestrictedSource, "restricted");
+        assertEq("returned", p.callFunction("explain", value, Refusal));
+    }
+
+    #! returns "returned" or "raised: " and the description
+    private static string explain(object value, hash<ExceptionInfo> ex = Refusal) {
+        try {
+            SandboxPublication::explainRefusal(value, "thing", ex);
+            return "returned";
+        } catch (hash<ExceptionInfo> ex1) {
+            return "raised: " + ex1.desc;
+        }
+    }
+
+    #! writes and loads a module outside of library code that declares a class; returns an object of the class
+    private static object newModuleObject(string dir, string mod) {
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+}
+public namespace %s {
+public class C {
+}
+}
+", mod, mod));
+        f.close();
+        load_module(path);
+        return create_object(mod + "::C");
+    }
+}
