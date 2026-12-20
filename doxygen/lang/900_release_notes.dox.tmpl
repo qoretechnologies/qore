@@ -3493,7 +3493,7 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_10, @ref connectionprovider_3_9, @ref connectionprovider_3_8,
+      - see @ref connectionprovider_3_9, @ref connectionprovider_3_8,
         @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
         @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
         @ref connectionprovider_3_1 for all changes
@@ -3823,7 +3823,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -4045,8 +4045,8 @@
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - REST connection clients redact redacted header options and signed-request headers in diagnostics and scrub
-        echoed credential-derived values from failed-response errors and logs (see @ref restclientv2_13 and
-        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
+        echoed credential-derived values from failed-response errors and logs (see @ref restclientv2_12;
+        <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
@@ -4134,7 +4134,7 @@
     - @ref serversenteventclientintro "ServerSentEventClient" module
       - clients redact credential-derived header values in connection errors and logs, and
         @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo" honours \c sensitive_headers on
-        cross-origin redirects (see @ref serversenteventclient_v1_4;
+        cross-origin redirects (see @ref serversenteventclient_v1_3;
         <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
       - the exception of a failed connection has the argument of the HTTP client's exception masked
         (see @ref serversenteventclient_v1_2;
@@ -4151,7 +4151,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7140">issue 7140</a>)
       - a host can close a client and know when its last event callback has returned (see
         @ref serversenteventclient_close; <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref serversenteventclient_v1_4, @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
+      - see @ref serversenteventclient_v1_3, @ref serversenteventclient_v1_2 and
         @ref serversenteventclient_v1_1 for all changes
 
     - @ref serversenteventhandlerintro "ServerSentEventHandler" module

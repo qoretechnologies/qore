@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.12";
+    version = "1.11";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -542,7 +542,10 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
-    @section http1_12 HttpServer 1.12
+    @section http1_11 HttpServer 1.11
+    - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
+      are logged masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
     - the HTTP/2 and HTTP/3 500 error response sent when a handler returns \c reply_sent without sending a response
       now passes through the response filter set with setResponseFilter(), matching HTTP/1.x
       (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
@@ -559,11 +562,6 @@ log("started listener on %s", lh.desc);
       timeout; the error response of a handler that returns \c reply_sent without sending a response has the same
       body for HTTP/1.x, HTTP/2 and HTTP/3 (see @ref httpserver_handler_socket;
       <a href="https://github.com/qoretechnologies/qore/issues/9540">issue 9540</a>)
-
-    @section http1_11 HttpServer 1.11
-    - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
-      are logged masked, as they can carry credentials
-      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()

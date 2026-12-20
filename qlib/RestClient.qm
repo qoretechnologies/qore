@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.10
+%requires(reexport) ConnectionProvider >= 3.9
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.13";
+    version = "2.12";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -341,16 +341,6 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_13 RestClient v2.13
-    - added the \c redacted_value_headers option, @ref RestClient::RestClient::getRedactedValueHeaders()
-      "RestClient::getRedactedValueHeaders()", the \a value_headers parameter of
-      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()", and
-      @ref RestClient::RestRequestContext::signer_header "RestRequestContext::signer_header": echoed
-      credential-derived header values (including embedded, encoded, decoded, case-changed, JSON-escaped, and binary
-      UTF-8 forms) are scrubbed from failed-response exceptions, request information, and error/OAuth2 logs
-      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>); it requires ConnectionProvider
-      3.10
-
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
       headers of its \c headers and \c ping_headers options that the connection information redacts where they
@@ -377,6 +367,14 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - an \c oauth2_token_expiry or \c oauth2_token_expiry_hint given to
       @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" is applied, where it was
       ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
+    - added the \c redacted_value_headers option, @ref RestClient::RestClient::getRedactedValueHeaders()
+      "RestClient::getRedactedValueHeaders()", the \a value_headers parameter of
+      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()", and
+      @ref RestClient::RestRequestContext::signer_header "RestRequestContext::signer_header": echoed
+      credential-derived header values (including embedded, encoded, decoded, case-changed, JSON-escaped, and binary
+      UTF-8 forms) are scrubbed from failed-response exceptions, request information, and error/OAuth2 logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>); it requires ConnectionProvider
+      3.10
 
     @section restclientv2_11 RestClient v2.11
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
@@ -1028,7 +1026,7 @@ public class RestDiagnostics {
         in every string
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
-        @since RestClient 2.13 the \a value_headers parameter
+        @since RestClient 2.12 the \a value_headers parameter
     */
     static auto redact(auto value, *hash<auto> request_headers, *hash<string, bool> extra,
             *hash<string, bool> value_headers) {
@@ -3277,7 +3275,7 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         /** set with the token's expiry; with no value, a token is renewed in the
             @ref Oauth2TokenRefreshWindow before it expires
 
-            @since %RestClient 2.13
+            @since %RestClient 2.12
         */
         date oauth2_token_refresh_time;
 
@@ -5420,7 +5418,7 @@ hash<auto> ans = rest.del("/orders/1");
 date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 5m);
         @endcode
 
-        @since %RestClient 2.13
+        @since %RestClient 2.12
     */
     static date getTokenRefreshTime(date now, date expiry) {
         int remaining_us = get_duration_microseconds(expiry - now);
@@ -5434,7 +5432,7 @@ date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 
     #! Sets the expiry of the token, and the time from which it is renewed before a request
     /** @param expiry the time at which the token expires
 
-        @since %RestClient 2.13
+        @since %RestClient 2.12
     */
     private:internal setTokenExpiry(date expiry) {
         oauth2_token_expiry = expiry;

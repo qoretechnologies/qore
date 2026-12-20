@@ -28,9 +28,9 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.4
 %requires HttpUtil
-%requires RestClientIo >= 1.4
-%requires RestClient >= 2.13
-%requires ConnectionProvider >= 3.10
+%requires RestClientIo >= 1.3
+%requires RestClient >= 2.12
+%requires ConnectionProvider >= 3.9
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.3";
+    version = "1.2";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -103,16 +103,14 @@ ds.recvDataStream(
 
     @section datastreamclientiorelnotes Release Notes
 
-    @subsection datastreamclientiov1_3 DataStreamClientIo v1.3
-    - echoed sensitive and credential-derived header values are scrubbed from the exception message, response
-      headers, and response body across REST, streaming, and Connect error paths
-      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
-
     @subsection datastreamclientiov1_2 DataStreamClientIo v1.2
     - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception redacts the request headers declared with the
       \c sensitive_headers and \c redacted_headers options as well, and the clients of a
       @ref DataStreamConnectionIo redact the header options that its information redacts
       (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - echoed sensitive and credential-derived header values are scrubbed from the exception message, response
+      headers, and response body across REST, streaming, and Connect error paths
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection datastreamclientiov1_1 DataStreamClientIo v1.1
     - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception has the response headers masked as by

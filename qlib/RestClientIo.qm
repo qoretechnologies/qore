@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.3
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.13
+%requires(reexport) RestClient >= 2.12
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.4";
+    version = "1.3";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,13 +251,6 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
-    @subsection restclientio_v1_4 Version 1.4
-    - added the \c redacted_value_headers option and @ref RestClientIo::RestClientIo::getRedactedValueHeaders()
-      "getRedactedValueHeaders()" to scrub echoed credential-derived header values from failed-response exceptions;
-      signed requests now carry the signature header via @ref RestClient::RestRequestContext::signer_header so
-      subclasses overriding \c buildResponse() with the 8-parameter signature are still dispatched
-      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
-
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
       "getRedactedHeaders()": the diagnostics redact the values of the headers it names where they show the request
@@ -278,6 +271,11 @@ resp = rc.restGet("/api/data");
       @ref restclientio_oauth2)
     - the \c oauth2_token_expiry_hint option gives the expiry of a \c token given when the client is created, where
       it was ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
+    - added the \c redacted_value_headers option and @ref RestClientIo::RestClientIo::getRedactedValueHeaders()
+      "getRedactedValueHeaders()" to scrub echoed credential-derived header values from failed-response exceptions;
+      signed requests now carry the signature header via @ref RestClient::RestRequestContext::signer_header so
+      subclasses overriding \c buildResponse() with the 8-parameter signature are still dispatched
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -728,7 +726,7 @@ hash<RestResponseInfo> resp = f.get(30s);
           and must be scrubbed wherever echoed in exception messages, arguments, response headers, response bodies,
           and error logs, without redacting response keys of the same name or changing which headers are sent on the
           wire; a name that is not a non-empty string or that contains a control character raises
-          \c SENSITIVE-HEADER-ERROR (since RestClientIo 1.4; qore#9536)
+          \c SENSITIVE-HEADER-ERROR (since RestClientIo 1.3; qore#9536)
         - \c token: authentication token
         - \c token_type: authentication token type (default: \c "Bearer")
         - \c token_api_key_header: the name of a header to send the token in as an API key, without a type prefix,
