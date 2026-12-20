@@ -7402,16 +7402,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         doInit()); lazy registrations run as doLazyInit() describes.
 
         A reader that may publish what it builds (see mayPublishBuiltValue()) runs the registrations on its own
-        thread, as the module would have run them when it was loaded.  A reader that may not, as a sandboxed reader
-        or a reader whose creations record restrictions (qore#8804), runs
-        only those made by such code, of which there are none, as they run when they are made (see
-        registerLazyAppActions()): what a
-        registration that trusted code made creates, which every reader of the catalog shares afterwards, would keep
-        the reader's sandbox, including its interrupts (an object created while serving sandboxed code keeps that
-        code's sandbox), and the module's own resources would be denied to it.  The catalog worker runs those for it:
-        a thread of the %DataProvider Program that no sandbox governs, started by the first sandboxed reader that needs
-        it (see initLazyWorker()).  The reader waits for the worker; an interrupt or limit of the reader ends only its
-        wait, and the registrations run to their end for every reader.
+        thread, as the module would have run them when it was loaded; for such a reader outside a module load (no
+        savepoint open on its thread, see ImplicitModuleTransaction::hasOpenSavepoint()), and for the catalog worker,
+        what they register leaves no rollback closure on the thread, so that its death with an exception does not
+        remove it (qore#9062).  A reader that may not, as a sandboxed reader or a reader whose
+        creations record restrictions (qore#8804), runs only those made by such code, of which there are none, as
+        they run when they are made (see registerLazyAppActions()): what a registration that trusted code made
+        creates, which every reader of the catalog shares afterwards, would keep the reader's sandbox, including its
+        interrupts (an object created while serving sandboxed code keeps that code's sandbox), and the module's own
+        resources would be denied to it.  The catalog worker runs those for it: a thread of the %DataProvider Program
+        that no sandbox governs, started by the first sandboxed reader that needs it (see initLazyWorker()).  The
+        reader waits for the worker; an interrupt or limit of the reader ends only its wait, and the registrations
+        run to their end for every reader.
 
         Such a thread that is loading a module is refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when trusted
         registrations are pending (since %DataProvider 3.14 also a thread whose creations record restrictions,
@@ -7449,7 +7451,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             filter = RunGoverned;
         }
+        # the registrations that trusted code made are the host's: outside a module load (no savepoint open on the
+        # thread), their rollback closures could only run when the thread ends with an exception, which would remove
+        # them for the whole process; they are kept (qore#9062).  A reader that may not publish what it builds (also
+        # one restricted from process control) runs none of them: the catalog worker does, outside a module load.  The
+        # scope ends when the object is released, also with a cancellation or interrupt pending.
+        *object scope;
+        if (filter == RunAll && !ImplicitModuleTransaction::hasOpenSavepoint()) {
+            if (!Priv::rb) {
+                Priv::rb = new ImplicitModuleTransaction();
+            }
+            scope = new Priv::RegistrationScope(Priv::rb);
+        }
         DataProviderActionCatalog::runPending(app, what, action, filter);
+        delete scope;
     }
 
     #! Runs the deferred registrations of an app that a filter selects, in their order: the pending app, the lazy

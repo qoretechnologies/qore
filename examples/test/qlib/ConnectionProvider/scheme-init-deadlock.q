@@ -20,10 +20,9 @@
 #
 # cycle: two pending schemes whose initializations look each other up (as sandboxed code), each run by a thread of
 # its own; each initialization makes its lookup only when both run (counters).  Whichever lookup comes first waits;
-# the other finds that the thread that it would wait for waits for its own initialization, and does not wait.  So
-# both threads end in either
-# order, and the waiting one is woken only by the end of the other's run: a run whose end does not wake the waiters,
-# or a lookup that waits regardless of the cycle, never ends.
+# the other finds that the thread that it would wait for waits for its own initialization, and does not wait.  So both
+# threads end in either order, and the waiting one is woken only by the end of the other's run: a run whose end does
+# not wake the waiters, or a lookup that waits regardless of the cycle, never ends.
 #
 # own: an initialization that looks up its own scheme does not wait for itself.
 #

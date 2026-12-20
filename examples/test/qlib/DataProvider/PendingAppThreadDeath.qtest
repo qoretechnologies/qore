@@ -1,0 +1,188 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PendingAppThreadDeathTest
+
+#! a function of the host that reads an app, which the rows import into the Programs of restricted code
+bool sub pending_app_host_read(string app) {
+    return exists DataProviderActionCatalog::getApp(app);
+}
+
+#! the results of pending_app_host_tx(), set by the row that calls it
+our *Queue pending_app_tx_results;
+
+#! a function of the host that registers an app in a savepoint of its own and rolls the savepoint back
+sub pending_app_host_tx(string app) {
+    hash<auto> r = {};
+    try {
+        int sp = ImplicitModuleTransaction::savepoint();
+        DataProviderActionCatalog::registerApp(PendingAppThreadDeathTest::appInfo(app));
+        r.registered = inlist(app, DataProviderActionCatalog::getAppNamesNoInit());
+        ImplicitModuleTransaction::rollback(sp);
+        r.after = inlist(app, DataProviderActionCatalog::getAppNamesNoInit());
+    } catch (hash<ExceptionInfo> ex) {
+        r.err = sprintf("%s: %s", ex.err, ex.desc);
+    }
+    pending_app_tx_results.push(r);
+}
+
+#! the apps that the host's pending app registrations register on a reader's thread survive the reader's thread
+#! (qore#9062)
+/** A pending app registration that trusted code made runs on the thread of the reader that needs it, unless a sandbox
+    governs the reader; the app's registration added a rollback closure to that thread, whose death with an exception
+    removed the app for the whole process.  For any reader outside a module load (no savepoint open on its thread) the
+    registration now leaves no closure; a reader restricted from process control may not publish what it builds, and
+    the catalog worker runs the registration for it, also outside a module load.  Inside a savepoint of the reader's
+    thread the rollback of the savepoint still removes the app, as for a failed module load.
+*/
+public class PendingAppThreadDeathTest inherits QUnit::Test {
+    private {
+        #! the bound of a row's wait for a thread (a bound, not a wait: the join returns when the thread ends)
+        const Timeout = 300s;
+
+        #! the source of the readers
+        const ReaderSource = "%modern
+%requires DataProvider
+int sub read_tid(string app) {
+    return background sub () {
+        DataProviderActionCatalog::getApp(app);
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}
+int sub host_read_tid(string app) {
+    return background sub () {
+        pending_app_host_read(app);
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}
+int sub host_tx_tid(string app) {
+    return background sub () {
+        pending_app_host_tx(app);
+    }();
+}
+";
+    }
+
+    constructor() : Test("PendingAppThreadDeathTest", "1.0", \ARGV) {
+        foreach string kind in (("po-no-proc-only", "default sandbox", "trusted")) {
+            foreach string how in (("read_tid", "host_read_tid")) {
+                addTestCase(sprintf("%s reader (%s): the host's app that a pending registration registered on the "
+                    "reader's thread stays registered when the thread ends with an exception", kind,
+                    how == "read_tid" ? "direct" : "through a function of the host"), bindCase(kind, how));
+            }
+        }
+        addTestCase("a trusted reader in a savepoint: the rollback of the savepoint removes the app that the pending "
+            "registration registered", \savepointTest());
+        addTestCase("a function of the host on a thread that code restricted from process control started: the "
+            "rollback of its own savepoint removes the app that it registered", \hostSavepointTest());
+        set_return_value(main());
+    }
+
+    #! returns the code of a row of deathTest() with its arguments bound, as a closure created in the loop would see the
+    #! values of the loop variables when it runs, not when it was created
+    private code bindCase(string kind, string how) {
+        return sub () { deathTest(kind, how); };
+    }
+
+    #! the reader reads the app on a thread that it started, which ends with an exception
+    private deathTest(string kind, string how) {
+        string app = newName("PendingAppDeath");
+        Counter runs();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            runs.inc();
+            DataProviderActionCatalog::registerApp(appInfo(app));
+        });
+        int po = PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS;
+        if (kind == "po-no-proc-only") {
+            po |= PO_NO_PROCESS_CONTROL;
+        }
+        Program p(po);
+        if (kind == "default sandbox") {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.importFunction("pending_app_host_read");
+        p.importFunction("pending_app_host_tx");
+        p.parse(ReaderSource, "reader-" + kind);
+        int tid = p.callFunction(how, app);
+        assertTrue(thread_join(tid, Timeout), "the reader's thread ends");
+        assertEq(1, runs.getCount(), "the pending registration ran once");
+        assertTrue(inlist(app, DataProviderActionCatalog::getAppNamesNoInit()),
+            "the app stays registered after the reader's thread ended");
+        assertEq(app, DataProviderActionCatalog::getApp(app).name, "the host reads the app");
+        assertEq(1, runs.getCount(), "the pending registration does not run again");
+    }
+
+    #! a trusted reader opens a savepoint, reads the app, and rolls the savepoint back: the app is removed, as the
+    #! registrations of a failed module load are
+    private savepointTest() {
+        string app = newName("PendingAppSavepoint");
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            DataProviderActionCatalog::registerApp(appInfo(app));
+        });
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                int sp = ImplicitModuleTransaction::savepoint();
+                r.read = exists DataProviderActionCatalog::getApp(app);
+                ImplicitModuleTransaction::rollback(sp);
+                r.after = inlist(app, DataProviderActionCatalog::getAppNamesNoInit());
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            q.push(r);
+        }();
+        hash<auto> r = q.get(Timeout);
+        assertEq(NOTHING, r.err, "the reader's calls raise no error");
+        assertTrue(r.read, "the reader reads the app");
+        assertFalse(r.after, "the rollback of the savepoint removes the app");
+    }
+
+    #! code restricted from process control starts a thread that calls a function of the host, which registers an
+    #! app in a savepoint of its own and rolls it back: the closure of the host's registration is recorded, as its
+    #! code is the host's, though the thread's code is restricted
+    private hostSavepointTest() {
+        string app = newName("PendingAppHostTx");
+        pending_app_tx_results = new Queue();
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_PROCESS_CONTROL);
+        p.importFunction("pending_app_host_tx");
+        p.importFunction("pending_app_host_read");
+        p.parse(ReaderSource, "reader-host-tx");
+        int tid = p.callFunction("host_tx_tid", app);
+        assertTrue(thread_join(tid, Timeout), "the reader's thread ends");
+        *hash<auto> r = pending_app_tx_results.get(-1);
+        if (!exists r) {
+            fail("the host's function reports no result");
+            return;
+        }
+        assertEq(NOTHING, r.err, "the host's calls raise no error");
+        assertTrue(r.registered, "the host registers the app");
+        assertFalse(r.after, "the rollback of the host's savepoint removes the app");
+    }
+
+    static hash<DataProviderAppInfo> appInfo(string app) {
+        return <DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "pending app thread death test",
+            "desc": "pending app thread death test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+        };
+    }
+
+    private static string newName(string prefix) {
+        return prefix + "_" + get_random_string(8);
+    }
+}

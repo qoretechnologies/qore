@@ -496,6 +496,17 @@ public class ConnectionSchemeCache {
             it cannot remove (when taking the lock again raises an exception) is ignored and removed by waitCycle()
         */
         static hash<string, hash<auto>> init_waits = {};
+
+        #! The token with which the module's code opens the scopes of rollback closures of
+        #! DataProvider::ImplicitModuleTransaction::keepRegistrations() (qore#9062)
+        /** Given to the module's %Program in the module's initialization, before any other code can call the module's
+            code (see initScopeOwner()); only this class reaches it, so code that calls a function of the module that
+            calls code that it gives cannot open a scope.  A copy of the module that restricted code loaded gets none.
+            Code that may use the reflection API, which is trusted (as a sandbox that allows uncontrolled APIs,
+            qore#7737), can read it and call runInitFor() with its own closure: the scope ends with that call, its own
+            savepoints and rollbacks are still refused, and the host's rollback afterwards is not affected
+        */
+        static *object scope_token;
     }
 
     #! Registers a scheme for deferred initialization / initialization on demand
@@ -805,6 +816,16 @@ public class ConnectionSchemeCache {
         {
             code init = initmap{scheme};
             bool sandboxed = SandboxManager::isSandboxed();
+            # the registrations of the initialization are kept from the caller's rollback closures for any caller that
+            # cannot change the registry itself (qore#9062): a sandboxed caller, and code restricted from process
+            # control (as in deregisterScheme()); and for any caller outside a module load (no savepoint is open on
+            # the thread), where a closure would only run when the thread ends with an exception: that covers a
+            # lookup that restricted code makes through a function of the host on a thread that it started, for which
+            # the nearest Program, the host's, is not restricted; only a sandboxed caller keeps a failed
+            # initialization pending
+            bool keep = sandboxed || (Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)
+                || !ImplicitModuleTransaction::hasOpenSavepoint();
             # the lock of the run (see @ref running): no other thread can hold it yet, so this does not block
             Mutex run_lock();
             defer_thread_cancel(sub () { run_lock.lock(); });
@@ -852,12 +873,56 @@ public class ConnectionSchemeCache {
                 # the lock is taken again on every path, also when the thread is cancelled or its program interrupted
                 # while the initialization runs: the cleanup above and the caller need it
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
-                ConnectionSchemeCache::runPendingInit(init);
+                ConnectionSchemeCache::runInitFor(init, keep);
             } else {
-                ConnectionSchemeCache::runPendingInit(init);
+                ConnectionSchemeCache::runInitFor(init, keep);
             }
         }
         return ended;
+    }
+
+    #! Takes the token with which the module's code opens the scopes of rollback closures; for the module's
+    #! initialization (qore#9062)
+    /** The token (see DataProvider::ImplicitModuleTransaction::registerScopeOwner()) is kept in a member that only
+        this class reaches, and is given to DataProvider::ImplicitModuleTransaction::keepRegistrations() only by the
+        call that runs a pending initialization.  %DataProvider answers only the first call of the module's %Program,
+        which the module's initialization makes before any other code can call the module's code, so a later call
+        changes nothing and gives its caller nothing.  A copy of the module that restricted code loaded by its path is
+        given no token, and its sandboxed and restricted callers get \c DATA-PROVIDER-REGISTRATION-DENIED for the
+        pending initializations of the host
+
+        @since ConnectionProvider 3.9
+    */
+    static initScopeOwner() {
+        if (!exists scope_token) {
+            scope_token = ImplicitModuleTransaction::registerScopeOwner();
+        }
+    }
+
+    #! Runs the initialization of a pending scheme for a caller (see runInit())
+    /** For a caller that a sandbox governs or that is restricted from process control, and for any caller outside a
+        module load (no savepoint is open on its thread), what the initialization registers is the host's and leaves
+        no rollback closure on the caller's thread (see DataProvider::ImplicitModuleTransaction::keepRegistrations()):
+        the caller's code could otherwise remove the host's registration for the whole process by ending its thread
+        with an exception, when the closure would run, after the registration had consumed the pending initialization
+        (qore#9062).  For a trusted caller in a module load, a registration that the initialization makes is rolled
+        back with the savepoint of the module load that made the lookup, if that load fails, as before
+
+        @param init the initialization
+        @param keep @ref True if a sandbox governs the caller, the caller is restricted from process control, or no
+        savepoint is open on the thread
+    */
+    private:internal static runInitFor(code init, bool keep) {
+        if (keep) {
+            # the scope ends when the object is released, on every path: its destructor runs with cancellation and
+            # interrupts deferred, so a cancellation or interrupt that the run leaves pending cannot keep it open
+            # (qore#9062)
+            object scope = ImplicitModuleTransaction::keepRegistrations(scope_token);
+            ConnectionSchemeCache::runPendingInit(init);
+            delete scope;
+        } else {
+            ConnectionSchemeCache::runPendingInit(init);
+        }
     }
 
     #! Returns @ref True if the current thread runs the initialization of the scheme and a change of the scheme ended
@@ -1007,6 +1072,8 @@ public class ConnectionSchemeCache {
         *hash<ConnectionSchemeInfo> removed = remove cache{scheme};
         remove reg_serial{scheme};
         if (had_pending || removed) {
+            # the cache is no longer certified as fully loaded (see getLoadAll())
+            load_all = False;
             ++registry_revision;
         }
         return removed;
@@ -1774,6 +1841,8 @@ public class ConnectionSchemeCache {
             remove cache{scheme};
             remove reg_serial{scheme};
             ConnectionSchemeCache::changeEndsRun(scheme);
+            # the cache is no longer certified as fully loaded (see getLoadAll())
+            load_all = False;
             ++registry_revision;
         }
     }

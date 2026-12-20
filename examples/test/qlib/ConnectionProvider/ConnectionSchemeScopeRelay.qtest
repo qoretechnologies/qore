@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ConnectionProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class ConnectionSchemeScopeRelayTest
+
+#! restricted code cannot open a scope of rollback closures through a function of ConnectionProvider that calls code
+#! that its caller gives (qore#9062)
+/** ConnectionSchemeCache::publishStableRegistrySnapshot() calls the publisher that its caller gives and returns its
+    result.  A call reference to DataProvider::ImplicitModuleTransaction::keepRegistrations() given as the publisher
+    made the module's code the immediate caller, which was what the scope checked, so sandboxed code (of a default
+    sandbox and of a sandbox with an uncontrolled API policy) and code restricted from process control opened and kept
+    a scope on the host's thread: the host's rollback of its own savepoint was refused, a closure of the sandbox ran in
+    the host's later rollback, and the sandbox's closures were recorded without bound.  The scope is opened only with
+    the token that the module's %Program was given in its initialization, which no relay can give.  The token itself
+    cannot be taken through such a relay either: DataProvider::ImplicitModuleTransaction::registerScopeOwner() answers
+    only the first call of a %Program, and ConnectionSchemeCache::initScopeOwner() gives its caller nothing.
+
+    Each case runs a child process in which the module is a library module (its directory is in the module path) or a
+    module that the host loads from a path that it prepended (the directory is not in the module path); the child runs
+    the rows of every kind of restricted code.
+*/
+class ConnectionSchemeScopeRelayTest inherits QUnit::Test {
+    private {
+        string qlib_dir;
+        string exec_mode_flag;
+
+        #! the kinds of restricted code
+        const Kinds = ("default", "uncontrolled", "po-no-proc-only");
+
+        #! the output of the scope child for each kind
+        const ScopeExpected = "grab: DATA-PROVIDER-REGISTRATION-DENIED
+host rollback(sp0): ok
+host closure runs: 1
+host rollback(sp1): ok
+sandbox closures run: 0
+closures recorded from 1000 adds of the sandbox: 0
+";
+
+        #! the output of the token child for each kind; a call reference to savepoint() cannot be parsed by code
+        #! restricted from process control
+        const TokenExpected = "relay registerScopeOwner: False
+relay initScopeOwner: False
+relay savepoint: DATA-PROVIDER-REGISTRATION-DENIED
+lookup after the relays: True
+";
+
+        #! the child's code; the arguments are the module path directive of the mode and the code of the rows
+        const ChildSource = "%%modern
+%%no-child-restrictions
+%s
+%%requires ConnectionProvider
+%%requires DataProvider
+
+Program sub restricted(string kind, string src) {
+    int po = PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS;
+    if (kind == \"po-no-proc-only\") {
+        po |= PO_NO_PROCESS_CONTROL;
+    }
+    Program p(po);
+    if (kind != \"po-no-proc-only\") {
+        SandboxManager sm();
+        if (kind == \"uncontrolled\") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        p.setSandboxManager(sm);
+    }
+    p.parse(\"%%modern\\n%%requires ConnectionProvider\\n%%requires DataProvider\\n\" + src, kind);
+    return p;
+}
+
+%s
+";
+
+        #! the rows of the scope child: the sandbox tries to open and keep a scope through the relay on the host's
+        #! thread, while the host has a savepoint open, as in a module load
+        const ScopeRows = "
+const Source = \"
+our *object held;
+our *int sandbox_runs;
+auto sub grab() {
+    try {
+        int r = ConnectionSchemeCache::getRegistryRevision();
+        held = ConnectionSchemeCache::publishStableRegistrySnapshot(r,
+            \\\\ImplicitModuleTransaction::keepRegistrations());
+        return exists held ? held.className() : \\\"none\\\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+sub add_one() {
+    ImplicitModuleTransaction::add(sub () { ++sandbox_runs; });
+}
+int sub runs() {
+    return sandbox_runs ?? 0;
+}
+sub release() {
+    remove held;
+}
+\";
+foreach string kind in (ARGV) {
+    printf(\"== %s\\n\", kind);
+    Program p = restricted(kind, Source);
+    int host_runs = 0;
+    int sp0 = ImplicitModuleTransaction::savepoint();
+    ImplicitModuleTransaction::add(sub () { ++host_runs; });
+    printf(\"grab: %s\\n\", p.callFunction(\"grab\"));
+    try {
+        ImplicitModuleTransaction::rollback(sp0);
+        printf(\"host rollback(sp0): ok\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"host rollback(sp0): %s\\n\", ex.err);
+    }
+    printf(\"host closure runs: %d\\n\", host_runs);
+    int sp1 = ImplicitModuleTransaction::savepoint();
+    p.callFunction(\"add_one\");
+    try {
+        ImplicitModuleTransaction::rollback(sp1);
+        printf(\"host rollback(sp1): ok\\n\");
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"host rollback(sp1): %s\\n\", ex.err);
+    }
+    printf(\"sandbox closures run: %d\\n\", p.callFunction(\"runs\"));
+    int before = ImplicitModuleTransaction::savepoint();
+    map p.callFunction(\"add_one\"), xrange(1000);
+    int after = ImplicitModuleTransaction::savepoint();
+    printf(\"closures recorded from 1000 adds of the sandbox: %d\\n\", after - before);
+    ImplicitModuleTransaction::commit(before);
+    p.callFunction(\"release\");
+}
+";
+
+        #! the rows of the token child: the sandbox tries to take a token through the relay
+        const TokenRows = "
+const Source = \"
+auto sub relay(string what) {
+    try {
+        int r = ConnectionSchemeCache::getRegistryRevision();
+        auto v;
+        switch (what) {
+            case \\\"registerScopeOwner\\\":
+                v = ConnectionSchemeCache::publishStableRegistrySnapshot(r,
+                    \\\\ImplicitModuleTransaction::registerScopeOwner());
+                break;
+            case \\\"initScopeOwner\\\":
+                v = ConnectionSchemeCache::publishStableRegistrySnapshot(r,
+                    \\\\ConnectionSchemeCache::initScopeOwner());
+                break;
+        }
+        return exists v;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+auto sub lookup(string scheme) {
+    try {
+        return exists ConnectionSchemeCache::getScheme(scheme);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+\";
+const SavepointSource = \"
+auto sub relay_savepoint() {
+    try {
+        int r = ConnectionSchemeCache::getRegistryRevision();
+        return ConnectionSchemeCache::publishStableRegistrySnapshot(r, \\\\ImplicitModuleTransaction::savepoint());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+\";
+foreach string kind in (ARGV) {
+    printf(\"== %s\\n\", kind);
+    Program p = restricted(kind, Source + (kind == \"po-no-proc-only\" ? \"\" : SavepointSource));
+    printf(\"relay registerScopeOwner: %y\\n\", p.callFunction(\"relay\", \"registerScopeOwner\"));
+    printf(\"relay initScopeOwner: %y\\n\", p.callFunction(\"relay\", \"initScopeOwner\"));
+    if (kind != \"po-no-proc-only\") {
+        printf(\"relay savepoint: %s\\n\", p.callFunction(\"relay_savepoint\"));
+    }
+    # the module still opens its scopes: the host's pending initialization runs for the restricted code's lookup
+    string scheme = \"relay-\" + kind;
+    ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+        ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+    });
+    auto res = p.callFunction(\"lookup\", scheme);
+    printf(\"lookup after the relays: %y\\n\", res === True && inlist(scheme, ConnectionSchemeCache::listSchemes())
+        ? True : res);
+}
+";
+    }
+
+    constructor() : Test("ConnectionSchemeScopeRelayTest", "1.0", \ARGV) {
+        qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
+        *string mode = TestInterpreter::exec_mode(get_script_path());
+        exec_mode_flag = exists mode ? "--exec-mode=" + shellQuote(mode) : "";
+
+        foreach string load_mode in (("library", "prepend")) {
+            addTestCase(load_mode + ": restricted code cannot open or keep a scope through a call reference that a "
+                "function of ConnectionProvider calls", bindCase(load_mode, "scope"));
+            addTestCase(load_mode + ": restricted code cannot take the token of the scopes through a call reference "
+                "that a function of ConnectionProvider calls", bindCase(load_mode, "token"));
+        }
+        set_return_value(main());
+    }
+
+    #! returns the call of a case, with its arguments bound when the case is added
+    private code bindCase(string load_mode, string rows) {
+        return sub () { childTest(load_mode, rows); };
+    }
+
+    #! runs the child of the rows in a mode
+    /** @param mode \c library: the directory of the modules is in \c QORE_MODULE_DIR; \c prepend: it is not, and the
+        child prepends it with \c %%prepend-module-path
+        @param rows \c scope or \c token
+    */
+    private childTest(string mode, string rows) {
+        TmpDir dir("qore-9062-relay-");
+        list<string> path = select (ENV.QORE_MODULE_DIR ?? "").split(":"), $1 && normalize_dir($1) != qlib_dir;
+        string directive;
+        if (mode == "library") {
+            unshift path, qlib_dir;
+            directive = "";
+        } else {
+            directive = sprintf("%%prepend-module-path %s", qlib_dir);
+        }
+        string script_path = dir.path + "/child.q";
+        writeFile(script_path, sprintf(ChildSource, directive, rows == "scope" ? ScopeRows : TokenRows));
+        string out_path = dir.path + "/out.txt";
+        string err_path = dir.path + "/err.txt";
+        string cmd = sprintf("env QORE_MODULE_DIR=%s %s --enable-debug %s %s %s > %s 2> %s < /dev/null",
+            shellQuote(path.join(":")), shellQuote(TestInterpreter::qore_interpreter()), exec_mode_flag,
+            shellQuote(script_path), (map shellQuote($1), Kinds).join(" "), shellQuote(out_path),
+            shellQuote(err_path));
+        int rc = system(cmd);
+        string out = ReadOnlyFile::readTextFile(out_path) ?? "";
+        string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
+        assertEq(0, rc, sprintf("%s %s: the child ends normally: %s", mode, rows, err));
+        string expected;
+        foreach string kind in (Kinds) {
+            expected += "== " + kind + "\n";
+            if (rows == "scope") {
+                expected += ScopeExpected;
+            } else if (kind == "po-no-proc-only") {
+                expected += (select TokenExpected.split("\n"), $1 && $1 !~ /^relay savepoint:/).join("\n") + "\n";
+            } else {
+                expected += TokenExpected;
+            }
+        }
+        assertEq(expected, out, sprintf("%s %s: the child's results; stderr: %s", mode, rows, err));
+    }
+
+    private static writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}

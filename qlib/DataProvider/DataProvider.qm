@@ -2026,6 +2026,27 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the errors that the data providers and pipelines log, and the records of the debug log of a pipeline, are
       masked, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the savepoints of @ref DataProvider::ImplicitModuleTransaction "ImplicitModuleTransaction" raise
+      \c DATA-PROVIDER-REGISTRATION-DENIED for code that a sandbox governs, so that it cannot remove or keep the
+      host's registrations through them; the initialization of a pending connection scheme that a lookup of such
+      code, or of code restricted from process control, runs registers in a scope of the new
+      @ref DataProvider::ImplicitModuleTransaction::keepRegistrations() "keepRegistrations()", which only the
+      \c ConnectionProvider module may open, wherever it was loaded from, with the token that the new
+      @ref DataProvider::ImplicitModuleTransaction::registerScopeOwner() "registerScopeOwner()" gives it, also for
+      any lookup outside a module load, which the new
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()" tells; the scope ends
+      when the object that it returns is released, also with a cancellation or interrupt pending (see
+      @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+      9062</a>)
+    - @ref DataProvider::ImplicitModuleTransaction::add() "ImplicitModuleTransaction::add()" records no closure,
+      outside a scope, that restricted code adds or that module code adds while serving code restricted from process
+      control, so that no such closure runs in the host's rollback
+      (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - the pending app registrations that trusted code made and that run on the thread of a reader outside a module
+      load, or on the catalog worker, leave no rollback closure on the thread, so that its death with an exception
+      does not remove the apps for the whole process (see
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold
@@ -2167,9 +2188,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs: the
       host loads the modules that its sandboxes use; for such code, the bulk loads of factories and types
       (@ref DataProvider::DataProvider::registerKnownFactories() "registerKnownFactories()" and the others) raise
-      \c DATA-PROVIDER-REGISTRATION-DENIED, and a lookup of a factory or an action whose module is not loaded
-      raises \c PROVIDER-ERROR (see @ref sandbox_process_wide_registries;
-      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      \c DATA-PROVIDER-REGISTRATION-DENIED, and for a factory whose module is not loaded
+      @ref DataProvider::DataProvider::getFactoryEx() "getFactoryEx()" raises \c PROVIDER-ERROR, while
+      @ref DataProvider::DataProvider::getFactory() "getFactory()" returns no value (see
+      @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+      9062</a>)
     - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
       itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
       @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)

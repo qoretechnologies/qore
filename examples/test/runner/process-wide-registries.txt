@@ -245,6 +245,7 @@ gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::r
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInitFor  # runs a pending initialization in the scope of keepRegistrations() for a sandboxed or process-control-restricted caller, or any caller outside a module load (qore#9062)
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runPendingInit
 gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted
@@ -461,6 +462,8 @@ entry data-only qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setOrReplaceType
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
+gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
+gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
 gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed

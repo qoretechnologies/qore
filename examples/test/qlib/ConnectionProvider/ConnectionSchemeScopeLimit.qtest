@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+
+%exec-class ConnectionSchemeScopeLimitTest
+
+#! the memory the rows' initializations keep, which exceeds the sandbox's limit
+our *string scope_limit_big;
+
+#! a sandbox limit that is exceeded while the host's pending initialization runs for a lookup of sandboxed code does
+#! not leave the scope of the run's rollback closures open (qore#9062)
+/** Unlike a cancellation or an interrupt, a sandbox limit is not deferred in the destructor of a trusted class (see
+    @ref cancel_destructors), so only the absence of a check point at the end of the scope keeps it from raising
+    there.  The initialization registers its scheme and then keeps more memory than the sandbox's call may use,
+    without a check point; the limit is raised at the first check point after the end of the scope, which must have
+    discarded the run's closures.  On a thread of the host that opened a savepoint and registered a scheme of its own,
+    the host's rollback must then not be refused, and must remove only the host's own scheme.
+*/
+class ConnectionSchemeScopeLimitTest inherits QUnit::Test {
+    private {
+        #! the sandbox's memory limit
+        const MemoryLimit = 16 * 1024 * 1024;
+
+        #! the bound of a row's wait for its thread (a bound, not a wait: the thread ends)
+        const Timeout = 300s;
+
+        #! the sandboxed code
+        const Source = "%modern
+%requires ConnectionProvider
+string sub look(string scheme) {
+    try {
+        ConnectionSchemeCache::getScheme(scheme);
+        return \"returned\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+int sub look_tid(string scheme) {
+    return background sub () {
+        ConnectionSchemeCache::getScheme(scheme);
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}
+";
+    }
+
+    constructor() : Test("ConnectionSchemeScopeLimitTest", "1.0", \ARGV) {
+        addTestCase("a sandbox's memory limit exceeded in the host's initialization run on a thread of the host leaves "
+            "no scope open, and the host's rollback removes only its own scheme", \hostThreadTest());
+        addTestCase("a sandbox's memory limit exceeded in the host's initialization run on a thread of the sandbox "
+            "leaves the scheme registered when the thread ends with an exception", \ownThreadTest());
+        set_return_value(main());
+    }
+
+    #! the sandboxed code is called on a thread of the host, in a savepoint of the host
+    hostThreadTest() {
+        string scheme = pend("host");
+        string host_scheme = scheme + "-own";
+        Program p = sandbox();
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                int host_sp = ImplicitModuleTransaction::savepoint();
+                ConnectionSchemeCache::registerScheme(host_scheme, HttpConnection::ConnectionScheme);
+                r.call = p.callFunction("look", scheme);
+                remove scope_limit_big;
+                try {
+                    ImplicitModuleTransaction::rollback(host_sp);
+                    r.rollback = "rolled back";
+                } catch (hash<ExceptionInfo> ex) {
+                    r.rollback = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                r.host_scheme = inlist(host_scheme, ConnectionSchemeCache::listSchemes());
+                r.registered = inlist(scheme, ConnectionSchemeCache::listSchemes());
+                # no closure is left on the thread: a new savepoint is at the start of the list
+                r.left = ImplicitModuleTransaction::savepoint() - host_sp;
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            remove scope_limit_big;
+            q.push(r);
+        }();
+        *hash<auto> r = q.get(Timeout);
+        if (!exists r) {
+            fail("the host's thread does not report");
+            return;
+        }
+        assertEq(NOTHING, r.err, "the host's calls raise no error");
+        assertEq("returned", r.call, "the sandbox's lookup returns");
+        assertEq("rolled back", r.rollback, "the host's rollback is not refused");
+        assertFalse(r.host_scheme, "the host's rollback removes the host's own scheme");
+        assertTrue(r.registered, "the scheme that the initialization registered stays registered");
+        assertEq(0, r.left, "no rollback closure is left on the host's thread");
+    }
+
+    #! the sandboxed code looks the scheme up on a thread of its own, which ends with an exception
+    ownThreadTest() {
+        string scheme = pend("own");
+        Program p = sandbox();
+        assertTrue(thread_join(p.callFunction("look_tid", scheme), Timeout), "the sandbox's thread ends");
+        remove scope_limit_big;
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+            "the scheme that the initialization registered stays registered");
+    }
+
+    #! registers a pending scheme whose initialization registers it and then exceeds the sandbox's memory limit
+    private string pend(string thread) {
+        string scheme = "scope-limit-" + thread + "-" + get_random_string(8).lwr();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+            # 1 MiB doubled 5 times, with no check point: 32 MiB, twice the limit
+            string s = strmul("x", 1024 * 1024);
+            s += s;
+            s += s;
+            s += s;
+            s += s;
+            s += s;
+            scope_limit_big = s;
+        });
+        return scheme;
+    }
+
+    #! a Program that a sandbox with a memory limit governs
+    private static Program sandbox() {
+        SandboxManager sm();
+        sm.setMemoryLimit(MemoryLimit);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandbox");
+        return p;
+    }
+}
