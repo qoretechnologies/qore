@@ -12,7 +12,6 @@ ConnectionProvider::AbstractConnection method checkLentNetworkTarget(string url,
 ConnectionProvider::AbstractConnection method checkLentTarget()
 ConnectionProvider::AbstractConnection method getAsyncImpl(bool connect = True, *hash<auto> rtopts)
 ConnectionProvider::AbstractConnection method getConnectionDomainsImpl()
-ConnectionProvider::AbstractConnection method getCreatorProgramId()
 ConnectionProvider::AbstractConnection method getCredentialHeaderNames()
 ConnectionProvider::AbstractConnection method getDataProviderConstructorOptionsImpl()
 ConnectionProvider::AbstractConnection method getDataProviderImpl(string subtype, *hash<auto> constructor_options)

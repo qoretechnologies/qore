@@ -68,8 +68,9 @@ class OwnCookieJarIdentityTest inherits QUnit::Test {
         p.setSandboxManager(sm);
         p.parse(BorrowerCode, "borrower");
 
-        # the manager's own jar is refused to the restricted borrower
-        assertEq("PERMISSION-DENIED", p.callFunction("addCookies", mgr), "the manager's jar is refused");
+        # the manager's own jar sends the host's cookies for the restricted borrower too: a lent manager gives the
+        # borrower what it holds (Option C), and the borrower cannot change the jar (it gets a copy of it)
+        assertEq("sid=SECRET", p.callFunction("addCookies", mgr), "the manager's jar sends its cookies");
         # the borrower's own jar, whose class claims the identity of the manager's jar, is the borrower's
         assertEq("own=1", p.callFunction("addCookies", mgr, get_object_unique_hash(own)),
             "a jar that claims the identity of the manager's jar is the borrower's own");
