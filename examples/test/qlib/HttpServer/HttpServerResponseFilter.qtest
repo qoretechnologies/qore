@@ -289,6 +289,36 @@ class FilterTestSocketReplyHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A trusted handler that restricts its sends after starting the response (qore#9572)
+class FilterTestStreamEndHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue results();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<auto> hi = cx."header-info";
+        hash<auto> h = {"content-type": "text/plain"};
+        s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200, h);
+        call_object_method(s, "restrictResponseSends");
+        try {
+            s.submitQuicStreamData(hi.session_id, hi.stream_id, binary("data"), False);
+            results.push("sent");
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+        # The result of the call itself is independent of when the I/O thread runs.
+        code send = hi.send_stream_data;
+        try {
+            send(binary(), True);
+            results.push("queued FIN");
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+        return <HttpResponseInfo>{"code": 200, "reply_sent": True, "streaming": True};
+    }
+}
+
 #! A handler that answers with a protocol upgrade and records why the upgrade was abandoned
 class FilterTestUpgradeHandler inherits AbstractHttpRequestHandler {
     public {
@@ -825,6 +855,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             \testInlineRace());
         addTestCase("a filter set while a tenant's handler sends its response refuses the rest of it",
             \testTenantSocketMidResponse());
+        addTestCase("a refused send prevents the raw stream end before reset", \testRefusedStreamEnd());
         addTestCase("a filter set while a tenant's handler streams on HTTP/2 or HTTP/3 resets its stream",
             \testTenantStreamMidResponse());
         addTestCase("reply_sent of a tenant's handler whose send was refused gets an error response",
@@ -844,6 +875,26 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         addTestCase("a tenant's event stream handed over without a filter sends nothing once a filter is set",
             \testTenantUnfilteredStreamThenFilter());
         set_return_value(main());
+    }
+
+    testRefusedStreamEnd() {
+        # HTTP/3 supplies send_stream_data on a regular request. HTTP/2 supplies it only on extended CONNECT.
+        FilterTestStreamEndHandler handler();
+        HttpServer hs = newServer(handler, "h3");
+        hs.setResponseFilter(refuseAll());
+        hash<auto> t = protoStart(hs, "h3");
+        on_exit hs.stopImmediate();
+        on_exit t.mgr.closeAll();
+        *hash<ExceptionInfo> error;
+        try {
+            t.mgr.request(t.url, "GET", "/end", {"Accept": "*/*"});
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        assertEq("HTTP3-HANDLER-SOCKET-ERROR", handler.results.get(Timeout), "the socket refused the send");
+        assertEq("HTTP-STREAM-RESET", handler.results.get(Timeout), "no FIN was queued");
+        assertEq("HTTPCLIENT-REQUEST-ERROR", error.err, "the request failed");
+        assertRegex("^QUIC-STREAM-RESET", error.desc, "the stream was reset");
     }
 
     private HttpServer newServer(AbstractHttpRequestHandler handler, *string name) {
