@@ -1,0 +1,403 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PrivateInternalSelfCallTest
+
+#! In-class calls and call references find the caller's own private:internal methods only (qore#9307)
+/** In new-style code (allow-bare-refs), a bare call foo(), a call self.foo() and a call reference \foo() in a method
+    resolve the method at parse time in the class of the caller (qore_class_private::parseFindSelfMethod()).  A
+    private:internal method is visible only in its own class: the caller's own one is found before a public method of
+    the name of a parent class, and a child class never finds a private:internal method of its parent.
+
+    A class-qualified call that names the caller's own class (C::foo()) and the self calls of old-style code ($.foo(),
+    C::$.foo(), \$.foo()) find the caller's own private:internal methods the same way; a call that names another
+    class, such as a parent class, never finds a private:internal method of that class.
+*/
+class PrivateInternalSelfCallTest inherits QUnit::Test {
+    constructor() : QUnit::Test("PrivateInternalSelfCallTest", "1.0", \ARGV) {
+        addTestCase("in-class calls find the caller's own private:internal methods", \ownMethods());
+        addTestCase("the caller's own private:internal methods are found before a parent's public methods",
+            \ownOverParent());
+        addTestCase("call references find the caller's own private:internal methods", \callReferences());
+        addTestCase("a child class never finds a private:internal method of its parent", \parentHidden());
+        addTestCase("class-qualified calls of the caller's own class find its private:internal methods",
+            \qualifiedOwn());
+        addTestCase("class-qualified calls of the caller's own class never dispatch to a parent's method",
+            \qualifiedOverParent());
+        addTestCase("class-qualified calls of another class never find its private:internal methods",
+            \qualifiedOtherHidden());
+        addTestCase("class-qualified calls that name a parent never find the caller's private:internal methods",
+            \qualifiedParentNotOwn());
+        addTestCase("class-qualified calls of the caller's own class are not virtual", \qualifiedOwnNotVirtual());
+        addTestCase("the special methods are never called by a class-qualified call", \qualifiedSpecialMethods());
+        addTestCase("old-style self calls find the caller's own private:internal methods", \oldStyleOwn());
+        addTestCase("old-style self calls find the caller's own private:internal methods before a parent's",
+            \oldStyleOverParent());
+        addTestCase("old-style self calls never find a private:internal method of a parent", \oldStyleParentHidden());
+        set_return_value(main());
+    }
+
+    #! parses and runs the source in a Program of its own; returns the result of run()
+    private static auto runSource(string src, string label) {
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.parse(src, label);
+        return p.callFunction("run");
+    }
+
+    #! parses and runs old-style source (no allow-bare-refs) in a Program of its own; returns the result of run()
+    /** The Program would take allow-bare-refs from the %modern code of this test, so the source sets %old-style
+    */
+    private static auto runOldSource(string src, string label) {
+        Program p(PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.parse("%old-style\n" + src, label);
+        return p.callFunction("run");
+    }
+
+    #! returns the description of the parse exception that the source raises
+    /** with \a old_style, the source is parsed as old-style code, as by runOldSource(); \a err is the expected
+        exception code
+    */
+    private string parseError(string src, string label, bool old_style = False, string err = "PARSE-EXCEPTION") {
+        try {
+            Program p(old_style ? PO_STRICT_ARGS | PO_REQUIRE_TYPES : PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+            p.parse(old_style ? "%old-style\n" + src : src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label + ": exception");
+            return ex.desc;
+        }
+        fail(label + ": the source parsed");
+        return "";
+    }
+
+    ownMethods() {
+        string src = "class C {
+    private:internal int foo() { return 1; }
+    private:internal static int sfoo() { return 2; }
+    int viaBare() { return foo(); }
+    int viaSelf() { return self.foo(); }
+    int viaStatic() { return sfoo(); }
+}
+list<int> sub run() { C c(); return (c.viaBare(), c.viaSelf(), c.viaStatic()); }
+";
+        assertEq((1, 1, 2), runSource(src, "own-methods"));
+    }
+
+    ownOverParent() {
+        string src = "class B {
+    int foo() { return 10; }
+    static int sfoo() { return 11; }
+}
+class Ch inherits B {
+    private:internal int foo() { return 20; }
+    private:internal static int sfoo() { return 21; }
+    int viaBare() { return foo(); }
+    int viaSelf() { return self.foo(); }
+    int viaStatic() { return sfoo(); }
+}
+list<int> sub run() { Ch c(); return (c.viaBare(), c.viaSelf(), c.viaStatic(), c.foo()); }
+";
+        # a call from outside the class finds the public method of the parent
+        assertEq((20, 20, 21, 10), runSource(src, "own-over-parent"));
+    }
+
+    callReferences() {
+        string src = "class B {
+    int foo() { return 10; }
+    static int sfoo() { return 11; }
+}
+class Ch inherits B {
+    private:internal int foo() { return 20; }
+    private:internal static int sfoo() { return 21; }
+    int viaRef() { code c = \\foo(); return c(); }
+    int viaStaticRef() { code c = \\sfoo(); return c(); }
+}
+list<int> sub run() { Ch c(); return (c.viaRef(), c.viaStaticRef()); }
+";
+        assertEq((20, 21), runSource(src, "call-references"));
+    }
+
+    parentHidden() {
+        string call_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaBare() { return foo(); }
+}
+int sub run() { return (new Ch()).viaBare(); }
+";
+        assertRegex("function 'foo\\(\\)' cannot be found", parseError(call_src, "parent-hidden-call"));
+
+        string ref_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaRef() { code c = \\foo(); return c(); }
+}
+int sub run() { return (new Ch()).viaRef(); }
+";
+        assertRegex("reference to function 'foo\\(\\)' cannot be resolved", parseError(ref_src, "parent-hidden-ref"));
+    }
+
+    qualifiedOwn() {
+        # before qore#9307 was fixed, C::foo() raised "cannot resolve call 'C::foo()'"
+        string src = "class C {
+    private:internal int foo() { return 1; }
+    private:internal static int sfoo() { return 2; }
+    int viaQualified() { return C::foo(); }
+    int viaQualifiedStatic() { return C::sfoo(); }
+    static int viaStaticQualified() { return C::sfoo(); }
+    int viaQualifiedRef() { code c = \\C::foo(); return c(); }
+}
+list<int> sub run() {
+    C c();
+    return (c.viaQualified(), c.viaQualifiedStatic(), C::viaStaticQualified(), c.viaQualifiedRef());
+}
+";
+        assertEq((1, 2, 2, 1), runSource(src, "qualified-own"));
+    }
+
+    qualifiedOverParent() {
+        # before qore#9307 was fixed, Ch::foo() called the public method of the parent B silently
+        string src = "class B {
+    string foo() { return \"B\"; }
+}
+class Ch inherits B {
+    private:internal string foo() { return \"Ch\"; }
+    string viaOwn() { return Ch::foo(); }
+    string viaParent() { return B::foo(); }
+    string viaOwnRef() { code c = \\Ch::foo(); return c(); }
+    string viaParentRef() { code c = \\B::foo(); return c(); }
+}
+list<string> sub run() { Ch c(); return (c.viaOwn(), c.viaParent(), c.viaOwnRef(), c.viaParentRef(), c.foo()); }
+";
+        # a call naming the parent class still calls the parent's method, and a call from outside the class finds
+        # the public method of the parent
+        assertEq(("Ch", "B", "Ch", "B", "B"), runSource(src, "qualified-over-parent"));
+    }
+
+    qualifiedOtherHidden() {
+        string parent_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaParent() { return B::foo(); }
+}
+int sub run() { return (new Ch()).viaParent(); }
+";
+        assertRegex("cannot resolve call 'B::foo\\(\\)'", parseError(parent_src, "qualified-parent-hidden"));
+
+        # the private:internal method of the parent is not one of the child's own methods
+        string child_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaChild() { return Ch::foo(); }
+}
+int sub run() { return (new Ch()).viaChild(); }
+";
+        assertRegex("cannot resolve call 'Ch::foo\\(\\)'", parseError(child_src, "qualified-child-hidden"));
+
+        string other_src = "class C {
+    private:internal int foo() { return 1; }
+}
+class D {
+    int viaOther() { return C::foo(); }
+}
+int sub run() { return (new D()).viaOther(); }
+";
+        assertRegex("cannot resolve call 'C::foo\\(\\)'", parseError(other_src, "qualified-other-hidden"));
+    }
+
+    qualifiedParentNotOwn() {
+        # before this was fixed, B::foo() called Ch's private:internal foo() when Ch also has a static foo()
+        string normal_src = "class B {
+    string foo() { return \"B\"; }
+}
+class Ch inherits B {
+    static string foo(int x) { return \"Ch static\"; }
+    private:internal string foo() { return \"Ch\"; }
+    string viaOwn() { return Ch::foo(); }
+    string viaParent() { return B::foo(); }
+}
+list<string> sub run() { Ch c(); return (c.viaOwn(), c.viaParent()); }
+";
+        assertEq(("Ch", "B"), runSource(normal_src, "qualified-parent-not-own-normal"));
+
+        # before this was fixed, Parent::label() called Base's private:internal static label()
+        string static_src = "class Parent {
+    static string label() { return \"Parent\"; }
+}
+class Other {
+    static string label() { return \"Other\"; }
+}
+class Base inherits Parent {
+    private:internal static string label() { return \"Base\"; }
+    static string viaOwnStatic() { return Base::label(); }
+    static string viaParentStatic() { return Parent::label(); }
+    static string viaOtherStatic() { return Other::label(); }
+    # a call that names a class that inherits the caller's own class binds to the caller's own private:internal
+    # static method (qore#7456)
+    static string viaChildStatic() { return Child::label(); }
+    string viaParent() { return Parent::label(); }
+    string viaParentRef() { code c = \\Parent::label(); return c(); }
+}
+class Child inherits Base {
+    static string label() { return \"Child\"; }
+}
+list<string> sub run() {
+    Base b();
+    return (Base::viaOwnStatic(), Base::viaParentStatic(), Base::viaOtherStatic(), Base::viaChildStatic(),
+        b.viaParent(), b.viaParentRef());
+}
+";
+        assertEq(("Base", "Parent", "Other", "Base", "Parent", "Parent"),
+            runSource(static_src, "qualified-parent-not-own-static"));
+    }
+
+    qualifiedOwnNotVirtual() {
+        # Ch::foo() and the old-style self calls of Ch call Ch's private:internal foo() also on an object of a class
+        # that inherits Ch and declares its own foo(), and also from a closure
+        string src = "class B {
+    string foo() { return \"B\"; }
+}
+class Ch inherits B {
+    private:internal string foo() { return \"Ch\"; }
+    string viaOwn() { return Ch::foo(); }
+    string viaClosure() { code f = string sub () { return Ch::foo(); }; return f(); }
+}
+class GC inherits Ch {
+    string foo() { return \"GC\"; }
+}
+list<string> sub run() { GC g(); return (g.viaOwn(), g.viaClosure(), g.foo()); }
+";
+        assertEq(("Ch", "Ch", "GC"), runSource(src, "qualified-own-not-virtual"));
+
+        string old_src = "class B {
+    string foo() { return \"B\"; }
+}
+class Ch inherits B {
+    private:internal string foo() { return \"Ch\"; }
+    string viaSelf() { return $.foo(); }
+}
+class GC inherits Ch {
+    string foo() { return \"GC\"; }
+}
+list<string> sub run() { my GC $g(); return ($g.viaSelf(), $g.foo()); }
+";
+        assertEq(("Ch", "GC"), runOldSource(old_src, "old-style-own-not-virtual"));
+    }
+
+    qualifiedSpecialMethods() {
+        string ctor_src = "class C {
+    private:internal constructor() {}
+    constructor(int x) {}
+    again() { C::constructor(); }
+}
+sub run() { C c(1); c.again(); }
+";
+        assertRegex("cannot resolve call 'C::constructor\\(\\)'", parseError(ctor_src, "qualified-constructor"));
+
+        string copy_src = "class C {
+    private:internal copy() {}
+    again() { C::copy(); }
+}
+sub run() { C c(); c.again(); }
+";
+        assertRegex("cannot resolve call 'C::copy\\(\\)'", parseError(copy_src, "qualified-copy"));
+
+        string ref_src = "class C {
+    private:internal constructor() {}
+    constructor(int x) {}
+    again() { code c = \\C::constructor(); c(); }
+}
+sub run() { C c(1); c.again(); }
+";
+        assertRegex("has no accessible method 'constructor'",
+            parseError(ref_src, "qualified-constructor-ref", False, "INVALID-METHOD"));
+
+        string old_src = "class C {
+    private:internal constructor() {}
+    constructor(int $x) {}
+    again() { $.constructor(); }
+}
+sub run() { my C $c(1); $c.again(); }
+";
+        assertRegex("explicit calls to constructor\\(\\) methods are not allowed",
+            parseError(old_src, "old-style-constructor", True));
+    }
+
+    oldStyleOwn() {
+        # before qore#9307 was fixed, $.foo() raised "no method C::foo() has been defined"
+        string src = "class C {
+    private:internal int foo() { return 1; }
+    private:internal static int sfoo() { return 2; }
+    int viaSelf() { return $.foo(); }
+    int viaQualifiedSelf() { return C::$.foo(); }
+    int viaStaticSelf() { return $.sfoo(); }
+    int viaRef() { my code $cr = \\$.foo(); return $cr(); }
+}
+list<int> sub run() { my C $c(); return ($c.viaSelf(), $c.viaQualifiedSelf(), $c.viaStaticSelf(), $c.viaRef()); }
+";
+        assertEq((1, 1, 2, 1), runOldSource(src, "old-style-own"));
+    }
+
+    oldStyleOverParent() {
+        string src = "class B {
+    string foo() { return \"B\"; }
+}
+class Ch inherits B {
+    private:internal string foo() { return \"Ch\"; }
+    string viaSelf() { return $.foo(); }
+    string viaQualifiedSelf() { return Ch::$.foo(); }
+    string viaParent() { return B::$.foo(); }
+    string viaRef() { my code $cr = \\$.foo(); return $cr(); }
+}
+list<string> sub run() {
+    my Ch $c();
+    return ($c.viaSelf(), $c.viaQualifiedSelf(), $c.viaParent(), $c.viaRef(), $c.foo());
+}
+";
+        assertEq(("Ch", "Ch", "B", "Ch", "B"), runOldSource(src, "old-style-over-parent"));
+    }
+
+    oldStyleParentHidden() {
+        string self_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaSelf() { return $.foo(); }
+}
+int sub run() { return (new Ch()).viaSelf(); }
+";
+        assertRegex("no method Ch::foo\\(\\) has been defined",
+            parseError(self_src, "old-style-parent-hidden", True));
+
+        string qualified_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaParent() { return B::$.foo(); }
+}
+int sub run() { return (new Ch()).viaParent(); }
+";
+        assertRegex("no method B::foo\\(\\) has been defined",
+            parseError(qualified_src, "old-style-qualified-parent-hidden", True));
+
+        string ref_src = "class B {
+    private:internal int foo() { return 10; }
+}
+class Ch inherits B {
+    int viaRef() { my code $cr = \\$.foo(); return $cr(); }
+}
+int sub run() { return (new Ch()).viaRef(); }
+";
+        assertRegex("no method Ch::foo\\(\\) has been defined",
+            parseError(ref_src, "old-style-parent-hidden-ref", True));
+    }
+}

@@ -2060,6 +2060,12 @@
     selecting those variants as a call in that code does, instead of the public variant of the object's class's method
     (<a href="https://github.com/qoretechnologies/qore/issues/7456">issue 7456</a>).
 
+    @par Calls of the Caller's Own Class Select Its private:internal Method
+    In the code of a class, <tt>C::m()</tt> naming the class itself and old-style <tt>$.m()</tt> now call the class's
+    own \c private:internal method instead of a parent class's method of the name or failing to resolve, and a call
+    that names another class never calls it (see @ref private_methods;
+    <a href="https://github.com/qoretechnologies/qore/issues/9307">issue 9307</a>).
+
     @par Choosing a Raw Datasource Target
     The @ref sandbox_raw_datasources "raw datasource policy" governs whether sandboxed code can choose a connection
     target. A disallowed target setter or an attempt to open a target chosen without permission raises
