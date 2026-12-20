@@ -43,6 +43,14 @@ extern QoreClass* QC_ABSTRACTDATASOURCE;
 
     This class does not differentiate between executing select statements, stored procedures, functions, or other SQL code; the transaction lock for Datasource objects and a dedicated connection for DatasourcePool objects is allocated to the object when the connection is necessary, and it is not automatically released by this class. The transaction lock or connection must be manually released by calling SQLStatement::commit() or SQLStatement::rollback() (or the methods with the same name in the parent Datasource or DatasourcePool object).
 
+    A statement executed while its Datasource, or the connection of its DatasourcePool, is not in a transaction and
+    autocommit is not enabled starts the transaction with the driver, as Datasource::exec() does: everything up to
+    the commit or rollback, the statement included, is one server transaction, so a rollback undoes it and a
+    savepoint can be set in it.  With autocommit enabled, no transaction is started.  Before %Qore 3.0, a driver whose
+    server needs an explicit \c BEGIN (\c pgsql) ran the statement, and every later operation up to the commit or
+    rollback, with the server's autocommit, so a rollback undid nothing and a savepoint was refused
+    (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
     Here is an example executing a select statement:
     @code{.py}
 {

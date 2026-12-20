@@ -613,21 +613,36 @@ int QoreSQLStatement::exec(const QoreListNode* args, ExceptionSink* xsink) {
 }
 
 //! mutation observer admission point for a prepared statement execution
-/** @return 0 to continue; -1 if the observer rejected the operation, in which case the statement
-    must not be executed
+/** Also starts the transaction that the statement's execution puts the datasource in: statementExecuted() marks the
+    datasource as in a transaction, so a statement executed outside one starts it with the driver's begin method, as
+    Datasource::exec() does; without it, a driver whose server needs an explicit begin (PostgreSQL) ran the statement,
+    and every later operation of the "transaction", with autocommit, so a rollback undid nothing and a savepoint was
+    refused (qore#9562)
+
+    @param begin starts the transaction: Datasource::beginImplicitTransaction() of the statement's datasource, which
+    only the statement (a friend of Datasource) can call
+
+    @return 0 to continue; -1 if the observer rejected the operation or the transaction could not be started, in which
+    case the statement must not be executed
 
     @note prepared statements carry exactly the same declaration as any other operation, because the
     declaration is read from the shared per-datasource mutation context and never from the statement
 */
-static int stmt_mutation_pre(qore_ds_private* dsp, int stmt_class, ExceptionSink* xsink) {
+template <typename B>
+static int stmt_mutation_pre(qore_ds_private* dsp, int stmt_class, B begin, ExceptionSink* xsink) {
     if (dsp->observes(stmt_class == SQL_STMT_CLASS_READ ? SQL_MUTATION_MASK_READ : SQL_MUTATION_MASK_EXEC)) {
         SqlMutationEvent ev(SQL_MUTATION_EVENT_PRE_EXEC, stmt_class);
         if (dsp->dispatchMutationEvent(ev, xsink)) {
             return -1;
         }
     }
-    if (dsp->getMutationCtx() && !dsp->inTransaction()) {
-        dsp->dispatchMutationTxBegin(xsink);
+    if (!dsp->inTransaction()) {
+        if (!dsp->getAutoCommit() && begin(xsink)) {
+            return -1;
+        }
+        if (dsp->getMutationCtx()) {
+            dsp->dispatchMutationTxBegin(xsink);
+        }
     }
     return 0;
 }
@@ -655,7 +670,9 @@ static void stmt_mutation_post(qore_ds_private* dsp, int stmt_class, int rc, Exc
 int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {
     qore_ds_private* dsp = priv->ds->priv;
 
-    if (stmt_mutation_pre(dsp, SQL_STMT_CLASS_STMT_EXEC, xsink)) {
+    // only the statement, a friend of Datasource, can start the implicit transaction
+    auto begin = [this] (ExceptionSink* xs) { return priv->ds->beginImplicitTransaction(xs); };
+    if (stmt_mutation_pre(dsp, SQL_STMT_CLASS_STMT_EXEC, begin, xsink)) {
         return -1;
     }
 
@@ -685,7 +702,9 @@ int QoreSQLStatement::execIntern(DBActionHelper& dba, ExceptionSink* xsink) {
 int QoreSQLStatement::execDescribeIntern(DBActionHelper& dba, ExceptionSink* xsink) {
     qore_ds_private* dsp = priv->ds->priv;
 
-    if (stmt_mutation_pre(dsp, SQL_STMT_CLASS_READ, xsink)) {
+    // only the statement, a friend of Datasource, can start the implicit transaction
+    auto begin = [this] (ExceptionSink* xs) { return priv->ds->beginImplicitTransaction(xs); };
+    if (stmt_mutation_pre(dsp, SQL_STMT_CLASS_READ, begin, xsink)) {
         return -1;
     }
 
