@@ -39,6 +39,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <algorithm>
 #include <chrono>
@@ -838,18 +839,23 @@ RObject::~RObject() {
    }
 }
 
-void RRegion::deref(RRegion* r) {
-    // iterative, as a chain of regions depending on each other can be long
-    std::vector<RRegion*> todo;
-    todo.push_back(r);
-    while (!todo.empty()) {
-        RRegion* x = todo.back();
-        todo.pop_back();
-        if (x->refs.fetch_sub(1, std::memory_order_acq_rel) != 1) {
-            continue;
-        }
+void RRegion::deref(RRegion* r) noexcept {
+    if (!r || r->refs.fetch_sub(1, std::memory_order_acq_rel) != 1) {
+        return;
+    }
+    // Iterative and allocation-free: once a region's reference count reaches 0, this thread owns it exclusively, so
+    // it can be threaded through the intrusive deref_next list without heap allocation or unbounded recursion
+    // (qore#9057).
+    RRegion* head = r;
+    r->deref_next = nullptr;
+    while (head) {
+        RRegion* x = head;
+        head = x->deref_next;
         for (RRegion* d : x->deps) {
-            todo.push_back(d);
+            if (d->refs.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                d->deref_next = head;
+                head = d;
+            }
         }
         for (RObject* o : x->closed_deps) {
             o->tDeref();
@@ -857,6 +863,7 @@ void RRegion::deref(RRegion* r) {
         delete x;
     }
 }
+static_assert(noexcept(RRegion::deref(nullptr)), "RRegion::deref() must be noexcept");
 
 // the lock bit of RObject::region_word; see RObject::invalidateRegion()
 static RRegion* region_lock(std::atomic<uintptr_t>& word) {
@@ -927,11 +934,39 @@ RSetDerefHelper::~RSetDerefHelper() {
     releaseDecision();
 }
 
-bool RSetDerefHelper::recordDecision(RSet& rs, RObject& initiator) {
+bool RSetDerefHelper::recordDecision(RSet& rs, RObject& initiator, bool* alloc_failed) {
     assert(!decided);
     bool retain = rs.nodeCount() > 0;
-    // value-initialized: the entry after the last one recorded has neither a member nor a node
-    decided = new DecidedValue[rs.size() + rs.nodeCount() + 1]();
+    // pre-allocate all storage before mutating any member's collect_pending/tRef or any node's weak ref so an OOM
+    // leaves shared state untouched and never escapes a noexcept destructor path (qore#9057); retry once immediately
+    // on transient OOM so the last external release collects an unreachable cycle without needing another deref
+    for (int oom_attempt = 0; ; ++oom_attempt) {
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            // value-initialized: the entry after the last one recorded has neither a member nor a node
+            decided = new DecidedValue[rs.size() + rs.nodeCount() + 1]();
+            if (retain) {
+                assert(objects.empty());
+#ifdef DEBUG
+                qore_dbg_dgc_alloc_fail_point();
+#endif
+                objects.reserve(rs.size());
+            }
+            break;
+        } catch (const std::bad_alloc&) {
+            delete[] decided;
+            decided = nullptr;
+            if (oom_attempt == 0) {
+                continue;
+            }
+            if (alloc_failed) {
+                *alloc_failed = true;
+            }
+            return false;
+        }
+    }
     size_t n = 0;
     for (RObject* member : rs) {
         if (member == &initiator) {
@@ -973,9 +1008,8 @@ bool RSetDerefHelper::recordDecision(RSet& rs, RObject& initiator) {
         // the other members are retained until the initiator has been deleted (see RSet::canDelete()); the retention
         // is part of the count with which the collection is decided.  A dereference that decides again after
         // abandoning a collection still retains the members of the first decision, whose retention is a reference
-        // from outside the set, so no second decision can reach this point while they are retained
-        assert(objects.empty());
-        objects.reserve(rs.size());
+        // from outside the set, so no second decision can reach this point while they are retained; objects was
+        // pre-reserved above, so add() cannot throw here
         for (DecidedValue* d = decided; d->obj || d->node; ++d) {
             if (d->obj) {
                 add(d->obj);
@@ -1190,9 +1224,20 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         if (object_delete_state.destructor_depth > object_delete_loop->destructor_depth) {
             elided += QoreElidedStackHelper::getStackUsedSince(object_delete_loop->pos);
         }
-        object_delete_loop->stack.back().push_back(DeferredObjectDelete{this, elided, {}});
-        cleanup.take(object_delete_loop->stack.back().back().retained);
-        return;
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            object_delete_loop->stack.back().push_back(DeferredObjectDelete{this, elided, {}});
+            cleanup.take(object_delete_loop->stack.back().back().retained);
+            return;
+        } catch (const std::bad_alloc&) {
+            // object is already marked destroying with its deletion reference taken; cannot abandon it, so fall back
+            // to direct deletion without letting std::bad_alloc escape a destructor path (qore#9057)
+            ObjectDeleteDepthHelper dh(state);
+            deleteNow(xsink);
+            return;
+        }
     }
 
     // a thread's stack may be much smaller than a chain of objects and closures, so this deletion starts a loop that
@@ -1200,9 +1245,19 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
     // elided for it
     ObjectDeleteLoop loop;
     deferred_delete_stack_t& stack = loop.stack;
-    stack.emplace_back();
-    stack.back().push_back(DeferredObjectDelete{this, 0, {}});
-    cleanup.take(stack.back().back().retained);
+    try {
+#ifdef DEBUG
+        qore_dbg_dgc_alloc_fail_point();
+#endif
+        stack.emplace_back();
+        stack.back().push_back(DeferredObjectDelete{this, 0, {}});
+        cleanup.take(stack.back().back().retained);
+    } catch (const std::bad_alloc&) {
+        stack.clear();
+        ObjectDeleteDepthHelper dh(state);
+        deleteNow(xsink);
+        return;
+    }
 
     ObjectDeleteLoopHelper lh(&loop);
     while (!stack.empty()) {
@@ -1215,7 +1270,14 @@ void RObject::deleteOrDefer(ExceptionSink* xsink, RSetDerefHelper& cleanup) {
         // the objects and variables deferred while deleting this one are deleted next; an empty last queue is
         // reused, so that a chain takes one queue however long it is
         if (!stack.back().empty()) {
-            stack.emplace_back();
+            try {
+#ifdef DEBUG
+                qore_dbg_dgc_alloc_fail_point();
+#endif
+                stack.emplace_back();
+            } catch (const std::bad_alloc&) {
+                // reuse stack.back() on OOM rather than letting std::bad_alloc escape (qore#9057)
+            }
         }
         // stack checks account for the frames of the recursion that the deferral replaced, so that a destructor
         // recursing without end raises STACK-LIMIT-EXCEEDED as it would have without the deferral
@@ -2125,6 +2187,31 @@ RObject* erase_node_watch(std::unordered_map<const AbstractQoreNode*, NodeWatch>
     return rep;
 }
 
+// Allocation-free intrusive retry list for objects whose DGC scan, decision, or watch registration failed due to
+// persistent OOM (protected by node_watch_lock; qore#9057)
+RObject* dgc_retry_head = nullptr;
+thread_local bool draining_dgc_retry = false;
+
+void qore_dgc_enqueue_retry_locked(RObject* obj) noexcept {
+    assert(obj);
+    if (obj->dgc_retry_queued) {
+        return;
+    }
+    obj->dgc_retry_queued = true;
+    obj->dgc_retry_next = dgc_retry_head;
+    dgc_retry_head = obj;
+    obj->tRef();
+    qore_dgc_retry_count.fetch_add(1, std::memory_order_release);
+    // Also bump qore_dgc_node_watch_count so AbstractQoreNode::deref() on a watchable container enters
+    // qore_dgc_node_dereferenced() and drains this retry list even when node_watches.emplace() failed
+    qore_dgc_node_watch_count.fetch_add(1, std::memory_order_release);
+}
+
+void qore_dgc_enqueue_retry(RObject* obj) noexcept {
+    std::lock_guard<std::mutex> al(node_watch_lock);
+    qore_dgc_enqueue_retry_locked(obj);
+}
+
 //! Watches a node of a recursive set that has references from outside the set
 /** Called with the set's read lock held.
 */
@@ -2140,10 +2227,19 @@ void qore_dgc_watch_node(AbstractQoreNode* n, const RSet* rs, RObject* rep, int 
             // the node's previous set has been replaced without being invalidated
             old_rep = erase_node_watch(i);
         }
-        rep->tRef();
-        node_watches.emplace(n, NodeWatch{rs, rep, internal});
-        ++node_watch_buckets[node_watch_bucket(n)];
-        ++qore_dgc_node_watch_count;
+        try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            node_watches.emplace(n, NodeWatch{rs, rep, internal});
+            rep->tRef();
+            ++node_watch_buckets[node_watch_bucket(n)];
+            ++qore_dgc_node_watch_count;
+        } catch (const std::bad_alloc&) {
+            // cannot install node watch on OOM; enqueue rep on the allocation-free intrusive retry list so the
+            // external node release triggers qore_dgc_node_dereferenced() and drains/rechecks rep (qore#9057)
+            qore_dgc_enqueue_retry_locked(rep);
+        }
     }
     if (old_rep) {
         old_rep->tDeref();
@@ -2213,8 +2309,51 @@ void qore_dgc_node_weak_deref(AbstractQoreNode* n) {
 }
 
 std::atomic<unsigned> qore_dgc_node_watch_count{0};
+std::atomic<size_t> qore_dgc_retry_count{0};
+
+void qore_dgc_drain_retry_list(ExceptionSink* xsink) {
+    if (!qore_dgc_retry_count.load(std::memory_order_acquire) || draining_dgc_retry) {
+        return;
+    }
+    draining_dgc_retry = true;
+    ON_BLOCK_EXIT([&]() { draining_dgc_retry = false; });
+
+    size_t budget = qore_dgc_retry_count.load(std::memory_order_acquire);
+    while (budget--) {
+        RObject* o = nullptr;
+        {
+            std::lock_guard<std::mutex> al(node_watch_lock);
+            if (!dgc_retry_head) {
+                break;
+            }
+            o = dgc_retry_head;
+            dgc_retry_head = o->dgc_retry_next;
+            o->dgc_retry_next = nullptr;
+            o->dgc_retry_queued = false;
+            qore_dgc_retry_count.fetch_sub(1, std::memory_order_release);
+            qore_dgc_node_watch_count.fetch_sub(1, std::memory_order_release);
+        }
+        bool valid = false;
+        int r = o->references.load(std::memory_order_relaxed);
+        while (r > 0) {
+            if (o->references.compare_exchange_weak(r, r + 1, std::memory_order_acq_rel,
+                    std::memory_order_relaxed)) {
+                valid = true;
+                break;
+            }
+        }
+        if (valid) {
+            ExceptionSink tmp;
+            o->releaseCycleReference(xsink ? xsink : &tmp);
+        }
+        o->tDeref();
+    }
+}
 
 void qore_dgc_node_dereferenced(AbstractQoreNode* n, ExceptionSink* xsink) {
+    if (qore_dgc_retry_count.load(std::memory_order_acquire)) {
+        qore_dgc_drain_retry_list(xsink);
+    }
     // the node is only accessed if it is watched, as the caller no longer holds a reference to it
     if (!node_watch_buckets[node_watch_bucket(n)].load(std::memory_order_relaxed)) {
         return;
@@ -2279,8 +2418,11 @@ void RSet::clearClosed() {
 
 void RSet::addNode(AbstractQoreNode* n, int internal) {
     assert(!acnt);
-    qore_dgc_node_weak_ref(n);
+#ifdef DEBUG
+    qore_dbg_dgc_alloc_fail_point();
+#endif
     nodes.push_back(SetNode{n, internal});
+    qore_dgc_node_weak_ref(n);
 }
 
 void RSet::releaseNodes() {
@@ -2499,7 +2641,14 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
     // it makes the collection (RSetDerefHelper::referencedSinceDecision(), qore#7556).  With nodes, the members are
     // also retained before the set's weak references are dropped; the initiating object is already protected by its
     // dereference helper.  Cleanup runs outside the r-section and rset locks, after its destructor.
-    if (!cleanup.recordDecision(*this, initiator)) {
+    bool alloc_failed = false;
+    if (!cleanup.recordDecision(*this, initiator, &alloc_failed)) {
+        if (alloc_failed) {
+            // Persistent OOM: leave this valid set in place and enqueue initiator on the allocation-free intrusive
+            // retry list so a later dereference, node release, or cleanup collects the cycle (qore#9057)
+            qore_dgc_enqueue_retry(&initiator);
+            return 0;
+        }
         return -1;
     }
     invalidateIntern();
@@ -2599,8 +2748,11 @@ bool RSetHelper::checkNode(AbstractQoreNode* n) {
     assert(current >= 0);
     // a value held already cannot have been freed and replaced by another at the same address
     if (hold_edges && held.insert(n).second) {
-        n->ref();
+#ifdef DEBUG
+        qore_dbg_dgc_alloc_fail_point();
+#endif
         held_nodes.push_back(n);
+        n->ref();
     }
     edges.push_back(ScanEdge{current, -1, n, kind});
     return false;
@@ -2616,18 +2768,17 @@ bool RSetHelper::checkNode(RObject& robj) {
     int comp = -1;
     RRegion* r = robj.getRegionRef(comp);
     if (r) {
+        ON_BLOCK_EXIT(RRegion::deref, r);
         bool skip = !(r == root_region && comp == root_region_comp) && regionCurrent(r);
         if (skip) {
             printd(QRO_LVL, "RSetHelper::checkNode() obj %p '%s' is in current closed region %p; not entering it\n",
                 &robj, robj.getName(), r);
             // region_memo holds a reference to the region
             region_edges.emplace_back(current, r);
-            RRegion::deref(r);
             // the component holding the edge references a node outside it, so it is not closed
             nodes[current].refs_skipped = true;
             return false;
         }
-        RRegion::deref(r);
     }
     // Nothing in a closed recursive set references a node outside that set, so the set cannot become part of a
     // larger cycle and the scan does not enter it: the reference is recorded as leaving the scanned graph, which
@@ -2640,13 +2791,19 @@ bool RSetHelper::checkNode(RObject& robj) {
         // the component is not closed, but can be part of a closed region as long as this object stays in a
         // closed set; see RRegion::closed_deps
         nodes[current].refs_skipped = true;
-        robj.tRef();
+#ifdef DEBUG
+        qore_dbg_dgc_alloc_fail_point();
+#endif
         closed_edges.emplace_back(current, &robj);
+        robj.tRef();
         return false;
     }
     if (hold_edges && held.insert(&robj).second) {
-        robj.tRef();
+#ifdef DEBUG
+        qore_dbg_dgc_alloc_fail_point();
+#endif
         held_objects.push_back(&robj);
+        robj.tRef();
     }
     edges.push_back(ScanEdge{current, -1, &robj, NodeKind::Object});
     return false;
@@ -2686,13 +2843,28 @@ int RSetHelper::getNode(void* ptr, NodeKind kind, bool& lock_error) {
         lock_error = true;
         return -1;
     }
+    bool locked_here = false;
     if (!had_lock) {
         inccnt();
+        locked_here = true;
     }
+    // if an allocation throws before this object is recorded in nodes, release the rsection acquired above so
+    // rollback() sees a balanced lcnt (qore#9057)
+    ON_BLOCK_EXIT([&]() {
+        if (locked_here) {
+            if (shared) {
+                obj.rml.rSectionUnlockShared();
+            } else {
+                obj.rml.rSectionUnlock();
+            }
+            deccnt();
+        }
+    });
 
     // do not scan invalid objects or objects being deleted
     if (!obj.isValid()) {
-        if (!had_lock) {
+        if (locked_here) {
+            locked_here = false;
             if (shared) {
                 obj.rml.rSectionUnlockShared();
             } else {
@@ -2706,12 +2878,14 @@ int RSetHelper::getNode(void* ptr, NodeKind kind, bool& lock_error) {
 
 #ifdef DEBUG
     ++scan_object_count;
+    qore_dbg_dgc_alloc_fail_point();
 #endif
     int id = static_cast<int>(nodes.size());
     nodes.emplace_back(ptr, kind);
     ScanNode& n = nodes.back();
     n.unlock = !had_lock;
     n.unlock_shared = shared;
+    locked_here = false;
     // an object that cannot reference other objects is not part of any cycle
     n.leaf = !obj.needsScan(true);
     // an object whose private data container can be changed without a scan cannot be part of a closed set
@@ -3105,14 +3279,27 @@ bool RSetHelper::removeInvalidate(RSet* ors, int tid) {
         return false;
     }
 
-    // get a list of objects to be invalidated
+    // get a list of objects to be invalidated; release any locks not yet transferred to tr_out if an allocation throws
+    // (qore#9057)
     rvec_t rovec;
+    size_t transferred = 0;
+    ON_BLOCK_EXIT([&]() {
+        for (size_t i = transferred; i < rovec.size(); ++i) {
+            rovec[i]->rml.rSectionUnlock();
+            deccnt();
+        }
+    });
 
     {
         QoreAutoRWReadLocker al(ors->rwl);
 
         if (!ors->active())
             return false;
+
+#ifdef DEBUG
+        qore_dbg_dgc_alloc_fail_point();
+#endif
+        rovec.reserve(ors->size());
 
         // first grab all rsection locks
         for (rset_t::iterator ri = ors->begin(), re = ors->end(); ri != re; ++ri) {
@@ -3128,11 +3315,7 @@ bool RSetHelper::removeInvalidate(RSet* ors, int tid) {
                 retry_notified = true;
                 wait_on = (*ri)->getName() ? (*ri)->getName() : "<unknown>";
 
-                // release other rsection locks
-                for (unsigned i = 0; i < rovec.size(); ++i) {
-                    rovec[i]->rml.rSectionUnlock();
-                    deccnt();
-                }
+                // ON_BLOCK_EXIT releases all rsection locks in rovec
                 return true;
             }
             inccnt();
@@ -3154,7 +3337,11 @@ bool RSetHelper::removeInvalidate(RSet* ors, int tid) {
     for (unsigned i = 0; i < rovec.size(); ++i) {
         assert(rovec[i]->rml.hasRSectionLock());
         assert(rovec[i]->rset.load(std::memory_order_relaxed) == ors);
+#ifdef DEBUG
+        qore_dbg_dgc_alloc_fail_point();
+#endif
         tr_out.insert(rovec[i]);
+        transferred = i + 1;
     }
 
     return false;
@@ -3299,89 +3486,112 @@ RSetHelper::RSetHelper(RObject& obj, ExceptionSink* xsink, const QoreRemovedValu
     }
     ScanRunHelper run(scan_id);
 
-    while (true) {
-        if (scan(obj)) {
-            // The retry below only makes progress because it waits until the scan this pass collided with
-            // completes, or until the owner of the lock this pass could not take releases it.  A pass abandoned
-            // without registering either has nothing to wait for, so this loop would spin at 100% CPU forever,
-            // walking the graph from scratch every time, producing no output and never completing - a shape that
-            // is indistinguishable from a slow compile from outside the process.
-            assert(retry_notified);
+    for (int oom_attempt = 0; ; ++oom_attempt) {
+        try {
+            while (true) {
+                if (scan(obj)) {
+                    // The retry below only makes progress because it waits until the scan this pass collided with
+                    // completes, or until the owner of the lock this pass could not take releases it.  A pass abandoned
+                    // without registering either has nothing to wait for, so this loop would spin at 100% CPU forever,
+                    // walking the graph from scratch every time, producing no output and never completing - a shape that
+                    // is indistinguishable from a slow compile from outside the process.
+                    assert(retry_notified);
 #ifdef DEBUG
-            ++rset_restart_count;
+                    ++rset_restart_count;
 #endif
-            ++abandoned;
-            uint64_t pass_nodes = nodes.size();
-            rollback();
-            sah.restarted();
-            if (notifier.owner_vanished) {
-                // the lock is held by a thread that does not exist in this child of fork(), which never releases it
-                // nor completes its scan: waiting would never end, and retrying would collide again at once
-                // (qore#8345).  Nothing was committed, so the graph is not collectable; see failed().
-                printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) '%s' is held by TID %d, which does not "
-                    "exist in this process; the scan fails\n", this, &obj, obj.getName(), wait_on.c_str(),
-                    notifier.owner_tid);
-                notifier.owner_vanished = false;
-                scan_failed = true;
-                sah.setOutcome(ScanOutcome::Failed);
-                return;
-            }
-            // wait for foreign transaction to finish if necessary; the wait is registered while it lasts, so that a
-            // thread parked here can be traced to the object and the thread it waits for
-            {
-                uint64_t wait_start = sah.enabled() ? scan_acct_now_ns() : 0;
-                bool scan_wait = notifier.owner_scan != 0;
-                ScanWaitHelper swh(obj, wait_on, notifier.owner_tid, scan_wait, abandoned, pass_nodes);
-                if (scan_wait) {
-                    // The pass collided with another scan: wait until that scan has completed, not until it
-                    // releases the rsection, which it also does when it rolls back to wait in turn.  A scan
-                    // that waited for the release restarted beside the scan it collided with, and scans of one
-                    // graph from different roots that kept doing that never completed.  The wait is not made
-                    // when it would close a cycle; the scans of the cycle wait and hold nothing, so this one
-                    // starts over at once.
-                    wait_scan_complete(notifier.owner_tid, notifier.owner_scan, scan_id);
-                } else {
-                    // The lock is held by something other than a scan, which can be waiting for a thread that
-                    // waits for this scan, so the scans waiting for this one stop waiting meanwhile, and this
-                    // scan gives up its scan lock, which that holder can be waiting for too; the scan lock is
-                    // taken again before the generation is checked below, so a scan of this object made
-                    // meanwhile is used
-                    ScanReleaseWaitHelper rwh;
-                    RScanReleaseHelper rrh(rsh);
-                    notifier.wait();
+                    ++abandoned;
+                    uint64_t pass_nodes = nodes.size();
+                    rollback();
+                    sah.restarted();
+                    if (notifier.owner_vanished) {
+                        // the lock is held by a thread that does not exist in this child of fork(), which never releases it
+                        // nor completes its scan: waiting would never end, and retrying would collide again at once
+                        // (qore#8345).  Nothing was committed, so the graph is not collectable; see failed().
+                        printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) '%s' is held by TID %d, which does not "
+                            "exist in this process; the scan fails\n", this, &obj, obj.getName(), wait_on.c_str(),
+                            notifier.owner_tid);
+                        notifier.owner_vanished = false;
+                        scan_failed = true;
+                        sah.setOutcome(ScanOutcome::Failed);
+                        return;
+                    }
+                    // wait for foreign transaction to finish if necessary; the wait is registered while it lasts, so that a
+                    // thread parked here can be traced to the object and the thread it waits for
+                    {
+                        uint64_t wait_start = sah.enabled() ? scan_acct_now_ns() : 0;
+                        bool scan_wait = notifier.owner_scan != 0;
+                        ScanWaitHelper swh(obj, wait_on, notifier.owner_tid, scan_wait, abandoned, pass_nodes);
+                        if (scan_wait) {
+                            // The pass collided with another scan: wait until that scan has completed, not until it
+                            // releases the rsection, which it also does when it rolls back to wait in turn.  A scan
+                            // that waited for the release restarted beside the scan it collided with, and scans of one
+                            // graph from different roots that kept doing that never completed.  The wait is not made
+                            // when it would close a cycle; the scans of the cycle wait and hold nothing, so this one
+                            // starts over at once.
+                            wait_scan_complete(notifier.owner_tid, notifier.owner_scan, scan_id);
+                        } else {
+                            // The lock is held by something other than a scan, which can be waiting for a thread that
+                            // waits for this scan, so the scans waiting for this one stop waiting meanwhile, and this
+                            // scan gives up its scan lock, which that holder can be waiting for too; the scan lock is
+                            // taken again before the generation is checked below, so a scan of this object made
+                            // meanwhile is used
+                            ScanReleaseWaitHelper rwh;
+                            RScanReleaseHelper rrh(rsh);
+                            notifier.wait();
+                        }
+                        if (sah.enabled()) {
+                            sah.addWait(scan_acct_now_ns() - wait_start);
+                        }
+                    }
+
+                    if (!rsh.needScan()) {
+                        printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) TRANSACTION COMPLETE IN ANOTHER THREAD\n",
+                            this, &obj, obj.getName());
+                        sah.setOutcome(ScanOutcome::Already);
+                        scan_skipped = true;
+                        return;
+                    }
+                    printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) RESTARTING TRANSACTION: %d\n", this, &obj,
+                        obj.getName(), obj.rcycle.load());
+                    continue;
                 }
-                if (sah.enabled()) {
-                    sah.addWait(scan_acct_now_ns() - wait_start);
+
+                if (need_exclusive) {
+                    // the pass in shared mode found a recursive set that it has to change; nothing was changed, so
+                    // the scan simply starts over with the rsections it needs for that
+                    printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) RESTARTING WITH EXCLUSIVE RSECTIONS\n",
+                        this, &obj, obj.getName());
+                    rollback(false);
+                    exclusive = true;
+                    sah.restartedExclusive();
+                    continue;
                 }
+
+                break;
             }
 
-            if (!rsh.needScan()) {
-                printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) TRANSACTION COMPLETE IN ANOTHER THREAD\n",
-                    this, &obj, obj.getName());
-                sah.setOutcome(ScanOutcome::Already);
-                scan_skipped = true;
-                return;
-            }
-            printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) RESTARTING TRANSACTION: %d\n", this, &obj,
-                obj.getName(), obj.rcycle.load());
-            continue;
-        }
-
-        if (need_exclusive) {
-            // the pass in shared mode found a recursive set that it has to change; nothing was changed, so
-            // the scan simply starts over with the rsections it needs for that
-            printd(QRO_LVL, "RSetHelper::RSetHelper() this: %p (%p: %s) RESTARTING WITH EXCLUSIVE RSECTIONS\n",
-                this, &obj, obj.getName());
+            commit();
+            break;
+        } catch (const std::bad_alloc&) {
+            // release every rsection and scan resource cleanly without letting std::bad_alloc escape a noexcept
+            // destructor path (qore#9057)
             rollback(false);
-            exclusive = true;
-            sah.restartedExclusive();
-            continue;
+            if (oom_attempt == 0) {
+                // Retry once immediately on transient OOM so the last external release collects an unreachable cycle
+                continue;
+            }
+            // Persistent OOM: mark a deferred scan due on obj and enqueue obj on the allocation-free intrusive retry
+            // list so a later dereference, node release, or cleanup collects the cycle when memory returns
+            {
+                AutoLocker al(obj.rlck);
+                obj.deferred_scan = true;
+            }
+            qore_dgc_enqueue_retry(&obj);
+            scan_failed = true;
+            sah.setOutcome(ScanOutcome::Failed);
+            return;
         }
-
-        break;
     }
-
-    commit();
 
     // record what this scan had to do, so the next scan started here picks the mode that fits
     obj.scan_wrote.store(changed, std::memory_order_relaxed);
@@ -3430,10 +3640,10 @@ bool RSetHelper::regionCurrent(RRegion* r) {
     // missed by a region recorded as current below; see RRegion::invalidations
     uint64_t gen = RRegion::invalidations.load(std::memory_order_seq_cst);
     unsigned epoch = RSet::untracked_edge_epoch.load(std::memory_order_seq_cst);
-    // records a decision; the memo takes its own reference
+    // records a decision; the memo takes its own reference (insert before ref so OOM does not leak x)
     auto decide = [&](RRegion* x, bool current) {
-        x->ref();
         region_memo.emplace(x, current ? 1 : 0);
+        x->ref();
         if (current) {
             x->current_at.store(gen, std::memory_order_release);
         }
@@ -3562,9 +3772,17 @@ void RSetHelper::assignRegions() {
     }
 
     RRegion* region = nullptr;
+    ON_BLOCK_EXIT([&]() {
+        if (region) {
+            RRegion::deref(region);
+        }
+    });
     if (any) {
         for (const ScanNode& n : nodes) {
             if (n.kind == NodeKind::Object && sealed[n.component]) {
+#ifdef DEBUG
+                qore_dbg_dgc_alloc_fail_point();
+#endif
                 region = new RRegion(scan_epoch);
                 break;
             }
@@ -3575,15 +3793,15 @@ void RSetHelper::assignRegions() {
         std::unordered_set<RRegion*> deps;
         for (auto& e : region_edges) {
             if (sealed[nodes[e.first].component] && deps.insert(e.second).second) {
-                e.second->ref();
                 region->deps.push_back(e.second);
+                e.second->ref();
             }
         }
         std::unordered_set<RObject*> closed_deps;
         for (auto& e : closed_edges) {
             if (sealed[nodes[e.first].component] && closed_deps.insert(e.second).second) {
-                e.second->tRef();
                 region->closed_deps.push_back(e.second);
+                e.second->tRef();
             }
         }
     }
@@ -3610,7 +3828,6 @@ void RSetHelper::assignRegions() {
                 break;
             }
         }
-        RRegion::deref(region);
     }
 }
 
@@ -3694,6 +3911,56 @@ void RSetHelper::commit() {
         return;
     }
 
+    // Perform all commit allocations BEFORE invalidating any old rset, unlocking any tr_out rsection, or calling
+    // setRSet(), so an OOM here leaves shared state intact and lets rollback() unlock every rsection cleanly
+    // (qore#9057).
+#ifdef DEBUG
+    qore_dbg_dgc_alloc_fail_point();
+#endif
+    recheck_objects.reserve(recheck_objects.size() + tr_out.size());
+    newly_set.reserve(newly_set.size() + nodes.size());
+
+    // create a recursive set for each component with a cycle whose set is not already in place
+    std::vector<RSet*> rsets(component_size.size(), nullptr);
+    bool rsets_committed = false;
+    ON_BLOCK_EXIT([&]() {
+        if (!rsets_committed) {
+            for (RSet* rs : rsets) {
+                delete rs;
+            }
+        }
+    });
+    for (const ScanNode& n : nodes) {
+        if (n.kind != NodeKind::Object || !component_cyclic[n.component]
+            || component_unchanged[n.component]) {
+            continue;
+        }
+        RSet*& rs = rsets[n.component];
+        if (!rs) {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
+            rs = new RSet;
+            rs->setScanEpoch(scan_epoch);
+#ifdef DEBUG
+            ++rset_create_count;
+#endif
+        }
+        rs->insert(static_cast<RObject*>(n.ptr));
+    }
+    for (const ScanNode& n : nodes) {
+        if (n.kind == NodeKind::Object || !component_cyclic[n.component]
+            || component_unchanged[n.component]) {
+            continue;
+        }
+        // every component with a cycle has an object or closure-bound variable
+        assert(rsets[n.component]);
+        rsets[n.component]->addNode(static_cast<AbstractQoreNode*>(n.ptr), n.internal);
+    }
+
+    // All allocations have succeeded; from here on, commit performs no allocations and cannot throw.
+    rsets_committed = true;
+
     // invalidate rsets
     for (rs_set_t::iterator i = tr_invalidate.begin(), e = tr_invalidate.end(); i != e; ++i) {
         (*i)->invalidate();
@@ -3717,38 +3984,11 @@ void RSetHelper::commit() {
         if (!o->rrefs.load(std::memory_order_acquire)
                 && o->references.load(std::memory_order_acquire) <= o->rcount
                 && !(write_removed && write_removed->contains(o))) {
-            o->tRef();
             recheck_objects.push_back(o);
+            o->tRef();
         }
         o->rml.rSectionUnlock();
         deccnt();
-    }
-
-    // create a recursive set for each component with a cycle whose set is not already in place
-    std::vector<RSet*> rsets(component_size.size(), nullptr);
-    for (const ScanNode& n : nodes) {
-        if (n.kind != NodeKind::Object || !component_cyclic[n.component]
-            || component_unchanged[n.component]) {
-            continue;
-        }
-        RSet*& rs = rsets[n.component];
-        if (!rs) {
-            rs = new RSet;
-            rs->setScanEpoch(scan_epoch);
-#ifdef DEBUG
-            ++rset_create_count;
-#endif
-        }
-        rs->insert(static_cast<RObject*>(n.ptr));
-    }
-    for (const ScanNode& n : nodes) {
-        if (n.kind == NodeKind::Object || !component_cyclic[n.component]
-            || component_unchanged[n.component]) {
-            continue;
-        }
-        // every component with a cycle has an object or closure-bound variable
-        assert(rsets[n.component]);
-        rsets[n.component]->addNode(static_cast<AbstractQoreNode*>(n.ptr), n.internal);
     }
 
     // finalize graph - exit rsection

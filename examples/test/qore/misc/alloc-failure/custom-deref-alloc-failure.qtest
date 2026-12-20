@@ -1,0 +1,247 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore_object_private::customDeref() and the DGC helpers it calls (RSetDerefHelper::recordDecision(),
+# RSet::canDelete(), qore_dgc_watch_node(), RSetHelper scan/assignRegions/commit, RObject::deleteOrDefer()) must not
+# let std::bad_alloc escape from a noexcept destructor path (such as ~CodeContextHelperBase() -> endCall() ->
+# customDeref()) (qore#9057).  On allocation failure they roll back locks and references cleanly, defer/give up
+# without leaking or freeing early, and fall back to direct deletion when deferred deletion cannot allocate.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class CustomDerefAllocFailureTest
+
+class CycleNode {
+    public {
+        static int destroyed = 0;
+        *CycleNode peer;
+        *hash<auto> box;
+        *list<auto> items;
+        *CycleNode extra;
+        *code on_destroy;
+    }
+
+    destructor() {
+        ++destroyed;
+        if (on_destroy) {
+            code cb = remove on_destroy;
+            cb();
+        }
+    }
+
+    # Exercises ~CodeContextHelperBase() -> endCall() -> customDeref() on method return
+    nothing touch() {
+    }
+}
+
+class ChainNode {
+    public {
+        *ChainNode next;
+    }
+
+    destructor() {
+        ++CycleNode::destroyed;
+    }
+}
+
+class CustomDerefAllocFailureTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CustomDerefAllocFailureTest", "1.0", \ARGV) {
+        addTestCase("direct object cycle OOM during customDeref/endCall", \directCycleOomTest());
+        addTestCase("container-node cycle OOM (recordDecision retain + watch_node + scan + commit)",
+            \containerCycleOomTest());
+        addTestCase("closed-set and region OOM (closed_edges + removeInvalidate + assignRegions)",
+            \closedSetAndRegionOomTest());
+        addTestCase("region dependency chain cleanup OOM (allocation-free RRegion::deref)",
+            \regionChainCleanupOomTest());
+        addTestCase("deep object chain OOM during deleteOrDefer (C1 fallback)", \deferredDeleteChainOomTest());
+        addTestCase("re-entrant destructor OOM (nested customDeref)", \reentrantDestructorOomTest());
+        set_return_value(main());
+    }
+
+    private static armDgcFail(int n) {
+%ifdef QoreDebug
+        dbg_fail_allocation(n, -10);
+%endif
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only available in debug builds of the library");
+        }
+    }
+
+    #! Direct 2-object cycle: exercises scan, commit, recordDecision (A1), and endCall() -> customDeref()
+    directCycleOomTest() {
+        checkDebug();
+        for (int n = 1; n <= 35; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                *CycleNode a = new CycleNode();
+                *CycleNode b = new CycleNode();
+                a.peer = b;
+                b.peer = a;
+                armDgcFail(n);
+                on_exit armDgcFail(0);
+                a.touch();
+                remove b;
+                remove a;
+                armDgcFail(0);
+            }
+            assertEq(before + 2, CycleNode::destroyed, sprintf("direct cycle collected cleanly at n=%d", n));
+        }
+    }
+
+    #! Cycle through hash/list nodes: exercises held_nodes (B1), addNode, watch_node, recordDecision retain/reserve (A2)
+    containerCycleOomTest() {
+        checkDebug();
+        for (int n = 1; n <= 45; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                *CycleNode a = new CycleNode();
+                *CycleNode b = new CycleNode();
+                hash<auto> h = {"peer": b};
+                a.box = h;
+                b.items = (a,);
+                # trigger watch_node by keeping an external reference to h while dropping a and b
+                armDgcFail(n);
+                on_exit armDgcFail(0);
+                remove b;
+                remove a;
+                # drop h so qore_dgc_node_dereferenced() can fire while armed or right after
+                remove h;
+                armDgcFail(0);
+            }
+            assertEq(before + 2, CycleNode::destroyed, sprintf("container cycle collected cleanly at n=%d", n));
+        }
+    }
+
+    #! Closed cycle referenced by an outer cycle: exercises closed_edges (B2), removeInvalidate (B4), assignRegions (B5),
+    #! commit (B6)
+    closedSetAndRegionOomTest() {
+        checkDebug();
+        for (int n = 1; n <= 50; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                # inner closed cycle
+                *CycleNode c1 = new CycleNode();
+                *CycleNode c2 = new CycleNode();
+                c1.peer = c2;
+                c2.peer = c1;
+                # outer cycle referencing the inner closed cycle
+                *CycleNode o1 = new CycleNode();
+                *CycleNode o2 = new CycleNode();
+                o1.peer = o2;
+                o2.peer = o1;
+                o1.extra = c1;
+                # establish inner closed set first
+                remove c2;
+                remove c1;
+                # now arm OOM while modifying/dropping the outer cycle
+                armDgcFail(n);
+                on_exit armDgcFail(0);
+                o2.extra = o1;
+                remove o2;
+                remove o1;
+                armDgcFail(0);
+            }
+            assertEq(before + 4, CycleNode::destroyed, sprintf("closed+outer cycles collected cleanly at n=%d", n));
+        }
+    }
+
+    #! Multi-level region dependency chain (deps + closed_deps) torn down under OOM: exercises allocation-free
+    #! RRegion::deref() in RObject::~RObject(), RSetHelper::releaseRegionState(), and scope-guard unwinding
+    regionChainCleanupOomTest() {
+        checkDebug();
+        for (int n = 1; n <= 60; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                # Establish a closed cycle (closed_deps target)
+                *CycleNode c1 = new CycleNode();
+                *CycleNode c2 = new CycleNode();
+                c1.peer = c2;
+                c2.peer = c1;
+                # Build a chain of sealed regions r1 -> r2 -> r3 -> closed cycle, rooted from an outer cycle
+                *CycleNode r3 = new CycleNode();
+                r3.extra = c1;
+                remove c2;
+                remove c1;
+                *CycleNode r2 = new CycleNode();
+                r2.peer = r3;
+                *CycleNode r1 = new CycleNode();
+                r1.peer = r2;
+                *CycleNode root1 = new CycleNode();
+                *CycleNode root2 = new CycleNode();
+                root1.peer = root2;
+                root2.peer = root1;
+                root1.extra = r1;
+                # Trigger scans to populate regions at each level (r3, r2, r1)
+                remove r3;
+                remove r2;
+                remove r1;
+                # Arm OOM during outer cycle modification and full region dependency teardown
+                armDgcFail(n);
+                on_exit armDgcFail(0);
+                root2.extra = root1;
+                remove root2;
+                remove root1;
+                armDgcFail(0);
+            }
+            assertEq(before + 7, CycleNode::destroyed,
+                sprintf("region dependency chain collected cleanly at n=%d", n));
+        }
+    }
+
+    #! Deep chain (> QORE_OBJECT_DELETE_RECURSION_DEPTH = 64): exercises RObject::deleteOrDefer() (C1)
+    deferredDeleteChainOomTest() {
+        checkDebug();
+        const int Depth = 100;
+        for (int n = 1; n <= 20; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                *ChainNode head = new ChainNode();
+                ChainNode cur = head;
+                for (int i = 1; i < Depth; ++i) {
+                    ChainNode nxt = new ChainNode();
+                    cur.next = nxt;
+                    cur = nxt;
+                }
+                remove cur;
+                armDgcFail(n);
+                on_exit armDgcFail(0);
+                remove head;
+                armDgcFail(0);
+            }
+            assertEq(before + Depth, CycleNode::destroyed, sprintf("deep chain (%d nodes) deleted cleanly at n=%d", Depth, n));
+        }
+    }
+
+    #! Destructor re-entering customDeref() on an inner cycle while OOM is armed (site D)
+    reentrantDestructorOomTest() {
+        checkDebug();
+        for (int n = 1; n <= 30; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                *CycleNode outer = new CycleNode();
+                *CycleNode i1 = new CycleNode();
+                *CycleNode i2 = new CycleNode();
+                i1.peer = i2;
+                i2.peer = i1;
+                int fail_n = n;
+                outer.on_destroy = sub () {
+                    armDgcFail(fail_n);
+                    remove i2;
+                    remove i1;
+                    armDgcFail(0);
+                };
+                remove outer;
+                armDgcFail(0);
+            }
+            assertEq(before + 3, CycleNode::destroyed, sprintf("re-entrant destructor cycle collected cleanly at n=%d", n));
+        }
+    }
+}

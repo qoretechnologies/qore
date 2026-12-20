@@ -141,6 +141,19 @@ DLLLOCAL inline void qore_dbg_rt_helper_creation_fail_point() {
     }
 }
 
+//! Makes the \a n th DGC allocation in customDeref()/RSet/RSetHelper/RSetDerefHelper/deleteOrDefer() that follows in
+//! the current thread fail with std::bad_alloc (debug builds only; qore#9057); 0 disarms it
+DLLLOCAL void qore_dbg_fail_dgc_allocation(int64 n);
+//! true if the debug hook armed with qore_dbg_fail_dgc_allocation() makes this step fail
+DLLLOCAL bool qore_dbg_dgc_allocation_fails();
+//! a DGC allocation step that can fail: throws std::bad_alloc if the debug hook armed with
+//! qore_dbg_fail_dgc_allocation() makes it fail (qore#9057)
+DLLLOCAL inline void qore_dbg_dgc_alloc_fail_point() {
+    if (qore_dbg_dgc_allocation_fails()) {
+        throw std::bad_alloc();
+    }
+}
+
 //! Makes the \a n th allocation of a string's or a list's storage that follows in the current thread while an
 //! exception is constructed (see QoreDbgExceptionConstructionScope) fail with std::bad_alloc (debug builds only;
 //! qore#8452): the allocations of the code around the construction (the evaluation of the values of a throw, the
