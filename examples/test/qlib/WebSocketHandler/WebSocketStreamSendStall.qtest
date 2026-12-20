@@ -14,9 +14,10 @@
 #
 # A client that keeps taking a very little data is disconnected by the minimum rate (qore#7280), on HTTP/1.1 with a
 # real client that reads a little at a time, on HTTP/2 and HTTP/3 by the rate of its connection, which the listener
-# sets and which applies across the connection's streams instead of the handler's own rate (a handler's rate of 0
-# exempts its streams): a connection that takes nothing of the held stream is below a strict listener rate whatever
-# the handler's rate, and is not below a lax listener rate whatever the handler's rate
+# sets and which applies across the connection's streams instead of the handler's own rate: a connection that takes
+# nothing of the held stream is below a strict listener rate whatever the handler's rate, also 0, as the listener's
+# rate is a floor, and is not below a lax listener rate whatever the handler's rate.  The cases of the send timeout run
+# on a listener without a rate, where the handler's rate of 0 exempts the streams
 #
 # When a send of the frames queued before direct sends were enabled times out, the frames after it are dropped, not
 # sent on the stopped connection, where each waited for the send timeout and reported it (qore#7395).  Each case waits
@@ -221,6 +222,8 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
             addTestCase(sprintf("HTTP/%s: a client above its connection's minimum rate is not, whatever the handler's "
                 "rate", ver), \testAboveRate(), ver);
             addTestCase(sprintf("HTTP/%s: a minimum rate of 0 disables the check", ver), \testRateDisabled(), ver);
+            addTestCase(sprintf("HTTP/%s: a handler rate of 0 does not exempt its streams from the listener's rate",
+                ver), \testZeroHandlerRateKeepsFloor(), ver);
             addTestCase(sprintf("HTTP/%s: the handler's rate applies on a listener with a rate of 0", ver),
                 \testListenerZeroRate(), ver);
         }
@@ -318,7 +321,7 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
     private hash<auto> runSend(string ver, int progress_reads, *int use_port) {
         handler.progress_reads = progress_reads;
         WebSocketClient wsc(sub (*data msg) {}, {
-            "url": sprintf("wss://localhost:%d", use_port ?? port),
+            "url": sprintf("wss://localhost:%d", use_port ?? zero_port),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,
@@ -380,7 +383,7 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
     testBelowRate(string ver) {
         handler.setSendTimeout(HangGuard);
         handler.setSendMinRate(1, RateWindow);
-        hash<auto> r = runSend(ver, 100000);
+        hash<auto> r = runSend(ver, 100000, port);
         assertRegex("less than the minimum rate", r.msg, "the client was below the minimum rate");
         assertRegex("on its connection", r.msg, "of its connection");
         assertRegex("minimum rate of 1048576 bytes/s", r.msg, "the rate that decided is the connection's");
@@ -410,9 +413,25 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         assertNRegex("minimum rate", r.msg);
     }
 
+    #! a handler rate of 0 on a listener without a rate: the send ends for lack of progress, not for a rate
     testRateDisabled(string ver) {
         hash<auto> r = runSend(ver, 0);
         assertNRegex("minimum rate", r.msg);
+    }
+
+    #! a handler rate of 0 on a listener with a rate of 1 MiB/s: the listener's rate is a floor that the handler's
+    #! rate of 0 does not disable, and the connection that takes nothing of the held stream is below it (qore#7280)
+    /** Fail-first: before the floor, the handler's rate of 0 exempted the stream (getSendRateCheckMs() returned -1),
+        so the send was never checked and ended only for lack of progress after the case's simulated progress
+    */
+    testZeroHandlerRateKeepsFloor(string ver) {
+        handler.setSendTimeout(HangGuard);
+        handler.setSendMinRate(0, RateWindow);
+        hash<auto> r = runSend(ver, 100000, port);
+        assertRegex("less than the minimum rate of 1048576 bytes/s on its connection", r.msg,
+            "the listener's rate is enforced");
+        assertGe(RateWindowMs - 50, r.elapsed, "after a whole window");
+        assertLt(HangGuard, milliseconds(r.elapsed), "before the send timeout");
     }
 
     #! Connects a client without TLS, and asks for the messages; returns its socket
@@ -690,7 +709,7 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         # connection, and the third must be dropped
         handler.third_size = 1024;
         WebSocketClient wsc(sub (*data msg) {}, {
-            "url": sprintf("wss://localhost:%d", port),
+            "url": sprintf("wss://localhost:%d", zero_port),
             "http_version": ver,
             "ssl_verify_cert": False,
             "timeout": HangGuard,

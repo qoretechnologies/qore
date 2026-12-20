@@ -108,6 +108,8 @@ class TenantH3Handler inherits AbstractHttpRequestHandler {
                 try_it(sub () { s.submitQuicShutdown(own); })));
         }
         int victim = (hdr.path =~ x/victim=([0-9]+)/)[0].toInt();
+        # the connection's rate before the attempt to set its bounds (qore#7280)
+        int rate_before = s.getQuicSendMinRate(own);
         hash<string, string> r = {
             \"session_id\": try_it(sub () {
                 if (s.getQuicSessionId() != own) {
@@ -130,6 +132,11 @@ class TenantH3Handler inherits AbstractHttpRequestHandler {
             \"other_stream_response\": try_it(sub () {
                 s.submitQuicResponse(own, own_stream + 4, 200, NOTHING, \"x\");
             }),
+            # the bounds of its own connection, which would set the rate for all its streams (qore#7280): a rate
+            # stricter than the listener's, which the connection would take if the call were not refused, so that
+            # rate_kept tells whether it was
+            \"send_bound\": try_it(sub () { s.setQuicInputStreamSendBound(own, rate_before * 2 + 1, 1ms); }),
+            \"rate_kept\": s.getQuicSendMinRate(own) == rate_before ? \"yes\" : \"no\",
             # a live session of another client and a session that does not exist give the same error
             \"live_desc\": try_desc(sub () { s.getQuicSSLCipherName(victim); }),
             \"missing_desc\": try_desc(sub () { s.getQuicSSLCipherName(victim + 1000000); }),
@@ -366,6 +373,11 @@ class HandlerSocketState {
         return False;
     }
 }
+
+# the owner rules of the module, which the class calls (qore#7280); not public in the module
+bool sub http_owner_rules_apply() {
+    return False;
+}
 ";
 
         #! a socket that stands for the listener's: the graceful end of a stream fails once the test releases it;
@@ -440,6 +452,8 @@ list<string> sub run_race() {
             "other_stream": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_stream_cancel": "HTTP3-HANDLER-SOCKET-ERROR",
             "other_stream_response": "HTTP3-HANDLER-SOCKET-ERROR",
+            "send_bound": "HTTP3-HANDLER-SOCKET-ERROR",
+            "rate_kept": "yes",
             # the same error for a live session of another client as for one that does not exist: no oracle
             "live_desc": "QUIC-SESSION-ERROR: session N not found",
             "missing_desc": "QUIC-SESSION-ERROR: session N not found",

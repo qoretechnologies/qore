@@ -497,8 +497,8 @@ class MyHandler inherits AbstractHttpRequestHandler {
       (@ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "HttpListenerOptionInfo::stream_send_min_rate")
       also bound the Server-Sent Events streams of the listener on HTTP/1.x, HTTP/2 and HTTP/3, and the WebSocket and
       \c Connect streams of its HTTP/2 and HTTP/3 connections: a listener rate that is not set or is 0 means that the
-      connection has no rate and the stream's own rate applies; when both exist, the connection's rate governs; a
-      stream rate of 0 exempts the stream only if the handler set 0 explicitly
+      connection has no rate and the stream's own rate applies; when both exist, the listener's rate is a floor,
+      which a lower stream rate or a stream rate of 0 does not lower or disable
       (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @section httputil1_11 HttpServerUtil 1.11
@@ -1873,8 +1873,12 @@ public hashdecl HttpListenerOptionInfo {
           applies, so that a rate that a handler sets is never disabled by a listener without one (this option
           defaults to 1 KiB/s, so only a rate of 0 leaves a connection of the listener without a rate; the rate of a
           stream then covers the streams that bring a rate, not the listener's responses)
-        - when both exist, the connection's rate governs
-        - a stream rate of 0 exempts the stream only if the handler set 0 explicitly
+        - when both exist, the connection's rate governs: the listener's rate is a floor, which a lower stream rate
+          or a stream rate of 0 does not lower or disable; on HTTP/2 and HTTP/3 the connection's rate is the rate
+          that is enforced, and on HTTP/1.x a higher stream rate replaces it only in a window that is not longer; a
+          handler cannot change the bounds of the connection through the socket of its HTTP/2 or HTTP/3 request if it
+          is restricted or the code of a tenant
+        - a stream rate of 0 exempts the stream only if the listener has no rate
 
         The streams of an SSE or \c Connect handler on HTTP/2 and HTTP/3 are checked every check interval (the window
         divided by 16) while data handed to the transport at least one check interval before has not been taken by the

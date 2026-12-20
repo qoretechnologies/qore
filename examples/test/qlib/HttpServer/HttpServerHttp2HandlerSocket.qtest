@@ -102,6 +102,12 @@ hash<string, string> sub attack(Socket s, int own, int victim, *AsyncSocketIo::A
         \"response\": try_it(sub () { s.submitHttp2Response(victim, 200, NOTHING, \"FORGED\"); }),
         \"reset\": try_it(sub () { s.resetHttp2Stream(victim); }),
     };
+    # the bounds of its own connection, which cover the streams of the other handlers on it, and the connection's
+    # rate after the attempt (qore#7280); the server sets the bounds of an HTTP/2 connection when it accepts it, and
+    # the first bounds set are kept, so rate_kept is a check of consistency only: send_bound tells the refusal
+    int rate_before = s.getHttp2SendMinRate();
+    r.send_bound = try_it(sub () { s.setHttp2InputStreamSendBound(0, 1s); });
+    r.rate_kept = s.getHttp2SendMinRate() == rate_before ? \"yes\" : \"no\";
     if (ctrl) {
         try {
             ctrl.wakeSocket(s);
@@ -179,6 +185,10 @@ AbstractHttpSocketHandler sub get_sse_handler(Queue to_host) {
         #! the class of the state of a handler socket, which the class of the handler socket of the module refers to
         #! (qore#7305); a handler socket made without one has none
         const StateStub = "
+bool sub http_owner_rules_apply() {
+    return False;
+}
+
 class HandlerSocketState {
     markStreamResponseStarted() {
     }
@@ -242,6 +252,8 @@ hash<string, string> sub run_fake() {
             "other_stream": "HTTP2-HANDLER-SOCKET-ERROR",
             "response": "HTTP2-HANDLER-SOCKET-ERROR",
             "reset": "HTTP2-HANDLER-SOCKET-ERROR",
+            "send_bound": "HTTP2-HANDLER-SOCKET-ERROR",
+            "rate_kept": "yes",
         };
     }
 

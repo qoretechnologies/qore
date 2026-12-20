@@ -10845,10 +10845,12 @@ int Socket::submitQuicStreamData(int session_id, int stream_id, *data body,
     The bounds of a connection are set once, with its first body; later calls are ignored.  They replace the default
     of the listener that the connection was accepted on
     (@ref Qore::Http3ServerPollOperation::setStreamSendBound() "Http3ServerPollOperation::setStreamSendBound()"); the
-    bodies submitted before the bounds are set are not bounded.  Bounds with a rate of 0, or no bounds, leave the
-    connection without a rate: the first check of a send of a handler thread that brings a rate of its own sets it
-    (see @ref checkQuicStreamSendRate()); bounds with a rate of 0 that replace a listener's default remove its rate.
-    The stall time is set only by the bounds.
+    bodies submitted before the bounds are set are not bounded.  The rate of the listener's default is a floor, as it
+    also covers the streams of the other handlers on the connection: bounds with a rate of 0, or with a rate that is
+    not stricter, keep it, and only a higher rate in a window that is not longer replaces it.  Bounds with a rate of
+    0, or no bounds, on a connection whose listener sets no rate leave it without a rate: the first check of a send of
+    a handler thread that brings a rate of its own sets it (see @ref checkQuicStreamSendRate()).  The stall time is
+    set only by the bounds.
 
     @param session_id the QUIC session ID of the connection
     @param min_rate the minimum rate in bytes per second; 0: the bounds set no rate (the bodies are not checked for

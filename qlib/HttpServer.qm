@@ -10324,6 +10324,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         # source
                         : new HttpServerAsyncIo::HttpSseStreamPollOperation(s);
                 }
+                # the listener's floor is set before the operation is handed to the async I/O controller, which
+                # alone runs continuePoll(), where the stream is measured: the floor that the stream has at its
+                # first measurement is measured to its end (qore#7280)
+                configureSseStream(listener, cid, poll_op);
                 # Wire a wake callback so that events queued by a Qore-side
                 # handler thread (e.g. via ServerSentEventConnection::send())
                 # immediately trigger the async controller to re-run
@@ -10335,7 +10339,6 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     Socket sse_sock = s;
                     poll_op.setWakeCallback(sub () { ctrl.wakeSocket(sse_sock); });
                 }
-                configureSseStream(listener, cid, poll_op);
                 # Tell the async controller to manage this socket as an SSE stream; it sends the header unless the
                 # server sent it
                 if (!server_header) {
@@ -10459,10 +10462,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!sse.hasWarningCallback()) {
             sse.setWarningCallback(getSseWarningCallback(listener, cid));
         }
-        # the stream's waits for its client are bounded by its connection's minimum rate (qore#7280)
-        if (!sse.hasSendMinRate()) {
-            sse.setSendMinRate(listener.getStreamSendMinRate(), listener.getStreamSendMinRateWindow());
-        }
+        # the stream's waits for its client are bounded by its connection's minimum rate; the listener's rate is a
+        # floor that the handler cannot lower or disable (qore#7280)
+        sse.setSendMinRateFloor(listener.getStreamSendMinRate(), listener.getStreamSendMinRateWindow());
     }
 
     #! Applies the listener's bound, minimum send rate and warning log to an HTTP/1.x SSE stream that its handler did
@@ -10475,10 +10477,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!sse.hasWarningCallback()) {
             sse.setWarningCallback(getSseWarningCallback(listener, cid));
         }
-        # a send that waits for the client is bounded by the minimum rate (qore#7280)
-        if (!sse.hasSendMinRate()) {
-            sse.setSendMinRate(listener.getStreamSendMinRate(), listener.getStreamSendMinRateWindow());
-        }
+        # a send that waits for the client is bounded by the minimum rate; the listener's rate is a floor that the
+        # handler cannot lower or disable (qore#7280)
+        sse.setSendMinRateFloor(listener.getStreamSendMinRate(), listener.getStreamSendMinRateWindow());
     }
 
     #! Returns the callback that logs the warning of an SSE stream whose client is dropped in the listener's log
@@ -15271,14 +15272,23 @@ class HttpListenerHandlerView inherits HttpServer::HttpListenerInterface {
         @throw HTTPLISTENER-ACCESS-ERROR the calling code is restricted or the code of a tenant
     */
     private:internal static checkAnyOwner(string what) {
-        # isRestricted() first: createsSharedObjects() answers that the code is not restricted when its sandbox cannot
-        # be resolved
-        # the code of a tenant: the owner rules apply to it (qore#6842)
-        if (SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()
-            || SandboxManager::isTenantIsolated()) {
+        if (http_owner_rules_apply()) {
             throw "HTTPLISTENER-ACCESS-ERROR", sprintf("restricted code and the code of a tenant can %s", what);
         }
     }
+}
+
+#! Returns @ref True "True" if the calling code may act only on what it owns: restricted code, code that acts for it,
+#! and the code of a tenant
+/** The test of HttpListenerHandlerView::checkAnyOwner(), which describes it; also used by the sockets of the requests
+    of handlers for an action on a connection that other handlers share (qore#7280)
+*/
+bool sub http_owner_rules_apply() {
+    # isRestricted() first: createsSharedObjects() answers that the code is not restricted when its sandbox cannot be
+    # resolved
+    # the code of a tenant: the owner rules apply to it (qore#6842)
+    return SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()
+        || SandboxManager::isTenantIsolated();
 }
 
 #! Returns the alias of a connection's socket for the sockets of requests, or the socket if it is not the server's
@@ -15789,8 +15799,21 @@ class Http3HandlerSocket inherits Qore::Socket {
         return real.submitQuicStreamData(session_id, stream_id, body, end_stream);
     }
 
+    #! Sets the bounds of the response bodies of the request's QUIC connection; refused to code that may act only on
+    #! what it owns
+    /** The bounds are the connection's: they cover the streams of every handler on the connection, so restricted code,
+        code that acts for it and the code of a tenant cannot set them (as the owner rules of the listener's view,
+        see @ref HttpServer::HttpListenerInterface); for the other code, the minimum rate of the listener is a floor,
+        which bounds without a rate or with a lower rate keep (qore#7280)
+
+        @throw HTTP3-HANDLER-SOCKET-ERROR the calling code is restricted or the code of a tenant
+    */
     nothing setQuicInputStreamSendBound(int session_id, int min_rate, timeout window, timeout stall_timeout = 30m) {
         checkSession(session_id);
+        if (http_owner_rules_apply()) {
+            throw "HTTP3-HANDLER-SOCKET-ERROR", "restricted code and the code of a tenant cannot set the bounds of the "
+                "QUIC connection of an HTTP/3 request, which cover the streams of the other handlers on it";
+        }
         real.setQuicInputStreamSendBound(session_id, min_rate, window, stall_timeout);
     }
 
@@ -16447,7 +16470,19 @@ class Http2HandlerSocket inherits Qore::Socket {
         real.setHttp2StreamSendLimit(stream_id, limit);
     }
 
+    #! Sets the bounds of the response bodies of the request's HTTP/2 connection; refused to code that may act only on
+    #! what it owns
+    /** The bounds are the connection's: they cover the streams of every handler on the connection, so restricted code,
+        code that acts for it and the code of a tenant cannot set them (as the owner rules of the listener's view,
+        see @ref HttpServer::HttpListenerInterface; qore#7280)
+
+        @throw HTTP2-HANDLER-SOCKET-ERROR the calling code is restricted or the code of a tenant
+    */
     nothing setHttp2InputStreamSendBound(int min_rate, timeout window, timeout stall_timeout = 30m) {
+        if (http_owner_rules_apply()) {
+            throw "HTTP2-HANDLER-SOCKET-ERROR", "restricted code and the code of a tenant cannot set the bounds of the "
+                "HTTP/2 connection of a request, which cover the streams of the other handlers on it";
+        }
         real.setHttp2InputStreamSendBound(min_rate, window, stall_timeout);
     }
 

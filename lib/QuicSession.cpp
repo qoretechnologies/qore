@@ -8884,9 +8884,17 @@ void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, i
     pump_bound_set_ = true;
     pump_bound_explicit_ = !listener_default;
     pump_stall_ms_ = 30 * 60 * 1000;
-    if (min_rate > 0 && window_ms > 0) {
-        // the rate of the bounds (the listener's) is the connection's: it replaces a rate that a send of a handler
-        // thread brought, with a new measurement
+    // the rate of a listener's default is a floor for the bounds that are set for the connection itself: bounds without
+    // a rate, or whose rate is not stricter on both terms (a higher rate in a window that is not longer), keep it, as
+    // the connection's rate also covers the streams of the other handlers on the connection (qore#7280)
+    if (min_rate > 0 && window_ms > 0 && (listener_default || !pump_listener_min_rate_
+            || (min_rate > pump_listener_min_rate_ && window_ms <= pump_listener_window_ms_))) {
+        if (listener_default) {
+            pump_listener_min_rate_ = min_rate;
+            pump_listener_window_ms_ = window_ms;
+        }
+        // the rate of the bounds is the connection's: it replaces a rate that a send of a handler thread brought,
+        // with a new measurement
         pump_send_rate_ = SendRateWindow(min_rate, window_ms);
         // acknowledgements come in steps of the client's flow-control window; the I/O thread checks at least every
         // check interval, so a longer time between checks is its own delay
@@ -8894,11 +8902,6 @@ void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, i
         pump_send_rate_.setMaxWaitCharge(2 * pump_send_rate_.getCheckIntervalMs());
         pump_rate_set_ = true;
         pump_rate_bounds_ = true;
-    } else if (pump_rate_bounds_) {
-        // bounds without a rate that replace a listener's default leave the connection without a rate
-        pump_send_rate_ = SendRateWindow();
-        pump_rate_set_ = false;
-        pump_rate_bounds_ = false;
     }
     // bounds without a rate keep a rate that a send brought: a listener without a rate never disables the rate of a
     // handler (qore#7280)

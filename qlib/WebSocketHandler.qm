@@ -144,7 +144,8 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
       to the connection, across all its streams, so that many WebSocket streams that share a fast connection are not
       disconnected because each takes only a share of it: a listener rate (\c stream_send_min_rate) that is not set
       or is 0 means that the connection has no rate and the handler's applies; when both exist, the connection's
-      governs; a \c send_min_rate of 0 set explicitly exempts the streams (see
+      governs, as the listener's rate is a floor; a \c send_min_rate of 0 set explicitly exempts the streams only on
+      a connection without a rate (see
       @ref WebSocketHandler::WebSocketHandler::setSendMinRate() "setSendMinRate()";
       <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
@@ -745,8 +746,8 @@ public class WebSocketConnection {
     setStreamContext(*AsyncSocketIo::AbstractStreamContext ctx) {
         self.stream_ctx = ctx;
         # the rate applies to the stream's connection, across all its streams: the connection's own rate, set from
-        # its listener when it was accepted, governs; without one, this one applies; a rate of 0 (set explicitly: the
-        # default is not 0) exempts the stream (qore#7280)
+        # its listener when it was accepted, governs, also with a rate of 0; without one, this one applies, and a rate
+        # of 0 (set explicitly: the default is not 0) exempts the stream (qore#7280)
         if (ctx) {
             ctx.setSendMinRate(handler.getSendMinRate(), get_duration_milliseconds(handler.getSendMinRateWindow()));
         }
@@ -3157,8 +3158,9 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "HttpListenerOptionInfo::stream_send_min_rate"),
           with this precedence: a listener rate that is not set or is 0 means that the connection has no rate, and
           the handler's rate (these options, or their defaults) applies, so that a listener without a rate never
-          disables it; when both exist, the connection's rate governs; a \c send_min_rate of 0 exempts the
-          handler's WebSocket streams only because it is set explicitly (the default is not 0).  Over HTTP/1.1 a
+          disables it; when both exist, the connection's rate governs, as the listener's rate is a floor that a
+          lower rate or 0 does not lower; a \c send_min_rate of 0 exempts the handler's WebSocket streams only on a
+          connection without a rate (the default is not 0).  Over HTTP/1.1 a
           sender sees a slow client's progress only in steps of its TCP receive window, so a
           client instead has a credit of the time that the most seen from it in a sample or a second (128 KiB to
           8 MiB) takes at the minimum rate, for at most 10 minutes and at least this window, which the bytes that it

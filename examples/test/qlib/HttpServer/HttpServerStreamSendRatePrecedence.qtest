@@ -60,6 +60,10 @@ const ClientTimeout = 60s;
     - \c /zero: one wait without a rate of its own, without progress, for longer than the window
     - \c /gaps: waits with a rate that end at once, each followed by a time without a wait
     - \c /unbound (HTTP/3): explicit bounds without a rate for the connection, then a wait as \c /zero
+    - \c /lower (HTTP/3): explicit bounds with half of the listener's rate, then a wait as \c /zero
+    - \c /higher (HTTP/3): explicit bounds with twice the listener's rate, then a wait as \c /zero
+    - \c /higher-long (HTTP/3): explicit bounds with twice the listener's rate in a window 1000 times as long, then a
+      wait as \c /zero
 
     Each check path returns <tt>rate=<connection's rate> verdicts=<checks that ended the send> session=<QUIC
     session ID or 0></tt>
@@ -107,6 +111,21 @@ class PrecedenceHandler inherits AbstractHttpRequestHandler {
             case "/unbound":
                 @assert(http3);
                 s.setQuicInputStreamSendBound(hi.session_id, 0, Window);
+                verdicts = waitChecks(check, 0);
+                break;
+            case "/lower":
+                @assert(http3);
+                s.setQuicInputStreamSendBound(hi.session_id, Rate / 2, Window);
+                verdicts = waitChecks(check, 0);
+                break;
+            case "/higher":
+                @assert(http3);
+                s.setQuicInputStreamSendBound(hi.session_id, Rate * 2, Window);
+                verdicts = waitChecks(check, 0);
+                break;
+            case "/higher-long":
+                @assert(http3);
+                s.setQuicInputStreamSendBound(hi.session_id, Rate * 2, Window * 1000);
                 verdicts = waitChecks(check, 0);
                 break;
             default:
@@ -159,8 +178,14 @@ class HttpServerStreamSendRatePrecedenceTest inherits QUnit::Test {
             addTestCase(v + ": a pumped body does not make the connection wait for a rate that a send brought",
                 \testPumpedBodyNotCharged(), http3);
         }
-        addTestCase("HTTP/3: explicit bounds without a rate remove the rate of the listener's default",
-            \testExplicitBoundsRemoveListenerRate());
+        addTestCase("HTTP/3: explicit bounds without a rate keep the listener's rate for every stream",
+            \testExplicitBoundsKeepListenerRate());
+        addTestCase("HTTP/3: explicit bounds with a lower rate keep the listener's rate",
+            \testLowerBoundsKeepListenerRate());
+        addTestCase("HTTP/3: explicit bounds with a higher rate replace the listener's rate",
+            \testHigherBoundsReplaceListenerRate());
+        addTestCase("HTTP/3: explicit bounds with a higher rate in a longer window keep the listener's rate",
+            \testLongerWindowKeepsListenerRate());
         set_return_value(main());
     }
 
@@ -232,17 +257,62 @@ class HttpServerStreamSendRatePrecedenceTest inherits QUnit::Test {
         }
     }
 
-    #! explicit bounds without a rate that replace a listener's default remove the listener's rate from the HTTP/3
-    #! connection: a send without a rate of its own is then not checked
-    /** Kills the deletion of the <tt>else if (pump_rate_bounds_)</tt> branch of QuicSession::setInputStreamSendBound():
-        without it, the listener default's rate stays the connection's (rate=1048576) and still covers the send without
-        a rate, whose wait without progress is ended (verdicts=1).  testListenerRateCoversSend() is its control: the
-        same send on the same listener without the explicit bounds is ended.
+    #! explicit bounds without a rate do not remove the listener's rate from the HTTP/3 connection: the listener's
+    #! rate is a floor, so the send without a rate of its own, and a later stream of the same connection, are still
+    #! checked (qore#7280)
+    /** Fail-first: before qore#7280's floor, QuicSession::setInputStreamSendBound() removed the listener default's rate
+        for explicit bounds without one (rate=0), and neither wait without progress was ended (verdicts=0).
+        testListenerRateCoversSend() is its control: the same send on the same listener without the explicit bounds.
     */
-    testExplicitBoundsRemoveListenerRate() {
-        list<hash<auto>> r = runRequests(True, Rate, ("/unbound",));
-        assertEq(0, r[0].rate, "the explicit bounds without a rate leave the connection without one");
-        assertEq(0, r[0].verdicts, "the send without a rate of its own is not checked");
+    testExplicitBoundsKeepListenerRate() {
+        list<hash<auto>> r = runRequests(True, Rate, ("/unbound", "/zero"));
+        assertEq(r[0].session, r[1].session, "the requests share one connection");
+        assertEq(Rate, r[0].rate, "the explicit bounds without a rate keep the listener's rate");
+        assertEq(1, r[0].verdicts, "the send without a rate of its own is still checked");
+        assertEq(Rate, r[1].rate, "the connection's other stream has the listener's rate");
+        assertEq(1, r[1].verdicts, "the wait without progress of the other stream is ended");
+    }
+
+    #! explicit bounds with a lower rate do not lower the listener's rate of the HTTP/3 connection (qore#7280)
+    /** Fail-first: before the floor, the lower rate replaced the listener's (rate=524288).  Kills the mutation of the
+        floor's comparison in QuicSession::setInputStreamSendBound() that lets a lower rate replace the listener's.
+    */
+    testLowerBoundsKeepListenerRate() {
+        list<hash<auto>> r = runRequests(True, Rate, ("/lower", "/zero"));
+        assertEq(r[0].session, r[1].session, "the requests share one connection");
+        assertEq(Rate, r[0].rate, "the lower rate does not replace the listener's");
+        assertEq(1, r[0].verdicts, "the wait without progress is ended");
+        assertEq(Rate, r[1].rate, "the connection's other stream has the listener's rate");
+        assertEq(1, r[1].verdicts, "the wait without progress of the other stream is ended");
+    }
+
+    #! explicit bounds with a higher rate replace the listener's rate of the HTTP/3 connection: a stricter rate is
+    #! allowed (qore#7280)
+    /** Kills the mutation of QuicSession::setInputStreamSendBound() that ignores every rate of explicit bounds once the
+        listener's is set (rate=1048576 instead of 2097152)
+    */
+    testHigherBoundsReplaceListenerRate() {
+        # (see testLongerWindowKeepsListenerRate() for a higher rate in a longer window)
+        list<hash<auto>> r = runRequests(True, Rate, ("/higher", "/zero"));
+        assertEq(r[0].session, r[1].session, "the requests share one connection");
+        assertEq(Rate * 2, r[0].rate, "the higher rate replaces the listener's");
+        assertEq(1, r[0].verdicts, "the wait without progress is ended");
+        assertEq(Rate * 2, r[1].rate, "the connection's other stream has the higher rate");
+        assertEq(1, r[1].verdicts, "the wait without progress of the other stream is ended");
+    }
+
+    #! explicit bounds with a higher rate in a much longer window do not replace the listener's rate of the HTTP/3
+    #! connection: a window of 1000 s would end a wait without progress only after 1000 s (qore#7280)
+    /** Kills the mutation of the floor's comparison in QuicSession::setInputStreamSendBound() that leaves out the
+        window (rate=2097152, and neither wait is ended within the test's 4 s waits)
+    */
+    testLongerWindowKeepsListenerRate() {
+        list<hash<auto>> r = runRequests(True, Rate, ("/higher-long", "/zero"));
+        assertEq(r[0].session, r[1].session, "the requests share one connection");
+        assertEq(Rate, r[0].rate, "the higher rate in a longer window does not replace the listener's");
+        assertEq(1, r[0].verdicts, "the wait without progress is ended in the listener's window");
+        assertEq(Rate, r[1].rate, "the connection's other stream has the listener's rate");
+        assertEq(1, r[1].verdicts, "the wait without progress of the other stream is ended");
     }
 
     #! the pumped body on HTTP/2: a raw client that grants its streams no window, except the one of the checks

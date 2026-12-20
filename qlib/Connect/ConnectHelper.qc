@@ -280,8 +280,8 @@ public class ConnectHelper {
         @param min_rate the minimum rate in bytes per second at which the client must take the data while the send
         waits for it; it applies to the connection: a listener rate that is not set or is 0 means that the connection
         has no rate and this rate applies; when both exist, the connection's rate (set when it was accepted, from the
-        \c stream_send_min_rate listener option of the HTTP server) governs; 0 (the default) exempts this send from
-        the check
+        \c stream_send_min_rate listener option of the HTTP server) governs, also with 0, as the listener's rate is
+        a floor; 0 (the default) exempts this send from the check only on a connection without a rate
         @param min_rate_window the window of the minimum rate
 
         @throw STREAM-SEND-TIMEOUT the peer acknowledged no data for \a send_timeout, its connection took less than

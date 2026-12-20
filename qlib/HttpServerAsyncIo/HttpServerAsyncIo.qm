@@ -118,9 +118,12 @@ module HttpServerAsyncIo {
     @ref HttpServerAsyncIo::AbstractSseConnection::setSendMinRate() "AbstractSseConnection::setSendMinRate()" and
     @ref HttpServerAsyncIo::HttpSseStreamPollOperation::setSendMinRate()
     "HttpSseStreamPollOperation::setSendMinRate()");
-    the HTTP server sets it on a stream whose handler has not set one from the \c stream_send_min_rate and
-    \c stream_send_min_rate_window options of its listener (1 KiB/s over 60 seconds by default).  On HTTP/1.x, a
-    rate of 0 disables the check of the stream.
+    the HTTP server sets the \c stream_send_min_rate and \c stream_send_min_rate_window options of its listener
+    (1 KiB/s over 60 seconds by default) as the floor of every stream (\c setSendMinRateFloor()), which the rate of
+    the stream can make stricter only.  On HTTP/1.x, a rate of 0 disables the check of a stream that has no floor.
+    The floor holds for the streams of the server's own classes (on HTTP/1.x, also for a handler that makes its own
+    poll operation only from the stream's first measurement, which the handler can start itself); a stream object
+    that a socket handler makes of a class of its own can override how its rate is checked.
 
     |!Transport|!Measured|!Checked|!Client below the rate
     |HTTP/1.x|the bytes of the stream that the client has acknowledged (the bytes written to the socket less those \
@@ -155,9 +158,12 @@ module HttpServerAsyncIo {
     - a listener rate that is not set or is 0 means that the connection has no rate: the stream's own rate applies,
       so a rate that a handler sets is never disabled by a listener without one (the first stream of the connection
       that brings a rate sets it for the streams that bring one)
-    - when both exist, the connection's rate governs
-    - a stream rate of 0 exempts the stream only if the handler set 0 explicitly; a stream whose handler set no rate
-      gets the listener's
+    - when both exist, the connection's rate governs: the listener's rate is a floor, which a lower stream rate or a
+      stream rate of 0 does not lower or disable; on HTTP/1.x, where the stream is the connection, a stream rate
+      replaces the floor only if it is higher in a window that is not longer (see
+      @ref HttpServerAsyncIo::HttpSseStreamPollOperation::setSendMinRateFloor() "setSendMinRateFloor()")
+    - a stream rate of 0 exempts the stream only if its listener has no rate; a stream whose handler set no rate gets
+      the listener's
 
     Over TLS, the HTTP/1.x progress is the plaintext bytes written less the encrypted bytes that the client has not
     acknowledged, which undercounts the client's progress by the overhead of the TLS records of the data that it has

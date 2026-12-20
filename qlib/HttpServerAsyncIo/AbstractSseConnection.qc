@@ -92,6 +92,18 @@ public class AbstractSseConnection {
         #! True once @ref setSendMinRate() was called, also with a rate of 0
         bool send_rate_set = False;
 
+        #! The minimum rate that the handler set with @ref setSendMinRate(), in bytes per second
+        int send_min_rate_req = 0;
+
+        #! The window of the minimum rate that the handler set, in milliseconds
+        int send_min_rate_req_window_ms = 0;
+
+        #! The floor of the minimum rate set with @ref setSendMinRateFloor() (the listener's), in bytes per second
+        int send_min_rate_floor = 0;
+
+        #! The window of the floor of the minimum rate in milliseconds
+        int send_min_rate_floor_window_ms = 0;
+
         #! The payload bytes handed to the transport for the stream
         int send_submitted = 0;
 
@@ -395,9 +407,10 @@ public class AbstractSseConnection {
         @ref httpserverasyncio_sse_send_rate):
         - a listener rate that is not set or is 0 means that the connection has no rate: the stream's own rate
           applies, so a rate that a handler sets is never disabled by a listener without one
-        - when both exist, the connection's rate governs
-        - a stream rate of 0 exempts the stream only if the handler set 0 explicitly; the HTTP server sets the
-          listener's rate on a stream whose handler set none
+        - when both exist, the connection's rate governs: the listener's rate is a floor, which a lower stream rate
+          or a stream rate of 0 does not lower or disable (qore#7280)
+        - a stream rate of 0 exempts the stream only on a connection without a rate; the HTTP server sets the
+          listener's rate as the floor of every stream (see @ref setSendMinRateFloor())
 
         The stream waits for its client while data handed to the transport at least one check interval before has not
         been taken by the client's flow control (HTTP/2) or acknowledged by the client (HTTP/3): data in flight for
@@ -412,23 +425,95 @@ public class AbstractSseConnection {
         @ref HttpServerAsyncIo::HttpSseStreamPollOperation::setSendMinRate()
         "HttpSseStreamPollOperation::setSendMinRate()".
 
-        @param min_rate the minimum rate in bytes per second; 0 set explicitly exempts the stream from the check
+        A floor set with @ref setSendMinRateFloor() (the HTTP server sets the rate of its listener as the floor of
+        every stream) is not lowered: a rate that is lower than the floor, or a rate of 0, gives the floor, and only a
+        higher rate in a window that is not longer replaces it (qore#7280).
+
+        @param min_rate the minimum rate in bytes per second; 0 set explicitly exempts the stream from the check if it
+        has no floor
         @param window the window of the minimum rate; must be positive with a non-zero \a min_rate
 
         @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
 
-        @note the HTTP server sets the minimum rate of its listener on a stream whose handler has not set one
+        @note the HTTP server sets the minimum rate of its listener as the floor of every stream
 
         @since HttpServerAsyncIo 1.2
     */
     setSendMinRate(int min_rate, timeout window) {
-        # 0 while the rate is disabled, as the member that keeps it
-        int check_ms = 0;
         if (min_rate) {
-            # validates the arguments, and gives the check interval that the connection's measurement uses
+            # validates the arguments
             SendRateMonitor rate(min_rate, window);
-            check_ms = rate.getCheckInterval();
         }
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex srm_pin = send_rate_mutex;
+        {
+            AutoLock al(send_rate_mutex);
+            send_min_rate_req = min_rate;
+            send_min_rate_req_window_ms = min_rate ? window : 0;
+            send_rate_set = True;
+        }
+        applySendMinRate();
+    }
+
+    #! Sets the floor of the minimum rate of the stream, which a rate set with @ref setSendMinRate() does not lower
+    /** The HTTP server sets the minimum rate of its listener (the \c stream_send_min_rate and
+        \c stream_send_min_rate_window listener options) as the floor of every SSE stream, so that the handler of a
+        stream cannot exempt it from the listener's rate or set a lower one (qore#7280).  The floor is only made
+        stricter: it takes the higher of the two rates and the shorter of the two windows, so that no call, before or
+        after the server's, can lower its rate or lengthen its window.  The rate set with @ref setSendMinRate() is the
+        rate of the stream only if it is higher than the floor in a window that is not longer, else the floor is.  A
+        call that leaves the rate and window of the stream as they are changes nothing: it does not restart the
+        measurement.
+
+        The floor holds for the server's own stream classes (@ref Http2SseStream, @ref Http3SseStream and
+        @ref Http1SseConnection); a stream object that a socket handler makes itself, of a class of its own, can
+        override how its rate is checked.
+
+        @param min_rate the floor in bytes per second; 0 changes nothing
+        @param window the window of the floor; must be positive with a non-zero \a min_rate
+
+        @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
+
+        @since HttpServerAsyncIo 1.2
+    */
+    setSendMinRateFloor(int min_rate, timeout window) {
+        if (min_rate) {
+            # validates the arguments
+            SendRateMonitor rate(min_rate, window);
+        }
+        {
+            # pinned for the block: see @ref httpasyncio_lock_pin
+            Mutex srm_pin = send_rate_mutex;
+            AutoLock al(send_rate_mutex);
+            if (!min_rate) {
+                return;
+            }
+            int window_ms = window;
+            if (send_min_rate_floor) {
+                # only stricter on each term
+                if (min_rate < send_min_rate_floor) {
+                    min_rate = send_min_rate_floor;
+                }
+                if (window_ms > send_min_rate_floor_window_ms) {
+                    window_ms = send_min_rate_floor_window_ms;
+                }
+                if (min_rate == send_min_rate_floor && window_ms == send_min_rate_floor_window_ms) {
+                    return;
+                }
+            }
+            send_min_rate_floor = min_rate;
+            send_min_rate_floor_window_ms = window_ms;
+        }
+        applySendMinRate();
+    }
+
+    #! Makes the rate that the handler set the rate of the stream if it is stricter than the floor on both terms, else
+    #! the floor
+    /** A rate replaces the floor only if it is higher in a window that is not longer, so that a handler cannot weaken
+        the floor with a long window; a call that leaves the rate and window as they are changes nothing, so that it
+        cannot postpone a check (qore#7280)
+    */
+    private:internal applySendMinRate() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex srm_pin = send_rate_mutex;
         # True if a wait that the connection counts must end, as the check is disabled
@@ -437,11 +522,23 @@ public class AbstractSseConnection {
         *string arm_error;
         {
             AutoLock al(send_rate_mutex);
+            int min_rate = send_min_rate_req;
+            int window_ms = send_min_rate_req_window_ms;
+            if (send_min_rate_floor && (min_rate <= send_min_rate_floor
+                    || window_ms > send_min_rate_floor_window_ms)) {
+                min_rate = send_min_rate_floor;
+                window_ms = send_min_rate_floor_window_ms;
+            }
+            if (min_rate == send_min_rate && window_ms == send_min_rate_window_ms) {
+                return;
+            }
+            # 0 while the rate is disabled, as the member that keeps it; the arguments were validated when they were
+            # set, so this gives the check interval that the connection's measurement uses
+            int check_ms = min_rate ? (new SendRateMonitor(min_rate, window_ms)).getCheckInterval() : 0;
             end_wait = !min_rate && send_rate_waiting;
             send_min_rate = min_rate;
-            send_min_rate_window_ms = min_rate ? window : 0;
+            send_min_rate_window_ms = window_ms;
             send_rate_check_ms = check_ms;
-            send_rate_set = True;
             # data handed to the transport before is checked as well
             if (min_rate && send_submitted) {
                 arm_error = armSendRateTimerLocked();
@@ -455,8 +552,12 @@ public class AbstractSseConnection {
         }
     }
 
-    #! Returns the minimum rate in bytes per second set with @ref setSendMinRate(), or 0 if there is none
-    /** @since HttpServerAsyncIo 1.2
+    #! Returns the minimum rate of the stream in bytes per second, or 0 if there is none
+    /** The rate set with @ref setSendMinRate() if it is higher than the floor set with @ref setSendMinRateFloor() in
+        a window that is not longer, else the floor.  On a connection with a rate of its own (the listener's), the
+        connection's rate is the rate that is enforced; this rate sets how often the stream is checked.
+
+        @since HttpServerAsyncIo 1.2
     */
     int getSendMinRate() {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -676,6 +777,19 @@ public class AbstractSseConnection {
         throw SseClientOverflowErr, msg;
     }
 
+    #! Returns @ref False if the stream or its session is gone from the transport, after an error of a check of its
+    #! rate; @ref True otherwise, so that any other error ends the stream (fail closed, qore#7280)
+    /** The transport gives -1 for a stream or session that is gone, and an HTTP/2 socket raises \c HTTP2-ERROR when
+        its session is no longer active
+    */
+    private:internal bool isSendStreamLive() {
+        try {
+            return getSendTakenBytes() >= 0;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err != "HTTP2-ERROR";
+        }
+    }
+
     #! Aborts the stream of a dropped client and reports its end on the calling thread
     /** The peer-close callback is claimed before the stream is aborted, so that a notification of the transport, which
         the abort can cause on another thread, finds it claimed
@@ -834,12 +948,13 @@ public class AbstractSseConnection {
                 below = checkConnectionSendRate(waiting, min_rate, window_ms);
             }
         } catch (hash<ExceptionInfo> ex) {
-            # the stream or its session is gone, which the transport reports; any other error is logged, as the
-            # stream goes on without the checks of its rate
             stopSendRateChecks();
-            if (isOpen()) {
-                warn(sprintf("%s SSE stream: the check of the minimum send rate failed: %s: %s; the stream goes on "
-                    "without it", getProtocol(), ex.err, ex.desc));
+            # an error because the stream or its session is gone is reported by the transport; any other error ends
+            # the stream, which must not go on without the checks of its rate (fail closed, qore#7280)
+            if (isOpen() && isSendStreamLive()) {
+                warn(sprintf("%s SSE stream: the check of the minimum send rate failed: %s: %s; dropping the client",
+                    getProtocol(), ex.err, ex.desc));
+                endDroppedClient();
             }
             return;
         }
@@ -1201,6 +1316,13 @@ public class Http1SseConnection inherits AbstractSseConnection {
     */
     setSendMinRate(int min_rate, timeout window) {
         poll_op.setSendMinRate(min_rate, window);
+    }
+
+    #! Sets the floor of the minimum rate of the stream; see @ref HttpSseStreamPollOperation::setSendMinRateFloor()
+    /** @since HttpServerAsyncIo 1.2
+    */
+    setSendMinRateFloor(int min_rate, timeout window) {
+        poll_op.setSendMinRateFloor(min_rate, window);
     }
 
     #! Returns the minimum rate of the stream in bytes per second, or 0 if there is none

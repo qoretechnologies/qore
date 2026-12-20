@@ -252,8 +252,10 @@ class StreamContextConnectionSendRateTest inherits QUnit::Test {
                 \connectionProgressTest(), http3);
             addTestCase(v + ": a connection at exactly the minimum rate keeps the send", \atRateTest(), http3);
             addTestCase(v + ": the waits are capped at the check interval", \checkIntervalTest(), http3);
-            addTestCase(v + ": a rate of 0 set explicitly exempts the stream from the connection's rate",
+            addTestCase(v + ": a rate of 0 set explicitly does not exempt the stream from the connection's rate",
                 \disabledTest(), http3);
+            addTestCase(v + ": a rate of 0 set explicitly exempts the stream on a connection without a rate",
+                \disabledNoRateTest(), http3);
             addTestCase(v + ": the rate of the connection governs when both exist", \connectionRateTest(), http3);
             addTestCase(v + ": bounds without a rate (a listener rate of 0): the stream's rate is enforced",
                 \boundsWithoutRateTest(), http3);
@@ -364,10 +366,29 @@ class StreamContextConnectionSendRateTest inherits QUnit::Test {
         assertEq((CheckMs, CheckMs, CheckMs), sock.drain_waits);
     }
 
+    #! the connection's rate (its listener's) is a floor: a rate of 0 set explicitly does not exempt the stream from
+    #! it (qore#7280)
+    /** Fail-first: before qore#7280's floor, getSendRateCheckMs() returned -1 for a rate of 0 set explicitly, so the
+        connection was never asked and the send waited for its timeout only
+    */
     disabledTest(bool http3) {
-        RateSocket sock = newSocket(http3, 40);
-        # the connection has a rate that it does not reach
+        RateSocket sock = newSocket(http3, -1);
         sock.conn.setBounds(Rate, WindowMs);
+        AbstractStreamContext ctx = newContext(http3, sock, 1, 0);
+        assertTrue(ctx.hasSendMinRate(), "a rate of 0 is set explicitly");
+        assertThrows("STREAM-SEND-TIMEOUT", "minimum rate of 1024000 bytes/s on its connection", \send(), (ctx, 1h));
+        assertEq(17 * CheckMs, sock.virtual_ms, "after a whole window of the connection's rate");
+        assertEq(0, sock.checks[0].min_rate, "the stream brings no rate of its own");
+        assertTrue(sock.checks[0].waiting);
+        foreach int ms in (sock.drain_waits) {
+            assertEq(CheckMs, ms, "each wait is capped at the connection's check interval");
+        }
+    }
+
+    #! without a rate of the connection, a rate of 0 set explicitly exempts the stream
+    disabledNoRateTest(bool http3) {
+        RateSocket sock = newSocket(http3, 40);
+        sock.conn.setBounds(0, WindowMs);
         AbstractStreamContext ctx = newContext(http3, sock, 1, 0);
         send(ctx, 1h);
         assertEq((<0102>,), sock.sent, "the data is sent");

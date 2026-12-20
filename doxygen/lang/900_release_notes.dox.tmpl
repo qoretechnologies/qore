@@ -529,8 +529,8 @@
 
     @par Server-Sent Events Clients Below the Minimum Send Rate Are Dropped
     An SSE stream on any HTTP version, also HTTP/1.x, now drops a client that takes less than the listener's
-    \c stream_send_min_rate (default 1 KiB/s) while data waits for it; a listener rate of 0 means no connection rate,
-    and the stream's own value applies, of which only a 0 set explicitly exempts the stream (see
+    \c stream_send_min_rate (default 1 KiB/s) while data waits for it; the listener's rate is a floor of the server's
+    streams that a handler cannot lower or disable, and a listener rate of 0 means no connection rate (see
     @ref httpserverasyncio_sse_send_rate; <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
 
     @par A Lent Connection Gives Restricted Code Only Clients Bound to the Host's Target
@@ -4234,7 +4234,7 @@
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data;
          on HTTP/2 and HTTP/3 a listener rate that is unset or 0 means no connection rate and the handler's applies,
-         the connection's rate governs when both exist, and 0 exempts a stream only if set explicitly (see
+         the connection's rate is a floor when both exist, and 0 exempts a stream only without one (see
          @ref websockethandler_v2_11; <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
       - permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>) and AsyncAPI 3.0

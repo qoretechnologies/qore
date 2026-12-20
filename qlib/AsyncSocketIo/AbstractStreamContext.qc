@@ -109,12 +109,13 @@ public class AbstractStreamContext {
         - a listener rate that is not set or is 0 means that the connection has no rate: the rate of the stream
           applies, so that a listener without a rate never disables the rate of a stream; the first stream of the
           connection that brings a rate sets it for the streams that bring one
-        - when both exist, the connection's rate governs, and the arguments are ignored
-        - a rate of 0 set explicitly with this method exempts the stream; a stream whose rate was never set is
-          covered by the rate of the connection's listener, if it has one
+        - when both exist, the connection's rate governs, and the arguments are ignored: the listener's rate is a
+          floor, which a lower rate, or a rate of 0, set with this method does not lower (qore#7280)
+        - a rate of 0 set explicitly with this method exempts the stream only on a connection without a rate; a
+          stream whose rate was never set is covered by the rate of the connection's listener, if it has one
 
-        @param min_rate the minimum rate in bytes per second; 0 exempts the sends on this stream from the check, which
-        are then never ended for the rate
+        @param min_rate the minimum rate in bytes per second; 0 exempts the sends on this stream from the check on a
+        connection without a rate
         @param window the length of the sliding window
 
         @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
@@ -151,17 +152,14 @@ public class AbstractStreamContext {
 
     #! Returns the longest time in milliseconds between two checks of the minimum rate while a send waits, or -1 if
     #! the sends of the stream are not checked
-    /** A stream exempted with a rate of 0 set explicitly is not checked.  The others are checked at the check
-        interval of their connection's rate, which governs, if the connection has one; otherwise a stream with a rate
-        of its own is checked at the check interval of its rate, which its first check sets for the connection, and
-        one whose rate was never set is not checked (qore#7280)
+    /** A stream is checked at the check interval of its connection's rate, which governs, if the connection has one,
+        also a stream exempted with a rate of 0 set explicitly: the listener's rate is a floor (qore#7280); otherwise
+        a stream with a rate of its own is checked at the check interval of its rate, which its first check sets for
+        the connection, and one whose rate was never set or is 0 is not checked (qore#7280)
 
         @since AsyncSocketIo 3.1
     */
     private int getSendRateCheckMs() {
-        if (!send_min_rate && send_min_rate_set) {
-            return -1;
-        }
         int conn_ms;
         try {
             conn_ms = getConnectionSendRateCheckInterval();
