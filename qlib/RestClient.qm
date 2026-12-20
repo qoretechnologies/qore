@@ -3305,6 +3305,11 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
     }
 
     private:internal {
+        #! The base path of the client for its validator (the \c swagger_base_path option), which the client gives in
+        #! its view of the validator instead of setting it in the validator, which can be a published schema
+        #! (qore#6947)
+        *string validator_base_path;
+
         #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
         /** @since %RestClient 2.7
         */
@@ -3383,10 +3388,6 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         # REST schema validator
         RestSchemaValidator::AbstractRestSchemaValidator validator;
 
-        #! the base path of the client for its validator (the \c swagger_base_path option), which the client gives in
-        #! its view of the validator instead of setting it in the validator, which can be a published schema
-        #! (qore#6947)
-        *string validator_base_path;
         # no_charset option
         *bool noCharset;
 

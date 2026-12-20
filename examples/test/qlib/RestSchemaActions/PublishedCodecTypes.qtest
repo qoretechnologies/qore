@@ -190,5 +190,35 @@ DataProvider::HashDataType sub private_type() { return new PrivateType(); }
         string path = "test/qore-6945/provenance";
         assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (path, candidate));
         assertNothing(DataProvider::getType(path));
+
+        # a shared type cache refuses the type before it calls any method of it (getPath() throws), at each of its
+        # entry points: the type stays unregistered and unpublished (qore#6947)
+        DataProviderTypeCache cache(True);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \cache.registerType(), ("/p", candidate));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \cache.registerOrReplaceType(), ("/p", candidate));
+        assertNothing(cache.getRoot().getChild("p"));
+        # an entry of the cache routes the change through the cache
+        HashDataType host_leaf("host-leaf");
+        cache.registerType("/r/leaf", host_leaf);
+        DataProviderTypeEntry inner = cache.getRoot().getChildEx("r");
+        assertNothing(inner.getType());
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \inner.setType(), (candidate,));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \inner.setOrReplaceType(), (candidate,));
+        assertNothing(inner.getType());
+        # the information stored with a type is checked before the type gets its path
+        HashDataType host_type("host-type");
+        HashDataType tenant_info = tenant.callFunction("private_type");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \cache.registerOrReplaceType(),
+            ("/i", host_type, NOTHING, {"info": tenant_info}));
+        assertNothing(host_type.getPath(), "the refused registration did not assign a path");
+        assertNothing(cache.getRoot().getChild("i"));
+        # a shared entry that is not in a type cache refuses it as well
+        DataProviderTypeEntry entry();
+        entry.markShared();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \entry.setType(), (candidate,));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \entry.setOrReplaceType(), (candidate,));
+        assertNothing(entry.getType());
+        assertFalse(SandboxManager::isSharedObject(candidate));
+        assertFalse(SandboxManager::isRegisteredObject(candidate));
     }
 }
