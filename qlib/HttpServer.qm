@@ -5882,8 +5882,10 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         set and whose later send was refused is reset instead (\c RST_STREAM, or \c RESET_STREAM and
         \c STOP_SENDING for HTTP/3), whatever the handler returns or raises: another response cannot be sent on the
         stream, and the client gets an error instead of a stream that is never ended; the same applies to the stream
-        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.  Such a
-        handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
+        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.
+        After a refused send on a started stream, the request's \c send_stream_data callback raises
+        \c HTTP-STREAM-RESET instead of sending data or ending the stream ahead of the reset.
+        Such a handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
         @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "AbstractStreamRequest::wantsInteractiveStreaming()")
         while a filter is set.
 
@@ -8214,6 +8216,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 request_helper.hs_state.setResponseSendGate((restricted_handler || hosts_sandboxed)
                     ? response_filter_gate
                     : NOTHING, response_filter_gate);
+                if (is_multiplexed && cx."header-info".send_stream_data) {
+                    # The I/O callback writes directly to the connection. Once a send on the started stream
+                    # was refused, even an empty FIN could reach the client before resetStream() (qore#9572).
+                    HandlerSocketState state = request_helper.hs_state;
+                    code<nothing(*binary, bool)> send = cx."header-info".send_stream_data;
+                    cx."header-info".send_stream_data = sub (*binary data, bool end_stream = False) {
+                        if (state.responseSendsRefused() && state.isStreamResponseStarted()) {
+                            throw "HTTP-STREAM-RESET", "cannot send on a stream awaiting reset after a refused send";
+                        }
+                        send(data, end_stream);
+                    };
+                }
             }
             # the helper of a persistent connection serves each of its requests: no earlier request's changes are
             # kept (qore#7303)
