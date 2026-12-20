@@ -177,7 +177,7 @@ public class SseConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        secret = "sse/Opt+Secret=" + get_random_string(12);
+        secret = "sse/Opt+Secret=51ZAk8iYL3aO";
         handler = new SseEchoErrorHandler();
         Logger srv_logger("srv", LoggerLevel::getLevelError());
         server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});

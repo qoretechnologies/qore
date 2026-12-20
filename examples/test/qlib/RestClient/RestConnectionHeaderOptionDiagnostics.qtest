@@ -308,6 +308,25 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         #! and one with a character that the check of the values does not look through
         const RedactedHeaders = ("accept-profile", "x-b64", "x-custom", "x-embedded", "x-hex", "x-hex-upper",
             "x-pct", "x-scheme");
+
+        #! the prefix of the secret: its percent-encoding differs from it
+        const SecretPrefix = "hdr/Opt+Secret=";
+
+        #! the tail of the secret: fixed, as the scrub also searches for the text that the base64 decoding of a
+        #! part of a credential gives, so that a random tail made the test cover another case on each run; this one
+        #! does not decode as base64 to valid UTF-8 (qore#9564)
+        const SecretTail = "vrPUeG4bWsax";
+
+        #! tails whose base64 decoding is printable UTF-8 text: the scrub searches for that text too; before
+        #! qore#9536 fu4, text outside of ISO-8859-1 made RestDiagnostics::redact() throw an encoding error on the
+        #! binary response body, which let the original, unscrubbed exception propagate (qore#9564)
+        const DecodedTails = {
+            "dlpZSdyba8qa": "text outside of ISO-8859-1",
+            "Vc6kR2JbbWRM": "text outside of ISO-8859-1",
+            "1KhAa3smzIx5": "text outside of ISO-8859-1",
+            "WC51OWZZw5Bu": "ISO-8859-1 text that is not ASCII",
+            "bT4vSyNnW09K": "ASCII text",
+        };
     }
 
     private {
@@ -356,12 +375,16 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
             \scrubVariantsTest());
         addTestCase("RestClientIo OAuth2 token error scrubs echoed Basic credentials from body and headers",
             \restClientIoOAuth2ErrorEchoTest());
+        foreach hash<auto> i in (DecodedTails.pairIterator()) {
+            addTestCase(sprintf("echoed credentials are redacted for a secret whose tail %y decodes to %s", i.key,
+                i.value), \echoedCredentialDecodedTailTest(), i.key);
+        }
 
         set_return_value(main());
     }
 
     globalSetUp() {
-        secret = "hdr/Opt+Secret=" + get_random_string(12);
+        secret = SecretPrefix + SecretTail;
         handler = new CaptureHeadersHandler();
         Logger srv_logger("srv", LoggerLevel::getLevelError());
         server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
@@ -814,7 +837,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
 
         handler.clear();
         RestClient rc = conn.get();
-        string signature = "signature-" + get_random_string(16);
+        string signature = "signature-L4lgio7rYfjFjb3v";
         hash<auto> resp = rc.doSignedRequest("X-Signature", string sub (hash<auto> req) { return signature; },
             "GET", "ok", NOTHING);
         assertEq(200, resp.status_code);
@@ -831,7 +854,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         assertEq(secret, sent."x-custom", "the header option is sent as it is");
 
         # a failed signed request: the signature is redacted in its exception and in its information too
-        string failed_signature = "signature-" + get_random_string(16);
+        string failed_signature = "signature-vltX6N0ChmliU4pZ";
         hash<auto> info;
         string ex_text;
         try {
@@ -852,7 +875,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         # RestClientIo: the signature of a failed signed request is redacted in the request headers of its exception,
         # synchronous and asynchronous, and in those of the information of a successful one
         RestClientIo::RestClientIo rcio = conn.getAsync();
-        string io_signature = "signature-" + get_random_string(16);
+        string io_signature = "signature-RZZMBRQq2nwcxEou";
         hash<RestClient::RestResponseInfo> io_ok = rcio.doSignedRequest("X-Signature",
             string sub (hash<auto> req) { return io_signature; }, "GET", "ok", NOTHING);
         assertEq(200, io_ok.status_code, "premise: the RestClientIo signed request succeeds");
@@ -861,7 +884,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         assertEq("<redacted>", headerValue(io_ok.request_headers, "x-signature"),
             "the signature is redacted in the RestClientIo response information");
         foreach bool async in ((False, True)) {
-            string sig = "signature-" + get_random_string(16);
+            string sig = async ? "signature-F642QZY6v6pjt2Kd" : "signature-RZZMBRQq2nwcxEov";
             code signer = string sub (hash<auto> req) { return sig; };
             string what = async ? "async RestClientIo" : "RestClientIo";
             try {
@@ -977,9 +1000,37 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         }
     }
 
+    #! the echoed credential test with a secret whose tail decodes from base64 to text of the class that
+    #! DecodedTails gives for it (qore#9564)
+    echoedCredentialDecodedTailTest(string tail) {
+        string saved = secret;
+        on_exit secret = saved;
+        secret = SecretPrefix + tail;
+        string text = binary_to_string(parse_base64_string(tail), "UTF-8");
+        assertTrue(text.isEncodingValid(), "premise: the tail decodes from base64 to valid UTF-8");
+        assertEq(DecodedTails{tail}, getTextClass(text), "premise: the class of the decoded text");
+        echoedCredentialResponseTest();
+    }
+
+    #! returns the class of text, as DecodedTails names them (qore#9564)
+    static string getTextClass(string text) {
+        int max_cp = 0;
+        for (int i = 0; i < text.length(); ++i) {
+            max_cp = max(max_cp, text[i].getUnicode());
+        }
+        if (max_cp > 0xff) {
+            return "text outside of ISO-8859-1";
+        }
+        return max_cp > 0x7f ? "ISO-8859-1 text that is not ASCII" : "ASCII text";
+    }
+
     #! a server echoing credential-derived header values in a failed response has them redacted in exceptions,
     #! request info, and error logs, while non-credential redacted header values remain intact (qore#9536)
     echoedCredentialResponseTest() {
+        if (secret == SecretPrefix + SecretTail) {
+            assertFalse(binary_to_string(parse_base64_string(SecretTail), "UTF-8").isEncodingValid(),
+                "premise: the fixed tail does not decode from base64 to valid UTF-8");
+        }
         RestConnection conn = getConnection("echo-creds");
         CaptureLogAppender appender();
         appender.open();
@@ -1213,7 +1264,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
             "url": sprintf("http://127.0.0.1:%d", port),
             "oauth2_grant_type": "client_credentials",
             "oauth2_client_id": "test-client",
-            "oauth2_client_secret": "oauth-secret-" + get_random_string(12),
+            "oauth2_client_secret": "oauth-secret-kS5pNG7uds1R",
             "oauth2_token_url": sprintf("http://127.0.0.1:%d/oauth2-token-fail", port),
             "headers": {"X-Custom": secret},
             "redacted_value_headers": ("x-custom",),
@@ -1234,7 +1285,7 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
     scrubVariantsTest() {
         # Use a token WITHOUT '=' (so collectEmbeddedSecrets does not split it) whose prefix 'mno' has hex letters
         # '6d6e6f' (so upper-casing the prefix produces '6D6E6F' != '6d6e6f', making M1 and M2 falsifiable)
-        string tok = "mno/Sec+Tok." + get_random_string(10);
+        string tok = "mno/Sec+Tok.7Z16zJpqB0";
         string hex_tok = make_hex_string(tok);
         handler.variant_secret = tok;
         handler.variant_hex = hex_tok;

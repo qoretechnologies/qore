@@ -7,6 +7,7 @@
 # exception propagate from the on_error blocks of the clients), it finds the credentials in values of any encoding,
 # it scrubs the secrets of the form of an OAuth2 token request and the Basic credential of the user name and password
 # of a client, and it does not replace common short values of credential headers
+# qore#9564: it scrubs the password of the body of a custom token request (custom_token_auth "body-user-pass")
 
 %modern
 
@@ -84,6 +85,7 @@ class RestDiagnosticsFailClosedTest inherits QUnit::Test {
         addTestCase("a failed RestClientIo request scrubs non-Latin-1 credentials", \asyncTest());
         addTestCase("the Basic credential of the user name and password of a client is scrubbed", \userPassTest());
         addTestCase("the secrets of the form of an OAuth2 token request are scrubbed", \oauth2FormTest());
+        addTestCase("the password of the body of a custom token request is scrubbed", \customTokenBodyTest());
         set_return_value(main());
     }
 
@@ -366,6 +368,58 @@ class RestDiagnosticsFailClosedTest inherits QUnit::Test {
                     assertNeq(-1, all.find("client-9536"), "async OAuth2 " + path + ": premise: the form is echoed");
                     assertEq((), leaks(ex, csec), "async OAuth2 " + path + ": no client secret in the exception");
                     assertEq(-1, all.find(encode_url(csec, True)), "async OAuth2 " + path + ": no encoded secret");
+                }
+            }
+        }
+    }
+    # the user name and password of the body of a custom token request (custom_token_auth "body-user-pass"), which
+    # the token endpoint echoes in its error (qore#9564)
+    customTokenBodyTest() {
+        foreach string pass in (("plainpass-9564x", Cyrillic, Latin1)) {
+            foreach string path in (("token-json", "token-bin")) {
+                foreach string location in (("body-direct", "body-plain")) {
+                    string label = sprintf("%s %s %s", pass, path, location);
+                    hash<auto> opts = {
+                        "url": sprintf("http://127.0.0.1:%d", port),
+                        "data": "json",
+                        "username": "alice-9564",
+                        "password": pass,
+                        "custom_token_auth": "body-user-pass",
+                        "custom_token_location": location,
+                        "custom_token_method": "POST",
+                        "custom_token_path": "/" + path,
+                    };
+                    {
+                        RestClient rc(opts, True);
+                        try {
+                            rc.getNewToken();
+                            fail("sync " + label + ": no exception");
+                        } catch (hash<ExceptionInfo> ex) {
+                            string all = flat(ex);
+                            assertNeq(-1, all.find("ECHO-SENTINEL"), "sync " + label + ": premise: echoed");
+                            assertNeq(-1, all.find("alice-9564"), "sync " + label + ": premise: the body is echoed");
+                            assertEq((), leaks(ex, pass, "ISO-8859-1"), "sync " + label
+                                + ": no password in the exception");
+                        }
+                    }
+                    {
+                        *RestClientIo rc;
+                        on_exit if (rc) {
+                            rc.close();
+                        }
+                        try {
+                            rc = new RestClientIo(opts);
+                            rc.getNewToken();
+                            fail("async " + label + ": no exception");
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertEq("REST-TOKEN-ERROR", ex.err, "async " + label + ": the error of the token request");
+                            string all = flat(ex);
+                            assertNeq(-1, all.find("ECHO-SENTINEL"), "async " + label + ": premise: echoed");
+                            assertNeq(-1, all.find("alice-9564"), "async " + label + ": premise: the body is echoed");
+                            assertEq((), leaks(ex, pass, "ISO-8859-1"), "async " + label
+                                + ": no password in the exception");
+                        }
+                    }
                 }
             }
         }

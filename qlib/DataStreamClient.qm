@@ -176,20 +176,21 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @section datastreamclientrelnotes Release Notes
 
     @subsection datastreamclient_v1_8 DataStreamClient v1.8
-    - @ref DataStreamClient::DataStreamClient "DataStreamClient" redacts echoed sensitive and credential-derived
-      request header values from \c SEND-ABORTED, \c DATASTREAM-CLIENT-RECEIVE-ERROR, and rethrown server-side
-      exceptions, including the HTTP status message, response headers, and response body
-      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
     - the \c Basic credential of the user name and password of a client, which its request headers do not show, is
       redacted from them too (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
-    - echoed credentials are also redacted from response bodies in UTF-16 or UTF-32 and from their JSON \c \\uXXXX
-      escapes (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
+    - echoed credentials are also redacted from response bodies in UTF-16 or UTF-32 and from the text with its JSON
+      escapes decoded, such as \c \\uXXXX escapes of any character; requires RestClient 2.13
+      (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
 
     @subsection datastreamclient_v1_7 DataStreamClient v1.7
     - the request information of a request that raises an exception has the user information of the URLs in its
       response headers masked, as by @ref RestClient::RestClient::getSafeDiagnostic() "RestClient::getSafeDiagnostic()",
       and the status message in the description of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception is masked in the
       same way (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+    - @ref DataStreamClient::DataStreamClient "DataStreamClient" redacts echoed sensitive and credential-derived
+      request header values from \c SEND-ABORTED, \c DATASTREAM-CLIENT-RECEIVE-ERROR, and rethrown server-side
+      exceptions, including the HTTP status message, response headers, and response body
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection datastreamclient_v1_6 DataStreamClient v1.6
     - the arguments of \c SEND-ABORTED and \c DATASTREAM-CLIENT-RECEIVE-ERROR exceptions have the response headers

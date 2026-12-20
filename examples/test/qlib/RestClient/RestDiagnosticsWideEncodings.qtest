@@ -5,8 +5,9 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # qore#9564: the scrub of echoed credentials finds them in strings in encodings that are not ASCII-compatible (UTF-16,
-# UTF-32), in binary data holding text in those encodings (the raw body of an asynchronous client), and in JSON
-# \uXXXX escapes of secrets that are not ASCII, and writes its marker in the encoding of the value
+# UTF-32), in binary data holding text in those encodings (the raw body of an asynchronous client), and in the text
+# of a value with its JSON escapes decoded (the \uXXXX escape of any character and the short escapes), and writes its
+# marker in the encoding of the value
 
 %modern
 
@@ -62,6 +63,140 @@ class WideEchoHandler inherits AbstractHttpRequestHandler {
         };
     }
 }
+
+# inputs of a differential fuzzer of the review of qore#9564 on which an approximation of the decoded text that
+# decoded the escapes of one character after another left an echoed secret: a replacement completed an escape with
+# the text before it, such as a \u00 that is not an escape and the escape of a hex digit after it; the expected
+# values are those of decoding the escapes one by one (seed/case, encoding, type)
+const JoinCases = (
+    {
+        "name": "2/235 UTF-16BE string",
+        "type": "string",
+        "str_enc": "UTF-16BE",
+        "secret": "abcd",
+        "auth": False,
+        "value":
+            "00e900410041005c00750030003000350043005c007500300030003700350061005c005c005c00750030003000370035005c"
+            "0075003000300033003000300036003200630064005c00750030003000350063005c007500300030005c005c",
+        "expected":
+            "00e900410041005c00750030003000350043005c00750030003000370035003c00720065006400610063007400650064003e"
+            "005c00750030003000350063005c007500300030005c005c",
+    },
+    {
+        "name": "2/264 UTF-8 binary",
+        "type": "binary",
+        "str_enc": NOTHING,
+        "secret": "Ab/cD+eF/gh9564Zx/Q==",
+        "auth": True,
+        "value":
+            "5c7564633030415c75643830302fc3a95c753030c3a941415c7564383030e4b8ad5c5c5c5c75443833445c75444530305c2f"
+            "5c753030415c75303035435c7530303543755c75303033305c753030333036325c5c5c5c5c5c75303037355c75303033305c"
+            "5c7530303330325c753030354375305c7530303330365c75303033365c75303035637530305c7530303336335c7530303543"
+            "755c75303033303034345c5c75303032625c75303036355c7530303543753030345c75303033365c75303035435c2f5c7530"
+            "3036375c5c755c753030333030365c75303033385c75303035437530303543755c5c5c75303037355c75303033303033305c"
+            "75303035435c753030373530305c75303033335c75303033305c7530303333395c75303033355c75303035435c7530303543"
+            "755c5c5c75303037355c75303033303033305c75303035435c753030373530305c7530303333305c7530303563755c753030"
+            "333030335c75303033335c5c753030335c7530303336345c5c75305c75303033305c7530303335635c75303037355c753030"
+            "33305c75303033305c5c7530303335415c75303037385c75303035432f5c75303035313d5c5c75305c75303033305c753030"
+            "3335435c75303037355c75303035435c75303037353030335c7530303330305c5c75303033335c753030356375305c753030"
+            "33305c753030333634",
+        "expected":
+            "5c7564633030415c75643830302fc3a95c753030c3a941415c7564383030e4b8ad5c5c5c5c75443833445c75444530305c2f"
+            "5c7530303c72656461637465643e",
+    },
+    {
+        "name": "3/252 UTF-32LE binary",
+        "type": "binary",
+        "str_enc": NOTHING,
+        "secret": "abcd",
+        "auth": True,
+        "value":
+            "2f000000200000002d4e0000220000005c0000007500000030000000300000003000000030000000300000005c0000007500"
+            "000030000000300000005c00000075000000300000003000000035000000430000005c000000750000003000000030000000"
+            "3500000043000000750000005c0000005c00000075000000300000005c000000750000003000000030000000330000003000"
+            "0000330000005c00000075000000300000003000000033000000300000005c00000075000000300000003000000033000000"
+            "300000005c000000750000003000000030000000350000006300000075000000300000005c00000075000000300000003000"
+            "00003300000030000000330000005c000000750000003000000030000000330000003600000031000000620000005c000000"
+            "5c0000007500000030000000300000005c0000007500000030000000300000003300000036000000330000005c0000005c00"
+            "00005c00000075000000300000003000000035000000630000005c0000007500000030000000300000003500000063000000"
+            "750000005c000000750000003000000030000000330000003000000030000000370000003500000030000000300000005c00"
+            "00005c0000005c00000075000000300000003000000037000000350000005c00000075000000300000003000000033000000"
+            "30000000300000005c0000007500000030000000300000003300000033000000360000005c0000005c000000750000005c00"
+            "00007500000030000000300000003300000030000000300000003300000034000000750000005c0000007500000064000000"
+            "3800000030000000300000005c0000007500000030000000300000005c000000750000003000000030000000350000004300"
+            "00005c0000007500000030000000300000003700000035000000e90000002000000001e000007500000001e000005c000000"
+            "01e000002d4e0000e90000005c00000075000000300000003000000035000000430000005c00000075000000300000003000"
+            "00003700000035000000",
+        "expected":
+            "2f000000200000002d4e0000220000005c0000007500000030000000300000003000000030000000300000005c0000007500"
+            "000030000000300000003c00000072000000650000006400000061000000630000007400000065000000640000003e000000"
+            "750000005c00000075000000640000003800000030000000300000005c0000007500000030000000300000005c0000007500"
+            "0000300000003000000035000000430000005c0000007500000030000000300000003700000035000000e900000020000000"
+            "01e000007500000001e000005c00000001e000002d4e0000e90000005c000000750000003000000030000000350000004300"
+            "00005c0000007500000030000000300000003700000035000000",
+    },
+    {
+        "name": "3/475 UTF-16LE binary",
+        "type": "binary",
+        "str_enc": NOTHING,
+        "secret": "abcd",
+        "auth": True,
+        "value":
+            "01e02f00e9002f005c0075003000300030003000220020005c00750030003000350043005c00750030003000370035005c00"
+            "750030003000360031005c00750030003000360032005c005c0075003000300036005c00750030003000330033005c007500"
+            "300030003500430075005c00750030003000330030005c0075003000300033003000360034005c0022005c002f005c002f00"
+            "5c0075006400630030003000",
+        "expected":
+            "01e02f00e9002f005c0075003000300030003000220020005c00750030003000350043005c00750030003000370035003c00"
+            "720065006400610063007400650064003e005c0022005c002f005c002f005c0075006400630030003000",
+    },
+    {
+        "name": "4/664 UTF-8 string",
+        "type": "string",
+        "str_enc": "UTF-8",
+        "secret": "abcd",
+        "auth": True,
+        "value":
+            "5c755c755c75303036315c75303036325c5c5c5c755c75303033305c75303035435c75303037355c75303033303033305c75"
+            "303035635c75303037353030335c75303033365c75303033335c5c5c75303037355c75303033305c753030333036345c7564"
+            "633030202f5c7564633030c3a95c5c753030755c75303035635c2f5c755cee8081225c755c2f5c",
+        "expected":
+            "5c755c753c72656461637465643e5c7564633030202f5c7564633030c3a95c5c753030755c75303035635c2f5c755cee8081"
+            "225c755c2f5c",
+    },
+    {
+        "name": "6/99 UTF-16LE binary",
+        "type": "binary",
+        "str_enc": NOTHING,
+        "secret": "ab\\cd/ef\"gh-9564",
+        "auth": True,
+        "value":
+            "5c005c00750064003800300030005c005c00750030003000350043005c00750030003000370035005c007500300030003000"
+            "30005c00750064003800300030005c007500300030005c007500300030003600310062005c005c005c007500300030003600"
+            "33005c00750030003000360034005c002f0065005c00750030003000360036005c0022005c00750030003000360037005c00"
+            "750030003000360038005c0075003000300032004400390035005c0075003000300033003600340001e0e9005c002f005c00"
+            "750030003000350063004100410022005c0075006400380030003000",
+        "expected":
+            "5c005c00750064003800300030005c005c00750030003000350043005c00750030003000370035005c007500300030003000"
+            "30005c00750064003800300030005c007500300030003c00720065006400610063007400650064003e0001e0e9005c002f00"
+            "5c00750030003000350063004100410022005c0075006400380030003000",
+    },
+    {
+        "name": "6/766 UTF-8 string",
+        "type": "string",
+        "str_enc": "UTF-8",
+        "secret": "abcd",
+        "auth": False,
+        "value":
+            "5c75303035435c75303037355c2f5c75646330305c75303035635c6ee4b8adc3a95c5c5c7530305c305c75643830305c7530"
+            "3035435c75303037355c755c7530303631625c7530303633645c75443833445c75444530305c7530303030755c5c75443833"
+            "445c7544453030205c75303035635c753030356378e4b8ad5c75303035635c78ee8081415c7530303030",
+        "expected":
+            "5c75303035435c75303037355c2f5c75646330305c75303035635c6ee4b8adc3a95c5c5c7530305c305c75643830305c7530"
+            "3035435c75303037355c753c72656461637465643e5c75443833445c75444530305c7530303030755c5c75443833445c7544"
+            "453030205c75303035635c753030356378e4b8ad5c75303035635c78ee8081415c7530303030",
+    },
+);
 
 class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
     public {
@@ -139,6 +274,26 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
         }
         addTestCase("JSON escapes of some characters in a KOI8-R string", \jsonKoi8Test());
         addTestCase("JSON escapes of ASCII punctuation and letters", \jsonAsciiEscapeTest());
+        addTestCase("Gson escapes of an apostrophe and of = < > & in a secret", \gsonEscapeTest());
+        foreach string enc in (("UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE")) {
+            addTestCase("every character of a secret JSON-escaped in " + enc, \escapedEveryCharacterTest(), enc);
+        }
+        addTestCase("the short JSON escapes and escapes of a backslash in a secret", \shortEscapeTest());
+        addTestCase("JSON escapes that do not decode to a secret are kept", \escapeKeptTest());
+        addTestCase("only the escaped echo is replaced, also of overlapping secrets", \escapedRangeTest());
+        addTestCase("JSON escapes of JSON text held in a string are decoded, up to four levels", \nestedEscapeTest());
+        addTestCase("a hex form in mixed case in escaped text", \escapedMixedCaseHexTest());
+        addTestCase("the decoded bytes of an escape in a form of a secret at another offset", \escapedMisalignedTest());
+        addTestCase("a large value: a match in a chunk and one that no chunk holds whole", \escapedChunkTest());
+        addTestCase("the decoded bytes of an escape are a pair of bytes of a form of a secret", \escapedBytePairTest());
+        addTestCase("a large value with many escapes and no secret is not decoded escape by escape",
+            \escapeCostTest());
+        addTestCase("text before an escape does not complete another escape in the approximation", \escapedJoinTest());
+        addTestCase("the delimiter bytes of the approximation in a value and in the characters it writes",
+            \escapedDelimiterTest());
+        addTestCase("the plan of the approximation made for the forms of a value is not used for other forms",
+            \escapedPlanCacheTest());
+        addTestCase("JSON escapes of the hex form of a secret and of a hex token in upper case", \escapedHexTest());
         addTestCase("narrow-view scrubbing of a Latin-1 secret in ISO-8859-1 and binary bodies",
             \narrowViewLatin1Test());
         addTestCase("narrow-view scrubbing of an invalid WINDOWS-1251 string", \narrowViewInvalidCp1251Test());
@@ -376,16 +531,20 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
         assertEq(-1, flat(r.hex).find(byteView(convert_encoding(make_hex_string(tok), "UTF-32LE"))), "no hex form");
     }
 
-    # a token so long, with so many characters that JSON escapes, that the regexes of its escaped forms cannot be
-    # compiled: a value that holds a part of it is replaced whole, and other values are kept
+    # a token so long, with so many characters that JSON escapes, that a regex of its escaped forms could not be
+    # compiled: its escaped echo is found in the text with the escapes decoded and replaced exactly, also in UTF-16LE
+    # binary data, and other values are kept (qore#9564)
     hugeTokenTest() {
         string tok = strmul("abcdefghi/", 1200);
         string esc = replace(tok, "/", "\\/");
         hash<auto> r = RestDiagnostics::redact({"plain": "x " + tok + " y", "escaped": "x " + esc + " y",
+            "wescaped": binary(convert_encoding("x " + replace(tok, "/", "\\u002F") + " y", "UTF-16LE")),
             "other": "ok text", "path": "dir\\file ok",
             "wpath": binary(convert_encoding("dir\\file ok", "UTF-16LE"))}, {"Authorization": "Bearer " + tok});
         assertEq("x <redacted> y", r.plain);
-        assertEq("<redacted>", r.escaped);
+        assertEq("x <redacted> y", r.escaped, "the escaped echo is replaced, not the whole value");
+        assertEq(binary(convert_encoding("x <redacted> y", "UTF-16LE")), r.wescaped,
+            "the escaped echo in UTF-16LE is replaced, not the whole value");
         assertEq("ok text", r.other, "another value is kept");
         assertEq("dir\\file ok", r.path, "a value with a backslash is kept");
         assertEq(binary(convert_encoding("dir\\file ok", "UTF-16LE")), r.wpath,
@@ -540,6 +699,391 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
             binary b = binary(convert_encoding(echo, "UTF-16LE"));
             auto r = RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret);
             assertEq(binary(convert_encoding(expected, "UTF-16LE")), r, label + ": UTF-16LE binary");
+        }
+    }
+
+    # Gson's default HTML-safe escaping writes ' as \u0027 and = < > & as \u003d \u003c \u003e \u0026: a secret in
+    # a JSON error body, in a UTF-8 string and in UTF-16LE binary data, given as a Basic password and as a secret of
+    # the form of an OAuth2 token request (qore#9564)
+    gsonEscapeTest() {
+        foreach list<string> tc in ((
+                ("pa'ssw0rd-9564", "pa\\u0027ssw0rd-9564"),
+                ("a=b<c>d&e'f-9564", "a\\u003db\\u003cc\\u003ed\\u0026e\\u0027f-9564"),
+            )) {
+            string pass = tc[0];
+            string json = sprintf("{\"error\":\"bad password %s\"}", tc[1]);
+            string expected = "{\"error\":\"bad password <redacted>\"}";
+            hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + pass)};
+            assertEq(expected, RestDiagnostics::redact(json, basic), pass + ": UTF-8 string, Basic password");
+            assertEq(expected, RestDiagnostics::redact(json, NOTHING, NOTHING, NOTHING, pass),
+                pass + ": UTF-8 string, secret value");
+            binary wjson = binary(convert_encoding(json, "UTF-16LE"));
+            assertEq(binary(convert_encoding(expected, "UTF-16LE")), RestDiagnostics::redact(wjson, basic),
+                pass + ": UTF-16LE binary, Basic password");
+            # the raw apostrophe is redacted too
+            assertEq("{\"error\":\"bad password <redacted>\"}", RestDiagnostics::redact(
+                sprintf("{\"error\":\"bad password %s\"}", pass), basic), pass + ": raw");
+        }
+        # the client secret of the form of an OAuth2 token request, echoed by a token endpoint with Gson
+        list<auto> form_secrets = RestDiagnostics::getSecretFieldValues({"grant_type": "client_credentials",
+            "client_id": "client-9564", "client_secret": "s3c'ret-9564x"});
+        assertEq(("s3c'ret-9564x",), form_secrets, "premise: the client secret is a secret of the form");
+        string json = "{\"error\":\"invalid_client\",\"error_description\":\"bad secret s3c\\u0027ret-9564x\"}";
+        string expected = "{\"error\":\"invalid_client\",\"error_description\":\"bad secret <redacted>\"}";
+        assertEq(expected, RestDiagnostics::redact(json, NOTHING, NOTHING, NOTHING, form_secrets),
+            "OAuth2 form secret: UTF-8 string");
+        assertEq(binary(convert_encoding(expected, "UTF-16LE")), RestDiagnostics::redact(
+            binary(convert_encoding(json, "UTF-16LE")), NOTHING, NOTHING, NOTHING, form_secrets),
+            "OAuth2 form secret: UTF-16LE binary");
+    }
+
+    # every character of a secret, letters and digits included, as a \uXXXX escape with hex digits in mixed case, in
+    # a string and in binary data in the encoding; a password outside of the BMP as a surrogate pair in upper case
+    # (qore#9564)
+    escapedEveryCharacterTest(string enc) {
+        foreach string secret in (("Tok9564abcXYZ", "Zq9-" + Cyrillic, Astral)) {
+            string esc = "";
+            for (int i = 0; i < secret.length(); ++i) {
+                int cp = secret[i].getUnicode();
+                string e = cp > 0xffff
+                    ? sprintf("\\u%04X\\u%04X", 0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff))
+                    : sprintf("\\u%04x", cp);
+                # hex digits in upper case for every other character
+                upperHex(\e, i % 2 == 1);
+                esc += e;
+            }
+            string text = "{\"e\":\"x " + esc + " y\"}";
+            string expected = "{\"e\":\"x <redacted> y\"}";
+            hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + secret)};
+            if (enc == "UTF-8") {
+                assertEq(expected, RestDiagnostics::redact(text, basic), secret + ": UTF-8 string");
+            } else {
+                assertEq(expected, convert_encoding(RestDiagnostics::redact(convert_encoding(text, enc), basic),
+                    "UTF-8"), secret + ": string in " + enc);
+            }
+            assertEq(binary(convert_encoding(expected, enc)), RestDiagnostics::redact(
+                binary(convert_encoding(text, enc)), NOTHING, NOTHING, NOTHING, secret), secret + ": binary " + enc);
+        }
+    }
+
+    # sets the hex digits of a \uXXXX escape to upper case
+    private static upperHex(reference<string> e, bool upper) {
+        if (upper) {
+            e = replace(e.upr(), "\\U", "\\u");
+        }
+    }
+
+    # a secret with a backslash, a quote and a slash, which JSON writes as short escapes or as \uXXXX escapes
+    # (qore#9564)
+    shortEscapeTest() {
+        string secret = "ab\\cd/ef\"gh-9564";
+        foreach string echo in (("ab\\\\cd\\/ef\\\"gh-9564", "ab\\u005Ccd\\u002fef\\u0022gh-9564",
+                "ab\\u005c\\u0063d/ef\\\"\\u0067h-9564")) {
+            string text = "x " + echo + " y";
+            assertEq("x <redacted> y", RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, secret), echo);
+            assertEq(binary(convert_encoding("x <redacted> y", "UTF-32BE")), RestDiagnostics::redact(
+                binary(convert_encoding(text, "UTF-32BE")), NOTHING, NOTHING, NOTHING, secret), echo + ": UTF-32BE");
+        }
+    }
+
+    # escapes are decoded as JSON reads them: an escaped backslash does not start an escape at its level, a lone
+    # surrogate and an escape with a digit that is not hex are not decoded, an escape nested more deeply than
+    # MaxEscapeDepth levels is not decoded, and a value whose decoded text has no secret is kept byte for byte
+    # (qore#9564)
+    escapeKeptTest() {
+        string secret = "pass1234";
+        foreach string text in ((
+                # the escape of "a" in JSON text held in a string five times: 16 backslashes
+                "{\"e\":\"p" + strmul("\\", 16) + "u0061ss1234\"}",
+                # a lone surrogate and a digit that is not hex
+                "{\"e\":\"\\ud800pass123\\u00G4 \\udc00\"}",
+                # escapes of other text and backslashes that start no escape
+                "{\"e\":\"C:\\\\dir\\\\file \\u0070\\u0061\\u0073\\u0073 \\q \\\"}",
+                # an escape cut off at the end
+                "pass123\\u003",
+            )) {
+            assertEq(text, RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, secret), text);
+            # with an escaped echo of the secret before it, so that the escapes are decoded one by one, not only
+            # approximated (see RestDiagnostics::escapedMatchPossible())
+            string echoed = "p\\u0061ss1234 " + text;
+            assertEq("<redacted> " + text, RestDiagnostics::redact(echoed, NOTHING, NOTHING, NOTHING, secret),
+                echoed);
+            foreach string enc in (("UTF-16LE", "UTF-32BE")) {
+                binary b = binary(convert_encoding(text, enc));
+                assertEq(b, RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret), text + ": " + enc);
+                assertEq(binary(convert_encoding("<redacted> " + text, enc)), RestDiagnostics::redact(
+                    binary(convert_encoding(echoed, enc)), NOTHING, NOTHING, NOTHING, secret), echoed + ": " + enc);
+            }
+        }
+    }
+
+    # only the bytes of the escaped echo are replaced, from the escape or character where it starts to the one where
+    # it ends; the echoes of two secrets that overlap are replaced by one marker (qore#9564)
+    escapedRangeTest() {
+        string text = "pre\\u0050ass-9564-tail post ab\\u0063d9564\\u0065f\\u0067hij end";
+        auto r = RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, ("Pass-9564", "cd9564efghij",
+            "9564efgh"));
+        assertEq("pre<redacted>-tail post ab<redacted> end", r);
+        binary b = binary(convert_encoding(text, "UTF-16BE"));
+        assertEq(binary(convert_encoding("pre<redacted>-tail post ab<redacted> end", "UTF-16BE")),
+            RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, ("Pass-9564", "cd9564efghij", "9564efgh")),
+            "UTF-16BE");
+    }
+
+    # a secret in JSON text held in a string of JSON text, whose escapes are escaped again: a slash written as \/ in
+    # the inner text, and the \u0027 escape of Gson in the inner text; the escape of "a" held in a string of JSON
+    # text up to four times: 1, 2, 4 and 8 backslashes (qore#9564)
+    nestedEscapeTest() {
+        foreach list<auto> tc in ((
+                ("Ab/cD+eF/gh9564Zx/Q==", "{\"error\":\"{\\\"token\\\":\\\"Ab\\\\/cD+eF\\\\/gh9564Zx\\\\/Q==\\\"}\"}",
+                    "{\"error\":\"{\\\"token\\\":\\\"<redacted>\\\"}\"}"),
+                ("pa'ss-9564x", "{\"error\":\"{\\\"msg\\\":\\\"bad pa\\\\u0027ss-9564x\\\"}\"}",
+                    "{\"error\":\"{\\\"msg\\\":\\\"bad <redacted>\\\"}\"}"),
+            )) {
+            string secret = tc[0];
+            string text = tc[1];
+            string expected = tc[2];
+            assertEq(expected, RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, secret), text);
+            assertEq(expected, RestDiagnostics::redact(text, {"Authorization": "Bearer " + secret}),
+                text + ": Bearer token");
+            assertEq(binary(convert_encoding(expected, "UTF-16LE")), RestDiagnostics::redact(
+                binary(convert_encoding(text, "UTF-16LE")), NOTHING, NOTHING, NOTHING, secret), text + ": UTF-16LE");
+        }
+        foreach int n in ((1, 2, 4, 8)) {
+            string text = "{\"e\":\"p" + strmul("\\", n) + "u0061ss1234\"}";
+            assertEq("{\"e\":\"<redacted>\"}", RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, "pass1234"),
+                sprintf("%d backslashes", n));
+            assertEq(binary(convert_encoding("{\"e\":\"<redacted>\"}", "UTF-32BE")), RestDiagnostics::redact(
+                binary(convert_encoding(text, "UTF-32BE")), NOTHING, NOTHING, NOTHING, "pass1234"),
+                sprintf("%d backslashes: UTF-32BE", n));
+        }
+    }
+
+    # the hex form of a secret in mixed case with an escaped digit (qore#9564)
+    escapedMixedCaseHexTest() {
+        string secret = "pass-9564-word";
+        assertEq("706173732d393536342d776f7264", make_hex_string(secret), "premise: the hex form");
+        string text = "x 706173732d\\u003393536342D776F7264 y";
+        assertEq("x <redacted> y", RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, secret));
+        assertEq(binary(convert_encoding("x <redacted> y", "UTF-16BE")), RestDiagnostics::redact(
+            binary(convert_encoding(text, "UTF-16BE")), NOTHING, NOTHING, NOTHING, secret), "UTF-16BE");
+        # the hex forms are still matched only where they are
+        string kept = "x 706173732d\\u003393536342D776F72 y";
+        assertEq(kept, RestDiagnostics::redact(kept, NOTHING, NOTHING, NOTHING, secret), "a part of the hex form");
+    }
+
+    # the bytes of a character whose escape is decoded can be part of a form of a secret at an offset that is not
+    # that of the code units around it, as the forms are searched for at any offset: UTF-16LE "abcd"
+    # (61 00 62 00 63 00 64 00) at an odd offset of the decoded units 41 61 | 00 62 | 00 63 | 00 64 | 00 41, whose
+    # unit 00 62 (U+6200) is written as an escape (qore#9564)
+    escapedMisalignedTest() {
+        binary b = binary(convert_encoding("\u6141", "UTF-16LE")) + binary(convert_encoding("\\u6200", "UTF-16LE"))
+            + binary(convert_encoding("\u6300\u6400\u4100", "UTF-16LE"));
+        binary expected = binary(convert_encoding("\u6141", "UTF-16LE")).substr(0, 1)
+            + binary(convert_encoding("<redacted>", "UTF-16LE"))
+            + binary(convert_encoding("\u4100", "UTF-16LE")).substr(1);
+        assertEq(expected, RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, "abcd"));
+        # the same in UTF-16BE: "abcd" (00 61 00 62 00 63 00 64) at an odd offset of the units
+        # 41 00 | 61 00 | 62 00 | 63 00 | 64 41, whose unit 61 00 (U+6100) is written as an escape
+        b = binary(convert_encoding("\u4100", "UTF-16BE")) + binary(convert_encoding("\\u6100", "UTF-16BE"))
+            + binary(convert_encoding("\u6200\u6300\u6441", "UTF-16BE"));
+        expected = binary(convert_encoding("\u4100", "UTF-16BE")).substr(0, 1)
+            + binary(convert_encoding("<redacted>", "UTF-16BE"))
+            + binary(convert_encoding("\u6441", "UTF-16BE")).substr(1);
+        assertEq(expected, RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, "abcd"), "UTF-16BE");
+        # a form that ends at the first byte of an escaped code unit: UTF-16LE "abcd" at an odd offset of the units
+        # 41 61 | 00 62 | 00 63 | 00 64 | 00 4B | 01 01, whose unit 00 4B (U+4B00) is written as an escape
+        b = binary(convert_encoding("\u6141\u6200\u6300\u6400", "UTF-16LE"))
+            + binary(convert_encoding("\\u4b00", "UTF-16LE")) + binary(convert_encoding("\u0101", "UTF-16LE"));
+        expected = binary(convert_encoding("\u6141", "UTF-16LE")).substr(0, 1)
+            + binary(convert_encoding("<redacted>", "UTF-16LE")) + binary(convert_encoding("\u0101", "UTF-16LE"));
+        assertEq(expected, RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, "abcd"), "a form ending in an escape");
+    }
+
+    # the bytes of a decoded escape are a pair of adjacent bytes of a form of a secret, while neither is at an end of
+    # a form: in UTF-8 binary data, the escape of "\u00e4" is the bytes C3 A4, which the ISO-8859-1 form of a secret
+    # with the characters U+00C3 and U+00A4 holds; in UTF-16LE, the escape of U+4342 is the bytes 42 43, which the
+    # form of a secret with U+4241 and U+4443 (41 42 43 44) holds at an odd offset (qore#9564)
+    escapedBytePairTest() {
+        string secret = "x\u00c3\u00a4y-9564";
+        binary text = binary("{\"e\":\"x\\u00e4y-9564\"}");
+        assertEq(binary("{\"e\":\"<redacted>\"}"), RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, secret),
+            "UTF-8");
+        # the same where the ISO-8859-1 form is not valid UTF-8, so that only its bytes give the characters whose
+        # escapes are decoded: U+00C3, U+00A4 and U+00FF, not U+00E4
+        secret = "x\u00c3\u00a4\u00ff-9564";
+        text = binary("{\"e\":\"x\\u00e4") + parse_hex_string("ff") + binary("-9564\"}");
+        assertEq(binary("{\"e\":\"<redacted>\"}"), RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, secret),
+            "UTF-8, a form that is not valid UTF-8");
+
+        secret = "\u4241\u4443-9564";
+        binary b = binary(convert_encoding("\u4101", "UTF-16LE")) + binary(convert_encoding("\\u4342", "UTF-16LE"))
+            + binary(convert_encoding("\u2d44\u3900\u3500\u3600\u3400\u0100", "UTF-16LE"));
+        binary expected = binary(convert_encoding("\u4101", "UTF-16LE")).substr(0, 1)
+            + binary(convert_encoding("<redacted>", "UTF-16LE"))
+            + binary(convert_encoding("\u0100", "UTF-16LE")).substr(1);
+        assertEq(expected, RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret), "UTF-16LE");
+    }
+
+    # the escapes of a large value are decoded in chunks that can hold a match, and the value is checked again
+    # whole: an escaped secret is found in the first chunk, and a long token whose characters are all escaped, which
+    # starts near the end of the second chunk and is longer than the overlap of the chunks, is found in the whole
+    # value (qore#9564)
+    escapedChunkTest() {
+        string short_secret = "pass-9564-word";
+        string token = "";
+        for (int i = 0; i < 1000; ++i) {
+            token += chr(0x61 + (i * 7) % 26);
+        }
+        string escaped_token = "";
+        for (int i = 0; i < token.length(); ++i) {
+            escaped_token += sprintf("\\u%04x", token[i].getUnicode());
+        }
+        # the second chunk starts at the first offset from 16384 after a code unit that is not a backslash, which is
+        # 16384 here, as the escapes before it are \n; it ends at 16384 + 16384 + 4096; the next one starts at 32768
+        string prefix = "{\"a\":\"p\\u0061ss-9564-word\",\"b\":\"";
+        string pad = strmul("\\n", (16384 + 15000 - prefix.length()) / 2);
+        string text = prefix + pad + escaped_token + "\",\"c\":\"" + strmul("\\n", 10000) + "\"}";
+        assertTrue(escaped_token.length() > 4096, "premise: the escaped token is longer than the overlap");
+        string expected = "{\"a\":\"<redacted>\",\"b\":\"" + pad + "<redacted>\",\"c\":\"" + strmul("\\n", 10000)
+            + "\"}";
+        assertEq(expected, RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, (short_secret, token)));
+    }
+
+    # a large value with many escapes and no secret is not decoded escape by escape, but only by the native
+    # approximation of its decoded text: none of its bytes is decoded one by one (see
+    # RestDiagnostics::getEscapeDecodeStats()), also if it holds the private use characters that an earlier
+    # approximation used (U+E000, U+E001) or every byte value, as the delimiter byte of the approximation, which one
+    # character or byte made it decode the whole value one by one; an escaped secret at the end of a large value is
+    # decoded one by one in the chunks that hold it only (qore#9564)
+    escapeCostTest() {
+        string secret = "pass-9564-word";
+        binary all_bytes = binary();
+        for (int i = 0; i < 256; ++i) {
+            all_bytes += parse_hex_string(sprintf("%02x", i));
+        }
+        foreach hash<auto> tc in ((
+                {"name": "UTF-8 \\n", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\"}"},
+                {"name": "UTF-16LE \\u0041", "value": binary(convert_encoding("{\"e\":\"" + strmul("\\u0041", 136000)
+                    + "\"}", "UTF-16LE"))},
+                {"name": "U+E000 at the end", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\ue000\"}"},
+                {"name": "U+E000 at the start", "value": "\ue000{\"e\":\"" + strmul("\\n", 400000) + "\"}"},
+                {"name": "U+E001", "value": "{\"e\":\"" + strmul("\\n", 400000) + "\ue001\"}"},
+                {"name": "UTF-16LE U+E000", "value": binary(convert_encoding("\ue000{\"e\":\""
+                    + strmul("\\u0041", 136000) + "\"}", "UTF-16LE"))},
+                {"name": "every byte value", "value": all_bytes + binary(strmul("\\n", 400000)) + all_bytes},
+                {"name": "delimiter bytes", "value": binary(strmul("\\n", 200000)) + parse_hex_string("ff02ff03ff01ff")
+                    + binary(strmul("\\n", 200000))},
+            )) {
+            hash<string, int> before = RestDiagnostics::getEscapeDecodeStats();
+            auto r = RestDiagnostics::redact(tc.value, NOTHING, NOTHING, NOTHING, secret);
+            hash<string, int> after = RestDiagnostics::getEscapeDecodeStats();
+            assertEq(tc.value, r, tc.name + ": the value is kept");
+            assertEq(0, after.bytes - before.bytes, tc.name + ": no byte is decoded one by one");
+            assertEq(0, after.calls - before.calls, tc.name + ": no value or chunk is decoded one by one");
+        }
+        # an escaped echo at the end of a large value: only the chunks that hold it (two at most, as the chunks of
+        # 16384 bytes overlap by 4096 bytes) are decoded one by one
+        string escaped = "";
+        for (int i = 0; i < secret.length(); ++i) {
+            escaped += sprintf("\\u%04x", secret[i].getUnicode());
+        }
+        string value = "{\"e\":\"" + strmul("\\n", 400000) + escaped + "\"}";
+        hash<string, int> before = RestDiagnostics::getEscapeDecodeStats();
+        assertEq("{\"e\":\"" + strmul("\\n", 400000) + "<redacted>\"}",
+            RestDiagnostics::redact(value, NOTHING, NOTHING, NOTHING, secret), "the escaped echo is replaced");
+        hash<string, int> after = RestDiagnostics::getEscapeDecodeStats();
+        int calls = after.calls - before.calls;
+        int bytes = after.bytes - before.bytes;
+        assertTrue(calls >= 1 && calls <= 2, sprintf("one or two chunks are decoded one by one: %d", calls));
+        assertTrue(bytes > 0 && bytes <= 2 * (16384 + 4096), sprintf("only the bytes of those chunks: %d", bytes));
+    }
+
+    # text before an escape does not complete another escape: a \u00 that is not an escape before the escape of a hex
+    # digit, also in UTF-16 and UTF-32, and the inputs of a differential fuzzer on which an earlier approximation
+    # left an echoed secret (qore#9564)
+    escapedJoinTest() {
+        string token = "ab12cd34ef56a7b8";
+        hash<auto> hdr = {"Authorization": "Bearer " + token};
+        foreach string prefix in (("\\u00", "\\u0", "\\u", "\\u000", "\\ud800", "\\u005c\\u0075\\u0030\\u0030")) {
+            string text = "x " + prefix + "\\u0061b12cd34ef56a7b8 y";
+            string expected = "x " + prefix + "<redacted> y";
+            assertEq(expected, RestDiagnostics::redact(text, hdr), "UTF-8: " + prefix);
+            foreach string enc in (("UTF-16LE", "UTF-32BE")) {
+                binary b = binary(convert_encoding(text, enc));
+                binary exp = binary(convert_encoding("x " + prefix, enc)) + binary(convert_encoding("<redacted>", enc))
+                    + binary(convert_encoding(" y", enc));
+                assertEq(exp, RestDiagnostics::redact(b, hdr), enc + ": " + prefix);
+            }
+        }
+        foreach hash<auto> c in (JoinCases) {
+            binary b = parse_hex_string(c.value);
+            auto v = c.type == "binary" ? b : binary_to_string(b, c.str_enc);
+            auto r = RestDiagnostics::redact(v, c.auth ? {"Authorization": "Bearer " + c.secret} : NOTHING, NOTHING,
+                NOTHING, c.secret);
+            assertEq(c.expected, make_hex_string(binary(r)), c.name);
+        }
+    }
+
+    # the plans of the approximation of the decoded text are made once for each call of redact(), for the forms of
+    # the secrets of each encoding: a string in ISO-8859-1 is also searched for the ISO-8859-1 form of a secret,
+    # whose plan differs; here that form starts at the second byte of the decoded U+00E9 (c3 a9), so its escape must
+    # not be replaced by the filler, also after a UTF-8 value made the plan of the other forms (qore#9564)
+    escapedPlanCacheTest() {
+        string secret = "\u00a9-9564word";
+        string l1 = convert_encoding("{\"e\":\"\\u00e9-9564word\"}", "ISO-8859-1");
+        string expected = convert_encoding("{\"e\":\"<redacted>\"}", "ISO-8859-1");
+        foreach hash<auto> v in (({"b": l1}, {"a": "x\\ny", "b": l1})) {
+            hash<auto> r = RestDiagnostics::redact(v, NOTHING, NOTHING, NOTHING, secret);
+            assertEq(expected, r.b, (keys v).join(","));
+            if (v.a) {
+                assertEq(v.a, r.a, "the UTF-8 value is kept");
+            }
+        }
+    }
+
+    # the delimiter byte of the approximation of the decoded text is a byte of no character that it writes: a secret
+    # whose UTF-16BE form holds 0xff followed by 0x01 is found with its U+00FF escaped; and bytes of the value that
+    # equal the delimiters are kept, also around an escaped secret (qore#9564)
+    escapedDelimiterTest() {
+        string secret = "x\u00ff\u0101-9564";
+        string text = "{\"e\":\"x\\u00ff\u0101-9564\"}";
+        binary b = binary(convert_encoding(text, "UTF-16BE"));
+        binary exp = binary(convert_encoding("{\"e\":\"", "UTF-16BE"))
+            + binary(convert_encoding("<redacted>", "UTF-16BE")) + binary(convert_encoding("\"}", "UTF-16BE"));
+        assertEq(exp, RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret), "UTF-16BE");
+        secret = "pass-9564-word";
+        b = parse_hex_string("ff02") + binary("\\u0070ass-9564-word") + parse_hex_string("ff03ff01");
+        assertEq(parse_hex_string("ff02") + binary("<redacted>") + parse_hex_string("ff03ff01"),
+            RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret), "UTF-8 binary with the delimiter bytes");
+        b = binary(convert_encoding("\uff02\\u0070ass-9564-word\uff03", "UTF-16LE"));
+        assertEq(binary(convert_encoding("\uff02<redacted>\uff03", "UTF-16LE")),
+            RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret), "UTF-16LE with the delimiter bytes");
+    }
+
+    # the hex form of a secret and a hex token are matched without regard to case also in the text with its JSON
+    # escapes decoded: in lower case and in upper case, with some of their characters escaped (qore#9564)
+    escapedHexTest() {
+        string secret = "pass-9564-word";
+        string hx = make_hex_string(secret);
+        string token = "deadbeef9564cafe";
+        foreach hash<auto> i in ((
+                {"secret": secret, "echo": hx},
+                {"secret": secret, "echo": hx.upr()},
+                {"secret": token, "echo": token},
+                {"secret": token, "echo": token.upr()},
+            )) {
+            # every other character escaped, with hex digits in upper case
+            string esc = "";
+            for (int j = 0; j < i.echo.length(); ++j) {
+                esc += (j % 2) ? i.echo[j] : sprintf("\\u%04X", i.echo[j].getUnicode());
+            }
+            string text = "{\"e\":\"x " + esc + " y\"}";
+            string expected = "{\"e\":\"x <redacted> y\"}";
+            assertEq(expected, RestDiagnostics::redact(text, NOTHING, NOTHING, NOTHING, i.secret), i.echo);
+            assertEq(binary(convert_encoding(expected, "UTF-16LE")), RestDiagnostics::redact(
+                binary(convert_encoding(text, "UTF-16LE")), NOTHING, NOTHING, NOTHING, i.secret),
+                i.echo + ": UTF-16LE");
         }
     }
 

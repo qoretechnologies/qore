@@ -103,16 +103,14 @@ ds.recvDataStream(
 
     @section datastreamclientiorelnotes Release Notes
 
-    @subsection datastreamclientiov1_3 DataStreamClientIo v1.3
-    - echoed sensitive and credential-derived header values are scrubbed from the exception message, response
-      headers, and response body across REST, streaming, and Connect error paths
-      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
-
     @subsection datastreamclientiov1_2 DataStreamClientIo v1.2
     - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception redacts the request headers declared with the
       \c sensitive_headers and \c redacted_headers options as well, and the clients of a
       @ref DataStreamConnectionIo redact the header options that its information redacts
       (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - echoed sensitive and credential-derived header values are scrubbed from the exception message, response
+      headers, and response body across REST, streaming, and Connect error paths
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection datastreamclientiov1_1 DataStreamClientIo v1.1
     - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception has the response headers masked as by

@@ -293,12 +293,6 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 */
 /** @page connectionproviderrelnotes Release Notes
 
-    @section connectionprovider_3_10 ConnectionProvider 3.10
-    - added the protected method \c AbstractConnection::getCredentialHeaderNames(), which gives the subset of
-      redacted header options whose values are credential-derived, for clients to scrub when echoed in error messages
-      and logs
-      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
-
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
       header options whose values the connection information redacts, for the clients of a connection to redact in
@@ -309,6 +303,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
     - URL user names and passwords for FTP are percent-decoded once with
       @ref Util::decode_url_userinfo() (qore#9290)
+    - added the protected method \c AbstractConnection::getCredentialHeaderNames(), which gives the subset of
+      redacted header options whose values are credential-derived, for clients to scrub when echoed in error messages
+      and logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @section connectionprovider_3_8 ConnectionProvider 3.8
     - security fix: a callback of restricted or sandboxed code given to
