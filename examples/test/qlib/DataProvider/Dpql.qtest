@@ -1303,6 +1303,25 @@ public class DpqlTest inherits QUnit::Test {
             assertEq(("i",), exp.args[2]);
         }
 
+        # With two string operands the options must still fit as one list in args[2].
+        {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression('"Abc" =~ /abc/i');
+            assertEq(DP_OP_REGEX_MATCH, exp.exp);
+            assertEq(("Abc", "abc", ("i",)), exp.args);
+            assertEq(exp, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(exp)));
+            assertTrue(AbstractDataProvider::evalGenericExpressionValue({}, exp));
+
+            exp = DataProvider::parseDpqlExpression('"Abc" !~ /^xyz/im');
+            assertEq(DP_OP_REGEX_NMATCH, exp.exp);
+            assertEq(("Abc", "^xyz", ("i", "m")), exp.args);
+            assertEq(exp, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(exp)));
+            assertTrue(AbstractDataProvider::evalGenericExpressionValue({}, exp));
+
+            exp = DataProvider::parseDpqlExpression('"Abc" =~ /abc/');
+            assertEq(("Abc", "abc"), exp.args);
+            assertFalse(AbstractDataProvider::evalGenericExpressionValue({}, exp));
+        }
+
         # Test map prefix operator
         {
             hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(
