@@ -9993,6 +9993,7 @@ public class DpqlTest inherits QUnit::Test {
             ("@c in ({id: 1}, 2)", (("DPQL-E014", 1, 11, 1, 12, ColonSeparator),)),
             ("@c == (id: 1, name: \"Ada\")", (("DPQL-E014", 1, 10, 1, 11, ColonSeparator),)),
             ("@c == (\"id\": 1, 2)", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
+            ("@c == (\"id\" :1, 2)", (("DPQL-E014", 1, 13, 1, 14, ColonSeparator),)),
             ("@c == (name:\"Ada\", 1)", (("DPQL-E014", 1, 12, 1, 13, ColonSeparator),)),
             ("coalesce(@c, {a: 1})", (("DPQL-E014", 1, 16, 1, 17, ColonSeparator),)),
             ("@c == {\n  id: 1}", (("DPQL-E014", 2, 5, 2, 6, ColonSeparator),)),
