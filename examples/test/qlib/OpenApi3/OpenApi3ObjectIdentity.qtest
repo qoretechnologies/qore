@@ -7,6 +7,7 @@
 # uniqueHash() method that the class of the type can declare (qore#9539): a field whose type's class returns the
 # identity of the type of another field from uniqueHash() gets a copy of its own type
 
+%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider

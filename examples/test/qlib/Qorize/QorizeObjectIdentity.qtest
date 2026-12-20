@@ -6,6 +6,7 @@
 # the objects by the engine's identity of an object (get_object_unique_hash()), not by a uniqueHash() method that the
 # class of the object can declare (qore#9539): two objects whose class returns the same uniqueHash() are both written
 
+%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Qorize

@@ -4003,7 +4003,7 @@ public class HttpAsyncSocketIoController {
     /** As stopAccepting(Socket), for a listener that is given by its hash, as for a listener object that was deleted,
         which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4308,7 +4308,7 @@ public class HttpAsyncSocketIoController {
     /** As closeListenerConnections(Socket), for a listener that is given by its hash, as for a listener object that
         was deleted, which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4480,7 +4480,7 @@ public class HttpAsyncSocketIoController {
     /** As waitListenerDispatches(Socket), for a listener that is given by its hash, as for a listener object that was
         deleted, which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4587,7 +4587,7 @@ public class HttpAsyncSocketIoController {
     /** As removeListener(Socket), for a listener that is given by its hash, as for a listener object that was
         deleted, which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener or another listening socket, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0

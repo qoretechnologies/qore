@@ -8,6 +8,7 @@
 # another operation from uniqueHash() has an owner of its own, so cancelling one operation by its owner does not cancel
 # the other
 
+%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires RestClientIo

@@ -7,6 +7,7 @@
 # (qore#9539): a type whose class returns the identity of another type from uniqueHash() gets a response type of its
 # own, not the one made for the other type
 
+%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider
