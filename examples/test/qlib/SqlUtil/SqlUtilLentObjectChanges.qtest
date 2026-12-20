@@ -2140,13 +2140,11 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
 
                 # seat 1 S1 of the review of the ff3 fix-forward: the copy of a table whose only description object
                 # is a key (a copy that shares nothing) holds its own key and key columns, and the host still moves
-                # its table; on PostgreSQL, the driver describes the index of the unique constraint as an index after
-                # cache(), so t_uk has an index: the copy of a borrower restricted from database access is a
-                # description copy, and the host moves its table, while the copy of other borrowers shares the index
-                # as the host's own copy does (Option C: a borrower gets what the host gets), so neither moves
+                # its table; no driver describes the index that backs a primary key or a unique constraint as an
+                # ordinary index, in any load order (qore#9377), so neither table has an index after cache(), the
+                # copy shares nothing with it and the host moves both
                 foreach string table in ("t_pk", "t_uk") {
                     string label = kind + ": " + table + " after cache()";
-                    bool shares = kind != "no database" && name == "pgsql" && table == "t_uk";
                     AbstractTable t = (new Table(ds, table)).getTable();
                     t.cache();
                     AbstractColumnSupportingConstraint key = table == "t_pk" ? t.getPrimaryKey() : onlyConstraint(t);
@@ -2160,26 +2158,9 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
                     assertFalse(ckey.getHash().id == key.getHash().id,
                         label + ": the key column of the copy is another object");
                     assertFalse(c.describe().id == t.describe().id, label + ": the column of the copy");
-                    if (shares) {
-                        # the table and the copy share the index: neither changes its connection, as for the host's
-                        # own copy
-                        assertEq("PERMISSION-DENIED", err(sub () { t.setDatasource(ds2); }),
-                            label + ": setDatasource");
-                        assertTrue(t.usesDatasource(ds), label + ": the connection");
-                        assertEq("PERMISSION-DENIED", err(sub () { c.setDatasource(ds2); }),
-                            label + ": setDatasource of the copy");
-                        # the host's own copy of the same table: the same
-                        AbstractTable ht = (new Table(ds, table)).getTable();
-                        ht.cache();
-                        AbstractTable hc = ht.copy();
-                        assertEq("PERMISSION-DENIED", err(sub () { ht.setDatasource(ds2); }),
-                            label + ": setDatasource of the host's table with its own copy");
-                        remove hc;
-                    } else {
-                        # the table is not changed: its owner moves it
-                        assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
-                        assertTrue(t.usesDatasource(ds2), label + ": the connection");
-                    }
+                    # the table is not changed: its owner moves it
+                    assertEq("ok", err(sub () { t.setDatasource(ds2); }), label + ": setDatasource");
+                    assertTrue(t.usesDatasource(ds2), label + ": the connection");
                 }
             }
         }
