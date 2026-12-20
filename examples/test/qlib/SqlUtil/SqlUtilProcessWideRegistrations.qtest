@@ -13,9 +13,11 @@
 
 #! The process-wide callbacks of SqlUtil for code that a sandbox governs (qore#7838)
 /** Code that a trusted (governed) sandbox governs, without an isolation domain, registers a callback that records no
-    sandbox provenance and runs no code of its sandboxed Program; a callback of its own Program, also one held in a
-    member of an object that the callback calls, is refused, as is every registration of restricted code and of code
-    under an isolation domain.  The host's code plays the library.
+    sandbox provenance and runs no code of its sandboxed Program, also a closure of the host that holds a value without
+    code that the governed code gave it; a callback of its own Program, also one held in a member of an object that the
+    callback calls, is refused, as is a callback that is a method reference bound to an object, whatever the object
+    holds (qore#8245), and every registration of restricted code and of code under an isolation domain.  The host's
+    code plays the library.
 */
 
 #! a host class whose private member holds a value that its caller gives it
@@ -56,6 +58,11 @@ code sub host_holder_ref(HostHolder h) {
     return \h.run();
 }
 
+#! the host creates a callback, a closure bound to no object, that holds the value that its caller gives it
+code sub host_data_closure(auto v) {
+    return string sub (*auto a, *auto b) { return exists v ? "holder" : "none"; };
+}
+
 class SqlUtilProcessWideRegistrationsTest inherits QUnit::Test {
     public {
         #! the registration sites
@@ -92,6 +99,8 @@ code sub value(string kind) {
                 h.setPrivate({'a': (1, 'two')});
                 return host_holder_ref(h);
             });
+        case 'closure_data':
+            return SandboxManager::callDetached(sub () { return host_data_closure({'a': (1, 'two')}); });
     }
     throw 'UNKNOWN-KIND', kind;
 }
@@ -166,7 +175,7 @@ string sub remove_registration(string site) {
     #! returns a new Program with the host's functions and the given parse options, without the tenant's code
     private static Program program(int opts) {
         Program p(opts);
-        foreach string f in (("host_fixed", "host_holder", "host_holder_ref")) {
+        foreach string f in (("host_fixed", "host_holder", "host_holder_ref", "host_data_closure")) {
             p.importFunction(f);
         }
         return p;
@@ -187,8 +196,12 @@ string sub remove_registration(string site) {
         Program p = tenant(manager(True, NOTHING, True));
         foreach string site in (Sites) {
             assertEq("registered", p.callFunction("register", site, "fixed"), site);
-            # a value without code passes in the member of an object that the callback calls
-            assertEq("registered", p.callFunction("register", site, "member_data"), site + ": member data");
+            # a method reference bound to an object is refused to governed code whatever the object holds, also a
+            # value without code (qore#8245)
+            assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register", site, "member_data"),
+                site + ": member data");
+            # a value without code passes in a closure of the host that the callback is
+            assertEq("registered", p.callFunction("register", site, "closure_data"), site + ": closure data");
             # a removal stores nothing
             assertEq("registered", p.callFunction("remove_registration", site), site + ": removal");
         }
