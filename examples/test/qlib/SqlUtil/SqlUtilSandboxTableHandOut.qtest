@@ -641,9 +641,11 @@ int sub planted_calls() {
         assertEq((1, 2), p.callFunction("fk_cache", child(), "add", "secret_t"));
         # and it creates a template table on the table's connection, which the table gives it
         assertEq((1, 2), p.callFunction("fk_cache", child(), "template", "secret_t"));
-        # code restricted from database access does not
+        # code restricted from database access may call getForeignConstraints() on the lent table under Option C
+        # (qore#9562), but accessing a different table ("secret_t") on the connection is still refused with
+        # TABLE-ACCESS-DENIED
         Program nodb = noDatabase();
-        assertEq("PERMISSION-DENIED", nodb.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", child(), "describe", "secret_t"));
         assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", child(), "add", "secret_t"));
         # the host's code that restricted code calls acts on the table that the host lent it
         code host_fk = auto sub (AbstractTable t, string how, string target) {
@@ -783,12 +785,18 @@ int sub planted_calls() {
             assertEq("TABLE-ACCESS-DENIED", noDatabase().callFunction("fk_cache", self_got.target, "add", "other_t",
                 "parent_id"));
         }
-        # such a table that the host's code created and lent the code gives restricted code the description of its
-        # foreign constraints, and so the target table; code restricted from database access gets neither
+        # such a table that the host's code created and lent the code gives borrowers (including PO_NO_DATABASE under
+        # Option C, qore#9562) the description of its own self-referencing foreign constraint, returning the same
+        # self_t table; reaching another table ("other_t") via that self-table is still refused with
+        # TABLE-ACCESS-DENIED
         auto self_target = p.callFunction("fk_target", AbstractTable::getTable(ds, "self_t"), "self_t");
         assertEq("self_t", self_target.getName());
         assertTrue(self_target.usesDatasource(ds));
-        assertEq("PERMISSION-DENIED", nodb.callFunction("fk_target", AbstractTable::getTable(ds, "self_t"), "self_t"));
+        auto nodb_self_target = nodb.callFunction("fk_target", AbstractTable::getTable(ds, "self_t"), "self_t");
+        assertEq("self_t", nodb_self_target.getName());
+        assertTrue(nodb_self_target.usesDatasource(ds));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", nodb_self_target, "add", "other_t",
+            "parent_id"));
 
         # a table object that the host created, also a template table and a table of the host's Tables, and lent
         # restricted code gives it the table's connection: its table cache gets the other table; code restricted from
@@ -812,9 +820,10 @@ int sub planted_calls() {
         assertEq((1, 2), h.callFunction("fk_cache", host_pub, "add", "secret_t", "parent_id"));
 
         # a table object that the code was lent without its datasource: restricted code gets the description (see
-        # fkCacheTest()), code restricted from database access does not
+        # fkCacheTest()); under Option C (qore#9562), PO_NO_DATABASE code also gets the description on the lent table,
+        # and reaching the other table ("secret_t") via its table cache is refused with TABLE-ACCESS-DENIED
         assertEq((1, 2), p.callFunction("fk_cache", child(), "describe", "secret_t"));
-        assertEq("PERMISSION-DENIED", nodb.callFunction("fk_cache", child(), "describe", "secret_t"));
+        assertEq("TABLE-ACCESS-DENIED", nodb.callFunction("fk_cache", child(), "describe", "secret_t"));
     }
 
     exchangeTest() {
