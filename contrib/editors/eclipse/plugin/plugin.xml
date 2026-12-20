@@ -40,7 +40,9 @@
     <server
         id="org.qore.qls"
         label="Qore Language Server (QLS)"
-        class="org.qore.eclipse.QlsStreamConnectionProvider"/>
+        class="org.qore.eclipse.QlsStreamConnectionProvider"
+        singleton="true"
+        lastDocumentDisconnectedTimeout="300"/>
     <contentTypeMapping
         id="org.qore.qls"
         contentType="org.qore.eclipse.qore"

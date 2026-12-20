@@ -67,8 +67,10 @@ class FeaturesTest inherits QUnit::Test {
         addTestCase("directive edits for renamed files", \testRenameEdits());
         addTestCase("willRenameFiles request", \testWillRenameFiles());
         addTestCase("pull diagnostics", \testPullDiagnostics());
+        addTestCase("diagnostics restored after edit and undo", \testDiagnosticsEditUndo());
         addTestCase("workspace diagnostics", \testWorkspaceDiagnostics());
         addTestCase("workspace diagnostics of deleted and created folders", \testWorkspaceFolderEvents());
+        addTestCase("workspace diagnostics cleared without previousResultIds", \testWorkspaceDiagnosticsClearWithoutPrev());
         addTestCase("workspace symbol resolution", \testWorkspaceSymbolResolve());
         addTestCase("closures in nested hashes", \testClosuresInNestedHashes());
 
@@ -789,5 +791,92 @@ class FeaturesTest inherits QUnit::Test {
         functions = select request(fullServer, "workspace/symbol", {"query": "comput"}), $1.name == "compute";
         assertEq((1, 2), (map $1.location.range.start.line, functions));
         assertFalse(functions[0].hasKey("data"));
+    }
+
+    testDiagnosticsEditUndo() {
+        string dir = makeTmpDir();
+        string path = dir + "/undo.qr";
+        string text = "%modern\nint i = \"a\";\n";
+        FeaturesTest::writeFile(path, text);
+        string uri = QLS::Document::getFileUri(path);
+        hash<auto> pullCaps = {"textDocument": {"diagnostic": {"dynamicRegistration": True}},
+            "workspace": {"diagnostics": {"refreshSupport": True}}};
+
+        # pull diagnostics client (e.g. Eclipse LSP4E)
+        QLS::QLSServer server();
+        send(server, "initialize", {"processId": getpid(), "capabilities": pullCaps}, False);
+        send(server, "initialized", NOTHING, True);
+        send(server, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "qore",
+            "version": 1, "text": text}}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",),
+            (map $1.code, request(server, "textDocument/diagnostic", {"textDocument": {"uri": uri}}).items),
+            "initial pull diagnostics report Qore type error");
+
+        # edit document (version 2): type error is cleared while buffer is dirty
+        send(server, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+            "contentChanges": ({"text": text + "\n"},)}, True);
+        assertEq((), request(server, "textDocument/diagnostic", {"textDocument": {"uri": uri}}).items,
+            "dirty buffer without syntax errors has no Qore type diagnostics");
+
+        # undo edit (version 3, text back to original): Qore type error is restored without saving or reopening
+        send(server, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+            "contentChanges": ({"text": text},)}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",),
+            (map $1.code, request(server, "textDocument/diagnostic", {"textDocument": {"uri": uri}}).items),
+            "undone buffer restores Qore type diagnostics");
+
+        # push diagnostics client
+        QLS::QLSServer pushServer();
+        send(pushServer, "initialize", {"processId": getpid(), "capabilities": {}}, False);
+        send(pushServer, "initialized", NOTHING, True);
+        list<hash<auto>> msgs = send(pushServer, "textDocument/didOpen", {"textDocument": {"uri": uri,
+            "languageId": "qore", "version": 1, "text": text}}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",), (map $1.code, msgs[0].params.diagnostics));
+        msgs = send(pushServer, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+            "contentChanges": ({"text": text + "\n"},)}, True);
+        assertEq((), msgs[0].params.diagnostics);
+        msgs = send(pushServer, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 3},
+            "contentChanges": ({"text": text},)}, True);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",), (map $1.code, msgs[0].params.diagnostics),
+            "push diagnostics also restore Qore type errors after undo");
+    }
+
+    testWorkspaceDiagnosticsClearWithoutPrev() {
+        string dir = makeTmpDir();
+        string path = dir + "/fixme.qr";
+        string badText = "%modern\nint i = \"a\";\n";
+        string okText = "%modern\nint i = 1;\n";
+        FeaturesTest::writeFile(path, badText);
+        string uri = QLS::Document::getFileUri(path);
+        hash<auto> pullCaps = {"textDocument": {"diagnostic": {"dynamicRegistration": True}},
+            "workspace": {"diagnostics": {"refreshSupport": True}}};
+
+        QLS::QLSServer server();
+        send(server, "initialize", {"processId": getpid(), "capabilities": pullCaps,
+            "workspaceFolders": ({"uri": QLS::Document::getFileUri(dir), "name": "test"},)}, False);
+        send(server, "initialized", NOTHING, True);
+        send(server, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "qore",
+            "version": 1, "text": badText}}, True);
+
+        # client pulls workspace diagnostics without previousResultIds (as Eclipse LSP4E does)
+        list<hash<auto>> reports = request(server, "workspace/diagnostic", {}).items;
+        assertEq(1, reports.size());
+        assertEq(uri, reports[0].uri);
+        assertEq(("INCOMPATIBLE-ASSIGNMENT-TYPE",), (map $1.code, reports[0].items));
+
+        # fix the file and save; subsequent workspace/diagnostic without previousResultIds must emit a clearing report
+        FeaturesTest::writeFile(path, okText);
+        send(server, "textDocument/didChange", {"textDocument": {"uri": uri, "version": 2},
+            "contentChanges": ({"text": okText},)}, True);
+        send(server, "textDocument/didSave", {"textDocument": {"uri": uri}}, True);
+        reports = request(server, "workspace/diagnostic", {}).items;
+        assertEq(1, reports.size(), "clearing report emitted once even without previousResultIds");
+        assertEq(uri, reports[0].uri);
+        assertEq("full", reports[0].kind);
+        assertEq((), reports[0].items);
+
+        # once cleared, subsequent pulls without previousResultIds omit the clean file again
+        reports = request(server, "workspace/diagnostic", {}).items;
+        assertEq((), reports, "clean file is omitted after its clearing report has been sent");
     }
 }
