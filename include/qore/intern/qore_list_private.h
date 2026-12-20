@@ -717,9 +717,8 @@ struct qore_list_private {
         if (!xsink || !*xsink) {
             return false;
         }
-        QoreValue err = xsink->getExceptionErr();
-        return err.getType() == NT_STRING
-            && !strcmp(err.get<const QoreStringNode>()->c_str(), "MEMORY-ALLOCATION-ERROR");
+        // the error code can be an inline short string, which has no node
+        return QoreStringDataHelper(xsink->getExceptionErr()) == "MEMORY-ALLOCATION-ERROR";
     }
 
     //! Exception-safe list merge shared by merge(), merge(..., policy), and mergeNative() (qore#9557):
