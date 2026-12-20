@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.7
+%requires(reexport) RestSchemaValidator >= 2.8
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.24
+%requires(reexport) DataProvider >= 3.25
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -378,11 +378,7 @@ or a date, and a \c date-time string property of an object alternative a date
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
-    @section openapi3_1_3 OpenApi3 v1.3
-    - the type caches of a schema are keyed by the engine's identity of a schema object or type
-      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
-      subclass can declare, so that one object cannot take the cached type of another
-      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    @section openapi3_1_4 OpenApi3 v1.4
     - a published schema is immutable: its mutators raise \c SCHEMA-PUBLISHED-ERROR (see
       @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()"),
       and the types that it builds are published with its type build lock held (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
@@ -392,6 +388,12 @@ or a date, and a \c date-time string property of an object alternative a date
       file; in both cases, unless they lead back to it (see
       @ref OpenApi3::OpenApi3Schema::externalReferencesTrusted() "OpenApi3Schema::externalReferencesTrusted()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>, <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
+
+    @section openapi3_1_3 OpenApi3 v1.3
+    - the type caches of a schema are keyed by the engine's identity of a schema object or type
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
+      subclass can declare, so that one object cannot take the cached type of another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @section openapi3_1_2 OpenApi3 v1.2
     - Generated OpenAPI specifications can describe each media type and body schema of an error response
@@ -1272,7 +1274,7 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
         @throw SCHEMA-LOCK-ERROR the calling thread holds the type build lock of another schema
 
-        @since OpenApi3 1.3
+        @since OpenApi3 1.4
     */
     auto runPublication(code publish) {
         return AbstractRestSchemaValidator::runPublication(publish);
@@ -2539,7 +2541,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         object is refused in both cases, as the seal of the data does not cover the content of its schema objects
         (qore#6947)
 
-        @since OpenApi3 1.3
+        @since OpenApi3 1.4
     */
     bool externalReferencesTrusted() {
         return ext_refs ? ext_refs.isTrusted() : False;

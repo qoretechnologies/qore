@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.24
+%requires(reexport) DataProvider >= 3.25
 %requires(reexport) RestSchemaActions
 %requires BitbucketRestClient
 %requires RestClientIo
@@ -292,7 +292,7 @@ printf("%d merged pull requests\n", all.size());
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.24 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.25 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection bitbucketdataproviderv1_0 BitbucketDataProvider v1.0
     - initial release

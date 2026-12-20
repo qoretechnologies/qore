@@ -35,12 +35,12 @@
 %requires Util
 %requires HttpServerUtil >= 1.7
 %requires Mime >= 1.3
-%requires(reexport) RestSchemaValidator >= 2.7
+%requires(reexport) RestSchemaValidator >= 2.8
 %requires(reexport) Logger >= 1.3
 %requires reflection
 
 module RestHandler {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -485,14 +485,16 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
-    @section rh_1_8 RestHandler v1.8
-    - the errors and values that the module logs from exceptions are masked with the masking functions of the
-      \c Logger module, as they can carry credentials
-      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    @section rh_1_9 RestHandler v1.9
     - a handler no longer sets its logger in its schema validator, which can be shared or published and immutable:
       the validator logs into it in the handler's view of it (see
       @ref RestHandler::RestHandler::runInValidatorView() "RestHandler::runInValidatorView()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
+    @section rh_1_8 RestHandler v1.8
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section rh_1_7 RestHandler v1.7
     - the debug log gives a request body that is not of a text type, or that has a content encoding, by its size only
@@ -1760,7 +1762,7 @@ public namespace RestHandler {
 
             @return the value that \a code returns
 
-            @since RestHandler 1.8
+            @since RestHandler 1.9
         */
         auto runInValidatorView(code code) {
             return validator.runInView(<RestSchemaViewInfo>{"set_logger": True, "logger": logger}, code);

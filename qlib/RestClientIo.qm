@@ -32,7 +32,7 @@
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
-%requires(reexport) RestSchemaValidator >= 2.7
+%requires(reexport) RestSchemaValidator >= 2.8
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
 %requires Mime >= 1.7
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.3";
+    version = "1.4";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,6 +251,12 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_4 Version 1.4
+    - a client no longer sets the base path of its options in its schema validator, which can be shared or published
+      and immutable: the validator uses it in the client's view of it (see
+      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
+      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
       "getRedactedHeaders()": the diagnostics redact the values of the headers it names where they show the request
@@ -295,12 +301,6 @@ resp = rc.restGet("/api/data");
       without using up its retries after the server ended its pooled connection at most
       @ref HttpClientIo::MaxRecycledResends "HttpClientIo::MaxRecycledResends" times, as the connection manager
       does (<a href="https://github.com/qoretechnologies/qore/issues/9143">issue 9143</a>)
-
-    @subsection restclientio_v1_2 Version 1.2
-    - a client no longer sets the base path of its options in its schema validator, which can be shared or published
-      and immutable: the validator uses it in the client's view of it (see
-      @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "AbstractRestSchemaValidator::runInView()";
-      <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection restclientio_v1_1 Version 1.1
     - the arguments of the \c OAUTH2-ERROR exception of a token request and of the \c REST-RESPONSE-ERROR exception of
