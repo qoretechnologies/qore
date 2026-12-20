@@ -566,6 +566,8 @@ entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetListenerStopWai
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetRunStopEndHook
 entry never-handed-out+code qlib/HttpServer.qm HttpServer::dbgSetStopInProgressWaitHook
 gate - qlib/HttpServer.qm HttpServer::handleRequest
+gate - qlib/HttpServer.qm HttpServer::init
+gate - qlib/HttpServer.qm HttpServer::isOwnProgramPart
 entry frozen-on-publish+code qlib/HttpServer.qm HttpServer::restoreControllerLogger AsyncSocketIoController
 unchecked frozen-on-publish+code qlib/HttpServer.qm HttpServer::setControllerLogger AsyncSocketIoController  # records its entry only after AsyncSocketIoController::trySetControllerLogger() set (published) the logger on the controller (qore#8245)
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetAcceptHook
