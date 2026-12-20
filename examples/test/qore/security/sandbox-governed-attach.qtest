@@ -90,6 +90,9 @@ string sub parse_pending() {
 }
 string sub parse_rollback() { return run(sub () { host_program().parseRollback(); return 'done'; }); }
 string sub clear_object_cache() { return run(sub () { return host_program().clearObjectCache(); }); }
+string sub skip_pending() { return run(sub () { return host_program().skipPendingStatements(); }); }
+string sub unsubscribe() { return run(sub () { return host_program().unsubscribeThreadEvents(-1); }); }
+string sub clear_object() { return run(sub () { return host_program().clearObject(new Mutex()); }); }
 ";
     }
 
@@ -304,6 +307,9 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         Program hp = hostProgram();
         assertEq("\"done\"", t.callFunction("parse_rollback"));
         assertEq("0", t.callFunction("clear_object_cache"));
+        assertEq("0", t.callFunction("skip_pending"));
+        assertEq("False", t.callFunction("unsubscribe"));
+        assertEq("False", t.callFunction("clear_object"));
         register("removal", hp);
         assertEq(hp, get_app_registry(sprintf("q9569-removal-%d", getpid())));
     }
