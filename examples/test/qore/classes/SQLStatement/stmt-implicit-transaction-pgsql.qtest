@@ -47,6 +47,7 @@ public class StmtImplicitTransactionPgsqlTest inherits QUnit::Test {
         addTestCase("a rollback undoes an exec() after a select made through a statement", \selectExecRollbackTest());
         addTestCase("a savepoint after a select made through a statement", \savepointTest());
         addTestCase("a describe-only execution starts the transaction", \describeTest());
+        addTestCase("a statement that fails after the implicit begin", \failedStatementTest());
         addTestCase("SQLStatement::rollback() and SQLStatement::commit()", \statementCommitRollbackTest());
         addTestCase("an explicit transaction is unchanged", \explicitTransactionTest());
         addTestCase("an autocommit datasource is unchanged", \autocommitTest());
@@ -190,6 +191,38 @@ public class StmtImplicitTransactionPgsqlTest inherits QUnit::Test {
             ds.rollback();
         }
         assertEq(0, committedRows(), "the rollback undid the insert after the description");
+    }
+
+    failedStatementTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (1)", TableName));
+            stmt.exec();
+            # the failure aborts the server transaction that the first statement started
+            SQLStatement bad(ds);
+            bad.prepare("insert into qore_stmt_implicit_tx_missing values (1)");
+            assertThrows("DBI:PGSQL:ERROR", \bad.exec());
+            assertTrue(ds.inTransaction(), "the datasource stays in the transaction after the failure");
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert made before the failure");
+        {
+            # a failing statement as the first of a transaction: its implicit begin is rolled back too
+            SQLStatement bad(ds);
+            bad.prepare("insert into qore_stmt_implicit_tx_missing values (1)");
+            assertThrows("DBI:PGSQL:ERROR", \bad.exec());
+            ds.rollback();
+        }
+        {
+            # the next statement starts a new transaction, which commits
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (2)", TableName));
+            stmt.exec();
+            stmt.commit();
+        }
+        assertEq(1, committedRows(), "a statement after the rollback of a failed transaction commits");
     }
 
     statementCommitRollbackTest() {
