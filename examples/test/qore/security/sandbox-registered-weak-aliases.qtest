@@ -56,6 +56,19 @@ class HostRec {
             }
         });
     }
+
+    #! stores through self members for every operator kind (qore#8936)
+    selfAssign(hash<auto> o) { x = o; }
+    selfKey(hash<auto> o) { hv.k = o; }
+    selfElem(hash<auto> o) { lv[0] = o; }
+    selfPush(hash<auto> o) { push lv, o; }
+    selfUnshift(hash<auto> o) { unshift lv, o; }
+    selfSplice(hash<auto> o) { splice lv, 0, 0, (o,); }
+    selfExtract(hash<auto> o) { extract lv, 0, 0, (o,); }
+    selfListPlusEq(hash<auto> o) { lv += (o,); }
+    selfHashPlusEq(hash<auto> o) { hv += {"k": o}; }
+    selfNestedPush(hash<auto> o) { push hv.l, o; }
+    selfNestedHashPlusEq(hash<auto> o) { hv.sub += {"k": o}; }
 }
 
 #! a host object that holds a hash through an opaque reference; counts its destruction
@@ -1420,10 +1433,32 @@ string sub pair_own_object() {
     }
 
     #! returns the hash that the graph holds for the hash \a o that a store added, or NOTHING if there is none
-    static *hash<auto> findStoredInner(HostRec r) {
-        foreach auto v in (r.x, r.hv.k, r.lv[0], r.lv.last()) {
-            if (v.typeCode() == NT_HASH && v.i.typeCode() == NT_HASH) {
+    static *hash<auto> findInnerInValue(auto v) {
+        if (v.typeCode() == NT_HASH) {
+            if (v.i.typeCode() == NT_HASH) {
                 return v.i;
+            }
+            foreach auto e in (v.iterator()) {
+                *hash<auto> found = findInnerInValue(e);
+                if (exists found) {
+                    return found;
+                }
+            }
+        } else if (v.typeCode() == NT_LIST) {
+            foreach auto e in (v) {
+                *hash<auto> found = findInnerInValue(e);
+                if (exists found) {
+                    return found;
+                }
+            }
+        }
+    }
+
+    static *hash<auto> findStoredInner(HostRec r) {
+        foreach auto v in (r.x, r.hv, r.lv) {
+            *hash<auto> found = findInnerInValue(v);
+            if (exists found) {
+                return found;
             }
         }
     }
@@ -1452,11 +1487,65 @@ string sub pair_own_object() {
             "hash +=": sub (HostRec r, hash<auto> o) { r.hv += {"k": o}; },
             "object +=": sub (HostRec r, hash<auto> o) { r += {"x": o}; },
             "list assignment": sub (HostRec r, hash<auto> o) { (r.x, auto y) = (o, 1); },
+            "list += single": sub (HostRec r, hash<auto> o) { r.lv += o; },
+            "splice single": sub (HostRec r, hash<auto> o) { splice r.lv, 0, 0, o; },
+            "extract single": sub (HostRec r, hash<auto> o) { extract r.lv, 0, 0, o; },
+            "nested hash key": sub (HostRec r, hash<auto> o) { r.hv.sub.k = o; },
+            "deep hash key": sub (HostRec r, hash<auto> o) { r.hv.sub.d.k = o; },
+            "nested hash +=": sub (HostRec r, hash<auto> o) { r.hv.sub += {"k": o}; },
+            "nested list +=": sub (HostRec r, hash<auto> o) { r.hv.l += (o,); },
+            "nested list += single": sub (HostRec r, hash<auto> o) { r.hv.l += o; },
+            "nested list elem": sub (HostRec r, hash<auto> o) { r.hv.l[0] = o; },
+            "nested splice single": sub (HostRec r, hash<auto> o) { splice r.hv.l, 0, 0, o; },
+            "nested extract single": sub (HostRec r, hash<auto> o) { extract r.hv.l, 0, 0, o; },
+            "list-in-list elem": sub (HostRec r, hash<auto> o) { r.lv[0][0] = o; },
+            "list-in-list push": sub (HostRec r, hash<auto> o) { push r.lv[0], o; },
+            "list-in-list +=": sub (HostRec r, hash<auto> o) { r.lv[0] += (o,); },
             "hash key via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv; rr.k = o; },
+            "hash += via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv; rr += {"k": o}; },
             "push via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.lv; push rr, o; },
+            "unshift via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.lv; unshift rr, o; },
+            "list += via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.lv; rr += (o,); },
+            "splice via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.lv; splice rr, 0, 0, (o,); },
+            "extract via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.lv; extract rr, 0, 0, (o,); },
+            "nested push via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv.l; push rr, o; },
+            "nested list += via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv.l; rr += (o,); },
+            "nested splice via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv.l; splice rr, 0, 0, (o,); },
+            "nested hash key via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv.sub; rr.k = o; },
+            "nested hash += via reference": sub (HostRec r, hash<auto> o) { reference<auto> rr = \r.hv.sub; rr += {"k": o}; },
+            "foreach list reference": sub (HostRec r, hash<auto> o) { foreach auto e in (\r.lv) { e = o; break; } },
+            "foreach hash reference": sub (HostRec r, hash<auto> o) { foreach auto e in (\r.hv) { e = o; break; } },
+            "self assign": sub (HostRec r, hash<auto> o) { r.selfAssign(o); },
+            "self key": sub (HostRec r, hash<auto> o) { r.selfKey(o); },
+            "self elem": sub (HostRec r, hash<auto> o) { r.selfElem(o); },
+            "self push": sub (HostRec r, hash<auto> o) { r.selfPush(o); },
+            "self unshift": sub (HostRec r, hash<auto> o) { r.selfUnshift(o); },
+            "self splice": sub (HostRec r, hash<auto> o) { r.selfSplice(o); },
+            "self extract": sub (HostRec r, hash<auto> o) { r.selfExtract(o); },
+            "self list +=": sub (HostRec r, hash<auto> o) { r.selfListPlusEq(o); },
+            "self hash +=": sub (HostRec r, hash<auto> o) { r.selfHashPlusEq(o); },
+            "self nested push": sub (HostRec r, hash<auto> o) { r.selfNestedPush(o); },
+            "self nested hash +=": sub (HostRec r, hash<auto> o) { r.selfNestedHashPlusEq(o); },
+            # stores through a weak alias of a registered container (host code)
+            "weak alias list push": sub (HostRec r, hash<auto> o) { list<auto> wl := r.lv; push wl, o; },
+            "weak alias list unshift": sub (HostRec r, hash<auto> o) { list<auto> wl := r.lv; unshift wl, o; },
+            "weak alias list +=": sub (HostRec r, hash<auto> o) { list<auto> wl := r.lv; wl += (o,); },
+            "weak alias list += single": sub (HostRec r, hash<auto> o) { list<auto> wl := r.lv; wl += o; },
+            "weak alias list splice": sub (HostRec r, hash<auto> o) { list<auto> wl := r.lv; splice wl, 0, 0, (o,); },
+            "weak alias list extract": sub (HostRec r, hash<auto> o) { list<auto> wl := r.lv; extract wl, 0, 0, (o,); },
+            "weak alias hash key": sub (HostRec r, hash<auto> o) { hash<auto> wh := r.hv; wh.k = o; },
+            "weak alias hash +=": sub (HostRec r, hash<auto> o) { hash<auto> wh := r.hv; wh += {"k": o}; },
+            "nested weak alias hash key": sub (HostRec r, hash<auto> o) { hash<auto> wh := r.hv.sub; wh.k = o; },
+            "nested weak alias hash +=": sub (HostRec r, hash<auto> o) { hash<auto> wh := r.hv.sub; wh += {"k": o}; },
+            "nested weak alias list push": sub (HostRec r, hash<auto> o) { list<auto> wl := r.hv.l; push wl, o; },
         };
         foreach string name in (keys ops) {
             HostRec r();
+            r.hv.l = ();
+            r.hv.sub.d = {};
+            if (name =~ /^list-in-list/) {
+                r.lv = ((),);
+            }
             SandboxManager::checkProcessWideRegistrationOf("q8936-store-" + name, r);
             hash<auto!> inner = {"z": 1};
             hash<auto!> outer = {"i": inner};
@@ -1524,7 +1613,23 @@ string sub pair_own_object() {
             "captured push": sub (hash<auto> o) { cap = (); push cap, o; },
             "captured unshift": sub (hash<auto> o) { cap = (); unshift cap, o; },
             "captured list +=": sub (hash<auto> o) { cap = (); cap += (o,); },
+            "captured list += single": sub (hash<auto> o) { cap = (); cap += o; },
             "captured hash +=": sub (hash<auto> o) { cap = {}; cap += {"k": o}; },
+            "captured splice": sub (hash<auto> o) { cap = (); splice cap, 0, 0, (o,); },
+            "captured splice single": sub (hash<auto> o) { cap = (); splice cap, 0, 0, o; },
+            "captured extract": sub (hash<auto> o) { cap = (); extract cap, 0, 0, (o,); },
+            "captured extract single": sub (hash<auto> o) { cap = (); extract cap, 0, 0, o; },
+            "captured nested key": sub (hash<auto> o) { cap = {"sub": {}}; cap.sub.k = o; },
+            "captured nested push": sub (hash<auto> o) { cap = {"l": ()}; push cap.l, o; },
+            "captured nested +=": sub (hash<auto> o) { cap = {"sub": {}}; cap.sub += {"k": o}; },
+            "captured ref push": sub (hash<auto> o) { cap = (); reference<auto> rr = \cap; push rr, o; },
+            "captured ref hash key": sub (hash<auto> o) { cap = {}; reference<auto> rr = \cap; rr.k = o; },
+            "captured ref hash +=": sub (hash<auto> o) { cap = {}; reference<auto> rr = \cap; rr += {"k": o}; },
+            "captured weak alias push": sub (hash<auto> o) { cap = (); list<auto> wl := cap; push wl, o; },
+            "captured weak alias list +=": sub (hash<auto> o) { cap = (); list<auto> wl := cap; wl += (o,); },
+            "captured weak alias splice": sub (hash<auto> o) { cap = (); list<auto> wl := cap; splice wl, 0, 0, (o,); },
+            "captured weak alias hash key": sub (hash<auto> o) { cap = {}; hash<auto> wh := cap; wh.k = o; },
+            "captured weak alias hash +=": sub (hash<auto> o) { cap = {}; hash<auto> wh := cap; wh += {"k": o}; },
         };
         code get = auto sub () { return cap; };
         HostRec holder();
@@ -1538,7 +1643,7 @@ string sub pair_own_object() {
             cops{name}(outer);
             wi.probe = 1;
             auto v = get();
-            *hash<auto> gi = v.typeCode() == NT_LIST ? v[0].i : (v.k ? v.k.i : v.i);
+            *hash<auto> gi = findInnerInValue(v);
             assertTrue(exists gi, name + ": the graph holds the value");
             assertFalse(gi.hasKey("probe"), name + ": a write through the alias does not reach the graph");
             assertEq({"z": 1}, gi, name + ": the graph's value is its own");
