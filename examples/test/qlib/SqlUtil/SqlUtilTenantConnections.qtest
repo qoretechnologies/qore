@@ -432,12 +432,16 @@ hash<string, string> sub use_name(string name) {
             "setupTable", "addIndex", "getAddIndexSql", "addPartition", "addPartitionCommit", "getAddPartitionSql",
             "ensurePartition", "ensurePartitionCommit", "getAlignSql", "getAlignSqlString",
             "prepareSchemaTableAlignment");
-        #! the methods of AbstractTable that give its description objects, which share its column objects
-        const DescriptionTableMethods = ("describe", "getPrimaryKey", "findUniqueConstraint", "getIndexes",
-            "getForeignConstraints", "getConstraints", "getTriggers", "matchAnyUnique", "getUniqueConstraintIterator",
-            "addPrimaryKey", "addUniqueConstraint", "addForeignConstraint", "renameColumn", "renameIndex",
-            "renameConstraint", "dropPrimaryKey", "dropColumn", "dropIndex", "dropForeignConstraint",
-            "removeForeignConstraint", "dropConstraint", "dropTrigger");
+        #! the read-only Table-owned statement/iterator and description methods opened to lent-Table borrowers under
+        #! Option C (qore#9562) and forwarded by Table::methodGate()
+        const OptionCForwardedTableMethods = ("getRowIterator", "getRowIteratorNoExec", "getStatement",
+            "getStatementNoExec", "getStatementWithInfo", "getStatementNoExecWithInfo", "describe", "getPrimaryKey",
+            "findUniqueConstraint", "getIndexes", "getForeignConstraints", "getConstraints", "getTriggers",
+            "matchAnyUnique", "getUniqueConstraintIterator");
+        #! the mutating description/DDL methods of AbstractTable that remain gated by Table::methodGate()
+        const DescriptionTableMethods = ("addPrimaryKey", "addUniqueConstraint", "addForeignConstraint",
+            "renameColumn", "renameIndex", "renameConstraint", "dropPrimaryKey", "dropColumn", "dropIndex",
+            "dropForeignConstraint", "removeForeignConstraint", "dropConstraint", "dropTrigger");
         #! the methods of AbstractTable that use the sql_callback_executed option only to skip the execution of the
         #! SQL and to clear the partition cache, which is read again from the database: they leave the object naming
         #! the same table and a detached partition only one of its own (qore#8947)
@@ -1061,13 +1065,16 @@ hash<string, string> sub use_name(string name) {
     }
 
     gateListTest() {
-        # the methods that give the connection or run SQL that the caller gives, which gateTest() calls through
-        # methodGate() of the wrappers, are not in the wrappers' allow-lists: methodGate() checks the caller's
-        # database domain and its sandbox's SQL text policy for them
-        assertEq((), select keys gateCalls(True, NOTHING), Table::ForwardedMethods{$1});
+        # the methods that give the connection, run arbitrary SQL, or mutate DDL/schema are NOT in the wrappers'
+        # allow-lists: only the 15 read-only Table-owned statement/description methods authorized under Option C
+        # (qore#9562) overlap gateCalls() and Table::ForwardedMethods
+        assertEq(sort(OptionCForwardedTableMethods),
+            sort(select keys gateCalls(True, NOTHING), Table::ForwardedMethods{$1}));
+        foreach string m in (OptionCForwardedTableMethods) {
+            assertTrue(Table::ForwardedMethods.hasKey(m), "table: " + m + " is forwarded under Option C");
+        }
         assertEq((), select keys gateCalls(False, NOTHING), Database::ForwardedMethods{$1});
-        # no method that takes SQL text, or gives the description objects of the table that its SQL is written from,
-        # is forwarded without the check: a test fails if one is put in the allow-list
+        # no method that takes SQL text or mutates description/DDL objects is forwarded without the check
         foreach string m in (SqlTextTableMethods + DescriptionTableMethods) {
             assertFalse(Table::ForwardedMethods.hasKey(m), "table: " + m + " is not forwarded");
         }

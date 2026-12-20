@@ -3101,6 +3101,7 @@ public class DataProviderPipeline {
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Sets the test hooks of the pipelines (debug builds only)
     /** For tests: they are called in every pipeline of the process
 
@@ -3119,25 +3120,25 @@ public class DataProviderPipeline {
         (<tt>sub (int id, bool woke, *code unlocked)</tt>); before it waits, \a unlocked is @ref nothing, as a wake-up
         while the lock was released would be lost
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is governed by a
-        sandbox
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static setTestHooks(*code after_flush, *code after_stop, *code release, *code submit_wait) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the test hooks of DataProviderPipeline",
+            (after_flush, after_stop, release, submit_wait));
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set a pipeline test hook from a context with restricted process "
                 "control";
-        }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the pipeline's test hooks";
         }
         PipelineQueue::after_flush_test_hook = after_flush;
         PipelineQueue::release_test_hook = release;
         PipelineQueue::submit_wait_test_hook = submit_wait;
         stop_test_hook = after_stop;
     }
-
+    #! @endcond
 %endif
     #! Called from a pipeline queue object to report a fatal error durring processing
     reportError(PipelineQueue queue, hash<ExceptionInfo> ex) {

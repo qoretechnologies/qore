@@ -879,6 +879,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a QUIC client poll operation's getOutput() took the session to report a completed response and has not read
     //! it yet (the thread that takes the output, with no lock held; armed for the operation's socket; qore#9552)
     QuicClientOutput,
+    //! a request of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a
+    //! request that makes one; qore#9509)
+    ConnMgr,
     //! the number of hold points
     Count,
 };

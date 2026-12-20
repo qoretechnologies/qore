@@ -274,6 +274,7 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             addTestCase(db_name + ": objects that the host lent", \lentObjectsTest(), name);
             addTestCase(db_name + ": the host and restricted code", \notTenantTest(), name);
             addTestCase(db_name + ": a Program of several tenants", \mixedProgramTest(), name);
+            addTestCase(db_name + ": lent Table borrower Option C (qore#9562)", \lentTableBorrowerOptionCTest(), name);
         }
         set_return_value(main());
     }
@@ -708,6 +709,146 @@ hash<string, string> sub use_sql(AbstractDatasource ds) {
             assertEq("PERMISSION-DENIED", nodb.callFunction("run", prov), "PO_NO_DATABASE code: the host's provider");
             ds.rollback();
             assertEq((1,), prov.doRequest({"sql": "select id from t_data"}).result.id, "host: its own provider");
+            ds.rollback();
+        }
+    }
+
+    #! Option C (qore#9562): borrowers of a host-lent Table (both PO_NO_DATABASE and sandboxed tenant) can call
+    #! getRowIterator*()/getStatement*() and describe() + sibling description getters on both AbstractTable and Table
+    #! wrapper, while PO_NO_DATABASE still cannot extract getDatasource() or run raw SQL via tryExecRaw()
+    lentTableBorrowerOptionCTest(string name) {
+        Datasource ds = db(name);
+        on_exit ds.rollback();
+        string probe_src = "
+%modern
+%requires SqlUtil
+hash<string, string> sub probe(auto t, bool iterate) {
+    auto run = string sub (code fn) {
+        try {
+            fn();
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
+    return {
+        \"getRowIterator\": run(sub () {
+            AbstractSQLStatement st = t.getRowIterator({\"columns\": \"id\"});
+            if (iterate && (!st.next() || st.getValue().id != 1)) {
+                throw \"UNEXPECTED-ROW\", \"missing row 1\";
+            }
+        }),
+        \"getRowIteratorNoExec\": run(sub () {
+            AbstractSQLStatement st = t.getRowIteratorNoExec({\"columns\": \"id\"});
+            if (iterate) {
+                st.exec();
+                if (!st.next() || st.getValue().id != 1) {
+                    throw \"UNEXPECTED-ROW\", \"missing row 1\";
+                }
+            }
+        }),
+        \"getStatement\": run(sub () {
+            AbstractSQLStatement st = t.getStatement({\"columns\": \"id\"});
+            if (iterate && (!st.next() || st.getValue().id != 1)) {
+                throw \"UNEXPECTED-ROW\", \"missing row 1\";
+            }
+        }),
+        \"getStatementWithInfo\": run(sub () {
+            hash<SqlResultInfo> info = t.getStatementWithInfo({\"columns\": \"id\"});
+            if (!(info.result instanceof AbstractSQLStatement)) {
+                throw \"UNEXPECTED-STMT\", \"not a statement\";
+            }
+            if (iterate && (!info.result.next() || info.result.getValue().id != 1)) {
+                throw \"UNEXPECTED-ROW\", \"missing row 1\";
+            }
+        }),
+        \"getStatementNoExec\": run(sub () {
+            AbstractSQLStatement st = t.getStatementNoExec({\"columns\": \"id\"});
+            if (iterate) {
+                st.exec();
+                if (!st.next() || st.getValue().id != 1) {
+                    throw \"UNEXPECTED-ROW\", \"missing row 1\";
+                }
+            }
+        }),
+        \"getStatementNoExecWithInfo\": run(sub () {
+            hash<SqlResultInfo> info = t.getStatementNoExecWithInfo({\"columns\": \"id\"});
+            if (!(info.result instanceof AbstractSQLStatement)) {
+                throw \"UNEXPECTED-STMT\", \"not a statement\";
+            }
+            if (iterate) {
+                info.result.exec();
+                if (!info.result.next() || info.result.getValue().id != 1) {
+                    throw \"UNEXPECTED-ROW\", \"missing row 1\";
+                }
+            }
+        }),
+        \"describe\": run(sub () {
+            Columns cols = t.describe();
+            if (!cols.hasKey(\"id\")) {
+                throw \"UNEXPECTED-DESC\", \"missing id column\";
+            }
+        }),
+        \"getPrimaryKey\": run(sub () { t.getPrimaryKey(); }),
+        \"findUniqueConstraint\": run(sub () { t.findUniqueConstraint(\"no_such_uk\"); }),
+        \"matchAnyUnique\": run(sub () { t.matchAnyUnique(\"id\"); }),
+        \"getIndexes\": run(sub () { t.getIndexes(); }),
+        \"getForeignConstraints\": run(sub () { t.getForeignConstraints(); }),
+        \"getConstraints\": run(sub () { t.getConstraints(); }),
+        \"getTriggers\": run(sub () { t.getTriggers(); }),
+        \"getUniqueConstraintIterator\": run(sub () {
+            Qore::AbstractIterator i = t.getUniqueConstraintIterator();
+            while (i.next()) {}
+        }),
+        \"getDatasource\": run(sub () { t.getDatasource(); }),
+        \"tryExecRaw\": run(sub () { t.tryExecRaw(\"select id from t_data\"); }),
+    };
+}
+";
+        hash<string, string> expected_opened = {
+            "getRowIterator": "ok",
+            "getRowIteratorNoExec": "ok",
+            "getStatement": "ok",
+            "getStatementWithInfo": "ok",
+            "getStatementNoExec": "ok",
+            "getStatementNoExecWithInfo": "ok",
+            "describe": "ok",
+            "getPrimaryKey": "ok",
+            "findUniqueConstraint": "ok",
+            "matchAnyUnique": "ok",
+            "getIndexes": "ok",
+            "getForeignConstraints": "ok",
+            "getConstraints": "ok",
+            "getTriggers": "ok",
+            "getUniqueConstraintIterator": "ok",
+        };
+        # 1. PO_NO_DATABASE borrower (no sandbox)
+        {
+            Program nodb(PO_NO_DATABASE | PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            nodb.parse(probe_src, "nodb-optc");
+            hash<string, string> exp = expected_opened + {
+                "getDatasource": "PERMISSION-DENIED",
+                "tryExecRaw": "PERMISSION-DENIED",
+            };
+            Table tw(ds, "t_data");
+            assertEq(exp, nodb.callFunction("probe", tw.getTable(), False), name + ": PO_NO_DATABASE AbstractTable");
+            ds.rollback();
+            assertEq(exp, nodb.callFunction("probe", tw, False), name + ": PO_NO_DATABASE Table wrapper");
+            ds.rollback();
+        }
+        # 2. Sandboxed tenant borrower
+        {
+            Program tp(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            tp.setSandboxManager(tenantSandbox(name, "tenant-optc-" + name, True));
+            tp.parse(probe_src, "tenant-optc");
+            hash<string, string> exp = expected_opened + {
+                "getDatasource": "ok",
+                "tryExecRaw": "ok",
+            };
+            Table tw(ds, "t_data");
+            assertEq(exp, tp.callFunction("probe", tw.getTable(), True), name + ": tenant AbstractTable");
+            ds.rollback();
+            assertEq(exp, tp.callFunction("probe", tw, True), name + ": tenant Table wrapper");
             ds.rollback();
         }
     }

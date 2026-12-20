@@ -56,6 +56,38 @@ public sub hsecret_jit_park(bool park, code cb) {
     }
 }
 
+#! Host leaf called directly by hsecret_native_outer(): both are host-compiled, so once JIT-compiled the outer one calls
+#! the inner one through a native direct call frame (QoreNativeCallStackLocation).  A change of that frame's
+#! getCodeProgram() to its recorded Program (mutants X3/Y2) is not killed by this pair: a native direct call stays
+#! within one Program (QoreIRToLLVM::batchCalleeNeedsProgramEntry()), so the recorded Program is the Program that
+#! compiled the code.  The two differ only for the frame of an AOT cross-module call, which records the CALLER's Program
+#! on purpose (qore#7101; also for AOT call-reference entries into a module, qore#5578 A2), and X3/Y2 would show only
+#! when that recorded Program is visible to the view and the code owner is not.  That needs a restricted script that
+#! calls a module through a call-reference entry (the recorded Program is the script), or a module that shares the
+#! restricted Program's sandbox manager (a module that a sandbox which allows uncontrolled APIs loads from a directory
+#! it chose; any other sandbox may load native code only from the module path, whose modules have no sandbox
+#! manager; the shared-manager shape was not built).  A closure that a module's initialization made is called through
+#! the entry by a PO_NO_EXTERNAL_INFO qcc script (the closure path does not compare the creator's options), and its
+#! frame separates X3/Y2 in the case "initclosure" of get-all-thread-call-stacks-aot-module.qtest; a closure or
+#! reference created while the script's restrictions are counted records origin restrictions and is refused the entry
+#! (see its comment).  This pair only checks that its frames leak no host names (qore#9219 fu4h).
+public sub hsecret_native_inner(int n, Queue r, Queue q) {
+    if (n == 0) {
+        r.push(gettid());
+        q.get(15s);
+    }
+}
+
+public sub hsecret_native_outer(int n, Queue r, Queue q) {
+    hsecret_native_inner(n, r, q);
+}
+
+#! Host function that invokes the call it is given on the calling thread and returns its result, so that a call made
+#! by host code is the next outer frame of the call (qore#9219 fu4h).
+public auto sub hsecret_call_ret(code cb) {
+    return cb();
+}
+
 #! Host base class for inherited host method via call_object_method() (qore#9219 fu4).
 public class HSecretCehBase {
     hostCehSecretPark(Queue r, Queue q) {
@@ -96,6 +128,7 @@ class GetAllThreadCallStacksSandboxTest inherits QUnit::Test {
         # compilation before b2IrInlineAndJitFramesTest() runs (deterministically exercises QoreJITStackLocation /
         # QoreNativeCallStackLocation to kill N2).
         hsecret_jit_park(False, sub () {});
+        warmUpHostFunctions();
         addTestCase("fu4 B1/MU3: thread_list/num_threads/get_all_thread_call_stacks agree with get_thread_name/thread_join/cancel_thread",
             \b1VisibilityAgreementTest());
         addTestCase("fu4 B2/N1/N2/MU4: IR-inlined and JIT/native host frames stripped and IR-inlined tenant frames kept",
@@ -104,7 +137,34 @@ class GetAllThreadCallStacksSandboxTest inherits QUnit::Test {
             \mu2CehCodeProgramTest());
         addTestCase("fu4 S1/S4: redacted frames hide host programid on by_frame, tenant, and own-thread stacks",
             \redactedHostProgramIdHiddenTest());
+        addTestCase("fu4h Y3: JIT-called host function frames are classified by the code owner (kills Y3 in jit and tiered); native direct-call frames leak no host names (X3/Y2 survive)",
+            \nativeAndJitFrameClassificationTest());
+        addTestCase("fu4h X5: own-thread call site next to a host frame is redacted (call made by an imported host function)",
+            \ownThreadNextFrameRedactionTest());
+        addTestCase("fu4h Y9/Y10: call site of a function called through a child Program that imported it is redacted (pins the behavior; does not kill Y9/Y10)",
+            \childProgramCallSiteTest());
+        addTestCase("fu4h S2: a hold point whose wait timed out is disarmed",
+            \holdPointTimeoutDisarmedTest());
         set_return_value(main());
+    }
+
+    #! Runs the imported host functions of the frame-classification tests often enough that the JIT (--exec-mode=jit)
+    #! and the tiered mode (--exec-mode=tiered, after the IR and JIT thresholds) have compiled them to native code
+    #! before the test cases run, then waits for the background compiler (qore#9219 fu4h).
+    private warmUpHostFunctions() {
+        Queue r();
+        Queue q();
+        for (int i = 1; i <= 1500; ++i) {
+            hsecret_jit_park(False, sub () {});
+            hsecret_native_outer(i, r, q);
+        }
+%ifdef QoreDebug
+        call_function("dbg_wait_bg_compile_idle");
+%endif
+        for (int i = 1; i <= 50; ++i) {
+            hsecret_jit_park(False, sub () {});
+            hsecret_native_outer(i, r, q);
+        }
     }
 
     private hash<auto> startHostParkedThread() {
@@ -1556,5 +1616,276 @@ class GetAllThreadCallStacksSandboxTest inherits QUnit::Test {
                     sprintf("own-thread redacted frame %s must omit programid or report tenant pid (got %y)", f.function, f.programid));
             }
         }
+    }
+
+    #! fu4h Y3: a tenant function that the JIT compiled calls an imported host function through the JIT's call helper,
+    #! which records the tenant (the caller) as the call-site Program of the frame of the host function
+    #! (QoreJITStackLocation::getProgram()), while the frame's code was compiled by the host.  Classifying the frame by
+    #! its recorded Program (mutant Y3) would show the host function to the tenant.  The tenant caller is warmed up
+    #! past the IR and JIT thresholds, as well as the host functions, so that the frame is a JIT frame in jit and tiered.
+    #! The host function pair that this test also runs (outer calling inner natively) does not kill X3/Y2, for the
+    #! condition given at hsecret_native_inner() (qore#9219 fu4h).
+    nativeAndJitFrameClassificationTest() {
+        SandboxManager sm();
+        sm.setIsolationDomain("fu4h-native");
+
+        foreach hash<auto> cfg in ((
+            {"label": "tenant", "po": PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": sm},
+            {"label": "noext", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": NOTHING},
+        )) {
+            Program p(cfg.po);
+            if (cfg.sm) {
+                p.setSandboxManager(cfg.sm);
+            }
+            p.importFunction("hsecret_native_outer");
+            p.importFunction("hsecret_jit_park");
+            p.parse("%modern
+                const rq = new Queue();
+                const wq = new Queue();
+                sub runNative() {
+                    hsecret_native_outer(0, rq, wq);
+                }
+                sub runJit(bool park) {
+                    hsecret_jit_park(park, sub () {
+                        rq.push(gettid());
+                        wq.get(15s);
+                    });
+                }
+                sub warmJit() {
+                    for (int i = 0; i < 1500; ++i) {
+                        runJit(False);
+                    }
+                }
+                int sub startBgNative() { return background runNative(); }
+                sub runJitParked() { runJit(True); }
+                int sub startBgJit() { return background runJitParked(); }
+                code sub getRunNativeRef() { return \\runNative(); }
+                code sub getRunJitRef() { return \\runJitParked(); }
+                int sub waitReady() { return rq.get(5s); }
+                sub release() { wq.push(True); }
+                *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                    return get_all_thread_call_stacks(){tid.toString()};
+                }
+            ", "fu4h-native-" + cfg.label);
+
+            # warm up the tenant caller too, so that its calls of the host function are JIT calls in jit and tiered
+            p.callFunction("warmJit");
+%ifdef QoreDebug
+            call_function("dbg_wait_bg_compile_idle");
+%endif
+            p.callFunction("warmJit");
+
+            auto assertNoHostNames = sub (*list<hash<CallStackInfo>> frames, string tag) {
+                assertTrue(exists frames && frames.size() >= 1, tag + ": non-empty frames");
+                foreach hash<CallStackInfo> f in (frames) {
+                    assertEq(-1, f.function.find("hsecret_native"),
+                        sprintf("%s: host fn hsecret_native_* must not leak (got %y)", tag, f.function));
+                    assertEq(-1, f.function.find("hsecret_jit_park"),
+                        sprintf("%s: host fn hsecret_jit_park must not leak (got %y)", tag, f.function));
+                    assertTrue(!exists f.programid || f.programid == p.getProgramId(),
+                        sprintf("%s: frame %s reports programid %y, expected %d or none", tag, f.function, f.programid,
+                            p.getProgramId()));
+                }
+            };
+
+            # tenant/noext background thread, then a host thread running the caller's code ref (by_frame)
+            foreach hash<auto> shape in (({"fn": "startBgNative", "tag": "native"}, {"fn": "startBgJit", "tag": "jit"})) {
+                int btid = p.callFunction(shape.fn);
+                on_exit {
+                    p.callFunction("release");
+                    thread_join(btid, 10s);
+                }
+                assertEq(btid, p.callFunction("waitReady"), cfg.label + " " + shape.tag + " bg ready");
+                assertNoHostNames(p.callFunction("getFrames", btid), cfg.label + "-bg-" + shape.tag);
+            }
+            foreach hash<auto> shape in (({"fn": "getRunNativeRef", "tag": "native"}, {"fn": "getRunJitRef", "tag": "jit"})) {
+                code fn = p.callFunction(shape.fn);
+                Counter done(1);
+                int htid = background sub () {
+                    on_exit done.dec();
+                    fn();
+                }();
+                on_exit {
+                    p.callFunction("release");
+                    done.waitForZero(10s);
+                }
+                assertEq(htid, p.callFunction("waitReady"), cfg.label + " " + shape.tag + " by_frame ready");
+                assertNoHostNames(p.callFunction("getFrames", htid), cfg.label + "-byframe-" + shape.tag);
+            }
+        }
+    }
+
+    #! fu4h X5: a tenant calls an imported host function that invokes get_all_thread_call_stacks() through a call
+    #! reference: on the caller's own stack, the frame of the builtin is called from host code (the next outer frame is
+    #! the host function), so its call-site location is redacted although the recorded call-site Program is the tenant's.
+    ownThreadNextFrameRedactionTest() {
+        string this_file = basename(get_script_name());
+        SandboxManager sm_dom();
+        sm_dom.setIsolationDomain("fu4h-x5");
+        SandboxManager sm_plain();
+
+        foreach hash<auto> cfg in ((
+            {"label": "tenant", "po": PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": sm_dom},
+            {"label": "sandbox", "po": PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": sm_plain},
+            {"label": "noext", "po": PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS, "sm": NOTHING},
+        )) {
+            Program p(cfg.po);
+            if (cfg.sm) {
+                p.setSandboxManager(cfg.sm);
+            }
+            p.importFunction("hsecret_call_ret");
+            p.parse("%modern
+                hash<string, list<hash<CallStackInfo>>> sub viaHost() {
+                    return hsecret_call_ret(\\get_all_thread_call_stacks());
+                }
+                hash<string, list<hash<CallStackInfo>>> sub inner() {
+                    return get_all_thread_call_stacks();
+                }
+                hash<string, list<hash<CallStackInfo>>> sub viaHostClosure() {
+                    return hsecret_call_ret(\\inner());
+                }
+            ", "fu4h-x5-" + cfg.label);
+
+            foreach string fn in ("viaHost", "viaHostClosure") {
+                hash<string, list<hash<CallStackInfo>>> st = p.callFunction(fn);
+                *list<hash<CallStackInfo>> own = st{gettid().toString()};
+                assertTrue(exists own && own.size() >= 2,
+                    sprintf("%s %s: own-thread frames present (got %y)", cfg.label, fn, own));
+                bool saw_builtin = False;
+                foreach hash<CallStackInfo> f in (own) {
+                    assertEq(-1, (f.file ?? "").find(this_file),
+                        sprintf("%s %s: own-thread frame %s must not leak the host file %y (got %s:%d)", cfg.label, fn,
+                            f.function, this_file, f.file, f.line));
+                    if (f.function == (fn == "viaHost" ? "get_all_thread_call_stacks" : "inner")) {
+                        saw_builtin = True;
+                        assertEq("<builtin>", f.file, sprintf("%s %s: call site of %s called by host code redacted",
+                            cfg.label, fn, f.function));
+                        assertEq(-1, f.line, sprintf("%s %s: line of %s called by host code redacted",
+                            cfg.label, fn, f.function));
+                    }
+                }
+                assertTrue(saw_builtin, sprintf("%s %s: a frame called by host code is present", cfg.label, fn));
+            }
+        }
+    }
+
+    #! fu4h Y9/Y10: code of a PO_NO_EXTERNAL_INFO Program P calls its own function f through the Program::callFunction()
+    #! of a child Program c that imported f.  The call-site location of f is redacted, on a thread seen by frame and on
+    #! the caller's own thread.  This pins that behavior, but it does not kill the mutants Y9 (getCallStack() cut
+    #! without the recorded call-site Program check) and Y10 (own-thread post-filter with loc_caller_pid = callee):
+    #! the run with each mutant passes in ast and ir, because the next outer frame's code owner already decides the
+    #! result in this shape.  Those two checks are defense in depth; no shape found in which they decide.
+    childProgramCallSiteTest() {
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.parse("%modern
+            const q = new Queue();
+            const r = new Queue();
+            sub childParked() {
+                r.push(gettid());
+                q.get(15s);
+            }
+            list<hash<CallStackInfo>> sub childOwn() {
+                return get_all_thread_call_stacks(){gettid().toString()};
+            }
+            Program sub makeChild(string fn) {
+                Program c(PO_NEW_STYLE);
+                c.importFunction(fn);
+                return c;
+            }
+            sub runParked() {
+                makeChild(\"childParked\").callFunction(\"childParked\");
+            }
+            list<hash<CallStackInfo>> sub runOwn() {
+                return makeChild(\"childOwn\").callFunction(\"childOwn\");
+            }
+            code sub getRunRef() { return \\runParked(); }
+            int sub waitR() { return r.get(5s); }
+            sub release() { q.push(True); }
+            *list<hash<CallStackInfo>> sub getFrames(int tid) {
+                return get_all_thread_call_stacks(){tid.toString()};
+            }
+        ", "fu4h-child-callsite");
+        string this_file = basename(get_script_name());
+
+        # own thread (Y10)
+        bool saw_own = False;
+        foreach hash<CallStackInfo> f in (p.callFunction("runOwn")) {
+            assertEq(-1, (f.file ?? "").find(this_file), sprintf("own frame %s must not leak %y", f.function, this_file));
+            if (f.function == "childOwn") {
+                saw_own = True;
+                assertEq("<builtin>", f.file, "own-thread childOwn call site (a child Program) redacted");
+                assertEq(-1, f.line, "own-thread childOwn call-site line redacted");
+            }
+        }
+        assertTrue(saw_own, "own-thread childOwn frame present");
+
+        # thread seen by frame (Y9)
+        code fn = p.callFunction("getRunRef");
+        Counter done(1);
+        int htid = background sub () {
+            on_exit done.dec();
+            fn();
+        }();
+        on_exit {
+            p.callFunction("release");
+            done.waitForZero(10s);
+        }
+        assertEq(htid, p.callFunction("waitR"), "premise: by_frame thread parked in childParked");
+        bool saw = False;
+        foreach hash<CallStackInfo> f in (p.callFunction("getFrames", htid)) {
+            assertEq(-1, (f.file ?? "").find(this_file), sprintf("by_frame frame %s must not leak %y", f.function, this_file));
+            if (f.function == "childParked") {
+                saw = True;
+                assertEq("<builtin>", f.file, "by_frame childParked call site (a child Program) redacted");
+                assertEq(-1, f.line, "by_frame childParked call-site line redacted");
+            }
+        }
+        assertTrue(saw, "by_frame childParked frame present");
+    }
+
+    #! fu4h S2: dbg_call_stack_filter_wait_held() returns False when nothing reaches the hold point within its time
+    #! limit, and must then disarm the hold point: a later get_all_thread_call_stacks() with pending frames does not park
+    #! in it (without the disarm, that call blocks until released, which turned a failed assertion into a hang).
+    holdPointTimeoutDisarmedTest() {
+%ifdef QoreDebug
+        SandboxManager sm();
+        sm.setIsolationDomain("fu4h-hold-timeout");
+        Program p(PO_NEW_STYLE | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS);
+        p.setSandboxManager(sm);
+        p.parse("%modern
+            hash<string, list<hash<CallStackInfo>>> sub dumpStacks() {
+                return get_all_thread_call_stacks();
+            }
+        ", "fu4h-hold-timeout");
+
+        dbg_call_stack_filter_hold();
+        Queue res();
+        Counter done(1);
+        int tid;
+        on_exit {
+            # frees a caller parked in the hold point if the disarm is missing, so that the test fails instead of hanging
+            dbg_call_stack_filter_release();
+            if (tid) {
+                done.waitForZero(10s);
+            }
+        }
+        # nothing reaches the hold point (no thread calls get_all_thread_call_stacks()), so the wait times out
+        assertFalse(dbg_call_stack_filter_wait_held(100), "premise: the wait of an unused hold point times out");
+
+        tid = background sub () {
+            on_exit done.dec();
+            try {
+                res.push({"stacks": p.callFunction("dumpStacks")});
+            } catch (hash<ExceptionInfo> ex) {
+                res.push({"ex": ex});
+            }
+        }();
+        hash<auto> r = res.get(5s);
+        assertTrue(r.hasKey("stacks"),
+            "get_all_thread_call_stacks() after a timed-out wait returns without parking in the hold point");
+        assertNothing(r.ex, "get_all_thread_call_stacks() raised no exception");
+%else
+        testSkip("dbg_call_stack_filter_hold() requires a debug build");
+%endif
     }
 }

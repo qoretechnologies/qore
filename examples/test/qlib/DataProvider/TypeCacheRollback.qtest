@@ -1,0 +1,547 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Util
+%requires FsUtil
+
+%exec-class TypeCacheRollbackTest
+
+#! The rollback of the type registrations of a module whose initialization fails (qore#8961)
+/** The rollback restores the type cache as it was before the module's registrations: the types, and the entries of
+    their paths that the registrations created; entries that other registrations use stay.
+*/
+
+#! the names of the cases
+our int seq;
+
+#! Runs code on a thread of its own, one step at a time, so that its thread-local rollbacks are its own
+class StepThread {
+    private {
+        #! the steps to run; a hash without \c code ends the thread
+        Queue steps();
+
+        #! the result of each step: NOTHING, or the exception that it raised
+        Queue results();
+
+        #! True once the thread was ended
+        bool stopped;
+    }
+
+    constructor() {
+        background run();
+    }
+
+    #! runs the given code on the thread and waits for it; an exception of the code is raised here
+    step(code c) {
+        steps.push({"code": c});
+        *hash<ExceptionInfo> ex = results.get();
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    #! ends the thread and waits for its end
+    stop() {
+        if (stopped) {
+            return;
+        }
+        stopped = True;
+        steps.push({});
+        results.get();
+    }
+
+    private run() {
+        while (True) {
+            hash<auto> h = steps.get();
+            if (!h.code) {
+                results.push(NOTHING);
+                return;
+            }
+            try {
+                h.code();
+                results.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex);
+            }
+        }
+    }
+}
+
+string sub new_name(string prefix) {
+    return sprintf("%s-%d-%d", prefix, getpid(), ++seq);
+}
+
+class TypeCacheRollbackTest inherits QUnit::Test {
+    private {
+        #! the directory of the modules
+        string dir;
+    }
+
+    constructor() : QUnit::Test("TypeCacheRollbackTest", "1.0") {
+        addTestCase("a failed module's nested types leave no entries", \noSiblingsTest());
+        addTestCase("a failed module's types leave sibling types unchanged", \siblingsTest());
+        addTestCase("entries shared by a failed module's registrations are removed", \sharedCreatedTest());
+        addTestCase("a type set on an existing entry is removed, the entry and its children stay",
+            \existingEntryTest());
+        addTestCase("a rollback restores the cache's indexes", \ownCacheTest());
+        addTestCase("a rollback leaves a type that replaced the registered one", \replacedTest());
+        addTestCase("a rollback leaves an entry that another registration uses since", \usedSinceTest());
+        addTestCase("a type registered again adds no rollback", \sameTypeTest());
+        addTestCase("rollbacks run in the reverse order of their addition", \orderTest());
+        addTestCase("the destructor runs the rollbacks in the reverse order of their addition",
+            \destructorOrderTest());
+        addTestCase("a rollback leaves the empty entries that the cache had before", \preExistingEmptyTest());
+        addTestCase("rollbacks on two threads in the order of the registrations leave no entries",
+            \interleavedRollbackTest());
+        addTestCase("entries that a rollback leaves go when their last child is removed",
+            \interleavedRemoveTest());
+        addTestCase("a copy of a cache removes the entries that a rollback left as the cache does",
+            \copyKeepsLeftEntriesTest());
+        addTestCase("entries that a rollback leaves are taken over by a later registration",
+            \interleavedAdoptTest());
+        addTestCase("entries that a rollback leaves are taken over by a replacement", \replaceAdoptTest());
+        dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        set_return_value(main());
+    }
+
+    #! writes a module that registers types at the given paths and then fails
+    private string writeModule(list<string> paths) {
+        string mod = replace(new_name("Q8961Module"), "-", "_");
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8961 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () {
+        foreach string path in (%s) {
+            DataProvider::registerType(path, new HashDataType(\"q8961-module-type\"));
+        }
+        throw \"Q8961-INIT-ERROR\", \"the initialization fails after the registrations\";
+    };
+}
+", mod, "(" + (map sprintf("%y", $1), paths).join(", ") + ",)"));
+        f.close();
+        return path;
+    }
+
+    #! loads the module as DataProvider's loader does: its registrations are rolled back when the load fails
+    private loadFailing(list<string> paths) {
+        string path = writeModule(paths);
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            load_module(path);
+            ImplicitModuleTransaction::commit(sp);
+            fail("the module was loaded");
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            assertRegex("Q8961-INIT-ERROR", ex.err + ": " + ex.desc);
+        }
+    }
+
+    #! the state of the process-wide cache that a rollback must restore
+    private static hash<auto> state() {
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        return {
+            "types": cache.listTypes(),
+            "size": cache.size(),
+        };
+    }
+
+    #! returns the entry of the process-wide cache at the given path, which can be an entry without a type
+    private static *DataProviderTypeEntry entryAt(string path) {
+        *DataProviderTypeEntry e = DataProvider::getTypeRoot();
+        foreach string node in (DataProvider::getPathList(path)) {
+            if (!(e = e.getChild(node))) {
+                return;
+            }
+        }
+        return e;
+    }
+
+    noSiblingsTest() {
+        hash<auto> before = state();
+        string top = new_name("q8961");
+        loadFailing(("/" + top + "/a/b/leaf", "/" + top + "/c/leaf"));
+        assertEq(NOTHING, entryAt("/" + top), "no entry is left");
+        assertEq(before, state());
+        assertThrows("PROVIDER-ERROR", "is unknown in", \DataProvider::getTypeEx(), "/" + top + "/a/b/leaf");
+        # a type loader for the path is called
+        list<list<string>> calls = ();
+        assertEq(NOTHING, DataProvider::getTypeCache().getTypeImpl("/" + top + "/a/b/leaf", False,
+            *DataProviderTypeEntry sub (list<string> type_path) {
+                calls += (type_path,);
+            }));
+        assertEq(((top, "a", "b", "leaf"),), calls);
+        # the path can be registered again
+        AbstractDataProviderType t = new HashDataType("q8961-again");
+        DataProvider::registerType("/" + top + "/a/b/leaf", t);
+        assertEq(t, DataProvider::getTypeEx("/" + top + "/a/b/leaf"));
+    }
+
+    siblingsTest() {
+        string top = new_name("q8961");
+        string parent = "/" + top + "/p";
+        AbstractDataProviderType sibling = new HashDataType("q8961-sibling");
+        DataProvider::registerType(parent + "/s", sibling);
+        DataProviderTypeEntry parent_entry = entryAt(parent);
+        hash<DataProviderTypeEntryInfo> parent_info = parent_entry.getInfo();
+        hash<DataProviderTypeEntryInfo> sibling_info = entryAt(parent + "/s").getInfo();
+        hash<auto> before = state();
+
+        loadFailing((parent + "/new/leaf", parent + "/b", "/" + top + "/other/leaf"));
+        assertEq(before, state());
+        assertEq(parent_entry, entryAt(parent), "the same parent entry");
+        assertEq(parent_info, parent_entry.getInfo(), "the parent is unchanged");
+        assertEq(("s",), parent_entry.getChildNames());
+        assertEq(sibling_info, entryAt(parent + "/s").getInfo(), "the sibling is unchanged");
+        assertEq(sibling, DataProvider::getTypeEx(parent + "/s"));
+        assertEq(("p",), entryAt("/" + top).getChildNames());
+    }
+
+    #! the second registration uses an entry that the first created; undone in reverse order, both go
+    sharedCreatedTest() {
+        hash<auto> before = state();
+        string top = new_name("q8961");
+        loadFailing(("/" + top + "/x/a", "/" + top + "/x/b", "/" + top + "/x/b/c"));
+        assertEq(NOTHING, entryAt("/" + top), "no entry is left");
+        assertEq(before, state());
+    }
+
+    existingEntryTest() {
+        string top = new_name("q8961");
+        string path = "/" + top + "/p/c";
+        AbstractDataProviderType child = new HashDataType("q8961-child");
+        DataProvider::registerType(path + "/d", child);
+        DataProviderTypeEntry entry = entryAt(path);
+        hash<DataProviderTypeEntryInfo> info = entry.getInfo();
+        hash<auto> before = state();
+
+        loadFailing((path,));
+        assertEq(before, state());
+        assertEq(entry, entryAt(path), "the same entry");
+        assertEq(info, entry.getInfo(), "the entry is as it was");
+        assertFalse(entry.hasType());
+        assertEq(child, DataProvider::getTypeEx(path + "/d"), "its child stays");
+        assertThrows("PROVIDER-ERROR", "intermediate node", \DataProvider::getTypeEx(), path);
+    }
+
+    #! the rollback of a cache of the test's own, which the registration's rollback flag gives
+    ownCacheTest() {
+        DataProviderTypeCache cache();
+        AbstractDataProviderType keep = new HashDataType("q8961-keep");
+        cache.registerType("/k/keep", keep);
+        int keep_id = cache.lookupTypeEntryFromPathEx("/k/keep").getEpheremalTypeId();
+
+        int sp = ImplicitModuleTransaction::savepoint();
+        HashDataType t("q8961-own");
+        t.addField(new QoreDataField("f", "a field", AbstractDataProviderTypeMap."string"));
+        cache.registerType("/k/new/leaf", t, True, True);
+        DataProviderTypeEntry leaf = cache.lookupTypeEntryFromPathEx("/k/new/leaf");
+        int id = leaf.getEpheremalTypeId();
+        assertEq(leaf, cache.lookupTypeEntryFromId(id));
+        assertEq(2, cache.size());
+        ImplicitModuleTransaction::rollback(sp);
+
+        assertEq(1, cache.size());
+        assertEq(NOTHING, cache.lookupTypeEntryFromId(id), "the ID no longer finds the entry");
+        assertEq(NOTHING, cache.lookupTypeEntryFromPath("/k/new/leaf"), "the path no longer finds the entry");
+        assertEq(("/k/keep",), cache.listTypes());
+        assertEq(("keep",), cache.getRoot().getChildEx("k").getChildNames());
+        assertEq(keep, cache.lookupTypeFromIdEx(keep_id));
+        # the locked type of the failed registration was removed too, and the detached leaf has nothing left
+        assertFalse(leaf.hasType());
+        assertFalse(leaf.isLocked());
+        assertEq(NOTHING, leaf.getChildNames(), "the entries of the type's fields are removed");
+    }
+
+    #! a type that replaced the registered one is not removed by the rollback
+    replacedTest() {
+        DataProviderTypeCache cache();
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/r/a/t", new HashDataType("q8961-registered"), False, True);
+        AbstractDataProviderType replacement = new HashDataType("q8961-replacement");
+        cache.registerOrReplaceType("/r/a/t", replacement);
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq(replacement, cache.getTypeImpl("/r/a/t", True));
+        assertEq(1, cache.size());
+
+        # a type removed since: the rollback changes nothing
+        sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/r/b/t", new HashDataType("q8961-removed"), False, True);
+        cache.removeType("/r/b/t");
+        AbstractDataProviderType other = new HashDataType("q8961-other");
+        cache.registerType("/r/b/u", other);
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq(other, cache.getTypeImpl("/r/b/u", True));
+        assertEq(2, cache.size());
+    }
+
+    #! an entry that the registration created and that another registration uses since stays
+    usedSinceTest() {
+        DataProviderTypeCache cache();
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/u/x/a", new HashDataType("q8961-rolled-back"), False, True);
+        # not rolled back
+        AbstractDataProviderType kept = new HashDataType("q8961-kept");
+        cache.registerType("/u/x/b", kept);
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq(("b",), cache.getRoot().getChildEx("u").getChildEx("x").getChildNames());
+        assertEq(kept, cache.getTypeImpl("/u/x/b", True));
+        assertEq(("/u/x/b",), cache.listTypes());
+    }
+
+    #! registering the same type again at its path adds nothing, so its rollback does not remove the type
+    sameTypeTest() {
+        DataProviderTypeCache cache();
+        AbstractDataProviderType t = new HashDataType("q8961-same");
+        cache.registerType("/s/t", t);
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/s/t", t, False, True);
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq(t, cache.getTypeImpl("/s/t", True));
+        assertEq(1, cache.size());
+    }
+
+    orderTest() {
+        list<int> calls = ();
+        int sp = ImplicitModuleTransaction::savepoint();
+        ImplicitModuleTransaction::add(sub () { calls += 1; });
+        ImplicitModuleTransaction::add(sub () { calls += 2; });
+        ImplicitModuleTransaction::add(sub () { calls += 3; });
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq((3, 2, 1), calls);
+    }
+
+    #! the destructor of a transaction that ends with an active exception runs its rollbacks, the last first
+    destructorOrderTest() {
+        list<int> calls = ();
+        try {
+            ImplicitModuleTransaction t();
+            t.addImpl(sub () { calls += 1; });
+            t.addImpl(sub () { calls += 2; });
+            t.addImpl(sub () { calls += 3; });
+            throw "Q8961-TEST-ERROR", "the transaction ends with an active exception";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("Q8961-TEST-ERROR", ex.err);
+        }
+        assertEq((3, 2, 1), calls);
+
+        # without an active exception, nothing is rolled back
+        calls = ();
+        {
+            ImplicitModuleTransaction t();
+            t.addImpl(sub () { calls += 1; });
+        }
+        assertEq((), calls);
+    }
+
+    #! an entry that the cache had before the registration stays, also if it holds nothing
+    preExistingEmptyTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b/t", new HashDataType("q8961-removed"));
+        cache.removeType("/a/b/t");
+        # the removal of a type leaves the entries above it that the cache had
+        assertEq(("a",), childNames(cache, "/"));
+        assertEq(("b",), childNames(cache, "/a"));
+        assertEq((), childNames(cache, "/a/b"), "/a/b holds nothing");
+        DataProviderTypeEntry b = cache.getRoot().getChildEx("a").getChildEx("b");
+
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/a/b/c/x", new HashDataType("q8961-rolled-back"), False, True);
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq(("a",), childNames(cache, "/"));
+        assertEq(("b",), childNames(cache, "/a"));
+        assertEq(b, cache.getRoot().getChildEx("a").getChildEx("b"), "the same /a/b entry");
+        assertEq((), b.getChildNames() ?? (), "the created entries are removed");
+        assertEq(0, cache.size());
+
+        # also when the entries that a rollback left are removed by the rollback of another thread's registration
+        StepThread t1();
+        on_exit t1.stop();
+        StepThread t2();
+        on_exit t2.stop();
+        int sp1 = registerOn(t1, cache, "/a/b/e/x");
+        int sp2 = registerOn(t2, cache, "/a/b/e/y");
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+        assertEq(("y",), childNames(cache, "/a/b/e"));
+        t2.step(sub () { ImplicitModuleTransaction::rollback(sp2); });
+        assertEq(("a",), childNames(cache, "/"));
+        assertEq(("b",), childNames(cache, "/a"));
+        assertEq(b, cache.getRoot().getChildEx("a").getChildEx("b"), "the same /a/b entry");
+        assertEq((), b.getChildNames() ?? (), "the created entries are removed");
+        assertEq(0, cache.size());
+    }
+
+    #! registers a type with a rollback on the given thread and returns the savepoint
+    private int registerOn(StepThread t, DataProviderTypeCache cache, string path) {
+        int sp;
+        t.step(sub () {
+            sp = ImplicitModuleTransaction::savepoint();
+            cache.registerType(path, new HashDataType("q8961-" + path), False, True);
+        });
+        return sp;
+    }
+
+    #! returns the names of the children of the entry at the given path of the cache, which can have no type
+    /** @return the names of the children, an empty list if it has none, or NOTHING if the cache has no such entry
+    */
+    private static *list<string> childNames(DataProviderTypeCache cache, string path) {
+        *DataProviderTypeEntry e = cache.getRoot();
+        if (path != "/") {
+            foreach string node in (DataProvider::getPathList(path)) {
+                if (!(e = e.getChild(node))) {
+                    return;
+                }
+            }
+        }
+        return e.getChildNames() ?? ();
+    }
+
+    #! the registration that created the entries is rolled back first, while the other still uses them
+    interleavedRollbackTest() {
+        DataProviderTypeCache cache();
+        StepThread t1();
+        on_exit t1.stop();
+        StepThread t2();
+        on_exit t2.stop();
+
+        # t1 creates /i, /i/a, /i/a/b and /i/a/b/x; t2 creates only /i/a/b/y
+        int sp1 = registerOn(t1, cache, "/i/a/b/x");
+        int sp2 = registerOn(t2, cache, "/i/a/b/y");
+        assertEq(("x", "y"), childNames(cache, "/i/a/b"));
+
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+        # the entries are still used by t2's registration
+        assertEq(("y",), childNames(cache, "/i/a/b"));
+        assertEq(("/i/a/b/y",), cache.listTypes());
+
+        t2.step(sub () { ImplicitModuleTransaction::rollback(sp2); });
+        assertEq((), childNames(cache, "/"), "no entry is left");
+        assertEq(0, cache.size());
+        assertEq(NOTHING, cache.listTypes());
+
+        # the path can be registered again, and a rollback of it removes it again
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/i/a/b/x", new HashDataType("q8961-again"), False, True);
+        assertEq(("i",), childNames(cache, "/"));
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq((), childNames(cache, "/"));
+    }
+
+    #! entries that a rollback leaves go when the type that holds them is removed, not before
+    interleavedRemoveTest() {
+        DataProviderTypeCache cache();
+        AbstractDataProviderType keep = new HashDataType("q8961-keep");
+        cache.registerType("/k/keep", keep);
+        StepThread t1();
+        on_exit t1.stop();
+        StepThread t2();
+        on_exit t2.stop();
+
+        int sp1 = registerOn(t1, cache, "/k/i/a/x");
+        int sp2 = registerOn(t2, cache, "/k/i/a/y");
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+        # t2's registration is kept
+        t2.step(sub () { ImplicitModuleTransaction::commit(sp2); });
+        assertEq(("keep", "i"), childNames(cache, "/k"));
+        assertEq(("y",), childNames(cache, "/k/i/a"));
+
+        assertEq("q8961-/k/i/a/y", cache.removeType("/k/i/a/y").getName());
+        assertEq(("keep",), childNames(cache, "/k"), "the entries that the rollback left are removed");
+        assertEq(keep, cache.getTypeImpl("/k/keep", True));
+        assertEq(1, cache.size());
+    }
+
+    #! a copy of a cache keeps the mark of the entries that a rollback left, and removes them when they hold nothing
+    copyKeepsLeftEntriesTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/k/keep", new HashDataType("q8961-keep"));
+        StepThread t1();
+        on_exit t1.stop();
+        StepThread t2();
+        on_exit t2.stop();
+
+        int sp1 = registerOn(t1, cache, "/k/i/a/x");
+        int sp2 = registerOn(t2, cache, "/k/i/a/y");
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+        t2.step(sub () { ImplicitModuleTransaction::commit(sp2); });
+
+        DataProviderTypeCache copy = cache.copy();
+        assertEq(("y",), childNames(copy, "/k/i/a"));
+        assertEq("q8961-/k/i/a/y", copy.removeType("/k/i/a/y").getName());
+        assertEq(("keep",), childNames(copy, "/k"), "the copy removes the entries that the rollback left");
+        assertEq(1, copy.size());
+        # the cache is unchanged, and removes them in turn
+        assertEq(("y",), childNames(cache, "/k/i/a"));
+        assertEq(2, cache.size());
+        assertEq("q8961-/k/i/a/y", cache.removeType("/k/i/a/y").getName());
+        assertEq(("keep",), childNames(cache, "/k"));
+    }
+
+    #! a registration that uses an entry that a rollback left takes it over
+    interleavedAdoptTest() {
+        DataProviderTypeCache cache();
+        StepThread t1();
+        on_exit t1.stop();
+        StepThread t2();
+        on_exit t2.stop();
+        StepThread t3();
+        on_exit t3.stop();
+
+        int sp1 = registerOn(t1, cache, "/j/a/x");
+        int sp2 = registerOn(t2, cache, "/j/a/y");
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+
+        # a registration with a rollback takes the entries over and leaves them to its own rollback
+        int sp3 = registerOn(t3, cache, "/j/a/z");
+        t2.step(sub () { ImplicitModuleTransaction::rollback(sp2); });
+        assertEq(("z",), childNames(cache, "/j/a"));
+        t3.step(sub () { ImplicitModuleTransaction::rollback(sp3); });
+        assertEq((), childNames(cache, "/"), "no entry is left");
+
+        # a registration that is kept keeps the entries that a rollback left
+        sp1 = registerOn(t1, cache, "/j/a/x");
+        sp2 = registerOn(t2, cache, "/j/a/y");
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+        AbstractDataProviderType kept = new HashDataType("q8961-kept");
+        cache.registerType("/j/a/kept", kept);
+        t2.step(sub () { ImplicitModuleTransaction::rollback(sp2); });
+        assertEq(("kept",), childNames(cache, "/j/a"));
+        cache.removeType("/j/a/kept");
+        assertEq((), childNames(cache, "/j/a"), "/j/a stays, as the kept registration uses it");
+        assertEq(("j",), childNames(cache, "/"));
+        assertEq(0, cache.size());
+    }
+
+    #! registerOrReplaceType() takes over the entries that a rollback left, as registerType() does
+    replaceAdoptTest() {
+        DataProviderTypeCache cache();
+        StepThread t1();
+        on_exit t1.stop();
+
+        # "/o" and "/o/x" are left by the rollback of the registration that created them, as "/o/x/y" holds them
+        int sp1 = registerOn(t1, cache, "/o/x/a");
+        AbstractDataProviderType y = new HashDataType("q8961-y");
+        cache.registerType("/o/x/y", y);
+        t1.step(sub () { ImplicitModuleTransaction::rollback(sp1); });
+        assertEq(("y",), childNames(cache, "/o/x"));
+
+        AbstractDataProviderType z = new HashDataType("q8961-z");
+        assertTrue(cache.registerOrReplaceType("/o/x/z", z));
+        assertEq(y, cache.removeType("/o/x/y"));
+        assertEq(z, cache.removeType("/o/x/z"));
+        assertEq((), childNames(cache, "/o/x"), "/o/x stays, as the replacement uses it");
+        assertEq(("o",), childNames(cache, "/"));
+        assertEq(0, cache.size());
+    }
+}

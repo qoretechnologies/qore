@@ -484,10 +484,11 @@ auto sub own_table(string connstr, string name) {
         "alignment self_t", "foreign-constraint target", "referenced table");
 
     #! the keys of the result of the derived() function whose objects are made by a method that takes SQL text
-    #! (makeTable(), getAlignSql()) or gives the description objects of a table (getForeignConstraints())
+    #! (makeTable(), getAlignSql()); under Option C (qore#9562), "foreign-constraint target" (self_t via
+    #! getForeignConstraints()) is obtained and then refused at getDatasource() extraction with "PERMISSION-DENIED"
     const GatedDerivedKeys = ("makeTable", "alignment during sql_callback new_t",
         "alignment during sql_callback self_t", "alignment during info_callback new_t",
-        "alignment during info_callback self_t", "alignment new_t", "alignment self_t", "foreign-constraint target");
+        "alignment during info_callback self_t", "alignment new_t", "alignment self_t");
 
     #! the result of the derived() function of the served code of the given Program for new objects of the host
     private hash<auto> derivedOfHost(Program p) {

@@ -940,6 +940,13 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       (see @ref sandbox_lent_ownership); @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and
       @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" no longer change what a borrower gets
       and are kept for compatibility until they are removed
+    - borrowers of a lent @ref SqlUtil::AbstractTable "AbstractTable" or @ref SqlUtil::Table "Table" (including code
+      restricted from database access with \c PO_NO_DATABASE) can now call \c getRowIterator*(), \c getStatement*(),
+      @ref SqlUtil::AbstractTable::describe() "describe()", and the sibling description getters (\c getPrimaryKey(),
+      \c findUniqueConstraint(), \c matchAnyUnique(), \c getIndexes(), \c getForeignConstraints(), \c getConstraints(),
+      \c getTriggers(), \c getUniqueConstraintIterator()); direct datasource extraction (\c getDatasource()) and raw SQL
+      execution (\c tryExec*()) remain restricted for \c PO_NO_DATABASE callers
+      (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>)
     - @ref SqlUtil::AbstractTable::getAddCheckConstraintSql() "AbstractTable::getAddCheckConstraintSql()" only gives
       the SQL, as the other \c get*Sql() methods do: it no longer creates and commits the check constraint in the
       database when the table is in the database, and adds the constraint to the table object only with the

@@ -91,6 +91,11 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
 
+    @par SQLStatement Executions Start a Server Transaction
+    An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
+    transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
+    nothing (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
@@ -99,6 +104,12 @@
     @par Percent Escapes in URL Login Data
     @ref Qore::FtpClient::setURL() "FtpClient", Redis, SMTP, POP3 and IMAP clients now decode percent escapes
     once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
+
+    @par URL Parsers Refuse Raw Backslashes and Control Characters in Authority
+    @ref Qore::parse_url() "parse_url()", @ref Qore::HTTPClient "HTTPClient", and
+    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and ASCII
+    control characters in user information (ex: \c DOMAIN\\user:pass@host — percent-encode as \c "%5C") and non-\c file
+    hosts, including decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
@@ -160,9 +171,9 @@
 
     @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
-    and threads running code compiled by their %Program, redacting foreign call-site locations to \c <builtin>:-1
-    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs and library modules
+    acting for them) to their own thread and the threads with frames of code compiled by their %Program
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">#9219</a>).
 
     @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
     @ref Qore::get_thread_call_stack() "get_thread_call_stack()", @ref Qore::get_parent_caller_location()
@@ -2176,6 +2187,17 @@
     @ref ServerSentEventHandler::ServerSentEventHandler "ServerSentEventHandler" that raises an exception, or returns
     text that cannot be converted to UTF-8, gets a warning and the \c heartbeat_msg message; in release 2.2.1 it ended
     the connection.  An empty string skips that heartbeat, as in release 2.2.1.
+
+    @par DataProvider Type Cache Entries Are Changed Under the Cache's Lock
+    Changes through the entries of a @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache", its lockAll()
+    and DataProvider::lockAllTypes() wait for its write lock and raise \c LOCK-ERROR in a thread holding its read lock
+    (see @ref DataProvider::DataProviderTypeCache::getLock() "getLock()";
+    <a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>).
+
+    @par Types Set Through DataProvider Type Cache Entries Get Their Path, and copy() Copies the Entries
+    A type set through an entry of a type cache gets the entry's path and raises \c TYPE-ARG-ERROR if it has another
+    one, and copy() of a cache or of a @ref DataProvider::DataProviderTypeEntry "DataProviderTypeEntry" copies the
+    entries below it, which a 2.x copy shared (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>).
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
@@ -4827,6 +4849,29 @@
       REST clients) send the percent-decoded user name and password of a URL or proxy URL with Basic and Digest
       authentication, not the encoded text (see @ref httpclient_url_userinfo)
       (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+    - a type registration in the @ref dataproviderintro "DataProvider" type cache that failed left the entries of its
+      path in the cache, so that the path was reported as an intermediate node and its type loader was no longer
+      called (see @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+
+    - a type changed through an entry of a @ref dataproviderintro "DataProvider" type cache or removed by its clear()
+      was not reflected in the cache's size and its ID and path lookups (see
+      @ref DataProvider::DataProviderTypeEntry::setType() "DataProviderTypeEntry::setType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+
+    - the ID of a type replaced in a @ref dataproviderintro "DataProvider" type cache still found its entry, a removed
+      type left the types below it in the cache's size and lookups, and removeTypeEntry() of the path of a field
+      changed the size (see @ref DataProvider::DataProviderTypeCache::removeType() "DataProviderTypeCache::removeType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+    - a failed registration in a @ref dataproviderintro "DataProvider" type cache of a type at the path that it was
+      registered at cleared the type's path (see
+      @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+
+    - the rollback of the @ref dataproviderintro "DataProvider" type registrations of a module whose initialization
+      failed left the entries of their paths and the types' IDs in the type cache (see
+      @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8961">issue 8961</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a

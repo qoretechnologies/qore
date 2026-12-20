@@ -48,9 +48,12 @@ public class ImplicitModuleTransaction {
     }
 
     #! Executes all rollback code if there is an active exception in module initialization
+    /** The rollback code runs in the reverse order of its addition, as a later registration can depend on what an
+        earlier one created (qore#8961)
+    */
     destructor() {
         if (active_exception()) {
-            map $1(), rollback_list;
+            map $1(), reverse(rollback_list);
         }
     }
 
@@ -71,7 +74,9 @@ public class ImplicitModuleTransaction {
             rollback_list = sp > 0 ? rollback_list[0..sp - 1] : new list<code>();
             # every closure runs, even if one raises an exception; the first one is raised afterwards (qore#6337)
             *hash<ExceptionInfo> first;
-            foreach code rb_code in (to_rollback) {
+            # in the reverse order of the registrations, as a later one can depend on what an earlier one created
+            # (qore#8961)
+            foreach code rb_code in (reverse(to_rollback)) {
                 try {
                     rb_code();
                 } catch (hash<ExceptionInfo> ex) {
@@ -115,6 +120,9 @@ public class ImplicitModuleTransaction {
     #! Executes rollback closures added since the given savepoint and removes them
     /** Call this when module loading fails to clean up partial registrations from the
         failed module without affecting registrations from previous successful loads.
+
+        The closures run in the reverse order of their addition, as a later registration can depend on what an
+        earlier one created, such as the entries of a type path (qore#8961)
     */
     static rollback(int sp) [dom=PROCESS_CONTROL] {
         if (!rb) {

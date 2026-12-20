@@ -306,8 +306,12 @@ code sub grpc_method() {
             if (proto == "h3") {
                 # the host's handler answers the datagram call before it runs the method
                 foreach string m in ("WrappedDatagram", "WrappedDatagramError") {
-                    t.mgr.request(t.url, "POST", "/Svc/" + m, {"Content-Type": "application/connect+datagram+yaml"},
-                        binary(make_yaml({"x": 1})));
+                    # A refused datagram resets the started anchor stream. Its FIN must not win (qore#9572).
+                    assertThrows("HTTPCLIENT-REQUEST-ERROR",
+                        "^QUIC-STREAM-RESET: peer reset stream \\(HTTP/3 error code 0x10c\\)$", sub () {
+                            t.mgr.request(t.url, "POST", "/Svc/" + m,
+                                {"Content-Type": "application/connect+datagram+yaml"}, binary(make_yaml({"x": 1})));
+                        }, NOTHING, "h3 " + m + ": the anchor stream was reset");
                     assertRegex("HTTP3-HANDLER-SOCKET-ERROR: Socket::submitQuicDatagram\\(\\): the server has a "
                         "response filter", t.sends.get(Timeout), "h3 " + m + ": the callback's send is refused");
                 }

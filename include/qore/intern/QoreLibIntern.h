@@ -4145,6 +4145,20 @@ DLLLOCAL extern const char q_url_invalid_scheme_text[];
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
 DLLLOCAL extern const char q_url_ambiguous_authority_text[];
 
+//! Returns true if \a str contains a raw backslash ('\') or ASCII control character (< 0x20 or 0x7f)
+/** Used by QoreURL and the proxy URL parser of the HTTP client connection manager to refuse authority components that
+    WHATWG and other URL parsers interpret differently from RFC 3986 (qore#9545).
+*/
+DLLLOCAL bool q_url_has_invalid_authority_char(const char* str, size_t len);
+
+//! The fixed text of the error for a URL with a raw backslash or control character in user information; it follows
+//! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL (qore#9545)
+DLLLOCAL extern const char q_url_invalid_userinfo_text[];
+
+//! The fixed text of the error for a URL with a raw backslash or control character in the host; it follows the name
+//! of the URL ("URL ", "the proxy URL ") and gives no text of the URL (qore#9545)
+DLLLOCAL extern const char q_url_invalid_host_text[];
+
 //! Raises an exception for a URL that the URL parser refused, with the parser's message
 /** Every message of the parser is fixed text that gives no text of the URL, so it is given as it is, after
     \a prefix ("proxy " for a proxy URL); without one, the message is "URL cannot be parsed" (qore#8827, qore#8959).

@@ -1154,21 +1154,28 @@ struct HttpRedirectTarget {
     bool drop_body = false;
 };
 
-//! One consistent copy of the client's URL and default path (qore#9291)
+//! One consistent copy of the client's URL, proxy URL and default path (qore#9291, qore#9509)
 /** Taken once per request under the client's lock; the request derives everything from the copy that depends on the
     client's URL: its target, the credentials that belong to the origin of the URL, the Host header and the origin
-    decisions of redirects
+    decisions of redirects; and everything that depends on the client's proxy: the proxy that the connection manager
+    of the request connects through, the Proxy-Authorization value that it sends there and the credentials that
+    answer a 407 challenge of that proxy, so that a setProxyURL() in another thread meanwhile cannot combine the
+    proxy of one URL with the credentials of another
 */
 struct ClientUrlSnapshot {
     //! The client's URL
     con_info conn;
-    //! The client's proxy URL with its credentials, taken under the same lock (qore#9291)
+    //! The client's proxy URL (empty if none)
     con_info proxy;
     //! The client's default path
     std::string default_path;
+    //! The generation of the client's URL and proxy settings that the copy was taken at (see
+    //! qore_httpclient_priv::settings_gen; qore#9509)
+    uint64_t settings_gen;
 
-    DLLLOCAL ClientUrlSnapshot(const con_info& conn, const con_info& proxy, const std::string& default_path)
-            : conn(conn), proxy(proxy), default_path(default_path) {
+    DLLLOCAL ClientUrlSnapshot(const con_info& conn, const con_info& proxy, const std::string& default_path,
+            uint64_t settings_gen) : conn(conn), proxy(proxy), default_path(default_path),
+            settings_gen(settings_gen) {
     }
 };
 
@@ -1183,6 +1190,10 @@ struct HttpRequestTarget {
         when setURL() changes it meanwhile (qore#9281)
     */
     con_info client_conn;
+    //! The client's proxy URL, copied under the client's lock together with \a client_conn (qore#9509)
+    con_info proxy_conn;
+    //! The generation of the client's settings that \a client_conn and \a proxy_conn were copied at (qore#9509)
+    uint64_t settings_gen = 0;
     //! The connection of the target
     con_info conn;
     //! The request target (path and query); already percent-encoded
@@ -1201,9 +1212,12 @@ struct HttpDerivedConnMgrs {
     //! client's settings without the client certificate and key (see HttpRedirectChain::isReturnToClientOrigin();
     //! qore#9281)
     std::shared_ptr<HttpClientConnectionManagerBase> ret;
+    //! The managers made for requests whose copy of the client's settings was older than the client's settings and
+    //! than its manager (see qore_httpclient_priv::getConnMgr(); qore#9509)
+    std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> stale;
 
     DLLLOCAL explicit operator bool() const {
-        return xo || ret;
+        return xo || ret || !stale.empty();
     }
 };
 
@@ -2054,6 +2068,11 @@ struct qore_httpclient_priv {
     */
     std::shared_ptr<HttpClientConnectionManagerBase> conn_mgr;
     mutable std::mutex conn_mgr_lock;
+    //! The number of upgrades to HTTP/3 made with replaceConnMgrIf(); protected by @ref conn_mgr_lock
+    /** The request that made an upgrade falls back from it with fallbackFromUpgrade() only while the client is still
+        on the HTTP/3 of that upgrade, whatever manager it has then (qore#9509)
+    */
+    uint64_t h3_upgrade_epoch = 0;
 
     //! The connection manager of the requests that a redirect sends to another origin than the original request's
     //! and of the requests that select another origin than the client's (sendUrl(); qore#9281)
@@ -2073,10 +2092,26 @@ struct qore_httpclient_priv {
     std::shared_ptr<HttpClientConnectionManagerBase> ret_conn_mgr;
     //! The manager of the client that @ref ret_conn_mgr was made for; protected by @ref conn_mgr_lock
     std::weak_ptr<HttpClientConnectionManagerBase> ret_conn_mgr_base;
+    //! The managers made for requests whose copy of the client's settings is older than the client's manager
+    /** Such a request goes on with the proxy and protocol of its copy on a manager of its own, which is not the
+        client's, so that it neither replaces nor closes the manager of the requests started later; the requests of
+        the same older settings share one.  getConnMgr() retires one that no request holds any more, and the others
+        are retired and closed with the client's manager (qore#9509); protected by @ref conn_mgr_lock
+    */
+    std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> stale_conn_mgrs;
+    //! The generation of the client's URL and proxy settings, increased with the client's lock held whenever they
+    //! change (setURL(), setSecure(), setProxyURL(), clearProxyURL(), setProxyUserPassword(),
+    //! clearProxyUserPassword(), setProxySecure()); each request's copy of them records it (qore#9509)
+    std::atomic<uint64_t> settings_gen{0};
 
     //! Set during user-initiated disconnect() to map HTTP1-ABORT errors
     //! on pending poll ops to SOCKET-NOT-OPEN (matching legacy semantics).
     std::atomic<bool> user_disconnect_in_progress{false};
+    //! The number of user-initiated resets of the client's managers (resetConnMgr()), increased with
+    //! @ref conn_mgr_lock held when the managers are detached; a request records it when it gets its manager (see
+    //! getConnMgr() and userDisconnectedSince()), so that a manager of its own made after a reset is not taken for
+    //! one that the reset closed (qore#9509)
+    std::atomic<uint64_t> user_disconnect_gen{0};
 
     //! The fields of a response are also given at the top level of its hash (deprecated; qore#6811)
     /** Atomic as it is read by the requests without the lock of the client
@@ -2211,32 +2246,37 @@ struct qore_httpclient_priv {
     }
 
     //! Returns the Proxy-Authorization value for the connection manager, or an empty string if not needed
-    DLLLOCAL static std::string getConnMgrProxyAuthorization(const con_info& proxy_connection) {
-        if (!proxy_connection.has_url() || proxy_connection.username.empty()) {
+    /** @param proxy the request's copy of the client's proxy URL (see ClientUrlSnapshot; qore#9509)
+    */
+    DLLLOCAL static std::string getConnMgrProxyAuthorization(const con_info& proxy) {
+        if (!proxy.has_url() || proxy.username.empty()) {
             return std::string();
         }
         QoreString creds;
-        creds.sprintf("%s:%s", proxy_connection.username.c_str(), proxy_connection.password.c_str());
+        creds.sprintf("%s:%s", proxy.username.c_str(), proxy.password.c_str());
         QoreString rv("Basic ");
         rv.concatBase64(&creds);
         return rv.c_str();
     }
 
-    DLLLOCAL static std::string getConnMgrProxyUrl(const con_info& proxy_connection) {
-        if (!proxy_connection.has_url()) {
+    //! Returns the proxy URL for the connection manager, or an empty string if none
+    /** @param proxy the request's copy of the client's proxy URL (see ClientUrlSnapshot; qore#9509)
+    */
+    DLLLOCAL static std::string getConnMgrProxyUrl(const con_info& proxy) {
+        if (!proxy.has_url()) {
             return std::string();
         }
 
         // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
         // RFC 6874 delimiter "%25", so that the proxy URL parser of the connection manager gives the host back: a zone
         // that starts with "25" written after a single '%' would be read with that delimiter (qore#8789)
-        std::string rv(proxy_connection.ssl ? "https://" : "http://");
+        std::string rv(proxy.ssl ? "https://" : "http://");
         // an IPv6 host in brackets (a "socket=" host in brackets) is written the same way; a host that the writer
         // cannot give in a URL that is read back is written as given, with the bytes of an invalid zone
         // percent-encoded, and the proxy URL parser of the connection manager refuses the URL with an exception
-        q_url_append_host_value(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
+        q_url_append_host_value(rv, proxy.host.c_str(), proxy.host.size());
         rv += ':';
-        rv += std::to_string(proxy_connection.port);
+        rv += std::to_string(proxy.port);
         return rv;
     }
 
@@ -2246,15 +2286,40 @@ struct qore_httpclient_priv {
         return conn_mgr;
     }
 
+    //! Returns true if a user reset of the client's managers (disconnect(), setProxyURL(), clearProxyURL(), ...;
+    //! see resetConnMgr()) is in progress and closed the manager of a request
+    /** @param disconnect_gen the number of user resets when the request got its manager (see getConnMgr()), or
+        @ref NoDisconnectGen if not recorded, in which case only the flag is checked
+
+        A request with an older copy of the client's settings makes a manager of its own after the reset that
+        changed the settings, while the flag is still set; its errors are its own (qore#9509).
+    */
+    DLLLOCAL bool userDisconnectedSince(uint64_t disconnect_gen) const {
+        return user_disconnect_in_progress.load(std::memory_order_acquire)
+            && user_disconnect_gen.load(std::memory_order_acquire) != disconnect_gen;
+    }
+
+    //! The value of a request's number of user resets that was not recorded (see userDisconnectedSince())
+    static constexpr uint64_t NoDisconnectGen = UINT64_MAX;
+
     //! Detaches the connection manager; a new one is created on the next request
     /** @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
         retires and closes with closeDetachedXoConnMgr() once the lock of the client's socket is released (qore#9201)
+        @param user_reset true for a user reset (resetConnMgr()), which increases @ref user_disconnect_gen
     */
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr(HttpDerivedConnMgrs& old_xo_mgr,
+            bool user_reset = false) {
         std::lock_guard<std::mutex> lk(conn_mgr_lock);
+        if (user_reset) {
+            // with the lock held, so that a request that gets one of the managers detached here records the number
+            // before this reset (see getConnMgr(); qore#9509)
+            user_disconnect_gen.fetch_add(1, std::memory_order_acq_rel);
+        }
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = std::move(conn_mgr);
         conn_mgr.reset();
         old_xo_mgr = takeCrossOriginConnMgrLocked();
+        // a fallback from an upgrade made before does not change the state that follows (qore#9509)
+        ++h3_upgrade_epoch;
         return old_mgr;
     }
 
@@ -2269,6 +2334,10 @@ struct qore_httpclient_priv {
                 closeDetachedConnMgr(*m);
             }
         }
+        for (const std::shared_ptr<HttpClientConnectionManagerBase>& m : old_xo_mgr.stale) {
+            qore_http_manager_ops(m.get()).retire();
+            closeDetachedConnMgr(m);
+        }
     }
 
     //! Retires the managers derived from a manager that the client replaced (qore#9201, qore#9281)
@@ -2279,6 +2348,10 @@ struct qore_httpclient_priv {
         if (old_xo_mgr.ret) {
             retireConnMgr(std::move(old_xo_mgr.ret));
         }
+        for (std::shared_ptr<HttpClientConnectionManagerBase>& m : old_xo_mgr.stale) {
+            retireConnMgr(std::move(m));
+        }
+        old_xo_mgr.stale.clear();
     }
 
     //! Detaches the managers derived from the client's manager, if any; called with conn_mgr_lock held (qore#9201,
@@ -2291,6 +2364,7 @@ struct qore_httpclient_priv {
         rv.ret = std::move(ret_conn_mgr);
         ret_conn_mgr.reset();
         ret_conn_mgr_base.reset();
+        rv.stale.swap(stale_conn_mgrs);
         return rv;
     }
 
@@ -2306,7 +2380,9 @@ struct qore_httpclient_priv {
 
         A request whose manager \a base is no longer the client's (it was replaced or detached meanwhile) gets
         \c HTTPCLIENT-SHUTDOWN, as an acquire on that manager does, so that a blocking request repeats on the
-        client's current manager (see send_internal_conn_mgr()).
+        client's current manager (see send_internal_conn_mgr()).  A request whose copy of the client's settings is
+        older than the client's manager has a manager of its own (see getConnMgr(), @ref stale_conn_mgrs): its
+        derived manager is made in the same way and kept with it, not installed (qore#9509).
 
         Takes conn_mgr_lock and may create a connection manager (and retire none: the manager for redirects to
         other origins is cleared with the client's manager), so it must not be called with conn_mgr_lock held; the
@@ -2337,20 +2413,25 @@ struct qore_httpclient_priv {
         std::shared_ptr<HttpClientConnectionManagerBase> rv;
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
+            // a request whose copy of the client's settings is older than the client's manager has a manager of its
+            // own (see getConnMgr()): the derived manager is made for it in the same way, kept with it and closed
+            // with it (qore#9509)
+            bool stale_base = conn_mgr != base
+                && std::find(stale_conn_mgrs.begin(), stale_conn_mgrs.end(), base) != stale_conn_mgrs.end();
             // a request on a manager that the client has replaced or detached fails as an acquire on that manager
             // does; the manager of the redirects to other origins of the client's current manager is neither
             // installed nor retired for it
-            if (conn_mgr != base) {
+            if (conn_mgr != base && !stale_base) {
                 xsink->raiseException("HTTPCLIENT-SHUTDOWN", "the connection manager of the request has been "
                     "replaced or closed; cannot follow the redirect to another origin");
                 return nullptr;
             }
-            if (slot && slot_base.lock() == base) {
+            if (!stale_base && slot && slot_base.lock() == base) {
                 return slot;
             }
             // the manager is cleared with the client's manager whenever that changes (getConnMgr(),
             // replaceConnMgrIf(), detachConnMgr()), so a manager here was made for \a base
-            assert(!slot);
+            assert(stale_base || !slot);
             HttpClientConnectionManagerBase::Options opts = base->getOptions();
             if (return_to_client_origin) {
                 // the client's settings for its origin, without its client certificate and key (qore#9281)
@@ -2363,6 +2444,10 @@ struct qore_httpclient_priv {
                 new HttpClientConnectionManagerBase(opts, xsink));
             if (*xsink) {
                 return nullptr;
+            }
+            if (stale_base) {
+                stale_conn_mgrs.push_back(new_mgr);
+                return new_mgr;
             }
             slot = std::move(new_mgr);
             slot_base = base;
@@ -2449,15 +2534,27 @@ struct qore_httpclient_priv {
         same time make one; the old manager is retired, so that the requests of other threads in progress on it
         complete.
 
+        An upgrade to HTTP/3 is refused for a request whose copy of the client's settings is older than the client's
+        settings: the Alt-Svc advertisement that it found is one of the origin of its copy (qore#9509).  A change to
+        the HTTP/1.1 or HTTP/2 of the client is not: it only replaces the manager that the request used, if it is
+        still the client's, and the client's next manager is made from a copy of its current settings (see
+        getConnMgr()).  The request that made an upgrade falls back from it with fallbackFromUpgrade(), as the
+        manager that it then uses may not be the client's (see getConnMgr()).
+
         @param expected the manager that the request used (nullptr if there was none)
-        @param h3 true for HTTP/3 (an upgrade), false for the HTTP/1.1 or HTTP/2 of the client (a fallback)
+        @param h3 true for HTTP/3 (an upgrade), false for the HTTP/1.1 or HTTP/2 of the client
+        @param settings_gen the generation of the client's settings that the request's copy was taken at (see
+        ClientUrlSnapshot::settings_gen); used only for an upgrade
+        @param upgrade_epoch output for an upgrade made: its number, for fallbackFromUpgrade()
     */
-    DLLLOCAL bool replaceConnMgrIf(const std::shared_ptr<HttpClientConnectionManagerBase>& expected, bool h3) {
+    DLLLOCAL bool replaceConnMgrIf(const std::shared_ptr<HttpClientConnectionManagerBase>& expected, bool h3,
+            uint64_t settings_gen, uint64_t* upgrade_epoch = nullptr) {
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
         HttpDerivedConnMgrs old_xo_mgr;
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
-            if (conn_mgr != expected) {
+            if (conn_mgr != expected
+                    || (h3 && this->settings_gen.load(std::memory_order_acquire) != settings_gen)) {
                 return false;
             }
             old_mgr = std::move(conn_mgr);
@@ -2468,6 +2565,43 @@ struct qore_httpclient_priv {
                 http2_active = false;
                 last_url_protocol = 0;
             }
+            // an upgrade gets a new number, and a change back to HTTP/1.1 or HTTP/2 ends the one made before, so that
+            // its fallback does not change the state that follows (qore#9509)
+            ++h3_upgrade_epoch;
+            if (h3 && upgrade_epoch) {
+                *upgrade_epoch = h3_upgrade_epoch;
+            }
+        }
+        retireConnMgr(std::move(old_mgr));
+        retireDerivedConnMgrs(std::move(old_xo_mgr));
+        return true;
+    }
+
+    //! Falls back from the HTTP/3 of an upgrade made with replaceConnMgrIf() to the HTTP/1.1 or HTTP/2 of the client;
+    //! returns true if it did (qore#9509)
+    /** Made by the request that made the upgrade when HTTP/3 fails, as long as the client is on the HTTP/3 of that
+        upgrade (a reset of the client with detachConnMgr() or a change back with replaceConnMgrIf() ends it): the
+        client's manager then, if any, is an HTTP/3 one that follows from it (made by this request or by another
+        one), and is replaced and retired, so that the requests in progress on it complete.  The manager that
+        the request used is not compared with the client's: a request whose copy of the client's settings became
+        older than them after the upgrade uses one of its own (see getConnMgr()), and the client would otherwise stay
+        on HTTP/3.  Nothing is changed if the client fell back meanwhile, made another upgrade, or was reset (by
+        disconnect() or setProxyURL(), which increase the number).
+
+        @param upgrade_epoch the number of the upgrade, as returned by replaceConnMgrIf()
+    */
+    DLLLOCAL bool fallbackFromUpgrade(uint64_t upgrade_epoch) {
+        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+        HttpDerivedConnMgrs old_xo_mgr;
+        {
+            std::lock_guard<std::mutex> lk(conn_mgr_lock);
+            if (h3_upgrade_epoch != upgrade_epoch || !http3_active.load(std::memory_order_acquire)) {
+                return false;
+            }
+            old_mgr = std::move(conn_mgr);
+            conn_mgr.reset();
+            old_xo_mgr = takeCrossOriginConnMgrLocked();
+            http3_active = false;
         }
         retireConnMgr(std::move(old_mgr));
         retireDerivedConnMgrs(std::move(old_xo_mgr));
@@ -2486,24 +2620,25 @@ struct qore_httpclient_priv {
         checked here so that set_global_http2_mode("disabled") prevents H2 connections even for REQUIRED-mode
         clients (matching legacy connect).
 
+        @param conn the request's copy of the client's URL (see ClientUrlSnapshot; qore#9509)
         @param required output: true if the protocol is a requirement rather than a preference
 
         @return the protocol for a new connection manager
     */
-    DLLLOCAL HttpClientProtocol getConnMgrProtocol(bool& required) const {
+    DLLLOCAL HttpClientProtocol getConnMgrProtocol(const con_info& conn, bool& required) const {
         int global_mode = qore_global_http2_mode.load(std::memory_order_relaxed);
         bool lib_disabled = qore_check_option(QLO_DISABLE_HTTP2);
         bool h2_hard = (http2_mode == HTTP2_MODE_REQUIRED || http2_mode == HTTP2_MODE_H2C_DIRECT)
             && global_mode != HTTP2_MODE_DISABLED && !lib_disabled;
-        bool h2_auto_ssl = http2_mode == HTTP2_MODE_AUTO && connection.ssl
+        bool h2_auto_ssl = http2_mode == HTTP2_MODE_AUTO && conn.ssl
             && global_mode != HTTP2_MODE_DISABLED && !lib_disabled;
         bool h3_required = http3_mode.load(std::memory_order_relaxed) == HTTP3_MODE_REQUIRED;
 
         required = false;
-        if (connection.is_unix) {
+        if (conn.is_unix) {
             return HttpClientProtocol::H1;
         }
-        if (h3_required || (http3_active && connection.ssl)) {
+        if (h3_required || (http3_active && conn.ssl)) {
             // an HTTP/3 upgrade from an Alt-Svc advertisement is opportunistic; only the mode is a requirement
             required = h3_required;
             return HttpClientProtocol::H3;
@@ -2517,28 +2652,89 @@ struct qore_httpclient_priv {
         return HttpClientProtocol::H1;
     }
 
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(ExceptionSink* xsink,
-            const con_info& proxy) {
+    //! Returns the client's connection manager for a request, creating or replacing it if needed
+    /** The manager returned has the proxy, the Proxy-Authorization value and the protocol that follow from the
+        request's copy of the client's URL and proxy URL, so that a setProxyURL() in another thread meanwhile cannot
+        give the request a manager that connects through one proxy with the credentials of another (qore#9509):
+        - a client's manager made with the same values is returned
+        - else, if the copy was taken at the client's current settings (\a settings_gen), the client's manager is
+          made, or replaced by one made, with the values of the copy
+        - else the copy is older than a change of the client's settings, and the request gets a manager of its own
+          made with the values of its copy, which is not the client's: the request goes on with the settings that it
+          started with, and the manager of the requests started later is not replaced; such a manager is retired and
+          closed with the client's manager (see @ref stale_conn_mgrs)
+
+        @param conn the request's copy of the client's URL (see ClientUrlSnapshot)
+        @param proxy the request's copy of the client's proxy URL (see ClientUrlSnapshot)
+        @param settings_gen the generation of the client's settings that the copy was taken at (see
+        ClientUrlSnapshot::settings_gen); a caller that holds the client's lock passes the current one
+        @param xsink for exceptions
+        @param client_locked true if the caller holds the client's lock (\c msock->m)
+        @param disconnect_gen if not nullptr, set to the number of user resets of the client's managers when the
+        manager returned was got (see userDisconnectedSince(); qore#9509)
+
+        @return the manager, or nullptr if an exception was raised
+    */
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(const con_info& conn, const con_info& proxy,
+            uint64_t settings_gen, ExceptionSink* xsink, bool client_locked = false,
+            uint64_t* disconnect_gen = nullptr) {
+        // the proxy settings of the manager come from the request's copy only, never from the client's current
+        // settings, which another thread can change at any time (qore#9509)
+        std::string proxy_url = getConnMgrProxyUrl(proxy);
+#ifdef DEBUG
+        if (!client_locked) {
+            debugSetProxyUrlAt(QoreHttpClientDrainDebug::PROXY_POINT_CONN_MGR);
+            // tests hold a request here, before it gets its manager (after the HTTP/3 upgrade decision of a request
+            // that makes one), to change the client's settings in between (qore#9509)
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::ConnMgr, nullptr);
+        }
+#endif
+        std::string proxy_authorization = getConnMgrProxyAuthorization(proxy);
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
         // the managers derived from a manager replaced (qore#9201, qore#9281)
         HttpDerivedConnMgrs old_xo_mgr;
         std::shared_ptr<HttpClientConnectionManagerBase> rv;
+        // the managers of older settings that no request holds any more, retired below (qore#9509)
+        std::vector<std::shared_ptr<HttpClientConnectionManagerBase>> unused_stale;
         {
             // Check if SSL settings or the effective protocol changed since
             // the conn_mgr was created.  If so, reset so a fresh connection
             // is established with the new settings.  The global H2 mode can
             // change at runtime via set_global_http2_mode(); re-evaluate it.
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
-            if (conn_mgr) {
-                const auto& opts = conn_mgr->getOptions();
+            // a user reset increases the number with this lock held when it detaches the managers, so the manager
+            // returned is detached by a later reset only (qore#9509)
+            if (disconnect_gen) {
+                *disconnect_gen = user_disconnect_gen.load(std::memory_order_acquire);
+            }
+            // a manager of older settings is handed out only here and by getCrossOriginConnMgr(), with this lock
+            // held, so one that only the list holds has no request left: it is retired, which closes its idle
+            // connections to the proxy of the older settings; not with the client's lock held, as a retirement
+            // must not be (qore#9509)
+            if (!client_locked) {
+                for (auto i = stale_conn_mgrs.begin(); i != stale_conn_mgrs.end();) {
+                    if (i->use_count() == 1) {
+                        unused_stale.push_back(std::move(*i));
+                        i = stale_conn_mgrs.erase(i);
+                    } else {
+                        ++i;
+                    }
+                }
+            }
+            // a change of the client's settings increases the generation before it detaches the client's manager
+            // with this lock held: a copy of the current generation here is not older than the client's manager
+            bool stale_copy = this->settings_gen.load(std::memory_order_acquire) != settings_gen;
+            // true if the request gets a manager of its own (see above)
+            bool own_mgr = false;
+            // true if a manager was made with other settings than the request's
+            auto differs = [&](const HttpClientConnectionManagerBase::Options& opts) -> bool {
                 // Recompute the effective protocol
                 bool want_required;
-                HttpClientProtocol want_proto = getConnMgrProtocol(want_required);
-                std::string proxy_url = getConnMgrProxyUrl(proxy);
-                if (opts.protocol != want_proto
+                HttpClientProtocol want_proto = getConnMgrProtocol(conn, want_required);
+                return opts.protocol != want_proto
                         || opts.protocol_required != want_required
                         || opts.proxy_url != proxy_url
-                        || opts.proxy_authorization != getConnMgrProxyAuthorization(proxy)
+                        || opts.proxy_authorization != proxy_authorization
                         || opts.connect_timeout_ms != connect_timeout_ms
                         || opts.request_timeout_ms != timeout
                         || opts.max_response_body_size != max_response_body_size
@@ -2550,13 +2746,33 @@ struct qore_httpclient_priv {
                         || opts.ssl_trust_store != msock->socket->priv->getEffectiveTrustStore()
                         || opts.ssl_pinned_cert_der != msock->socket->priv->ssl_pinned_cert_der
                         || opts.client_cert != httpCertificate()
-                        || opts.client_key != httpKey()) {
-                    old_mgr = std::move(conn_mgr);
-                    conn_mgr.reset();
-                    old_xo_mgr = takeCrossOriginConnMgrLocked();
+                        || opts.client_key != httpKey();
+            };
+            if (conn_mgr) {
+                if (differs(conn_mgr->getOptions())) {
+                    if (stale_copy) {
+                        own_mgr = true;
+                    } else {
+                        old_mgr = std::move(conn_mgr);
+                        conn_mgr.reset();
+                        old_xo_mgr = takeCrossOriginConnMgrLocked();
+                    }
+                }
+            } else if (stale_copy) {
+                own_mgr = true;
+            }
+            if (own_mgr) {
+                // the requests of the same older settings share a manager (qore#9509)
+                for (const std::shared_ptr<HttpClientConnectionManagerBase>& m : stale_conn_mgrs) {
+                    if (!differs(m->getOptions())) {
+                        rv = m;
+                        break;
+                    }
                 }
             }
-            if (!conn_mgr) {
+            if (rv) {
+                // a manager of the request's older settings exists already
+            } else if (!conn_mgr || own_mgr) {
                 HttpClientConnectionManagerBase::Options opts;
                 // Derive protocol from the HTTPClient's mode settings.
                 // HTTP2_MODE_AUTO over SSL maps to HttpClientProtocol::
@@ -2564,7 +2780,7 @@ struct qore_httpclient_priv {
                 // path does per-connect ALPN over TLS and adopts the result
                 // into a concrete H1/H2 connection (see
                 // design/conn-mgr-alpn-negotiation.md).
-                opts.protocol = getConnMgrProtocol(opts.protocol_required);
+                opts.protocol = getConnMgrProtocol(conn, opts.protocol_required);
                 opts.connect_timeout_ms = connect_timeout_ms;
                 opts.request_timeout_ms = timeout;
                 opts.idle_timeout_ms = 60000;
@@ -2581,9 +2797,9 @@ struct qore_httpclient_priv {
                 opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
                 opts.client_cert = httpCertificate();
                 opts.client_key = httpKey();
-                // Proxy URL from the existing connection info
-                opts.proxy_url = getConnMgrProxyUrl(proxy);
-                opts.proxy_authorization = getConnMgrProxyAuthorization(proxy);
+                // the proxy of the request's copy (qore#9509)
+                opts.proxy_url = proxy_url;
+                opts.proxy_authorization = proxy_authorization;
 #ifdef DEBUG
                 // a test of max_age sets it with dbg_http_client_max_age() (#6150)
                 opts.max_age_ms = QoreHttpClientDrainDebug::get().max_age_ms.load(std::memory_order_acquire);
@@ -2595,24 +2811,42 @@ struct qore_httpclient_priv {
                 std::shared_ptr<HttpClientConnectionManagerBase> new_mgr(
                     new HttpClientConnectionManagerBase(opts, xsink));
                 if (*xsink) {
+                    // the unused managers of older settings stay in the list, to be retired by a later call (qore#9509)
+                    for (std::shared_ptr<HttpClientConnectionManagerBase>& m : unused_stale) {
+                        stale_conn_mgrs.push_back(std::move(m));
+                    }
                     return nullptr;
                 }
-                conn_mgr = std::move(new_mgr);
-                // New manager: clear user-disconnect flag (which may have been
-                // left set by a prior resetConnMgr — see resetConnMgr comments)
-                user_disconnect_in_progress.store(false, std::memory_order_release);
-                // Mirror the manager's effective protocol to the
-                // legacy-style @c http2_active / @c http3_active flags so
-                // @c isHttp2Active() / @c isHttp3Active() report correctly
-                // for conn_mgr-routed clients (issue 1.5a).  The manager's
-                // fixed-protocol model guarantees every connection it creates
-                // uses @c opts.protocol — no per-connection variance on a
-                // given HTTPClient instance.
-                http2_active = (opts.protocol == HttpClientProtocol::H2);
-                last_url_protocol = 0;
-                http3_active = (opts.protocol == HttpClientProtocol::H3);
+                if (own_mgr) {
+                    // kept so that it is shared by the requests of the same older settings and closed with the
+                    // client's manager; retired above once no request holds it (qore#9509)
+                    stale_conn_mgrs.push_back(new_mgr);
+                    rv = std::move(new_mgr);
+                } else {
+                    conn_mgr = std::move(new_mgr);
+                    // New manager: clear user-disconnect flag (which may have been
+                    // left set by a prior resetConnMgr — see resetConnMgr comments)
+                    user_disconnect_in_progress.store(false, std::memory_order_release);
+                    // Mirror the manager's effective protocol to the
+                    // legacy-style @c http2_active / @c http3_active flags so
+                    // @c isHttp2Active() / @c isHttp3Active() report correctly
+                    // for conn_mgr-routed clients (issue 1.5a).  The manager's
+                    // fixed-protocol model guarantees every connection it creates
+                    // uses @c opts.protocol — no per-connection variance on a
+                    // given HTTPClient instance.
+                    http2_active = (opts.protocol == HttpClientProtocol::H2);
+                    last_url_protocol = 0;
+                    http3_active = (opts.protocol == HttpClientProtocol::H3);
+                }
             }
-            rv = conn_mgr;
+            if (!rv) {
+                rv = conn_mgr;
+            }
+        }
+        // the managers of older settings that no request holds any more are retired: their idle connections are
+        // closed now, and they are released when all have closed (qore#9509)
+        for (std::shared_ptr<HttpClientConnectionManagerBase>& m : unused_stale) {
+            retireConnMgr(std::move(m));
         }
         // a manager replaced for a change of the client's settings or protocol is retired, so that the requests of
         // other threads in progress on it complete; the retired managers whose connections have closed are released
@@ -3096,14 +3330,17 @@ struct qore_httpclient_priv {
         this client's own socket for another thread.
 
         Sets user_disconnect_in_progress which poll ops use to distinguish user disconnect from other errors.  The
-        flag stays set until the next new conn_mgr is created (see getConnMgr).
+        flag stays set until the next new conn_mgr is created (see getConnMgr).  It is read with
+        userDisconnectedSince(), which also checks that the request's manager was one of those detached (or closed)
+        here: a request with an older copy of the client's settings makes a manager of its own after this reset,
+        while the flag is set (qore#9509).
 
         @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
         retires and closes with closeDetachedXoConnMgr() after releasing priv->m (qore#9201)
     */
     DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> resetConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
         user_disconnect_in_progress.store(true, std::memory_order_release);
-        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr(old_xo_mgr);
+        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr(old_xo_mgr, true);
         // Flag stays set — cleared on next getConnMgr() that creates
         // a new manager.  This ensures poll ops whose futures are
         // rejected asynchronously (after resetConnMgr returns) still
@@ -3203,11 +3440,21 @@ struct qore_httpclient_priv {
         paths now route through the manager as well.
 
         Acquires a connection with the configured connect timeout,
-        then releases its stream reservation.  @a proxy_connection is checked
-        first so the correct scheme/host/port is used for proxied setups.
+        then releases its stream reservation.  The manager connects through the proxy of \a proxy, if any, so the
+        correct scheme/host/port is used for proxied setups.
+
+        @param conn the client's URL: a copy taken under the client's lock, or the client's own if the caller holds
+        it, so that a setURL() in another thread meanwhile cannot give the connection the host of one URL and the
+        port or scheme of another (qore#9509)
+        @param proxy the client's proxy URL, taken with \a conn
+        @param settings_gen the generation of the client's settings that \a conn and \a proxy were taken at (see
+        ClientUrlSnapshot::settings_gen)
+        @param xsink for exceptions
+        @param client_locked true if the caller holds the client's lock (\c msock->m)
     */
-    DLLLOCAL int connectViaConnMgr(ExceptionSink* xsink, const con_info& proxy) {
-        if (!connection.has_url()) {
+    DLLLOCAL int connectViaConnMgr(const con_info& conn, const con_info& proxy, uint64_t settings_gen,
+            ExceptionSink* xsink, bool client_locked) {
+        if (!conn.has_url()) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                 "no URL set — cannot connect");
             return -1;
@@ -3216,24 +3463,25 @@ struct qore_httpclient_priv {
         // conn_mgr pool, and HTTPS-through-proxy is a CONNECT tunnel to
         // the origin that conn_mgr handles internally from the
         // proxy_info it was configured with in getConnMgr().
-        const char* scheme = connection.ssl ? "https" : "http";
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, proxy);
+        const char* scheme = conn.ssl ? "https" : "http";
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(conn, proxy, settings_gen, xsink,
+            client_locked);
         if (*xsink || !mgr_holder) {
             return -1;
         }
         HttpClientConnectionManagerBase& mgr = *mgr_holder;
-        HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
-            connection.host.c_str(), connection.port, false, event_sink, xsink);
-        if (!conn || *xsink) {
+        HttpClientConnectionBase* hconn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+            conn.host.c_str(), conn.port, false, event_sink, xsink);
+        if (!hconn || *xsink) {
             return -1;
         }
 
         // Release the stream reservation and the reference taken by the
         // acquire.  The connection stays in the pool; the next send() finds it
         // ready and reserves a stream of its own.
-        mgr.releaseConnection(conn);
+        mgr.releaseConnection(hconn);
         ExceptionSink rel_xsink;
-        conn->deref(&rel_xsink);
+        hconn->deref(&rel_xsink);
         rel_xsink.clear();
         return 0;
     }
@@ -3363,7 +3611,8 @@ struct qore_httpclient_priv {
         // creating a replacement connection.
         std::shared_ptr<HttpClientConnectionManagerBase> mgr = getConnMgrIfPresent();
         if ((!mgr || !mgr->getConnectionCount(connection.host.c_str(), connection.port, connection.ssl))
-                && connectViaConnMgr(xsink, proxy_connection)) {
+                && connectViaConnMgr(connection, proxy_connection,
+                    settings_gen.load(std::memory_order_relaxed), xsink, true)) {
             return;
         }
 
@@ -3611,6 +3860,8 @@ struct qore_httpclient_priv {
     DLLLOCAL int resolveRequestUrl(ExceptionSink* xsink, const QoreString& url, HttpRequestTarget& rv) {
         ClientUrlSnapshot snap = snapshotClientUrl();
         rv.client_conn = snap.conn;
+        rv.proxy_conn = snap.proxy;
+        rv.settings_gen = snap.settings_gen;
         return resolveRequestUrlFrom(xsink, url, rv.client_conn, snap.default_path, rv);
     }
 
@@ -3622,18 +3873,8 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL ClientUrlSnapshot snapshotClientUrl() {
         AutoLocker al(msock->m);
-        return ClientUrlSnapshot(connection, proxy_connection, default_path);
-    }
-
-    //! One consistent copy of the client's proxy URL and its credentials, taken under the client's lock
-    /** For a request that selects its own target, whose copy of the client's URL is not taken here, and for the callers
-        that need only the proxy; the target of a proxy and its credentials are always taken together, so that a
-        setProxyURL() or setProxyUserPassword() in another thread meanwhile cannot combine the target of one proxy
-        with the credentials of another (qore#9291); must not be called with the client's lock held
-    */
-    DLLLOCAL con_info snapshotProxy() {
-        AutoLocker al(msock->m);
-        return proxy_connection;
+        return ClientUrlSnapshot(connection, proxy_connection, default_path,
+            settings_gen.load(std::memory_order_relaxed));
     }
 
 #ifdef DEBUG
@@ -3641,23 +3882,56 @@ struct qore_httpclient_priv {
     //! calling setURL() would while a request is in progress (qore#9291); must be called after the request's copy of
     //! the client's URL was taken
     DLLLOCAL void debugSetUrlAfterSnapshot() {
-        auto& state = QoreHttpClientDrainDebug::get();
-        std::string url = state.takeSetUrlAfterSnapshot();
-        // the proxy URL armed with dbg_http_client_set_proxy_after_snapshot() is set the same way (qore#9291)
-        std::string proxy = state.takeSetProxyAfterSnapshot();
-        if (url.empty() && proxy.empty()) {
+        // a proxy URL armed for this point is set as setProxyURL() sets it (qore#9509)
+        debugSetProxyUrlAt(QoreHttpClientDrainDebug::PROXY_POINT_AFTER_SNAPSHOT);
+        std::string url = QoreHttpClientDrainDebug::get().takeSetUrlAfterSnapshot();
+        if (url.empty()) {
             return;
         }
         ExceptionSink xsink;
         AutoLocker al(msock->m);
-        if (!url.empty()) {
-            setUrlUnlocked(url.c_str(), &xsink);
-            xsink.clear();
+        setUrlUnlocked(url.c_str(), &xsink);
+        xsink.clear();
+    }
+
+    //! Debug-only: sets the proxy URL armed with dbg_http_client_set_proxy_url_at() for \a point on the client
+    /** The proxy URL and its credentials are written under the client's lock as another thread's setProxyURL() writes
+        them, before it replaces the client's connection manager (qore#9509); must not be called with the client's
+        lock or the lock of its connection manager held
+
+        @param point a QoreHttpClientDrainDebug::ProxyPoint
+    */
+    DLLLOCAL void debugSetProxyUrlAt(int point) {
+        std::string url = QoreHttpClientDrainDebug::get().takeSetProxyUrlAt(point);
+        if (url.empty()) {
+            return;
         }
-        if (!proxy.empty()) {
-            setProxyUrlUnlocked(proxy.c_str(), &xsink);
+        ExceptionSink xsink;
+        if (point != QoreHttpClientDrainDebug::PROXY_POINT_AFTER_SNAPSHOT) {
+            AutoLocker al(msock->m);
+            setProxyUrlUnlocked(url.c_str(), &xsink);
             xsink.clear();
+            return;
         }
+        // as QoreHttpClientObject::setProxyURL() (or, for PROXY_CLEAR, the settings change and manager reset of
+        // clearProxyURL(), which a client with a connection manager has no other socket to close for): the client's
+        // manager is detached with the lock held and closed after it is released
+        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+        HttpDerivedConnMgrs old_xo_mgr;
+        {
+            AutoLocker al(msock->m);
+            if (url == QoreHttpClientDrainDebug::PROXY_CLEAR) {
+                settings_gen.fetch_add(1, std::memory_order_acq_rel);
+                proxy_connection.clear();
+            } else {
+                setProxyUrlUnlocked(url.c_str(), &xsink);
+            }
+            old_mgr = resetConnMgr(old_xo_mgr);
+        }
+        xsink.clear();
+        closeDetachedConnMgr(old_mgr);
+        closeDetachedXoConnMgr(old_xo_mgr);
+        closeRetiredConnMgrs();
     }
 #endif
 
@@ -3844,6 +4118,9 @@ struct qore_httpclient_priv {
                 return -1;
             }
         }
+        // the copies of the requests in progress are older than the client's settings from now on; a URL that is
+        // refused changes nothing (qore#9509)
+        settings_gen.fetch_add(1, std::memory_order_acq_rel);
         connection = next;
         return 0;
     }
@@ -3897,6 +4174,9 @@ struct qore_httpclient_priv {
             }
         }
 
+        // the copies of the requests in progress are older than the client's settings from now on; a URL that is
+        // refused changes nothing (qore#9509)
+        settings_gen.fetch_add(1, std::memory_order_acq_rel);
         proxy_connection = next;
         return 0;
     }
@@ -3917,11 +4197,13 @@ struct qore_httpclient_priv {
         assert(user && pass);
         AutoLocker al(msock->m);
 
+        settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
         proxy_connection.setUserPassword(user, pass);
     }
 
     DLLLOCAL void clearProxyUserPassword() {
         AutoLocker al(msock->m);
+        settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
         proxy_connection.clearUserPassword();
     }
 
@@ -4108,8 +4390,7 @@ struct qore_httpclient_priv {
             QoreString& pstr, bool already_encoded, const std::string* snapshot_default_path) {
         pstr.clear();
 
-        // the default path of the request's copy of the client's URL (qore#9291); required, so that no request can
-        // quietly read the client's live default path
+        // the default path of the request's copy of the client's URL (qore#9291)
         assert(snapshot_default_path);
         const std::string& def_path = *snapshot_default_path;
 
@@ -4191,11 +4472,14 @@ struct qore_httpclient_priv {
         URL, in which case the headers that name or authenticate that origin — the \c Authorization built from
         the client's URL and any default \c Authorization, \c Cookie or \c Host header — are left out; headers
         supplied by the caller are for the target the caller named and are always kept
+        @param via_proxy true if the request's copy of the client's proxy URL has a proxy (see ClientUrlSnapshot;
+        qore#9509), in which case its \c Proxy-Connection headers are read as \c Connection headers are (several
+        are joined into one)
     */
     DLLLOCAL QoreHashNode* getRequestHeaders(ExceptionSink* xsink, const QoreHashNode* headers,
             const QoreEncoding* string_body_enc, bool msg_body, bool send_chunked, bool& keep_alive,
             bool& host_override, bool suppress_configured_origin_headers,
-            const std::set<std::string>* extra_origin_headers, const con_info* credential_conn) {
+            const std::set<std::string>* extra_origin_headers, const con_info* credential_conn, bool via_proxy) {
         // the client's URL that the credentials come from: the copy that the request made its origin decisions with,
         // if given (qore#9281)
         assert(credential_conn);
@@ -4235,7 +4519,7 @@ struct qore_httpclient_priv {
                     addAppendHeader(hdrs, **nh, hi.getKey(), n, xsink);
 
                     if (!qore_ascii_strcasecmp(hi.getKey(), "connection")
-                        || (proxy_connection.has_url() && !qore_ascii_strcasecmp(hi.getKey(), "proxy-connection"))) {
+                        || (via_proxy && !qore_ascii_strcasecmp(hi.getKey(), "proxy-connection"))) {
                         const char* conn = get_string_header(xsink, **nh, hi.getKey(), true);
                         if (*xsink) {
                             disconnect_unlocked();
@@ -4345,29 +4629,6 @@ struct qore_httpclient_priv {
         }
 
         return nh.release();
-    }
-
-    DLLLOCAL QoreHashNode* setProxyHeaders(ExceptionSink* xsink, const con_info& connection, QoreHashNode* headers,
-            bool& use_proxy_connect, const char*& proxy_path) const {
-        ReferenceHolder<QoreHashNode> proxy_headers(xsink);
-        // use CONNECT if we need to make an HTTPS connection from the proxy
-        if (!proxy_connection.ssl && connection.ssl) {
-            use_proxy_connect = true;
-            // RFC 7231 section 4.3.6 (https://tools.ietf.org/html/rfc7231#section-4.3.6) states
-            // that the hostname and port number should be included when establishing an HTTP tunnel
-            // with the CONNECT method; an IPv6 address literal is given in brackets (RFC 9110 section 9.3.6;
-            // qore#8645)
-            SimpleRefHolder<QoreStringNode> hostport(new QoreStringNode(
-                qore_url_authority(connection.host, connection.port).c_str()));
-            proxy_path = hostport->c_str();
-            proxy_headers = new QoreHashNode(autoTypeInfo);
-            proxy_headers->setKeyValue("Host", hostport.release(), xsink);
-
-            addProxyAuthorization(headers, **proxy_headers, xsink);
-        } else {
-            addProxyAuthorization(headers, *headers, xsink);
-        }
-        return proxy_headers.release();
     }
 
     //! process content type header
@@ -4584,34 +4845,6 @@ struct qore_httpclient_priv {
             // existing entries) even if the next response re-advertises Alt-Svc.
             int64 now = altSvcNow();
             alt_svc_cache[origin] = AltSvcEntry{0, now + 3600, now + 300};
-        }
-    }
-
-    DLLLOCAL void addProxyAuthorization(const QoreHashNode* headers, QoreHashNode& h, ExceptionSink* xsink) const {
-        if (proxy_connection.username.empty())
-            return;
-
-        QoreValue pauth{};
-        // check for "Proxy-Authorization" header
-        if (headers) {
-            ConstHashIterator hi(headers);
-            while (hi.next()) {
-                if (!qore_ascii_strcasecmp(hi.getKey(), "Proxy-Authorization")) {
-                    pauth = hi.getReferenced();
-                    h.setKeyValue("Proxy-Authorization", pauth, xsink);
-                    assert(!*xsink);
-                    break;
-                }
-            }
-        }
-
-        if (!pauth) {
-            QoreString tmp;
-            tmp.sprintf("%s:%s", proxy_connection.username.c_str(), proxy_connection.password.c_str());
-            QoreStringNode* auth_str = new QoreStringNode("Basic ");
-            auth_str->concatBase64(&tmp);
-            h.setKeyValue("Proxy-Authorization", auth_str, xsink);
-            assert(!*xsink);
         }
     }
 
@@ -4836,19 +5069,24 @@ struct qore_httpclient_priv {
         names its own target or of a followed redirect
         @param client_conn the client's URL that the request made its origin decisions with, whose credentials answer
         a 401 challenge (qore#9281)
-        @param proxy_connection the client's proxy URL that the request made its proxy decisions with, whose
-        credentials answer a 407 challenge: the copy taken with the client's URL, not the client's live proxy
-        (qore#9291)
+        @param proxy_conn the request's copy of the client's proxy URL, which its connection manager connects
+        through: its credentials answer a 407 challenge, never the client's current ones, which another thread can
+        change meanwhile (qore#9509)
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
         @return true if an auth header was computed and the request should be retried
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
-            const char* mpath, const con_info& req_conn, const con_info& client_conn, const con_info& proxy_connection,
+            const char* mpath, const con_info& req_conn, const con_info& client_conn, const con_info& proxy_conn,
             QoreHashNode* nh, ExceptionSink* xsink) {
+#ifdef DEBUG
+        if (code == 407) {
+            debugSetProxyUrlAt(QoreHttpClientDrainDebug::PROXY_POINT_AUTH_CHALLENGE);
+        }
+#endif
         const char* challenge_hdr = (code == 401) ? "www-authenticate" : "proxy-authenticate";
         const char* auth_hdr = (code == 401) ? "Authorization" : "Proxy-Authorization";
-        const con_info& creds = (code == 401) ? client_conn : proxy_connection;
+        const con_info& creds = (code == 401) ? client_conn : proxy_conn;
 
         if (creds.username.empty()) {
             return false;
@@ -4867,7 +5105,7 @@ struct qore_httpclient_priv {
             // the absolute-form for a proxy challenge to a request sent through a plain HTTP proxy
             std::string target_buf;
             const char* digest_uri;
-            if (code == 407 && proxy_connection.has_url() && !req_conn.ssl && !req_conn.is_unix) {
+            if (code == 407 && proxy_conn.has_url() && !req_conn.ssl && !req_conn.is_unix) {
                 target_buf = get_plain_proxy_request_target(req_conn, meth, mpath);
                 digest_uri = target_buf.c_str();
             } else {
@@ -4904,7 +5142,7 @@ struct qore_httpclient_priv {
                 sent = v.c_str();
             } else if (code == 407) {
                 // the credentials that the connection manager sends to the proxy with every request
-                sent = getConnMgrProxyAuthorization(proxy_connection);
+                sent = getConnMgrProxyAuthorization(proxy_conn);
             }
             if (!sent.empty() && sent == auth_value->c_str()) {
                 return false;
@@ -6070,7 +6308,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         return nullptr;
     }
 
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink, client_snapshot.proxy);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(client_snapshot.conn,
+        client_snapshot.proxy, client_snapshot.settings_gen, xsink);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -6257,6 +6496,11 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     }
 
     ClientUrlSnapshot client_snapshot = http_priv->snapshotClientUrl();
+#ifdef DEBUG
+    // a test makes the copy older than the client's settings here with dbg_http_client_set_url_after_snapshot()
+    // (qore#9509)
+    http_priv->debugSetUrlAfterSnapshot();
+#endif
     con_info this_connection = client_snapshot.conn;
     int timeout_ms = http_priv->timeout;
 
@@ -6293,28 +6537,33 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     // the manager is replaced by an HTTP/3 one as one decision, and the old one is retired, so that the requests of
     // other threads in progress on it complete; when another thread's request changes the manager meanwhile, the
     // change is made for the manager that it made (qore#7741)
+    // the number of the upgrade made by this request, if any (qore#9509)
+    uint64_t upgrade_epoch = 0;
+    bool upgraded = false;
     for (int i = 0; i < 2 && (forced_h3 || (existing_mgr
             && existing_mgr->getOptions().protocol != HttpClientProtocol::H3)); ++i) {
-        if (http_priv->replaceConnMgrIf(existing_mgr, true)) {
+        if (http_priv->replaceConnMgrIf(existing_mgr, true, client_snapshot.settings_gen, &upgrade_epoch)) {
+            upgraded = true;
             break;
         }
         existing_mgr = http_priv->getConnMgrIfPresent();
     }
 
-    // the HTTP/3 manager of a forced change, once made
-    std::shared_ptr<HttpClientConnectionManagerBase> forced_mgr;
+    // a forced change that this request made is undone when the CONNECT fails before it is sent; one refused (to a
+    // copy of the settings older than the client's, or as another request changed the manager first) changed
+    // nothing, and the client's manager, or another request's, is left as it is (qore#9509)
     auto restore_forced_h3 = [&]() {
-        if (forced_h3) {
-            http_priv->replaceConnMgrIf(forced_mgr ? forced_mgr : http_priv->getConnMgrIfPresent(), false);
+        if (forced_h3 && upgraded) {
+            http_priv->fallbackFromUpgrade(upgrade_epoch);
         }
     };
 
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink, client_snapshot.proxy);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(client_snapshot.conn,
+        client_snapshot.proxy, client_snapshot.settings_gen, xsink);
     if (*xsink || !mgr_holder) {
         restore_forced_h3();
         return nullptr;
     }
-    forced_mgr = mgr_holder;
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
     HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink("https",
@@ -6494,8 +6743,16 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             http_priv->h3_connect_channel = channel_raw;
             http_priv->h3_connect_stream_id = stream_id;
             http_priv->h3_connect_stream_closed = false;
-            http_priv->http3_active = true;
-            http_priv->http2_active = false;
+            // the client's protocol state changes only while the request's manager is still the client's: a request
+            // whose copy of the client's settings became older, or whose manager another thread replaced or
+            // disconnect() or setProxyURL() detached meanwhile, does not put the client back on HTTP/3 (qore#9509)
+            {
+                std::lock_guard<std::mutex> lk(http_priv->conn_mgr_lock);
+                if (http_priv->conn_mgr == mgr_holder) {
+                    http_priv->http3_active = true;
+                    http_priv->http2_active = false;
+                }
+            }
             http_priv->last_url_protocol = 0;
         }
         return out.release();
@@ -6861,6 +7118,7 @@ int QoreHttpClientObject::setProxyURL(const char* proxy, ExceptionSink* xsink)  
 
         close_priv = http_priv->disconnect_unlocked_prepare_close();
         if (!proxy || !proxy[0]) {
+            http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
             http_priv->proxy_connection.clear();
             rc = 0;
         } else {
@@ -6913,6 +7171,7 @@ void QoreHttpClientObject::clearProxyURL() {
     {
         SafeLocker sl(priv->m);
         close_priv = http_priv->disconnect_unlocked_prepare_close();
+        http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
         http_priv->proxy_connection.clear();
         old_mgr = http_priv->resetConnMgr(old_xo_mgr);
     }
@@ -6965,6 +7224,7 @@ void qore_httpclient_set_secure(QoreHttpClientObject& client, bool secure, Excep
             return;
         }
     }
+    http->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
     http->connection.ssl = secure;
 }
 
@@ -6979,6 +7239,7 @@ bool QoreHttpClientObject::isSecure() const {
 
 void QoreHttpClientObject::setProxySecure(bool is_secure) {
     lock();
+    http_priv->settings_gen.fetch_add(1, std::memory_order_acq_rel); // (qore#9509)
     http_priv->proxy_connection.ssl = is_secure;
     unlock();
 }
@@ -7000,10 +7261,18 @@ int QoreHttpClientObject::connect(ExceptionSink* xsink) {
     // Regular HTTP sends also use the conn_mgr, so extracting the socket here
     // would strand constructor-time eager connects on a connection that the
     // subsequent request path cannot reuse.
+    // one consistent copy of the URL and proxy URL, taken under the client's lock: the connection is made with the
+    // copy only, so that a setURL() or setProxyURL() in another thread meanwhile cannot give it the host of one URL
+    // and the port or scheme of another (qore#9509)
+    ClientUrlSnapshot snap(http_priv->connection, http_priv->proxy_connection, std::string(),
+        http_priv->settings_gen.load(std::memory_order_relaxed));
     close_priv = http_priv->disconnect_unlocked_prepare_close();
     sl.unlock();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
-    return http_priv->connectViaConnMgr(xsink, http_priv->snapshotProxy());
+#ifdef DEBUG
+    http_priv->debugSetUrlAfterSnapshot();
+#endif
+    return http_priv->connectViaConnMgr(snap.conn, snap.proxy, snap.settings_gen, xsink, false);
 }
 
 void QoreHttpClientObject::disconnect() {
@@ -7315,7 +7584,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // for a request that selected its own URL, the copy that the URL was resolved against (qore#9281)
     // (one consistent copy under the client's lock, so that a setURL() in another thread meanwhile cannot give the
     // request the target of one URL and the credentials of another; qore#9291)
-    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, snapshotProxy(), std::string())
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn,
+        request_target->proxy_conn, std::string(), request_target->settings_gen)
         : snapshotClientUrl();
     const con_info& client_connection = client_snapshot.conn;
     con_info this_connection = request_target ? request_target->conn : client_connection;
@@ -7356,7 +7626,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_connection), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_connection,
+        client_snapshot.proxy.has_url()), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -7468,6 +7739,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // a request that selects its own target (sendUrl()) changes nothing on the client: not its connection
         // manager, nor its protocol state (qore#7720)
         bool attempted_h3_upgrade = false;
+        // the number of the upgrade made, for its fallback (qore#9509)
+        uint64_t upgrade_epoch = 0;
         if (!request_target && !persistent && !this_connection.is_unix && !http3_active
                 && http3_mode != HTTP3_MODE_DISABLED && this_connection.ssl) {
             // the manager that the decision is made for: another thread's request can change it meanwhile
@@ -7477,13 +7750,15 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             // the existing (H1/H2/NEG) conn_mgr is replaced and retired, so that getConnMgr() below allocates a fresh
             // H3 conn_mgr and the requests in progress on the old one complete; a request of another thread that
             // made the change first makes this one use its manager (qore#7741)
-            if (alt.has_value() && replaceConnMgrIf(cur_mgr, true)) {
+            if (alt.has_value() && replaceConnMgrIf(cur_mgr, true, client_snapshot.settings_gen, &upgrade_epoch)) {
                 attempted_h3_upgrade = true;
             }
         }
 
         // Submit request via conn_mgr
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
+        uint64_t disconnect_gen = NoDisconnectGen;
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(client_connection,
+            client_snapshot.proxy, client_snapshot.settings_gen, xsink, false, &disconnect_gen);
         if (*xsink || !mgr_holder) {
             return nullptr;
         }
@@ -7492,7 +7767,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // anything is sent) because another thread of the client replaced and retired it meanwhile is repeated on the
         // client's current manager, within its timeout; not when the client is disconnected (qore#7741)
         auto repeat_on_retired_mgr = [&]() -> bool {
-            if (!*xsink || shutdown_repeats >= MaxShutdownRepeats || user_disconnect_in_progress.load()
+            if (!*xsink || shutdown_repeats >= MaxShutdownRepeats || userDisconnectedSince(disconnect_gen)
                     || getConnMgrIfPresent() == mgr_holder) {
                 return false;
             }
@@ -7528,7 +7803,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             int hop = chain.count;
             if (QoreHttpClientDrainDebug::get().replace_manager_before_hop.compare_exchange_strong(hop, -1,
                     std::memory_order_acq_rel)) {
-                replaceConnMgrIf(mgr_holder, http3_active.load());
+                replaceConnMgrIf(mgr_holder, http3_active.load(), settings_gen.load(std::memory_order_acquire));
             }
         }
 #endif
@@ -8843,7 +9118,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         // client's connection manager, which it leaves as it is (qore#7720); one of the client's own
                         // replaces the manager that it used, unless another thread's request has done so (qore#7741)
                         if (!request_target) {
-                            replaceConnMgrIf(mgr_holder, false);
+                            replaceConnMgrIf(mgr_holder, false, client_snapshot.settings_gen);
                         }
                         xsink->clear();
                         continue;
@@ -8859,8 +9134,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     markAltSvcFailed(this_connection.host.c_str(),
                         this_connection.port);
                     // the HTTP/3 manager that the upgrade made is replaced and retired, unless another thread's
-                    // request has done so (qore#7741)
-                    replaceConnMgrIf(mgr_holder, false);
+                    // request has done so (qore#7741); also when the request's manager is its own, made after
+                    // setURL() made its copy of the client's settings older (qore#9509)
+                    fallbackFromUpgrade(upgrade_epoch);
                     xsink->clear();
                     continue;
                 }
@@ -8964,7 +9240,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         if (!auth_retried && !error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
             if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                    client_snapshot.proxy, *nh, xsink)) {
+                client_snapshot.proxy, *nh, xsink)) {
                 if (*xsink) {
                     return nullptr;
                 }
@@ -9195,7 +9471,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         const ResolvedCallReferenceNode* recv_callback, QoreObject* obj,
         const HttpRequestTarget* request_target) {
     // one consistent copy of the client's URL for the whole request (qore#9291)
-    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, snapshotProxy(), std::string())
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn,
+        request_target->proxy_conn, std::string(), request_target->settings_gen)
         : snapshotClientUrl();
     con_info this_connection = client_snapshot.conn;
 #ifdef DEBUG
@@ -9222,7 +9499,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_snapshot.conn), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_snapshot.conn,
+        client_snapshot.proxy.has_url()), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -9279,7 +9557,11 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
     opts.client_cert = httpCertificate();
     opts.client_key = httpKey();
+    // the proxy of the request's copy, never the client's current one (qore#9509)
     opts.proxy_url = getConnMgrProxyUrl(client_snapshot.proxy);
+#ifdef DEBUG
+    debugSetProxyUrlAt(QoreHttpClientDrainDebug::PROXY_POINT_CONN_MGR);
+#endif
     opts.proxy_authorization = getConnMgrProxyAuthorization(client_snapshot.proxy);
     // a request that selects another origin than the client's is made without the TLS settings bound to the client's
     // origin, as a redirect to another origin is (see qore_httpclient_priv::getCrossOriginConnMgr(); qore#9281)
@@ -9653,6 +9935,12 @@ public:
         done/notifier path.
     */
     enum class Phase { WAITING_CONNECT, WAITING_RESPONSE, WAITING_REDIRECT, DONE };
+
+    //! Sets the number of user resets of the client's managers when the request got its manager (see
+    //! qore_httpclient_priv::userDisconnectedSince(); qore#9509); called before the operation is returned
+    DLLLOCAL void setDisconnectGen(uint64_t gen) {
+        disconnect_gen = gen;
+    }
 
     //! The state of a send/receive request, including any redirects followed
     /** Set once by initRequest() before the operation is returned to the caller; afterwards only accessed with
@@ -10265,8 +10553,9 @@ public:
         // future as not-done.  Surface SOCKET-NOT-OPEN immediately so the
         // caller's contract (legacy poll API throws SOCKET-NOT-OPEN after
         // disconnect) is preserved regardless of timing.
-        if (priv_ref && priv_ref->user_disconnect_in_progress.load(
-                std::memory_order_acquire)) {
+        // A request with an older copy of the client's settings uses a manager of its own made after the reset that
+        // changed them, which this does not apply to (qore#9509).
+        if (priv_ref && priv_ref->userDisconnectedSince(disconnect_gen)) {
             xsink->raiseException("SOCKET-NOT-OPEN",
                 "HTTPClient was disconnected during poll operation");
             done = true;
@@ -10344,7 +10633,7 @@ public:
             closeSubmittedConnection();
             // If the future was rejected (error), surface the error.
             // Map HTTP1-ABORT to SOCKET-NOT-OPEN only when a user-initiated
-            // disconnect is in progress (priv_ref->user_disconnect_in_progress).
+            // disconnect closed the operation's manager (priv_ref->userDisconnectedSince()).
             // Other HTTP1-ABORT errors (e.g., from internal cleanup) pass
             // through with their original error code.
             if (future->isError()) {
@@ -10354,8 +10643,7 @@ public:
                     QoreValue err_val = err_xsink.getExceptionErr();
                     bool mapped = false;
                     if (err_val.getType() == NT_STRING && priv_ref
-                            && priv_ref->user_disconnect_in_progress.load(
-                                std::memory_order_acquire)) {
+                            && priv_ref->userDisconnectedSince(disconnect_gen)) {
                         QoreStringValueHelper err_str(err_val);
                         const char* err = err_str->c_str();
                         if (!strcmp(err, "HTTP1-ABORT")) {
@@ -11348,6 +11636,8 @@ private:
     QoreFuture* future = nullptr;
     QoreEventNotifier* notifier = nullptr;
     qore_httpclient_priv* priv_ref = nullptr;  // back-ref for user-disconnect detection
+    //! The number of user resets of the client's managers when the request got its manager (see setDisconnectGen())
+    uint64_t disconnect_gen = qore_httpclient_priv::NoDisconnectGen;
     mutable bool done = false;
     //! True if the operation has ended by reaching its goal; done is set on every terminal path, errors and abort()
     //! included
@@ -11433,7 +11723,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         body_enc, (data && size), false, keep_alive, host_override, false, effective_sensitive_headers.get(),
-        &client_snapshot.conn), xsink);
+        &client_snapshot.conn, client_snapshot.proxy.has_url()), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -11468,7 +11758,9 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // Acquire connection without waiting — a fresh connection is returned
     // in CONNECTING state so the poll op can report "connecting" until the
     // I/O thread finishes TCP/SSL setup.
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
+    uint64_t disconnect_gen = NoDisconnectGen;
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(client_snapshot.conn,
+        client_snapshot.proxy, client_snapshot.settings_gen, xsink, false, &disconnect_gen);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -11634,7 +11926,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         xsink->clear();
         // a connection closed by HTTPClient::disconnect() is reported as the poll operations report a disconnect
         // (see HttpClientConnMgrPollOp::continuePoll())
-        if (user_disconnect_in_progress.load(std::memory_order_acquire)) {
+        if (userDisconnectedSince(disconnect_gen)) {
             err_str = "SOCKET-NOT-OPEN";
             desc_str = "HTTPClient was disconnected during poll operation";
         }
@@ -11813,6 +12105,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
 
     // the request state lets the operation report the request and follow redirects; a redirect that repeats the
     // request sends the body again
+    poller->setDisconnectGen(disconnect_gen);
     poller->initRequest(mgr_holder, this_connection, msgpath, method, http11 ? "1.1" : "1.0",
         request_headers.release(), redirect_passthru ? nullptr : body_node_ref(), !redirect_passthru, max_redirects,
         streaming_response, encoding_passthru, max_response_body_size, getAssumedHttpEncoding(), getProgram(),
@@ -11899,15 +12192,21 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         QoreHttpClientObject* client) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollConnect", xsink);
 
-    // issue #9291: one consistent copy of the URL taken under the client's lock
+    // issue #9291: one consistent copy of the URL taken under the client's lock, with the proxy URL (qore#9509)
     ClientUrlSnapshot client_snapshot = snapshotClientUrl();
-    con_info this_connection = client_snapshot.conn;
+#ifdef DEBUG
+    // tests change the client's settings here, after the copy (qore#9509)
+    debugSetUrlAfterSnapshot();
+#endif
+    const con_info& this_connection = client_snapshot.conn;
     const char* scheme = this_connection.ssl ? "https" : "http";
 
     // Acquire connection without waiting.  A fresh connection is returned
     // in CONNECTING state so the returned poll op can report "connecting"
     // until the async I/O controller finishes TCP/SSL setup.
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
+    uint64_t disconnect_gen = NoDisconnectGen;
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(client_snapshot.conn,
+        client_snapshot.proxy, client_snapshot.settings_gen, xsink, false, &disconnect_gen);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -11985,6 +12284,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         QoreEventNotifier* notifier_for_op = *notifier_holder;
         ReferenceHolder<HttpClientConnMgrPollOp> poller(
             new HttpClientConnMgrPollOp(notifier_for_op, this, self), xsink);
+        poller->setDisconnectGen(disconnect_gen);
         SocketPollOperationBase* p = *poller;
         ReferenceHolder<QoreObject> rv(
             new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
@@ -12038,6 +12338,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
             QoreEventNotifier* n2_for_op = *n2_holder;
             ReferenceHolder<HttpClientConnMgrPollOp> poller(
                 new HttpClientConnMgrPollOp(n2_for_op, this, self), xsink);
+            poller->setDisconnectGen(disconnect_gen);
             SocketPollOperationBase* p = *poller;
             ReferenceHolder<QoreObject> rv(
                 new QoreObject(QC_SOCKETPOLLOPERATION, getProgram(), poller.release()), xsink);
@@ -12115,6 +12416,7 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
     QoreEventNotifier* notifier_for_op = *notifier_holder;
     ReferenceHolder<HttpClientConnMgrPollOp> poller(
         new HttpClientConnMgrPollOp(conn, notifier_for_op, mgr_holder, this, self), xsink);
+    poller->setDisconnectGen(disconnect_gen);
 
     SocketPollOperationBase* p = *poller;
     ReferenceHolder<QoreObject> rv(
@@ -12756,7 +13058,9 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
         {
             AutoLocker al(b->priv->m);
             target = b->http_priv->connection;
-            mgr = b->http_priv->getConnMgr(xsink, b->http_priv->proxy_connection);
+            mgr = b->http_priv->getConnMgr(target,
+                b->http_priv->proxy_connection, b->http_priv->settings_gen.load(std::memory_order_relaxed), xsink,
+                true);
         }
         if (*xsink || !mgr) {
             return -1;

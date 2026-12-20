@@ -5235,12 +5235,21 @@ public class HttpAsyncSocketIoController {
             refuseAcceptOfDeletedObject(result, owner, "listening socket", registration);
             return;
         }
+        # the failed accept of a deleted listening socket here has no entry (the result of a registered listener
+        # returned above): it failed after the listener's entry was removed (by removeListener() or the stop of the
+        # controller, after the operation completed and before its completion ran) or for an earlier registration
+        # (stale), and would have been canceled by the removal: it ends as a canceled one, and is no accept error of a
+        # listener
+        if (result.ex && (!listener || result.ex.err == "OBJECT-ALREADY-DELETED")) {
+            endAcceptOfRemovedListener(owner);
+            return;
+        }
 
         # an accept that failed on a listening socket that is not open is not submitted again: it would fail at once,
         # in a loop (qore#7011).  Decided after the path of a deleted listening socket above, which takes a socket that
         # is no value and an accept that failed with OBJECT-ALREADY-DELETED (qore#8199).  A socket whose deletion is in
         # progress has given up its private data, so its isOpen() raises OBJECT-ALREADY-DELETED: it is a deleted
-        # socket, whose accepts end as above (a listener without an entry has its accept error logged below)
+        # socket, whose accepts end as above, or end as canceled for a listener without an entry
         if (result.ex && listener) {
             bool open;
             try {
@@ -5251,9 +5260,10 @@ public class HttpAsyncSocketIoController {
                 }
                 if (has_listener) {
                     refuseAcceptOfDeletedObject(result, owner, "listening socket", registration);
-                    return;
+                } else {
+                    endAcceptOfRemovedListener(owner);
                 }
-                open = True;
+                return;
             }
             if (!open) {
                 logIntern(LoggerLevel::ERROR, "the listener socket of owner=%s is not open: it accepts no "
@@ -5399,6 +5409,19 @@ public class HttpAsyncSocketIoController {
             logIntern(LoggerLevel::ERROR, "FAILED to submit accept op for owner=%s: %s: %s", owner, ex.err,
                 log_get_masked_exception_desc(ex));
         }
+    }
+
+    #! Ends the failed accept of a deleted listening socket whose listener has no entry (see handleAcceptResult())
+    /** The operation completed before the listener was removed (by removeListener() or the stop of the controller)
+        or added again (a new registration), and its completion ran after: the removal would have canceled it.  It
+        stops nothing, as the listener of the result is not registered, and is logged at \c DEBUG level only: it is
+        no accept error of a listener
+
+        @param owner the hash that the listener was registered with
+    */
+    private:internal endAcceptOfRemovedListener(string owner) {
+        logIntern(LoggerLevel::DEBUG, "an accept of listener %y failed after the listener was removed: its listening "
+            "socket was deleted", owner);
     }
 
     #! Handles the result of an accept of a listener whose async target was deleted (qore#8011)

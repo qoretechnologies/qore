@@ -33,7 +33,7 @@
 %modern
 
 module JsonLd {
-    version = "1.0";
+    version = "1.1";
     desc = "JSON-LD 1.1 processing module implementing W3C JSON-LD 1.1 algorithms";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -86,6 +86,11 @@ module JsonLd {
     @endcode
 
     @section jsonldrelnotes JsonLd Release Notes
+
+    @subsection jsonldv1_1 JsonLd v1.1
+    - remote \c \@context, \c \@import, and \c Link header context URLs that carry user information or fail
+      @ref Qore::parse_url() "parse_url()" authority validation are now refused with \c JSON-LD-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
 
     @subsection jsonldv1_0 JsonLd v1.0
     - initial release

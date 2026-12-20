@@ -1926,7 +1926,12 @@ hash<UrlInfo> h = parse_url(url_string, True);
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
     given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
     scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
-    that text was returned as the \c protocol
+    that text was returned as the \c protocol; a raw backslash or ASCII control character in user information, or in the
+    host of a URL with a non-\c file scheme, user information, or a port (including after percent-decoding with
+    @ref QURL_DECODE or @ref QURL_DECODE_PATH), raises \c PARSE-URL-ERROR with a message that gives no text of the URL
+    (percent-encode them in user information, ex: \c "%5C"); a bare URL without a scheme, user information, or a port
+    is not checked, and unlike WHATWG URL parsing this parser does not strip leading or trailing ASCII control or space
+    characters or tabs and newlines inside the scheme
 */
 hash<UrlInfo> parse_url(string url, bool keep_brackets) [flags=NAMED_ARGS] {
     QoreURL qurl(url, keep_brackets, xsink);
@@ -2022,7 +2027,12 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
     given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
     scheme raises \c PARSE-URL-ERROR with a message that gives no text of the URL (see the note above); previously
-    that text was returned as the \c protocol
+    that text was returned as the \c protocol; a raw backslash or ASCII control character in user information, or in the
+    host of a URL with a non-\c file scheme, user information, or a port (including after percent-decoding with
+    @ref QURL_DECODE or @ref QURL_DECODE_PATH), raises \c PARSE-URL-ERROR with a message that gives no text of the URL
+    (percent-encode them in user information, ex: \c "%5C"); a bare URL without a scheme, user information, or a port
+    is not checked, and unlike WHATWG URL parsing this parser does not strip leading or trailing ASCII control or space
+    characters or tabs and newlines inside the scheme
 */
 hash<UrlInfo> parse_url(string url, *int options) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, options);

@@ -151,6 +151,12 @@ rc.bulkJobClose(h.id);
     @subsection salesforcerestclientv2_3 SalesforceRestClient v2.3
     - code that is lent a client or connection now gets its options and OAuth2 options and may compare its credential
       options instead of \c PERMISSION-DENIED (see @ref sandbox_lent_ownership)
+    - server-supplied Salesforce \c instance_url values with user information are now refused with
+      \c SALESFORCE-INSTANCE-ERROR across
+      @ref SalesforceRestClient::SalesforceRestClient "SalesforceRestClient",
+      @ref SalesforceRestClient::SalesforceRestConnection "SalesforceRestConnection", and
+      @ref SalesforceRestClient::SalesforceRestClientIo "SalesforceRestClientIo"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
 
     @subsection salesforcerestclientv2_2 SalesforceRestClient v2.2
     - the \c SALESFORCE-REST-OPTION-ERROR exception of
@@ -271,6 +277,15 @@ rc.bulkJobClose(h.id);
 
 #! the SalesforceRestClient namespace contains all the objects in the SalesforceRestClient module
 public namespace SalesforceRestClient {
+#! Validates a server-supplied Salesforce instance URL (qore#9545)
+sub check_salesforce_instance_url(string url) {
+    hash<UrlInfo> info = parse_url(url);
+    if (exists info.username || exists info.password) {
+        throw "SALESFORCE-INSTANCE-ERROR", "the server-supplied Salesforce instance URL must not contain user "
+            "information";
+    }
+}
+
 /** @defgroup bulkjob_operations Salesforce.com Bulk REST API Job Operations
 */
 #/@{
@@ -1397,6 +1412,9 @@ sfrest.logout();
     */
     private setOAuth2LoginInfo(hash<auto> h) {
         RestClient::setOAuth2LoginInfo(h);
+        if (h.instance_url.val()) {
+            check_salesforce_instance_url(h.instance_url);
+        }
         if (h.instance_url != instance_url) {
             instance_url = h.instance_url;
             debug("SalesforceRestClient: set instance URL to %y from OAuth2 response",
@@ -1447,6 +1465,7 @@ sfrest.logout();
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
         *hash<auto> new_opts = RestClient::getUpdateOptionsAfterLogin(h);
         if (h.instance_url) {
+            check_salesforce_instance_url(h.instance_url);
             if (h.instance_url != instance_url) {
                 new_opts.instance_url = h.instance_url;
                 instance_url = h.instance_url;
@@ -1723,6 +1742,7 @@ public class SalesforceRestConnection inherits RestClient::RestConnection {
         }
         *hash<auto> new_opts = RestConnection::processOAuth2TokenResponseImpl(resp);
         if (resp.instance_url) {
+            check_salesforce_instance_url(resp.instance_url);
             if (resp.instance_url != real_opts.instance_url) {
                 new_opts.instance_url = resp.instance_url;
             }
@@ -2001,13 +2021,16 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         @since %SalesforceRestClient 2.1
     */
     private hash<auto> gotOAuth2LoginInfo(hash<auto> h) {
-        if (h.instance_url.val() && h.instance_url != instance_url) {
-            instance_url = h.instance_url;
-            # the cached API client is rooted at the old instance; drop it so the next call
-            # re-resolves.  Salesforce can move an org between instances, and a long-lived
-            # provider must follow it rather than keep calling the host it was created against
-            AutoLock al(api_lock);
-            remove api_client;
+        if (h.instance_url.val()) {
+            check_salesforce_instance_url(h.instance_url);
+            if (h.instance_url != instance_url) {
+                instance_url = h.instance_url;
+                # the cached API client is rooted at the old instance; drop it so the next call
+                # re-resolves.  Salesforce can move an org between instances, and a long-lived
+                # provider must follow it rather than keep calling the host it was created against
+                AutoLock al(api_lock);
+                remove api_client;
+            }
         }
         if (h.id.val() && h.id != id_service_url) {
             id_service_url = h.id;
@@ -2062,6 +2085,9 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
         if (!base.val()) {
             throw "SALESFORCE-INSTANCE-ERROR", "the Salesforce org instance URL is not known; a "
                 "login must be performed before REST API calls can be made";
+        }
+        if (instance_url.val()) {
+            check_salesforce_instance_url(instance_url);
         }
 
         # "GET /services/data" is unversioned and is answered by the org host itself

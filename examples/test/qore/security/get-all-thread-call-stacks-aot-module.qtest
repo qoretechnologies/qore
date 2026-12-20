@@ -1,0 +1,306 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in qcc executables started as child processes
+# test-platform: macos - AOT code generation and linking of a qcc module and executable, and AOT cross-module calls
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ExecModeHarness
+
+%exec-class GetAllThreadCallStacksAotModuleTest
+
+#! The call stack of a thread of a qcc-compiled script that calls a function of a qcc module (qore#9219 fu4h)
+/** A qcc-compiled script restricted with PO_NO_EXTERNAL_INFO runs a background thread that calls a function of a qcc
+    module, which calls back a closure of the script.  get_all_thread_call_stacks() gives the script the frames of its
+    own code only: the frames of the module's functions, and the module's name, must not show, and the script's own
+    frames must.  This is a regression test of the AOT frame types (QoreAOTNativeCallStackLocation and the frames that
+    AOT code pushes) and, with the case "initclosure", it kills the mutant X3/Y2 of qore#9219
+    (QoreNativeCallStackLocation::getCodeProgram() returning the recorded Program).
+
+    The condition under which X3/Y2 shows: the frame of an AOT cross-module call (QoreRtCrossModuleCallState, and the
+    frame of an AOT call-reference entry into a module, qore_rt_call_ref_invoke_cross(), qore#5578 A2) records the
+    CALLER's Program on purpose (qore#7101), which differs from the Program that compiled its code.  X3 changes the
+    result only when the recorded Program is visible to the view and the code owner is not.  For a module in the
+    trusted module path, which has no sandbox manager and is never visible to a restricted view, that is a call that a
+    restricted script makes through a call-reference entry (the recorded Program is the script); a call from one
+    module to another does not show it.  A module that shares a sandbox manager with its restricted loader would also
+    show it for calls from that module (a sandbox that allows uncontrolled APIs, setUncontrolledApiPolicy(True), may
+    load native code from a directory it chose; any other sandbox is refused with LOAD-MODULE-ERROR; that shape was
+    not built).  A qcc executable makes no direct cross-module fast call (QoreAOT.cpp adds the entries only when it
+    compiles a module; the calls here go through qore_rt_call_direct_aot()).
+
+    The two cases call a closure that the module made through a call reference of a %no-external-info qcc script,
+    parked in the closure's frame with dbg_read_stacks_at_frame() (debug builds):
+    - "closure": the closure is made by a call of the module's aotsecret_mk() while the script is on the stack.  The
+      call-reference entry is refused: a closure created while the script's restrictions are counted records origin
+      restrictions (a provenance context with the restrictions and no sandbox manager, as the script is restricted
+      only by parse options), and qore_rt_call_ref_closure_t() takes the generic path when
+      qore_get_call_reference_provenance() returns one.  The parked frame is of kind "ordinary", and
+      dbg_function_reference_native_calls() does not rise; a function reference that the script creates itself
+      (\M::f()) is refused by creatorContextIsCurrent() in qore_rt_admit_function_reference().  The generic path's
+      frame is not touched by X3.
+    - "initclosure": the closure is made by the module's initialization (a call of aotsecret_mk() under the module
+      initialization barrier, where the calling code's restrictions are not looked up).  It records no provenance, and
+      the closure path makes no comparison of the creator's options (qore_rt_call_ref_closure_t() has no
+      creatorContextIsCurrent() as a function reference has), so the entry IS taken: kind "native", and the counter
+      rises.  The frame records the script as its call site and has the module as its code owner, so with X3 the
+      closure frame shows in the script's view, and the case fails.
+    Both assert the kind and the counter, and that the closure has no frame in the view.
+
+    "initclosure" is the only case that kills X3, and it relies on the closure admission making no comparison of the
+    creator's options.  If the admission gets the creatorContextIsCurrent() test of a function reference, this case is
+    refused too (its kind and counter assertions then fail and must be changed), and X3 needs another case that
+    takes the entry from a restricted Program: a tenant with an uncontrolled-API policy that loads an AOT module from
+    its own directory, which calls a closure of a module in the module path (shape C of the review of qore#9219).
+*/
+class GetAllThreadCallStacksAotModuleTest inherits QUnit::Test {
+    public {
+        const ModuleName = "AotFu4hMod";
+
+        const ModuleCode = "%modern
+module AotFu4hMod {
+    version = \"1.0\";
+    init = sub () { AotFu4hMod::init_closure(); };
+    desc = \"call stack visibility test module\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace AotFu4hMod {
+    #! a closure that the module made during its initialization
+    our code g_c;
+
+    #! makes the closure by a call of a function, under the initialization barrier of the module
+    sub init_closure() {
+        g_c = aotsecret_mk();
+    }
+
+    #! returns the closure made at initialization
+    public code sub aotsecret_get() {
+        return g_c;
+    }
+
+    #! calls the callback
+    public int sub aotsecret_apply(code f, int i) {
+        return f(i);
+    }
+
+    #! calls the callback from the module's own code
+    public int sub aotsecret_outer(code f, int i) {
+        return aotsecret_apply(f, i);
+    }
+
+    #! returns a closure of the module, which a call reference of the script calls
+    public code sub aotsecret_mk() {
+        return int sub (int x) { return x + 1; };
+    }
+}
+";
+
+        #! the script: prints one \"frame <function>\" line per frame of the parked thread, per shape
+        const MainCode = "%modern
+%no-external-info
+%requires AotFu4hMod
+
+sub g(Queue r, Queue q) {
+    AotFu4hMod::aotsecret_apply(int sub (int i) { r.push(gettid()); q.get(15s); return i; }, 1);
+}
+
+sub h(Queue r, Queue q) {
+    AotFu4hMod::aotsecret_outer(int sub (int i) { r.push(gettid()); q.get(15s); return i; }, 1);
+}
+
+sub dump(string label, code starter) {
+    Queue r();
+    Queue q();
+    int tid = starter(r, q);
+    r.get(5s);
+    hash<string, list<hash<CallStackInfo>>> st = get_all_thread_call_stacks();
+    foreach hash<CallStackInfo> f in (st{tid.toString()} ?? ()) {
+        printf(\"%s %s %s:%d\\n\", label, f.function, f.file, f.line);
+    }
+    printf(\"%s end\\n\", label);
+    q.push(True);
+    thread_join(tid);
+}
+
+dump(\"direct\", int sub (Queue r, Queue q) { return background g(r, q); });
+dump(\"nested\", int sub (Queue r, Queue q) { return background h(r, q); });
+";
+
+        #! the script of the closure shape: a thread calls a closure that the module made, and is parked in it
+        /** A closure of a module has no frame in the script's view, whether the call takes the generic path (what it
+            does today) or an AOT call-reference entry, which pushes a QoreAOTNativeCallStackLocation that records the
+            CALLER's Program (qore#7101) and whose code owner is the module.  See the comment of the class.
+        */
+        const ClosureCode = "%modern
+%no-external-info
+%requires AotFu4hMod
+
+sub caller(Queue stop, Counter started) {
+    code c = AotFu4hMod::@GETTER@();
+    started.dec();
+    while (!stop.size()) {
+        c(1);
+    }
+}
+
+if (!exists_function(\"dbg_read_stacks_at_frame\")) {
+    printf(\"@LABEL@ skipped\\n\");
+    exit(0);
+}
+Counter started(1);
+Queue stop();
+int tid = background caller(stop, started);
+started.waitForZero();
+int before = call_function(\"dbg_function_reference_native_calls\");
+hash<auto> res = call_function(\"dbg_read_stacks_at_frame\", (\"<anonymous closure>\",), (), 20000);
+int native_calls = call_function(\"dbg_function_reference_native_calls\") - before;
+stop.push(True);
+thread_join(tid);
+printf(\"@LABEL@ kind %s\\n\", res.kind);
+printf(\"@LABEL@ native calls %s\\n\", native_calls > 0 ? \"yes\" : \"no\");
+printf(\"@LABEL@ parked %s\\n\", res.tid == tid ? \"yes\" : \"no\");
+foreach hash<CallStackInfo> f in (res.stacks{res.tid.toString()} ?? ()) {
+    printf(\"@LABEL@ %s %s:%d\\n\", f.function, f.file, f.line);
+}
+printf(\"@LABEL@ end\\n\");
+";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("get_all_thread_call_stacks() of a qcc script calling a qcc module", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("a qcc script calls a function of a qcc module on a background thread: no module frame in its view", \aotModuleFrameTest());
+        set_return_value(main());
+    }
+
+    aotModuleFrameTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-gatcs-aot-mod-");
+        string src_dir = tmp.path + "/src";
+        mkdir(src_dir);
+        write(src_dir + "/" + ModuleName + ".qm", ModuleCode);
+        string main = tmp.path + "/main.qr";
+        write(main, MainCode);
+
+        foreach string level in (("-O0", "-O3")) {
+            string mod_dir = tmp.path + "/qmod" + level;
+            mkdir(mod_dir);
+            int status;
+            string out = run(env(src_dir) + quote(qcc_bin) + " " + level + " --module -o "
+                + quote(mod_dir + "/" + ModuleName + ".qmod") + " " + quote(src_dir + "/" + ModuleName + ".qm"),
+                \status);
+            assertEq(0, status, out);
+            assertTrue(is_file(mod_dir + "/" + ModuleName + ".qmod"), "module compiled: " + out);
+
+            # the script is compiled with the module; a qcc executable has no direct cross-module fast calls, its calls
+            # of the module's functions go through qore_rt_call_direct_aot()
+            string exe = tmp.path + "/main" + level;
+            out = run(env(mod_dir) + quote(qcc_bin) + " " + level + " -o " + quote(exe) + " " + quote(main), \status);
+            assertEq(0, status, out);
+            assertTrue(is_file(exe), "executable compiled: " + out);
+
+            # the warnings of the module loader on stderr are not output of the executable
+            hash<ModeRunResult> res = ExecModeHarness::run_command(env(mod_dir) + quote(exe));
+            assertEq(0, res.rc, res.out);
+            assertEq("", res.stderr, "the AOT executable " + level + ": stderr");
+            out = res.stdout;
+            string label = "AOT " + level;
+            # every shape ran, and its thread had the frames of the script's own code
+            hash<string, string> fns = {"direct": "g", "nested": "h"};
+            foreach string shape in (keys fns) {
+                string fn = fns{shape};
+                assertTrue(out.find("\n" + shape + " end\n") >= 0 || out.find(shape + " end\n") == 0,
+                    sprintf("%s %s: the thread's call stack was dumped (%y)", label, shape, out));
+                assertTrue(out.find(shape + " " + fn + " ") >= 0,
+                    sprintf("%s %s: the script's own frame %s is in the call stack (%y)", label, shape, fn, out));
+            }
+            assertEq(-1, out.find("aotsecret"),
+                sprintf("%s: no frame of the AOT module's function in the script's view (%y)", label, out));
+            assertEq(-1, out.find(ModuleName),
+                sprintf("%s: nothing of the module in the script's view (%y)", label, out));
+
+            # a closure that the module made (by a call of aotsecret_mk() in the call, or at initialization), called by
+            # the script through a call reference (the AOT call-reference entry): the thread is parked in the closure's
+            # frame, which has the module as its code owner
+            foreach hash<auto> v in (({"label": "closure", "getter": "aotsecret_mk", "kind": "ordinary",
+                                       "native": "no"},
+                                      {"label": "initclosure", "getter": "aotsecret_get", "kind": "native",
+                                       "native": "yes"})) {
+                string vlabel = label + " " + v.label;
+                string closure_main = tmp.path + "/" + v.label + ".qr";
+                write(closure_main, replace(replace(ClosureCode, "@GETTER@", v.getter), "@LABEL@", v.label));
+                string cexe = tmp.path + "/" + v.label + level;
+                out = run(env(mod_dir) + quote(qcc_bin) + " " + level + " -o " + quote(cexe) + " "
+                    + quote(closure_main), \status);
+                assertEq(0, status, out);
+                assertTrue(is_file(cexe), vlabel + ": executable compiled: " + out);
+                res = ExecModeHarness::run_command(env(mod_dir) + quote(cexe));
+                assertEq(0, res.rc, res.out);
+                assertEq("", res.stderr, vlabel + ": stderr");
+                out = res.stdout;
+                if (out == v.label + " skipped\n") {
+                    # no debug hooks in a release build of the library
+                    continue;
+                }
+                assertTrue(out.find(v.label + " end\n") >= 0,
+                    sprintf("%s: the thread's stack was dumped (%y)", vlabel, out));
+                # the path is known for each: the closure that the script's own call created records the script's
+                # restrictions and takes the generic path; the closure made at initialization records none and takes
+                # the call-reference entry, whose frame records the script as the call site (see the class comment)
+                assertTrue(out.find(v.label + " kind " + v.kind + "\n") >= 0,
+                    sprintf("%s: the kind of the parked frame is %s (%y)", vlabel, v.kind, out));
+                assertTrue(out.find(v.label + " native calls " + v.native + "\n") >= 0,
+                    sprintf("%s: the call-reference entry counter rose (%s expected) (%y)", vlabel, v.native,
+                        out));
+                assertTrue(out.find(v.label + " parked yes\n") >= 0,
+                    sprintf("%s: the parked thread is the script's thread (%y)", vlabel, out));
+                assertTrue(out.find(v.label + " caller ") >= 0,
+                    sprintf("%s: the script's own frame of the closure's caller is in the call stack (%y)", vlabel,
+                        out));
+                # the closure's code owner is the module, which the view does not show, whatever Program the frame
+                # records
+                assertEq(-1, out.find("<anonymous closure>"),
+                    sprintf("%s: no frame of the module's closure in the script's view (%y)", vlabel, out));
+                assertEq(-1, out.find(ModuleName),
+                    sprintf("%s: nothing of the module in the thread's view (%y)", vlabel, out));
+            }
+        }
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env(string module_dir) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s ", quote(libqore_dir),
+            quote(libqore_dir), quote(libqore_dir),
+            quote(module_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")));
+    }
+
+    private string run(string cmd, reference<int> status) {
+        return backquote(cmd + " 2>&1", \status);
+    }
+
+    private static write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(body);
+    }
+}
