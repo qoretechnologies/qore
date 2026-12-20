@@ -210,6 +210,8 @@ class SandboxRegisteredWeakAliasesTest inherits QUnit::Test {
             "holds is marked", \multiHopWeakTest());
         addTestCase("a host write through a weak alias held by a registered captured variable fails closed",
             \weakCellFailClosedTest());
+        addTestCase("a registration that holds only a weak reference to a container that left its registered graph",
+            \staleMarkWeakTargetTest());
         addTestCase("an iterator of the target of a host write through a weak alias", \iteratorTest());
         addTestCase("the value of an operator assignment through a weak alias", \operatorResultTest());
         addTestCase("a copy of a container of a registered graph is not part of it", \privateCopyTest());
@@ -881,7 +883,8 @@ string sub pair_own_object() {
         # a write under an isolation domain
         Program iso = tenant("q8936-weak-domain");
         assertRegex("^error: SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot change the variable "
-            + "'cap' that a closure registered process-wide captured", iso.callFunction("call", "assign", (2,)));
+            + "'cap', which a process-wide registration reaches \\(a registered closure captured it",
+            iso.callFunction("call", "assign", (2,)));
         assertTrue(fn.cap() == registered_box);
     }
 
@@ -1004,6 +1007,34 @@ string sub pair_own_object() {
         write(b);
         assertTrue(rec.lv[0] == b, "the object is stored");
         assertTrue(SandboxManager::isRegisteredObject(b), "the object stored through the path is marked");
+    }
+
+    #! pins today's behaviour of a known residual (qore#6948 GF restack): a registered value may hold a weak reference
+    #! to a list or hash only if it also holds it strongly, or if the container carries the mark of a registered graph
+    #! (qore#8936); that mark is never cleared, so a container that left its registered graph keeps it, and a new
+    #! registration that holds only a weak reference to it is still accepted, while unregistered code holds it
+    #! strongly and changes it in place; when the mark is cleared or revalidated as the container leaves the graph,
+    #! this registration must be refused and the test changed
+    staleMarkWeakTargetTest() {
+        HostRec r();
+        SandboxManager::checkProcessWideRegistrationOf("q6948-stale-rec", r);
+        # a weak alias of the registered member: the list is pinned and carries the mark of the registered graph
+        list<auto> alias := r.lv;
+        # the list leaves the registered graph: only unregistered code holds it now (a strong read of the member would
+        # copy it instead; qore#8936)
+        list<auto> kept = remove r.lv;
+        push kept, 2;
+        assertEq(3, alias.size(), "the alias designates the list removed");
+        # a new registration that holds the list only through a weak reference
+        HostRec o1();
+        o1.lv := kept;
+        # residual: accepted (without the mark it is refused with "weak reference")
+        SandboxManager::checkProcessWideRegistrationOf("q6948-stale-o1", o1);
+        assertEq(3, o1.lv.size());
+        # the unregistered holder can change what the registered object sees
+        push kept, 3;
+        assertEq(4, o1.lv.size());
+        assertEq(3, o1.lv[3]);
     }
 
     weakCellFailClosedTest() {

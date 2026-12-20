@@ -3258,28 +3258,38 @@ void LValueHelper::pinWeakTarget() {
     QoreValue v = getValue();
     qore_weak_target_pin(v);
     const AbstractQoreNode* target = v.getInternalNode();
-    if (!target || qore_container_is_registered(target)) {
+    if (!target) {
         return;
     }
     // a weak reference taken through a path that a process-wide registration or a publication reaches (a variable
     // that a registered closure captured, a registered or published object, or a list or a hash that one reaches):
     // its target is marked as the walk of the registration would have marked it, as it may have been stored there
-    // after the walk ran (qore#6948)
-    bool reached = cold_flags & ColdRegisteredCell;
-    for (size_t i = 0, e = ocvec.size(); !reached && i < e; ++i) {
+    // after the walk ran (qore#6948); if a registered cell or object of the path holds it, it is also a pinned
+    // container of a registered graph (qore#8936), and a registration that holds it only through a weak reference is
+    // accepted (see checkWeakTargets() in QoreSandboxManager.cpp)
+    // held: the path starts at a registered cell or passes a registered or published object, which holds the target
+    // through the path (a list or a hash with the mark of its own may be a copy that unregistered code holds)
+    bool held = cold_flags & ColdRegisteredCell;
+    bool reached = held;
+    for (size_t i = 0, e = ocvec.size(); !held && i < e; ++i) {
         const AbstractQoreNode* con = ocvec[i].con;
         if (con == target) {
             continue;
         }
         if (get_node_type(con) == NT_OBJECT) {
             const qore_object_private* opriv = qore_object_private::get(*static_cast<const QoreObject*>(con));
-            reached = opriv->isRegistered() || opriv->isShared();
-        } else {
+            if (opriv->isRegistered() || opriv->isShared()) {
+                held = reached = true;
+            }
+        } else if (!reached) {
             reached = qore_container_is_registered(con);
         }
     }
-    if (reached) {
+    if (reached && !qore_container_is_registered(target)) {
         qore_container_mark_registered(target);
+    }
+    if (held) {
+        qore_weak_target_mark_registered_if_pinned(v);
     }
 }
 

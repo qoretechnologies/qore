@@ -1396,6 +1396,17 @@ bool qore_weak_target_is_pinned(const AbstractQoreNode* n) {
     }
 }
 
+bool qore_weak_target_is_graph_registered(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            return qore_list_private::isWeakRegistered(*static_cast<const QoreListNode*>(n));
+        case NT_HASH:
+            return qore_hash_private::isWeakRegistered(*static_cast<const QoreHashNode*>(n));
+        default:
+            return false;
+    }
+}
+
 void qore_weak_target_mark_pinned_graph(const QoreValue& v) {
     qore_type_t t = v.getType();
     // no list or hash was ever pinned in the process: there is nothing to mark, and a store into a registered member

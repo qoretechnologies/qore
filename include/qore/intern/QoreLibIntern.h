@@ -812,6 +812,9 @@ DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const Abst
     bool registered_path);
 //! returns true if \a n is a list or a hash that a weak reference pinned (qore#7318)
 DLLLOCAL bool qore_weak_target_is_pinned(const AbstractQoreNode* n);
+//! returns true if \a n is a list or a hash that a weak reference pinned and that a registered graph holds (or held):
+//! its weak_registered mark (qore#8936); a write through a weak reference to it follows the rule of its owner
+DLLLOCAL bool qore_weak_target_is_graph_registered(const AbstractQoreNode* n);
 //! marks every pinned list and hash of the value \a v as part of a registered graph (qore#8936), not following
 //! objects or weak references; may throw std::bad_alloc, with the containers that it reached marked
 DLLLOCAL void qore_weak_target_mark_pinned_graph(const QoreValue& v);

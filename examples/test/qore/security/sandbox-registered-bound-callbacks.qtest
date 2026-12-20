@@ -935,7 +935,7 @@ string sub delete_object(object h) {
     #! stores an object of the tenant in a registered holder through a weak reference, as in refusedDeleteTest()
     private HostHolder storeTenantObject(Program p, string name, reference<object> t) {
         HostHolder h = registeredHolder(name);
-        t = p.callFunction("tenant_app");
+        t = p.callFunction("tenant_host_app");
         hash<auto> x := h.oh;
         x.k2 = t;
         return h;
@@ -965,7 +965,7 @@ string sub delete_object(object h) {
             assertGt(before, jitDeleteCount(), "the delete ran in native code");
         }
         assertTrue(h.oh.k2 === t, "the member keeps the object");
-        assertEq({}, t.h, "not deleted");
+        assertTrue(t.other instanceof HostBox, "not deleted");
     }
 
     #! the refused delete in a closure that was called often enough to be promoted to the IR tier, in the IR, JIT and
@@ -985,7 +985,7 @@ string sub delete_object(object h) {
             string rv = p.callFunction("delete_hot", h, 3000);
             string state;
             try {
-                state = t.h == {} && h.oh.k2 === t ? "kept" : "changed";
+                state = t.other instanceof HostBox && h.oh.k2 === t ? "kept" : "changed";
             } catch (hash<ExceptionInfo> ex) {
                 state = ex.err;
             }
@@ -1015,12 +1015,13 @@ string sub delete_object(object h) {
     }
 
     #! a delete of a key that the commit of the registered write refuses deletes nothing, in every execution mode of the
-    #! tenant's code (the IR and JIT paths of two or more steps deleted the removed object; qore#7882): here the
-    #! object of the tenant that the host stored through a weak reference, which is not marked
+    #! tenant's code (the IR and JIT paths of two or more steps deleted the removed object; qore#7882): here an
+    #! object of the host's class that host code created for the tenant, which the host stored through a weak
+    #! reference (an object of the tenant's own class cannot be stored there: no registration takes one; qore#6948)
     refusedDeleteTest() {
         Program p = tenant();
         HostHolder h = registeredHolder("refused-delete");
-        object t = p.callFunction("tenant_app");
+        object t = p.callFunction("tenant_host_app");
         hash<auto> x := h.oh;
         x.k2 = t;
         # the host's write through a weak reference to the member's hash follows the rule of its owner: the object is
@@ -1029,7 +1030,7 @@ string sub delete_object(object h) {
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_weak_stored", h), "refused");
         assertTrue(h.oh.k2 === t, "the member keeps the object");
         # an object that was deleted throws OBJECT-ALREADY-DELETED here
-        assertEq({}, t.h, "not deleted");
+        assertTrue(t.other instanceof HostBox, "not deleted");
     }
 
     messageTest() {

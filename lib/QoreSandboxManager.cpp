@@ -5657,14 +5657,17 @@ public:
     //! calls it once every value of the registration or publication is checked
     bool checkWeakTargets() {
         for (const void* p : weak_targets) {
-            if (!visited.count(p)) {
+            // or a list or a hash that a registered graph holds (qore#8936; see
+            // QoreRegisteredGraphMarker::checkWeakTargets())
+            if (!visited.count(p) && !qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
                 return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
                     "reference");
             }
         }
         // the ones that the values of declarations hold: what the value or the values of the declarations hold
         for (const void* p : decl_weak_targets) {
-            if (!visited.count(p) && !decl_visited.count(p)) {
+            if (!visited.count(p) && !decl_visited.count(p)
+                    && !qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
                 return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
                     "reference");
             }
@@ -7077,6 +7080,12 @@ private:
         bool held_read = false;
         for (const void* p : weak_targets) {
             if (visited.count(p)) {
+                continue;
+            }
+            // a list or hash that a registered graph holds (qore#8936): its owner is registered, so a change of it,
+            // through the owner or through a weak reference, follows the rule of the owner; the weak reference does
+            // not take it out of the registered values (qore#6948)
+            if (qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
                 continue;
             }
             if (weak_holder_set && locked) {
