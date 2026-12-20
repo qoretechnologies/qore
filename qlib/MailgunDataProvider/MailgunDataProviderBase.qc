@@ -474,7 +474,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceDomains: error fetching domains: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceDomains: error fetching domains: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -497,7 +498,8 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceMailingLists: error fetching mailing lists: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceMailingLists: error fetching mailing lists: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires QoreLlmTypes
+%requires OpenAiRestClient
+
+%exec-class OpenAiResponsesOptionsTest
+
+#! Inspect the request and its strict output context without making an HTTP request
+class ResponsesOptionsProbe inherits OpenAiRestClient::OpenAiLlmProvider {
+    constructor(string api) : OpenAiLlmProvider(<QoreLlmUtils::LlmBackendConfig>{
+        "url": "https://example.invalid",
+        "provider_options": {"openai_api": api},
+    }) {
+    }
+
+    static hash<auto> convert(hash<auto> body) {
+        return chatCompletionToResponses(body);
+    }
+
+    hash<auto> prepare(hash<auto> body) {
+        hash<auto> ctx = prepareStrictRequest(body);
+        ctx.wire = prepareOpenAiWireRequest(ctx.body);
+        return ctx;
+    }
+}
+
+class OpenAiResponsesOptionsTest inherits QUnit::Test {
+    constructor() : Test("OpenAiResponsesOptionsTest", "1.0", \ARGV) {
+        addTestCase("reasoning effort and summary", \reasoningTest());
+        addTestCase("text format and verbosity", \textTest());
+        addTestCase("structured output and reasoning together", \combinedTest());
+        addTestCase("only the selected format controls strict projection", \strictTest());
+        addTestCase("validate the selected reasoning effort", \effortTest());
+        set_return_value(main());
+    }
+
+    # Exercise every subset of the chat value, the corresponding Responses value and a sibling option.
+    reasoningTest() {
+        checkOptions({}, {});
+        checkOptions({"reasoning_effort": "low"}, {"reasoning": {"effort": "low"}});
+        checkOptions({"reasoning": {"effort": "high"}}, {"reasoning": {"effort": "high"}});
+        checkOptions({"reasoning": {"summary": "auto"}}, {"reasoning": {"summary": "auto"}});
+        checkOptions({"reasoning": {"effort": "high", "summary": "auto"}},
+            {"reasoning": {"effort": "high", "summary": "auto"}});
+        checkOptions({"reasoning_effort": "low", "reasoning": {"summary": "auto"}},
+            {"reasoning": {"effort": "low", "summary": "auto"}});
+        checkOptions({"reasoning_effort": "low", "reasoning": {"effort": "high"}},
+            {"reasoning": {"effort": "high"}});
+        checkOptions({"reasoning_effort": "low", "reasoning": {"effort": "high", "summary": "auto"}},
+            {"reasoning": {"effort": "high", "summary": "auto"}});
+    }
+
+    textTest() {
+        hash<auto> chat = {"type": "json_object"};
+        hash<auto> native = {"type": "text"};
+        checkOptions({}, {});
+        checkOptions({"response_format": chat}, {"text": {"format": chat}});
+        checkOptions({"text": {"format": native}}, {"text": {"format": native}});
+        checkOptions({"text": {"verbosity": "low"}}, {"text": {"verbosity": "low"}});
+        checkOptions({"text": {"format": native, "verbosity": "low"}},
+            {"text": {"format": native, "verbosity": "low"}});
+        checkOptions({"response_format": chat, "text": {"verbosity": "low"}},
+            {"text": {"format": chat, "verbosity": "low"}});
+        checkOptions({"response_format": chat, "text": {"format": native}}, {"text": {"format": native}});
+        checkOptions({"response_format": chat, "text": {"format": native, "verbosity": "low"}},
+            {"text": {"format": native, "verbosity": "low"}});
+    }
+
+    combinedTest() {
+        hash<auto> schema = {"name": "answer", "strict": True, "schema": {"type": "object"}};
+        checkOptions({"response_format": {"type": "json_schema", "json_schema": schema},
+            "text": {"verbosity": "high"}, "reasoning_effort": "low", "reasoning": {"summary": "auto"}},
+            {"text": {"format": schema + {"type": "json_schema"}, "verbosity": "high"},
+                "reasoning": {"effort": "low", "summary": "auto"}});
+        checkOptions({"response_format": {}, "text": {"verbosity": "low"}}, {"text": {"verbosity": "low"}});
+    }
+
+    private checkOptions(hash<auto> options, hash<auto> expected) {
+        hash<auto> body = ResponsesOptionsProbe::convert({"messages": ()} + options);
+        string label = sprintf("options %y", options);
+        assertFalse(body.hasKey("reasoning_effort"), label);
+        assertFalse(body.hasKey("response_format"), label);
+        foreach string key in (("reasoning", "text")) {
+            assertEq(expected.hasKey(key), body.hasKey(key), label);
+            assertEq(expected{key}, body{key}, label);
+        }
+    }
+
+    strictTest() {
+        hash<auto> body = {"messages": (), "text": {"format": {"type": "text"}},
+            "response_format": {"type": "json_schema", "json_schema": {"name": "ignored", "strict": True,
+                "schema": {"type": "object", "properties": {"value": {"type": "string"}}}}}};
+        ResponsesOptionsProbe responses("responses");
+        hash<auto> ctx = responses.prepare(body);
+        assertFalse(ctx.hasKey("response_schema"));
+        assertFalse(ctx.project);
+        assertEq({"type": "text"}, ctx.wire.body.text.format);
+        ResponsesOptionsProbe chat("chat_completions");
+        ctx = chat.prepare(body);
+        assertTrue(ctx.hasKey("response_schema"));
+        assertEq("json_schema", ctx.wire.body.response_format.type);
+    }
+
+    effortTest() {
+        ResponsesOptionsProbe responses("responses");
+        hash<auto> ctx = responses.prepare({"messages": (), "model": "gpt-5-pro",
+            "reasoning_effort": "none", "reasoning": {"effort": "high"}});
+        assertEq("high", ctx.wire.body.reasoning.effort);
+        assertThrows("LLM-CONFIG-ERROR", \responses.prepare(), ({"messages": (), "model": "gpt-5-pro",
+            "reasoning_effort": "high", "reasoning": {"effort": "none"}},));
+    }
+}

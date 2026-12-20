@@ -3912,12 +3912,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderActionCatalog::registerAction(action);
             DataProviderActionCatalog::setGenericApiCallActionOwners(app.name);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
+                DataProviderActionCatalog::registrationModuleName(), app.name,
+                AbstractDataProvider::GenericApiCallActionName);
             DataProviderActionCatalog::reportInitializationFailure("action", app.name,
                 AbstractDataProvider::GenericApiCallActionName, ex);
             # log but do not fail the surrounding registration
             if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("DataProviderActionCatalog: failed to auto-register generic API call action for "
-                    "app %y: %s: %s\n", app.name, ex.err, ex.desc);
+                    "app %y: %s: %s\n", app.name, ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -3945,13 +3948,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             DataProviderModuleLoader::loadModule(GenericApiCallBuilderModule);
         } catch (hash<ExceptionInfo> ex) {
             # warn loudly: a REST app will silently lack its make-api-call action otherwise
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionRegistrationFailed,
+                DataProviderActionCatalog::registrationModuleName(), app.name,
+                AbstractDataProvider::GenericApiCallActionName);
             DataProviderActionCatalog::reportInitializationFailure("action", app.name,
                 AbstractDataProvider::GenericApiCallActionName, ex);
             if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("DataProviderActionCatalog: REST app %y qualifies for the framework-injected "
                     "%y action, but the builder-provider module %y could not be loaded; the action will be "
                     "missing from this app: %s: %s\n", app.name, AbstractDataProvider::GenericApiCallActionName,
-                    GenericApiCallBuilderModule, ex.err, ex.desc);
+                    GenericApiCallBuilderModule, ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -5158,6 +5164,8 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         try {
             return DataProviderActionCatalog::restoreIndexedAction(indexed);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::CatalogMetadataFailed,
+                NOTHING, app, action);
             DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
                 "[app %y] Cannot restore indexed action %y: %s: %s", app, action, ex.err, ex.desc);
         }
@@ -5598,6 +5606,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 ProviderIndexUtil::addAppToCache(app);
                 ++count;
             } catch (hash<ExceptionInfo> ex) {
+                DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::CatalogMetadataFailed,
+                    NOTHING, app.name);
                 DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
                     "[app %y] Cannot cache data provider app: %s: %s", app.name, ex.err, ex.desc);
                 continue;
@@ -5619,6 +5629,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 try {
                     ProviderIndexUtil::addActionToCache(action);
                 } catch (hash<ExceptionInfo> ex) {
+                    DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::CatalogMetadataFailed,
+                        NOTHING, app.name, action.action);
                     DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
                         "[app %y] Cannot cache action %y: %s: %s", app.name, action.action, ex.err, ex.desc);
                 }
@@ -6889,6 +6901,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
         }
 
+        # Report each retained failure once outside the catalog lock, before a scoped read throws.
+        foreach hash<DataProviderInitializationFailureInfo> f in (failures) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOutputFailed,
+                f.module_context, f.app, f.action);
+        }
         if (scoped && failures) {
             DataProviderActionCatalog::throwOutputTypeFailures(failures);
         }

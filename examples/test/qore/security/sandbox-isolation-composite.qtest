@@ -16,8 +16,9 @@
 
 #! Code that the sandboxes of different isolation domains govern together belongs to no isolation domain (qore#7009)
 /** When one tenant calls a closure of another tenant's code, the sandboxes of both govern it: it gets no tenant's
-    domain, it cannot create a sandbox, a Program or a thread, and a trusted build that it enters runs the code of
-    neither tenant.  The same tenant, and a tenant whose code a sandbox without a domain also governs, are unaffected.
+    domain, it cannot create a sandbox (with the constructor, SandboxManager::createLockdown() or
+    SandboxManager::createWebSafe(), qore#9502), a Program or a thread, and a trusted build that it enters runs the
+    code of neither tenant.  The same tenant, and a tenant whose code a sandbox without a domain also governs, are unaffected.
 
     sandbox-isolation-composite/IsolationComposite.q checks these; its output must be the one in
     sandbox-isolation-composite/IsolationComposite.expected in every execution mode, and in programs compiled with qcc

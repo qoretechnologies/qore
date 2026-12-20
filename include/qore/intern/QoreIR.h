@@ -2846,6 +2846,8 @@ private:
 enum class LVCompoundOp : uint8_t {
     AddAssign = 0, SubAssign, MulAssign, DivAssign, ModAssign,
     AndAssign, OrAssign, XorAssign, ShlAssign, ShrAssign,
+    // The right operand is a timeout. Only a date lvalue interprets its integer value as milliseconds.
+    AddAssignTimeout, SubAssignTimeout,
 };
 
 //! Sub-operation type for LValuePathUnary

@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.11
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -212,6 +212,28 @@ public class ClickFunnelsRestClientBase {
         }
     }
 
+    #! returns the API URL for a team: the URL given when it names a host of its own, else the team's endpoint
+    /** A URL on \c myclickfunnels.com or on a workspace subdomain of it (at the default port) was derived from the
+        \c team option or is the default URL, so it is replaced with the endpoint of the current team; every other
+        URL is kept (see @ref RestClient::RestConnection::selectEndpointUrl() "RestConnection::selectEndpointUrl()")
+
+        @param url the URL of the options or of the connection
+        @param endpoint the endpoint of the current team
+        @param name the name of the connection, for the error
+
+        @return the URL to use
+
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed
+    */
+    static string selectTeamUrl(*string url, string endpoint, *string name) {
+        list<string> placeholders = (sprintf("https://%s/api/v2", WorkspaceDomain),);
+        *string host = RestConnection::getUrlHost(url);
+        if (host =~ /^[^.]+\.myclickfunnels\.com$/i) {
+            placeholders += sprintf("https://%s/api/v2", host);
+        }
+        return RestConnection::selectEndpointUrl(url, endpoint, placeholders, name);
+    }
+
     #! returns options for @ref ClickFunnelsRestClient::ClickFunnelsRestClient::constructor()
     static hash<auto> getOptions(hash<auto> opts) {
         # the options have values of different types, so the hash must not take the narrow type of the
@@ -223,7 +245,8 @@ public class ClickFunnelsRestClientBase {
 
         # Build URL from team subdomain
         if (opts.team) {
-            rv.url = sprintf(DefaultApiBase, opts.team);
+            rv.url = ClickFunnelsRestClientBase::selectTeamUrl(opts.url, sprintf(DefaultApiBase,
+                RestConnection::endpointLabel(opts.team)));
             remove rv.team;
         }
 
@@ -415,11 +438,16 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
         and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description,
-            string url = ClickFunnelsRestClientBase::DefaultApiBase,
+            string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                ClickFunnelsRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes, options) {
     }
 
     #! creates the ClickFunnelsRestConnection object
@@ -466,8 +494,10 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
                 }
                 string new_url = sprintf("clickfunnelsrest://%s.%s/api/v2", team,
                     ClickFunnelsRestClientBase::WorkspaceDomain);
-                if (new_url != url) {
-                    new_opts.url = new_url;
+                # a connection URL with a host of its own is kept, and only a change is reported
+                string selected_url = ClickFunnelsRestClientBase::selectTeamUrl(url, new_url, getName());
+                if (selected_url != url) {
+                    new_opts.url = selected_url;
                 }
             } else {
                 warn("ignoring the workspace_url %y of the token response, which is not a subdomain of %s",
@@ -514,9 +544,10 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
             # Auto-correct URL from team subdomain
             if (opts.team) {
                 string expected_url = sprintf("clickfunnelsrest://%s.myclickfunnels.com/api/v2",
-                    opts.team);
-                if (url != expected_url) {
-                    update.url = expected_url;
+                    RestConnection::endpointLabel(opts.team));
+                string selected_url = ClickFunnelsRestClientBase::selectTeamUrl(url, expected_url, getName());
+                if (url != selected_url) {
+                    update.url = selected_url;
                 }
             }
             # Auto-correct ping path - remove leading slash
@@ -553,12 +584,16 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
     #! Builds the connection configuration from options
     private static hash<auto> getConfig(hash<auto> config) {
         if (config.opts.team) {
-            config.url = sprintf("clickfunnelsrest://%s.myclickfunnels.com/api/v2",
-                config.opts.team);
-        } else if (!config.url) {
+            # a caller's configuration hash may be narrowed (ex: hash<string, string>)
+            hash<auto!> rv = config;
+            rv.url = ClickFunnelsRestClientBase::selectTeamUrl(rv.url,
+                sprintf("clickfunnelsrest://%s.myclickfunnels.com/api/v2",
+                RestConnection::endpointLabel(config.opts.team)), rv.name);
+            return rv;
+        } else {
             # an OAuth2 connection has no team until it is authorized; the URL of the authorized workspace is
             # then taken from the token response
-            config.url = DefaultConnectionUrl;
+            config = RestConnection::endpointConfig(config, DefaultConnectionUrl);
         }
         return config;
     }

@@ -4,7 +4,10 @@
 %new-style
 %enable-all-warnings
 
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+
+%exec-class HashdeclTypeResolutionTest
 
 public namespace hashdecl_type_resolution_test;
 
@@ -43,6 +46,11 @@ class HashdeclTypeResolutionTest inherits QUnit::Test {
     setUp() {
     }
 
+    constructor() : QUnit::Test(TEST_NAME, TEST_VERSION, \ARGV) {
+        addTestCase("hash typed hashdecl as complex hash", \testHashTypedHashdeclAsComplexHash());
+        set_return_value(main());
+    }
+
     # Test that hash<TypedHashDecl> is resolved as complex hash, not bare hashdecl
     # This is a parse-time type resolution test
     testHashTypedHashdeclAsComplexHash() {
@@ -51,7 +59,8 @@ class HashdeclTypeResolutionTest inherits QUnit::Test {
 
         # This should work - accessing with an arbitrary string key
         # If the type was incorrectly resolved as bare hashdecl, this would fail
-        assertEq(1, CastToHashTypedHashdecl.size());
-        assertEq(True, CastToHashTypedHashdecl.exists("item1"));
+        assertEq(2, CastToHashTypedHashdecl.size());
+        assertEq("test2", CastToHashTypedHashdecl{"item2"}{"name"});
+        assertEq(True, CastToHashTypedHashdecl.hasKey("item1"));
     }
 }

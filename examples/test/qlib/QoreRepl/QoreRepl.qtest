@@ -638,7 +638,7 @@ Program sub get() { return (new R()).program(); }", "subclass");
     testVersionCommand() {
         QoreRepl repl({"history_file": NOTHING});
         string version = get_module_hash().QoreRepl.version;
-        assertEq("1.4", version, "the module's version");
+        assertEq("1.5", version, "the module's version");
         assertEq(version, QoreRepl::Version, "QoreRepl::Version is the module's version");
         # the public class constant is kept for its callers, as the same version
         assertEq(version, QoreRepl::QoreRepl::Version, "QoreRepl::QoreRepl::Version is the module's version");

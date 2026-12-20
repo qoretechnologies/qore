@@ -63,7 +63,8 @@ QoreProgramHelper::QoreProgramHelper(const QoreParseOptions& parse_options, Exce
 }
 
 //! waits until all background threads in the Qore library have terminated and until the QoreProgram object is done executing and then dereferences the object
-/** QoreProgram objects are deleted when there reference count reaches 0.
+/** The reference is released with QoreProgram::waitForTerminationAndDeref(), which clears the Program; the
+    QoreProgram object is deleted once nothing else depends on it (see QoreProgram::deref())
  */
 QoreProgramHelper::~QoreProgramHelper() {
     // a thread that cannot register any more, as exit() has begun, leaves the Program as it is, and does not touch the

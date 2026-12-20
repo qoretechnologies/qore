@@ -24,6 +24,7 @@
 
 # minimum Qore version
 %requires qore >= 2.2
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 
@@ -38,7 +39,7 @@ module WebUtil {
     # subclass sets or a method that it overrides (the proxy check of qore#9125 guards that); a template is not
     # compiled for code restricted from the domain
     domains = "EMBEDDED_LOGIC";
-    version = "1.10";
+    version = "1.11";
     desc = "user module supporting web server operations";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -228,6 +229,11 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
     are given with the \c template_headers option.
 
     @section webutil_relnotes Release Notes
+
+    @subsection webutil_v1_11 WebUtil v1.11
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection webutil_v1_10 WebUtil v1.10
     - @ref WebUtil::FileHandler "FileHandler" takes the name of the resource from the raw request target
@@ -2637,7 +2643,8 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
     */
     private hash<HttpResponseInfo> serverError(hash<auto> cx, hash<auto> ex) {
         string errstr = get_exception_string(ex);
-        logError(errstr);
+        # the log message masks the credentials that the exception can carry (qore#9272)
+        logError("%s", log_get_masked_exception_string(ex));
         string desc;
         if (!error_level) {
             desc = "A server error occurred";

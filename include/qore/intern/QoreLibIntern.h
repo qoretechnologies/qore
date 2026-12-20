@@ -3154,6 +3154,13 @@ DLLLOCAL int q_check_http_text(const char* str, size_t len, const char* what, co
 DLLLOCAL int q_check_http_string(const QoreString& str, const char* what, const char* what_plural,
         const char* err, bool secret, ExceptionSink* xsink, bool check_bytes = true);
 
+//! Decode a URL credential without exposing its contents in diagnostics
+DLLLOCAL int q_decode_url_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
+        bool is_password, const char* err, ExceptionSink* xsink);
+
+//! Escape a decoded credential when reconstructing a URL
+DLLLOCAL void q_concat_url_userinfo(QoreString& url, const std::string& str, bool is_password);
+
 //! checks a string written to a command line of a line-based protocol such as FTP
 /** The string cannot contain a NUL character, which would cut it, or a CR or LF character, which would end the
     command line and start another command (command injection).

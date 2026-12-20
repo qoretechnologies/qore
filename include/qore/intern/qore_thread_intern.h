@@ -6693,6 +6693,21 @@ DLLLOCAL unsigned qore_type_unsafe_frames();
 //! Returns true if the current thread has thread data and publishes no epoch of type retirement (issue #6419)
 DLLLOCAL bool qore_thread_has_no_type_epoch();
 
+//! Temporarily clears the calling thread's published type retirement epoch without entering a quiescent wait
+//! (debug builds only, for dbg_type_delete_quiescent() simulating deletion from a thread outside Qore code;
+//! issue #8442, qore#8758)
+class QoreDbgNoTypeEpochHelper {
+public:
+    DLLLOCAL QoreDbgNoTypeEpochHelper() noexcept;
+    DLLLOCAL ~QoreDbgNoTypeEpochHelper() noexcept;
+
+    QoreDbgNoTypeEpochHelper(const QoreDbgNoTypeEpochHelper&) = delete;
+    QoreDbgNoTypeEpochHelper& operator=(const QoreDbgNoTypeEpochHelper&) = delete;
+
+private:
+    std::atomic<uint64_t>* slot = nullptr;
+};
+
 //! Waits until the thread \a tid has entered \a count builtin waits (QoreTypeQuiescentWaitHelper) or the timeout
 //! has passed; returns true in the first case (debug builds, for the tests of issue #6419)
 DLLLOCAL bool qore_type_dbg_wait_entered(int tid, int64 count, int64 timeout_ms);
@@ -7688,7 +7703,9 @@ DLLLOCAL QoreListNode* get_thread_list(ExceptionSink* xsink);
 //! sandboxed code (qore#6750)
 DLLLOCAL unsigned qore_get_visible_thread_count(ExceptionSink* xsink);
 DLLLOCAL QoreHashNode* getAllCallStacks(ExceptionSink* xsink);
-DLLLOCAL QoreListNode* qore_get_thread_call_stack();
+//! Returns the call stack of the current thread as the calling code sees it (see QoreCallStackLocationView), or
+//! nullptr if an exception was raised in \a xsink (out of memory; qore#9255)
+DLLLOCAL QoreListNode* qore_get_thread_call_stack(ExceptionSink* xsink);
 
 #if defined(HAVE_PTHREAD_GET_STACKSIZE_NP) || (defined(QORE_HAVE_PTHREAD_GETATTR_NP) && defined(HAVE_PTHREAD_ATTR_GETSTACKSIZE))
 #define QORE_HAVE_GET_STACK_SIZE

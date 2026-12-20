@@ -226,6 +226,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         @assert(url.val(), "URL cannot be empty");
         # Parse URL: redis://[username:password@]host[:port][/db]
         hash<UrlInfo> url_info = parse_url(url);
+        if (exists url_info.username) {
+            url_info.username = decode_url_userinfo(url_info.username, False, "REDIS-URL-ERROR");
+        }
+        if (exists url_info.password) {
+            url_info.password = decode_url_userinfo(url_info.password, True, "REDIS-URL-ERROR");
+        }
 
         if (url_info.protocol) {
             string proto = url_info.protocol.lwr();
@@ -649,7 +655,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         string proto = tls ? "rediss" : "redis";
         string result = sprintf("%s://", proto);
         if (username) {
-            result += username + "@";
+            result += encode_url(username, True) + "@";
         }
         # an IPv6 address literal is given in brackets (qore#8645)
         result += sprintf("%s:%d", format_url_host(host), port);

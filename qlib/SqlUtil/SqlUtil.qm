@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.16.0";
+    version = "3.17.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,9 +158,13 @@ module SqlUtil {
     The objects of %SqlUtil (tables and databases) can be serialized (@ref Qore::Serializable "Serializable"); their
     datasource is serialized by a serializer registered with
     @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", whose data can hold credentials
-    and whatever the host adds, so that code restricted from external information or database access and sandboxed
-    code cannot serialize an object of its own while one is registered (\c PERMISSION-DENIED, also on a datasource that
-    the code opened itself, see @ref sandbox_ambient_host_data), while an object that another %Program's code created
+    and whatever the host adds, so that code restricted from external information or database access, code that a
+    restricting sandbox governs, tenants and code that a sandbox at the enforcement level
+    @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs cannot serialize an object of its own while one
+    is registered (\c PERMISSION-DENIED, also on a datasource that the code opened itself, see
+    @ref sandbox_ambient_host_data); trusted code that only sandboxes that allow uncontrolled APIs govern at the
+    enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" serializes with it as code with no sandbox does
+    (see @ref sqlutil_sandbox_connection_host_secrets), and an object that another %Program's code created
     and lent it is serialized with it, or by the default serializer, which keeps no credentials of the datasource in
     the serialized data: it keeps the masked configuration of the datasource (see @ref datasource_mask_options), which
     identifies it by its driver, database, character encoding, host, port and option names, with the password removed
@@ -174,13 +178,16 @@ module SqlUtil {
     - for data with no credentials, a credential resolver registered with
       @ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()", which gets
       the masked configuration and gives the full one from the configured source; only for code that may receive the
-      host's secrets (\c PERMISSION-DENIED for code restricted from external information and for sandboxed code, see
+      host's secrets and for trusted code that only sandboxes that allow uncontrolled APIs govern at the enforcement
+      level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (\c PERMISSION-DENIED for code restricted from external
+      information, for code that a restricting sandbox governs, for tenants and for code that a sandbox at the
+      enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs, see
       @ref sandbox_ambient_host_data)
     - a deserializer registered with @ref SqlUtil::sqlutil_register_ds_deserializer()
       "sqlutil_register_ds_deserializer()", which gets the string of the serializer; for data with no credentials, it
       gets @ref SqlUtil::SqlUtilNoCredentials "SqlUtilNoCredentials" (an empty string), never masked credentials,
-      which would make it log in with them; only for code that may receive the host's secrets, as the datasource that
-      it gives holds them (\c PERMISSION-DENIED for code restricted from external information and for sandboxed code)
+      which would make it log in with them; only for the code that the credential resolver is called for, as the
+      datasource that it gives holds the host's credentials (\c PERMISSION-DENIED for the same code)
     - the configuration with its credentials that the default serializer of an earlier version kept, which is still
       restored; the object is serialized again without the credentials
     - otherwise \c DATASOURCE-DESERIALIZATION-ERROR is raised, naming the masked datasource whose credentials are
@@ -394,6 +401,19 @@ module SqlUtil {
     datasource give it the connection.  The exception is decided by the code that runs, not by restricted code that
     calls it, so a closure that trusted code at the level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" created gives
     the connection also when a tenant calls it, a known limit of the exception (see @ref sandbox_lent_connections).
+    The same rule, for code that no restricting sandbox governs (a sandbox that governs it allows uncontrolled APIs,
+    see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), decides which code gets the
+    datasource that the host's deserializer gives
+    (@ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()"), the credentials that the
+    host's credential resolver gives
+    (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()") and the data
+    that the host's serializer gives for an object of its own
+    (@ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()"), so that trusted code that only
+    sandboxes that allow uncontrolled APIs govern at the enforcement level
+    @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" gets them as code with no sandbox does, while tenants, code that a
+    sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs and restricted
+    code get \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy
+    capability (since %SqlUtil 3.17.0, qore#9385).
 
     The process-wide callbacks that the library calls with the datasources of every caller or that choose them (the
     table resolver, the datasource serializer, deserializer and credential resolver, and the table and datasource
@@ -825,6 +845,20 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_17_0 SqlUtil v3.17.0
+    - code that a registered datasource serializer refuses for an object of its own is code restricted from external
+      information or database access, restricted code, tenants and code at tenant isolation (\c PERMISSION-DENIED;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
+    - the datasource that a registered datasource deserializer gives, the credentials that a registered credential
+      resolver gives and the data of a registered datasource serializer are given to trusted code that only sandboxes
+      that allow uncontrolled APIs govern at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", as
+      to code with no sandbox: trusted code of a host's %Program that a sandbox governs for its limits and interrupts
+      got \c PERMISSION-DENIED when it restored the host's own serialized table, also with
+      @ref Qore::Serializable::deserializeTrusted() "Serializable::deserializeTrusted()"; tenants, code that a sandbox
+      at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs and code that a
+      restricting sandbox governs are still refused (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
 
     @section sqlutilv3_16_0 SqlUtil v3.16.0
     - a registered datasource serializer refuses code restricted from external information or database access and
@@ -9704,9 +9738,12 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         - The datasource that the callback gives holds the host's credentials, as the credentials that a credential
           resolver gives do: data is restored with it only for code that may receive the host's secrets (see
           @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
-          @ref sandbox_ambient_host_data); code restricted from external information and sandboxed code get
-          \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy capability
-          (since %SqlUtil 3.14.0)
+          @ref sandbox_ambient_host_data) and for trusted code that only sandboxes that allow uncontrolled APIs govern
+          at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (see
+          @ref sqlutil_sandbox_connection_host_secrets); code restricted from external information, code that a
+          restricting sandbox governs, tenants and code that a sandbox at the enforcement level
+          @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs get \c PERMISSION-DENIED, unless the host
+          grants them with a policy barrier or a system-policy capability (since %SqlUtil 3.14.0)
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
         sandbox governs it and the callback records the provenance of a sandbox or runs the code of a sandboxed
@@ -9737,11 +9774,15 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         to the code that serializes the object: for an object that the code created itself (also on a datasource that
         it opened itself), it is called only for code that may receive the host's secrets (see
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
-        @ref sandbox_ambient_host_data) and that is not restricted from database access; code restricted from external
-        information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object of
-        their own while a serializer is registered (since %SqlUtil 3.14.0).  An object that the code of another
-        %Program created and lent to the calling code (a table of the host, for example) is serialized with it for
-        every caller, as the borrower may have everything that the object holds (since %SqlUtil 3.16.0)
+        @ref sandbox_ambient_host_data) or that is trusted code that only sandboxes that allow uncontrolled APIs govern
+        at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (see
+        @ref sqlutil_sandbox_connection_host_secrets), and that is not restricted from database access; code restricted
+        from external information or database access, code that a restricting sandbox governs, tenants and code that a
+        sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs get
+        \c PERMISSION-DENIED when they serialize an object of their own while a serializer is registered (since
+        %SqlUtil 3.14.0).  An object that the code of another %Program created and lent to the calling code (a table of
+        the host, for example) is serialized with it for every caller, as the borrower may have everything that the
+        object holds (since %SqlUtil 3.16.0)
 
         @param new_ds_do the callback, or @ref nothing to remove it
 
@@ -9832,9 +9873,13 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
         The credentials that the resolver gives are the host's secrets: data is restored with them only for code that
         may receive the host's secrets (see @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
-        "SandboxManager::callerMayReceiveHostSecrets()" and @ref sandbox_ambient_host_data); code restricted from
-        external information and sandboxed code get \c PERMISSION-DENIED, unless the host grants them with a policy
-        barrier or a system-policy capability (qore#6844)
+        "SandboxManager::callerMayReceiveHostSecrets()" and @ref sandbox_ambient_host_data) and for trusted code that
+        only sandboxes that allow uncontrolled APIs govern at the enforcement level
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" (see @ref sqlutil_sandbox_connection_host_secrets); code
+        restricted from external information, code that a restricting sandbox governs, tenants and code that a sandbox
+        at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs get
+        \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy capability
+        (qore#6844, qore#9385)
 
         @warning the datasource that the resolver returns is the choice of the code that registered it, also when
         sandboxed code restores the data (see @ref sandbox_raw_datasources): the resolver must be authoritative for
@@ -9954,7 +9999,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # data with no credentials: the credential resolver gives them, also when a deserializer is registered
             check_caller_database();
             # the credentials that the host's resolver gives are the host's secrets (qore#6844)
-            if (!SandboxManager::callerMayReceiveHostSecrets()) {
+            if (!sqlutil_caller_may_get_host_datasource()) {
                 throw "PERMISSION-DENIED", sprintf("the credentials of datasource %s that the host's credential "
                     "resolver gives are not available to the calling code; deserialize the data with a datasource "
                     "that the host provides", mask_datasource(dsh.ds_masked, SqlUtilMaskOptions));
@@ -9972,7 +10017,7 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             sqlutil_check_connection_callback_code(deserializer, "datasource deserializer");
             # the datasource that the host's deserializer gives holds the host's credentials, as the credentials that
             # the host's resolver gives do (qore#9385)
-            if (!SandboxManager::callerMayReceiveHostSecrets()) {
+            if (!sqlutil_caller_may_get_host_datasource()) {
                 throw "PERMISSION-DENIED", sprintf("the datasource of type %s that the host's datasource deserializer "
                     "gives is not available to the calling code; deserialize the data with a datasource that the host "
                     "provides", DataProvider::AbstractDataProvider::getErrorName(type));
@@ -10020,12 +10065,13 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             # the serializer gets the datasource: never if its code is restricted (qore#9385)
             sqlutil_check_connection_callback_code(serializer, "datasource serializer");
             # the host's serializer applies to every object of the process and can write what the host adds (its
-            # credentials, for example) in the data that the caller gets: code that may not receive the host's secrets
-            # or that is restricted from database access does not serialize an object of its own with it, also on a
-            # datasource that it opened itself; an object that other code created and lent it (a table of the host,
-            # for example) is serialized for it, as everything that the object holds is the borrower's (qore#9385).
-            # An object whose owner or caller is unknown is the caller's own (fails closed)
-            if ((SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets())
+            # credentials, for example) in the data that the caller gets: code that may not get the host's datasource
+            # (sqlutil_caller_may_get_host_datasource()) or that is restricted from database access does not serialize
+            # an object of its own with it, also on a datasource that it opened itself; an object that other code
+            # created and lent it (a table of the host, for example) is serialized for it, as everything that the
+            # object holds is the borrower's (qore#9385).  An object whose owner or caller is unknown is the caller's
+            # own (fails closed)
+            if ((SandboxManager::isCallerRestricted(DOM_DATABASE) || !sqlutil_caller_may_get_host_datasource())
                 && !sqlutil_object_lent_to_caller(creator)) {
                 throw "PERMISSION-DENIED", sprintf("the data that the host's datasource serializer gives for a "
                     "datasource of type %s is not available to the calling code: the serializer that the host "
@@ -10451,6 +10497,24 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
             return False;
         }
         return SandboxManager::callerMayReceiveHostSecrets() || !SandboxManager::isTenantIsolated();
+    }
+
+    # returns True if the calling code may get a datasource, or the credentials of one, that a callback of the host
+    # gives or reads (the host's datasource serializer, deserializer and credential resolver), which hold the host's
+    # credentials (qore#9385):
+    # - code that may receive the host's secrets (SandboxManager::callerMayReceiveHostSecrets(), also where the host
+    #   grants it with a policy barrier or a system-policy capability)
+    # - or trusted code that may take the connection of an object that it does not own
+    #   (sqlutil_caller_may_take_unowned_connection()) and that no sandbox restricts (SandboxManager::isRestricted():
+    #   a sandbox that refuses uncontrolled APIs, at any level, fails closed): code that only sandboxes that allow
+    #   uncontrolled APIs govern at the level QSEL_CODE_SAFETY, which a host attaches to its own trusted Programs and
+    #   which can reach everything that this rule protects in Java or Python; such a Program restores the host's own
+    #   tables with the host's deserializer, as code with no sandbox does
+    # Code restricted from external information (PO_NO_EXTERNAL_INFO, PO_LOCKDOWN), tenants and code that a sandbox
+    # at the level QSEL_TENANT_ISOLATION governs, also one that restricts nothing, get nothing unless the host grants it
+    bool sub sqlutil_caller_may_get_host_datasource() {
+        return SandboxManager::callerMayReceiveHostSecrets()
+            || (!SandboxManager::isRestricted() && sqlutil_caller_may_take_unowned_connection());
     }
 
     #! Refuses a process-wide registration of a callback that the library hands connections to, to code that may not take the connection of an object that it does not own (for the library)

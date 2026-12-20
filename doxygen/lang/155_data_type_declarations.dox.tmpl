@@ -1005,12 +1005,11 @@ timeout sub foo(timeout to = 1250ms) {
 }
     @endcode
 
-    @note Assigned variables of this type return integers where a single unit equals one millisecond; when an integer
-    is converted to a date/time value, it is converted with a single unit equalling one second, therefore unexpected
-    values can result when performing arithmetic operations with these values.  %Qore handles simple addition and
-    subtraction correctly with mixed date/time values and timeout variables when the variable is used directly in the
-    operation, but other operations will most likely not produce the expected results.  It's recommended to avoid doing
-    direct arithmetic with timeout values for this reason.
+    @note When the right operand of <tt>+</tt>, <tt>-</tt>, <tt>+=</tt> or <tt>-=</tt> has the declared
+    type \c timeout or \c *timeout, an absolute or relative date on the left uses its value in milliseconds.
+    For example, with <tt>timeout t = 1500;</tt>, <tt>d += t</tt> advances the date by 1.5 seconds.
+    An ordinary integer counts seconds. Storing the timeout in an \c int or using an expression that returns
+    an \c int loses the millisecond unit.
 
     <hr>
     @section base64binary_type base64binary
@@ -1712,12 +1711,8 @@ sub foo(*timeout c) {
 }
     @endcode
 
-    @note Assigned variables of this type return integers where a single unit equals one millisecond; when an integer
-    is converted to a date/time value, it is converted with a single unit equalling one second, therefore unexpected
-    values can result when performing arithmetic operations with these values.  %Qore handles simple addition and
-    subtraction correctly with mixed date/time values and timeout variables when the variable is used directly in the
-    operation, but other operations will most likely not produce the expected results.  It's recommended to avoid doing
-    direct arithmetic with timeout values for this reason.
+    @note A \c *timeout value uses the same units as a @ref timeout_type "timeout" in date arithmetic.
+    Adding or subtracting @ref nothing "NOTHING" leaves the date unchanged.
 
     <hr>
     @section reference_or_nothing_type *reference

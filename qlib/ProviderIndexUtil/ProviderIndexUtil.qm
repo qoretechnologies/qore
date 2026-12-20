@@ -41,7 +41,7 @@
 %requires reflection
 
 module ProviderIndexUtil {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for indexing data providers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -280,6 +280,17 @@ if (inspection.diagnostics.truncated) {
     read external information (see @ref providerindexutil_external_info); Qorus and other consumers filter the
     records further by the apps and actions that their user may see.
 
+    During provider discovery, a lookup that catches a module load error reports \c module-load-failed.
+    Optional probes logged at debug level are omitted. A module load that blocks discovery is already reported
+    as \c discovery-failed. Catalog cache and restore errors report \c catalog-metadata-failed. Failures to
+    derive action options or their request type report \c action-options-failed or \c request-type-failed.
+    These records carry no provider name, request data, options, or exception text.
+
+    The \c action-output-failed and \c action-registration-failed records describe failed attempts to resolve
+    an output type or register a framework action. If the failure remains when the index is published, its
+    \c failuremap can also contain the same app and action (\c action-unavailable). Count unavailable actions
+    from that map once. A successful retry can leave a diagnostic without an unavailable action.
+
     What is reported while the index that a process uses is read for the first time, which any lookup can do first,
     goes to the inspection of the thread that made that lookup.
 
@@ -287,6 +298,10 @@ if (inspection.diagnostics.truncated) {
 */
 /** @page providerindexutil_relnotes Release Notes
 
+
+    @section providerindexutil_v1_6 ProviderIndexUtil v1.6
+    - Added @ref ProviderIndexUtil::ProviderIndexDiagnosticReason codes for catalog metadata, request type, action
+      options, action output and registration failures during provider discovery (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
 
     @section providerindexutil_v1_5 ProviderIndexUtil v1.5
     - the configured index directory is read from the environment when the module is loaded (and set with

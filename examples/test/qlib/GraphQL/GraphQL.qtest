@@ -128,6 +128,8 @@ class GraphQLTest inherits QUnit::Test {
     }
 
     parseTest() {
+        assertEq("1.0", GraphQLValue::printAst(<GraphQLFloatValue>{"kind": NK_FLOAT, "value": 1.0}));
+        assertEq("1.5", GraphQLValue::printAst(<GraphQLFloatValue>{"kind": NK_FLOAT, "value": 1.5}));
         # lexer
         list<hash<GraphQLToken>> toks = GraphQLLexer::tokenize("{ hero { name } }");
         assertEq(GraphQLLexer::TK_BRACE_L, toks[0].kind);

@@ -1,0 +1,157 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that the multipart uploads of the ElevenLabsDataProvider module write their part headers from checked and
+# escaped values: a field name or filename cannot add a part header or a parameter (qore#9094)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires ElevenLabsDataProvider
+
+%exec-class ElevenLabsMultipartHeadersTest
+
+#! A local ElevenLabs API server that records the requests it receives
+class MultipartRecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests += {
+            "path": hdr.path,
+            "content-type": hdr."content-type",
+            "body": binary(body ?? binary()),
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": make_json({"voice_id": "v1", "text": "hello", "language_code": "en"}),
+            "hdr": {"Content-Type": MimeTypeJson},
+        };
+    }
+}
+
+#! Gives the multipart upload directly fields and a filename that the request types would not give
+class MultipartUploadProvider inherits ElevenLabsCreateVoiceDataProvider {
+    constructor(RestClientIo rest) : ElevenLabsCreateVoiceDataProvider(rest) {
+    }
+
+    hash<auto> upload(hash<auto> fields, string filename = "audio.mp3") {
+        return doMultipartPost("v1/voices/add", fields, filename);
+    }
+}
+
+public class ElevenLabsMultipartHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MultipartRecordingHandler handler();
+        RestClientIo rest;
+    }
+
+    constructor() : Test("ElevenLabsMultipartHeadersTest", "1.0") {
+        addTestCase("parts", \partsTest());
+        addTestCase("escaped names", \escapedNamesTest());
+        addTestCase("refused line breaks", \refusedLineBreakTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("elevenlabs", "", NOTHING, handler);
+        server.setDefaultHandler("elevenlabs", handler);
+        rest = new RestClientIo({"url": "http://127.0.0.1:" + port, "data": "json"});
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Returns the parts of the last request received
+    private list<hash<FormDataMessageInfo>> getLastParts() {
+        return MultiPartFormDataMessage::parseMessageParts(handler.requests.last()."content-type",
+            handler.requests.last().body);
+    }
+
+    #! Every kind of field is sent as a part of its own
+    partsTest() {
+        handler.requests = ();
+        ElevenLabsCreateVoiceDataProvider prov(rest);
+        prov.doRequest({
+            "name": "My \"Voice\"",
+            "files": (<0102>, <0304>),
+            "labels": {"accent": "british"},
+        });
+        assertEq(1, handler.requests.size());
+        list<hash<FormDataMessageInfo>> parts = getLastParts();
+        assertEq(("name", "files", "files", "labels"), (map $1.name, parts));
+        assertEq("My \"Voice\"", parts[0].body.toString());
+        assertEq(("file0", "file1"), (map $1.filename, parts[1..2]));
+        assertEq(<0102>, binary(parts[1].body));
+        assertEq(<0304>, binary(parts[2].body));
+        assertEq(MimeTypeOctetStream, parts[1].hdr."content-type");
+        assertEq({"accent": "british"}, parse_json(parts[3].body.toString()));
+        assertEq(MimeTypeJson, parts[3].hdr."content-type" =~ x/^([^;]*)/[0]);
+
+        # a binary field is sent with the filename given
+        handler.requests = ();
+        ElevenLabsSpeechToTextDataProvider stt(rest);
+        stt.doRequest({"audio": <0506>, "model_id": "scribe_v2"});
+        parts = getLastParts();
+        hash<string, hash<FormDataMessageInfo>> by_name = map {$1.name: $1}, parts;
+        assertEq("audio.mp3", by_name.file.filename);
+        assertEq(<0506>, binary(by_name.file.body));
+        assertEq("scribe_v2", by_name.model_id.body.toString());
+    }
+
+    #! A field name or filename with a double quote is sent as one escaped quoted-string parameter
+    escapedNamesTest() {
+        handler.requests = ();
+        MultipartUploadProvider prov(rest);
+        string field = "x\"; name=\"name";
+        string filename = "a.mp3\"; filename=\"evil.exe";
+        prov.upload({"name": "voice", field: "text", "audio": <01>}, filename);
+        list<hash<FormDataMessageInfo>> parts = getLastParts();
+        assertEq(("name", field, "audio"), (map $1.name, parts));
+        assertEq("text", parts[1].body.toString());
+        assertEq(filename, parts[2].filename);
+        foreach hash<FormDataMessageInfo> part in (parts) {
+            hash<MimeHeaderValueInfo> cd = mime_parse_header_value(part.hdr."content-disposition");
+            assertEq($# == 2 ? ("name", "filename") : ("name",), keys cd.params);
+        }
+    }
+
+    #! A field name or filename with a CR, LF or NUL character is refused, and nothing is sent
+    refusedLineBreakTest() {
+        handler.requests = ();
+        MultipartUploadProvider prov(rest);
+        foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "x" + chr(0) + "y") {
+            assertThrows("PART-ERROR", \prov.upload(), ({"audio": <01>}, "a.mp3" + bad));
+            # a hash key cannot contain a NUL character
+            if (bad =~ /\x00/) {
+                continue;
+            }
+            # a field of each kind with the name
+            assertThrows("PART-ERROR", \prov.upload(), ({"x" + bad: "text"},));
+            assertThrows("PART-ERROR", \prov.upload(), ({"x" + bad: {"a": 1}},));
+            assertThrows("PART-ERROR", \prov.upload(), ({"x" + bad: <01>},));
+            assertThrows("PART-ERROR", \prov.upload(), ({"x" + bad: (<01>,)},));
+        }
+        # the end of the part header block in the name: text before the field value
+        assertThrows("PART-ERROR", \prov.upload(), ({"x\"\r\n\r\ninjected": "text"},));
+        assertEq(0, handler.requests.size());
+    }
+}

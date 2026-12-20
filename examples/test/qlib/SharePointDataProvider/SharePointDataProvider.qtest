@@ -405,21 +405,20 @@ public class SharePointDataProviderTest inherits QUnit::Test {
             (new OneDriveRestConnection(config + {"name": "od-def"})).getDefaultUrl(),
             "the canonical URL dispatches on the connection class");
 
-        # OneDrive still corrects a URL that is not its own
+        # OneDrive also keeps an explicit gateway.
         hash<auto> od_persisted;
         OneDriveRestConnection od_upd("od-upd", "test", "onedrive://elsewhere", {}, config.opts);
         od_upd.setUpdateOptionsCode(sub (hash<auto> update) {
             od_persisted = update;
         });
-        assertEq("onedrive://graph.microsoft.com", od_persisted.url,
-            "OneDrive still normalizes a URL that is not its canonical one");
+        assertNothing(od_persisted.url);
 
-        # OneDrive still normalizes anything else to its own canonical URL
+        # OneDrive restores its scheme on the shared default host and preserves a custom host.
         hash<auto> od_config = config + {"name": "od-stored"};
         assertEq("onedrive://graph.microsoft.com",
             (new OneDriveRestConnection(od_config + {"url": "https://graph.microsoft.com"})).getUrl(),
             "OneDrive normalization is unchanged");
-        assertEq("onedrive://graph.microsoft.com",
+        assertEq("onedrive://elsewhere",
             (new OneDriveRestConnection(od_config + {"url": "onedrive://elsewhere"})).getUrl());
 
         # resolving the profile must not disturb OneDrive, which is the default

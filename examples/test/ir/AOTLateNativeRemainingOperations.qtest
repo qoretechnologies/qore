@@ -47,7 +47,7 @@ list<*int> sub remainingOptionalPair(*int value) {
 }
 
 string sub remainingOperationsAnchor() {
-    return sprintf(\"%d:%g:%d\", int(remainingIntPair(1)[0]),
+    return sprintf(\"%d:%y:%d\", int(remainingIntPair(1)[0]),
         float(remainingFloatPair(1.0)[0]), int(remainingOptionalPair(1)[0]));
 }
 ";
@@ -74,7 +74,7 @@ string sub nanCmpResult() {
 }
 
 string sub divModResults(int value, float fvalue) {
-    return sprintf(\"%d:%d:%g\", remainingIntPair(value)[0] / 3,
+    return sprintf(\"%d:%d:%y\", remainingIntPair(value)[0] / 3,
         remainingIntPair(value)[1] % 5, remainingFloatPair(fvalue)[0] / 2.0);
 }
 
@@ -125,7 +125,7 @@ int sub negativeShift(int value) {
 }
 
 string sub unaryResults(int value, float fvalue) {
-    return sprintf(\"%d:%d:%g:%g\", +remainingIntPair(value)[0],
+    return sprintf(\"%d:%d:%y:%y\", +remainingIntPair(value)[0],
         -remainingIntPair(value)[1], +remainingFloatPair(fvalue)[0],
         -remainingFloatPair(fvalue)[1]);
 }
@@ -147,7 +147,7 @@ string sub compoundResults(int value, float fvalue) {
     float_value -= 0.5;
     float_value *= 2.0;
     float_value /= 4.0;
-    return sprintf(\"%d:%g\", ivalue, float_value);
+    return sprintf(\"%d:%y\", ivalue, float_value);
 }
 
 string sub dynamicCompoundResults(int value, int divisor, int count) {

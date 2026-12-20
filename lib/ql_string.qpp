@@ -1008,6 +1008,10 @@ hashdecl Qore::UnicodeByteOrderInfo {
     For floating-point arguments, a precision specifier may be given by including a period "." and another digit
     string, which indicates the number of digits to appear after the decimal point.
 
+    Floating-point conversions use the requested format without adding a trailing \c .0. For example,
+    <tt>sprintf("%.0f", 91.67)</tt> returns \c "92" and <tt>sprintf("%g", 42.0)</tt> returns \c "42".
+    Use \c "%s" for the ordinary string representation of a float, such as \c "42.0".
+
     The field width and the precision of the \c s, \c w, \c p, \c d, \c o, \c x, \c X and floating-point
     conversions are at most 2147482623: a larger one raises a \c SPRINTF-ERROR exception, as does a conversion of an
     @ref number "arbitrary-precision number" whose output would be longer than 2147483647 characters (a number with a

@@ -569,7 +569,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         try {
             return messageSendIntern(cx, params);
         } catch (hash<ExceptionInfo> ex) {
-            error("Error in message/send: %s: %s", ex.err, ex.desc);
+            error("Error in message/send: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             return makeJsonRpcError(A2A_ERR_INVALID_ARGUMENT, sprintf("%s: %s", ex.err, ex.desc));
         }
     }
@@ -642,7 +642,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                 if (ex.err == "A2A-CONFLICT") {
                     # Task already in terminal state - ignore
                 } else {
-                    error("Message handler error: %s: %s", ex.err, ex.desc);
+                    error("Message handler error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                     # Only fail if not already in a terminal state
                     try {
                         updateTaskState(task_id, A2aTaskState::Failed, {
@@ -686,7 +686,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         try {
             return messageStreamIntern(cx, params);
         } catch (hash<ExceptionInfo> ex) {
-            error("Error in message/stream: %s: %s", ex.err, ex.desc);
+            error("Error in message/stream: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             return makeJsonRpcError(A2A_ERR_INVALID_ARGUMENT, sprintf("%s: %s", ex.err, ex.desc));
         }
     }
@@ -800,7 +800,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
 
             updateTaskState(task_id, A2aTaskState::Completed, response);
         } catch (hash<ExceptionInfo> ex) {
-            error("Stream message handler error: %s: %s", ex.err, ex.desc);
+            error("Stream message handler error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             try {
                 updateTaskState(task_id, A2aTaskState::Failed, {
                     "role": "agent",
@@ -1112,7 +1112,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             }
             queue.push(formatSseEvent(task_id, "TaskStatusUpdateEvent", final_status, version));
         } catch (hash<ExceptionInfo> ex) {
-            error("Stream handler error: %s: %s", ex.err, ex.desc);
+            error("Stream handler error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             try {
                 updateTaskState(task_id, A2aTaskState::Failed, {
                     "role": "agent",
@@ -1158,7 +1158,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                     updateTaskState(task_id, A2aTaskState::Completed, response);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                error("Sync handler error in stream POST: %s: %s", ex.err, ex.desc);
+                error("Sync handler error in stream POST: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                 try {
                     updateTaskState(task_id, A2aTaskState::Failed, {
                         "role": "agent",
@@ -1514,9 +1514,10 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
                 # the error is logged and the other webhooks are still notified
                 if (url_parsed) {
                     error("Push notification delivery failed for task %y to %y: %s: %s",
-                        task_id, get_masked_url(config.url), ex.err, ex.desc);
+                        task_id, get_masked_url(config.url), ex.err, log_get_masked_exception_desc(ex));
                 } else {
-                    error("Push notification delivery failed for task %y: %s: %s", task_id, ex.err, ex.desc);
+                    error("Push notification delivery failed for task %y: %s: %s", task_id, ex.err,
+                        log_get_masked_exception_desc(ex));
                 }
             }
         }
@@ -1582,7 +1583,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             try {
                 conn.sendEvent(task_id, event_type, event_data);
             } catch (hash<ExceptionInfo> ex) {
-                error("SSE notification failed: %s: %s", ex.err, ex.desc);
+                error("SSE notification failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -1652,7 +1653,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     private registerNewConnectionIntern(string cid, ServerSentEventConnection conn) {
         ServerSentEventHandler::registerNewConnectionIntern(cid, conn);
         A2aServerConnection a2a_conn = cast<A2aServerConnection>(conn);
-        smap{a2a_conn.getSession()}.ssemap{conn.uniqueHash()} = a2a_conn;
+        smap{a2a_conn.getSession()}.ssemap{get_object_unique_hash(conn)} = a2a_conn;
     }
 
     #! Sets up JSON-RPC method dispatch for both v0.3 and v1.0 method names

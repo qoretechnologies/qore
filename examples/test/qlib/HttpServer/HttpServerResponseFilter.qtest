@@ -481,6 +481,28 @@ class TenantSocketHandler inherits AbstractHttpRequestHandler {
                     results.push(ex.err + ': ' + ex.desc);
                 }
                 return <HttpResponseInfo>{'code': 200, 'reply_sent': True};
+            # the header of a streamed response on the request's HTTP/2 or HTTP/3 stream before the filter is set,
+            # its data after; then the handler returns reply_sent, raises the error of the refusal or returns a
+            # response (path[2])
+            case 'midstream': {
+                tenant_send(s, hi, hi.http3 ? 'submitQuicResponseStreaming' : 'submitHttp2StreamingResponseHeaders');
+                entered.dec();
+                go.waitForZero(30s);
+                try {
+                    tenant_send(s, hi, hi.http3 ? 'submitQuicStreamData' : 'sendHttp2StreamData');
+                    results.push('sent');
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ': ' + ex.desc);
+                    if (path[2] == 'raise') {
+                        rethrow;
+                    }
+                }
+                if (path[2] == 'code') {
+                    return <HttpResponseInfo>{'code': 200, 'body': 'TENANT-SECRET-returned',
+                        'hdr': {'Content-Type': 'text/plain'}};
+                }
+                return <HttpResponseInfo>{'code': 200, 'reply_sent': True, 'streaming': True};
+            }
             # an HTTP/2 push promise and the header of the promised stream's response before the server has a filter;
             # then an event stream, and once it was handed over (go2), the data of the promised stream
             case 'pushlate': {
@@ -803,6 +825,8 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             \testInlineRace());
         addTestCase("a filter set while a tenant's handler sends its response refuses the rest of it",
             \testTenantSocketMidResponse());
+        addTestCase("a filter set while a tenant's handler streams on HTTP/2 or HTTP/3 resets its stream",
+            \testTenantStreamMidResponse());
         addTestCase("reply_sent of a tenant's handler whose send was refused gets an error response",
             \testTenantFakeReplySent());
         addTestCase("a tenant's event stream and WebSocket connection that the filter accepts are sent",
@@ -1740,6 +1764,54 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             assertEq(299, r.code, label + ": the header that was sent before the filter");
             assertEq(-1, r.body.find("SECRET"), label + ": no body of the tenant after the filter was set");
             hs.setResponseFilter();
+        }
+    }
+
+    #! a tenant's handler that started the streamed response of its HTTP/2 or HTTP/3 stream before the server had a
+    #! filter cannot end it once its later send is refused, and the server cannot send another response on the
+    #! stream: the stream is reset, whether the handler returns reply_sent, raises the error of the refusal or returns
+    #! a response, so that the client gets an error instead of a stream that is never ended (qore#9253)
+    testTenantStreamMidResponse() {
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tsmid-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            handler.results = new Queue();
+            hs.setDefaultHandler("tenant", handler);
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            on_exit mgr.closeAll();
+
+            foreach string end in ("reply", "raise", "code") {
+                string label = proto + " " + end;
+                handler.entered = new Counter(1);
+                handler.go = new Counter(1);
+                on_exit if (handler.go.getCount()) {
+                    handler.go.dec();
+                }
+                Queue res();
+                background sub () {
+                    try {
+                        hash<auto> r = mgr.request(t.url, "GET", "/midstream/" + end, {"Accept": "*/*"});
+                        res.push({"code": r.status_code, "body": bodyStr(r.body)});
+                    } catch (hash<ExceptionInfo> ex) {
+                        res.push({"code": -1, "body": ex.err + ": " + ex.desc});
+                    }
+                }();
+                assertEq(0, handler.entered.waitForZero(Timeout), label + ": the header is sent");
+                hs.setResponseFilter(refuseAll());
+                on_exit hs.setResponseFilter();
+                handler.go.dec();
+                assertRegex("^HTTP[23]-HANDLER-SOCKET-ERROR: Socket::[A-Za-z0-9]+\\(\\): the server has a response "
+                    "filter", handler.results.get(Timeout), label + ": the send is refused");
+                hash<auto> r = res.get(Timeout);
+                assertEq(-1, r.code, label + ": the request fails");
+                assertEq(-1, r.body.find("HTTPCLIENT-TIMEOUT"), label + ": the request fails with the reset of its "
+                    "stream: " + r.body);
+                assertEq(-1, r.body.find("SECRET"), label + ": nothing of the tenant after the filter was set");
+            }
         }
     }
 

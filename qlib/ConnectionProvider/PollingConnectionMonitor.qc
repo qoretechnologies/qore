@@ -518,7 +518,7 @@ if (!info.complete) {
                 scope.cancel("the polling connection monitor cancelled the ping before its I/O");
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::WARN, "cannot cancel the start of a ping in TID %d; it ends by the ping timeout: "
-                    "%s: %s", scope.getThreadId(), ex.err, ex.desc);
+                    "%s: %s", scope.getThreadId(), ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -841,7 +841,7 @@ if (!info.complete) {
             }
             # the monitor lock is held: emitted when it is released
             deferLog(LoggerLevel::DEBUG, sprintf("ping of connection %y not scheduled at the end of the process: %s: "
-                "%s", name, ex.err, ex.desc));
+                "%s", name, ex.err, log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -1241,7 +1241,7 @@ if (!info.complete) {
                 cache{name}.ping_active = False;
                 releasePollOperation(name);
                 deferLog(LoggerLevel::INFO, sprintf("%y: the ping ended without a result: %s: %s", name, ex.err,
-                    ex.desc));
+                    log_get_masked_exception_desc(ex)));
                 if (active) {
                     scheduleNextPing(name, ping_repeat);
                 }
@@ -1358,7 +1358,7 @@ if (!info.complete) {
         } catch (hash<ExceptionInfo> pex) {
             if (pex.err == "PERMISSION-DENIED") {
                 deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on start failure: %s: %s",
-                    name, pex.err, pex.desc));
+                    name, pex.err, log_get_masked_exception_desc(pex)));
             } else {
                 rethrow;
             }
@@ -1378,7 +1378,7 @@ if (!info.complete) {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PERMISSION-DENIED") {
                 deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s: %s",
-                    name, ex.err, ex.desc));
+                    name, ex.err, log_get_masked_exception_desc(ex)));
             } else {
                 rethrow;
             }
@@ -1399,7 +1399,7 @@ if (!info.complete) {
         } catch (hash<ExceptionInfo> pex) {
             if (pex.err == "PERMISSION-DENIED") {
                 deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s: %s",
-                    name, pex.err, pex.desc));
+                    name, pex.err, log_get_masked_exception_desc(pex)));
             } else {
                 rethrow;
             }
@@ -1442,7 +1442,7 @@ if (!info.complete) {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PERMISSION-DENIED") {
                 deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on timeout: %s: %s",
-                    name, ex.err, ex.desc));
+                    name, ex.err, log_get_masked_exception_desc(ex)));
             } else {
                 rethrow;
             }

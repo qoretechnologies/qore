@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires DataProvider
@@ -729,11 +729,16 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description,
             string url = SendCloudRestClientBase::DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                SendCloudRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes, options) {
     }
 
     #! creates the SendCloudRestConnection object
@@ -767,7 +772,9 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
             version = SendCloudRestClientBase::DefaultApiVersion;
         }
         return config + {
-            "url": sprintf("sendcloudrest://%s/api/%s", SendCloudRestClientBase::DefaultHost, version),
+            "url": RestConnection::selectEndpointUrl(config.url, sprintf("sendcloudrest://%s/api/%s",
+                SendCloudRestClientBase::DefaultHost, version), (SendCloudRestClientBase::DefaultConnectionUrl,),
+                config.name),
         };
     }
 
@@ -850,11 +857,13 @@ public class SendCloudRestConnection inherits RestClient::RestConnection {
             }
             string expected_url = sprintf("sendcloudrest://%s/api/%s",
                 SendCloudRestClientBase::DefaultHost, version);
-            if (url != expected_url) {
+            string selected_url = RestConnection::selectEndpointUrl(url, expected_url,
+                (SendCloudRestClientBase::DefaultConnectionUrl,), getName());
+            if (url != selected_url) {
                 # NOTE: do not update the URL or real URL values here, or the external update will fail, because it
                 # will believe that no changes are necessary
                 doUpdateOptions(self, {
-                    "url": expected_url,
+                    "url": selected_url,
                 });
             }
         }

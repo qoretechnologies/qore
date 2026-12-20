@@ -148,7 +148,7 @@ public namespace Schema {
             try {
                 schema.getDatabase().tryExecRaw(str);
             } catch (hash<ExceptionInfo> ex) {
-                schema.log("%s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+                schema.log("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 ++error_count;
             }
         }

@@ -147,7 +147,8 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
                 return response[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getExampleEventDataImpl: error fetching example data: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getExampleEventDataImpl: error fetching example data: %s",
+                log_get_masked_exception_desc(ex));
         }
         return getFakeExampleData();
     }

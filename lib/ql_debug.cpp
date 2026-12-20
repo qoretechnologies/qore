@@ -88,6 +88,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include "qore/intern/QC_Counter.h"
 #include "qore/intern/QC_CancellationScope.h"
 #include "qore/intern/AbstractIteratorHelper.h"
@@ -2414,6 +2415,110 @@ static QoreValue f_dbg_quiescent_wait_depth(const QoreListNode* params, RuntimeC
 #else
     return -1;
 #endif
+}
+
+//! Arms a hold of the retirement or free of declarations at a point for a thread, once (issue #8442)
+/** The points (QoreTypeRetirementHoldPoint): 0: a retirement after the declaration was marked retired, before its
+    purge; 1: after its purge, before its derived types are orphaned; 2: after they are orphaned, before the
+    declarations that they name are recorded; 3: the orphaning of derived types from declarations whose retirement
+    took its record, before it orphans them; 4: a free of retired declarations after it read its candidates, before
+    it reads the epochs of the threads; 5: the hand-off of derived types made immortal after it orphaned them, before
+    it records them; 6: the hand-off at its start, before it publishes its epoch.  \a tid 0 holds any thread.
+    Returns false for an unknown point.
+*/
+static QoreValue f_dbg_type_retirement_hold_arm(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_type_dbg_retirement_hold_arm(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        static_cast<int>(HARD_QORE_VALUE_INT(params, 1)));
+#else
+    return false;
+#endif
+}
+
+//! Waits until a thread is held at a point armed by dbg_type_retirement_hold_arm(); returns false on timeout
+//! (issue #8442)
+/** The calling thread is not quiescent: it holds the free of retired declarations back, and runs no free when the
+    wait ends, which could do what the held thread is held in
+*/
+static QoreValue f_dbg_type_retirement_hold_wait(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_type_dbg_retirement_hold_wait(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        HARD_QORE_VALUE_INT(params, 1));
+#else
+    return false;
+#endif
+}
+
+//! Releases the thread held at a point and disarms it; with a timeout > 0, waits until the thread completed what the
+//! point guards (point 4: the free returned), and returns false on timeout (issue #8442)
+/** With a timeout, the calling thread is quiescent from before the release until the wait ends: it does not hold the
+    free back; without one, it is not quiescent and runs no free, which could do what the released thread does
+*/
+static QoreValue f_dbg_type_retirement_hold_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    int64 done_timeout_ms = HARD_QORE_VALUE_INT(params, 1);
+    std::optional<QoreTypeQuiescentWaitHelper> qwh;
+    if (done_timeout_ms > 0) {
+        qwh.emplace();
+    }
+    return qore_type_dbg_retirement_hold_release(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)),
+        done_timeout_ms);
+#else
+    return false;
+#endif
+}
+
+//! Sets whether the declarations that a Program makes from now on are mortal bases of derived types (issue #8442)
+/** With False, the derived types built on them are kept until library cleanup and orphaned when they are retired, as
+    those of a Program that an embedder creates without Program::constructor()
+*/
+static QoreValue f_dbg_program_set_deletable_decls(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    const QoreObject* obj = get_hard_value_param(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    qore_program_private::get(**pgm)->deletable_decls.store(get_hard_value_param(params, 1).getAsBool(),
+        std::memory_order_release);
+#endif
+    return QoreValue();
+}
+
+//! Deletes an object with the calling thread quiescent, as a thread outside Qore code does (issue #8442)
+/** A Program deleted so retires its declarations in a thread that has no published type epoch
+*/
+static QoreValue f_dbg_type_delete_quiescent(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreObject* obj = const_cast<QoreObject*>(get_hard_value_param(params, 0).get<const QoreObject>());
+    QoreDbgNoTypeEpochHelper no_epoch;
+    obj->doDelete(xsink);
+#endif
+    return QoreValue();
+}
+
+//! Returns, for each class, hashdecl and enum spec of the value's type and of the element types of its complex specs
+//! (one level), whether it names a tombstone (issue #8442)
+/** The declarations are compared, not read: a spec that names neither a tombstone nor a live declaration is found
+    without reading freed memory.  The element types must be derived types (ex: the union of list<union<A, B>>)
+*/
+static QoreValue f_dbg_type_decl_spec_tombstones(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> l(new QoreListNode(boolTypeInfo), xsink);
+#ifdef DEBUG
+    std::vector<bool> tombs;
+    qore_type_dbg_decl_spec_tombstones(get_param_value(params, 0).getFullTypeInfo(), tombs);
+    for (bool t : tombs) {
+        l->push(t, xsink);
+    }
+#endif
+    return l.release();
 }
 
 //! Returns the number of frames of the calling thread that hold a type read through a derived type (issue #6419)
@@ -56509,6 +56614,8 @@ std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_sync_exec_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed{false};
+std::atomic<bool> qore_dbg_quic_client_sent_hold_armed{false};
+std::atomic<bool> qore_dbg_quic_client_output_hold_armed{false};
 std::atomic<int64_t> qore_dbg_h3_client_closed_sends{0};
 std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes{0};
 
@@ -56534,6 +56641,10 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::Http3PreFlush) {
             qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::QuicClientSent) {
+            qore_dbg_quic_client_sent_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::QuicClientOutput) {
+            qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -56677,6 +56788,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-session-ended": a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it
     records the error and marks the connection closed (the I/O thread, with no lock held; qore#9137);
+    \c "quic-client-sent": the QUIC client poll operation of an HTTP/3 client poll operation sent datagrams of its
+    batch and has not removed them from the batch yet (the thread that drives the operation, with the operation's poll
+    lock and the socket's lock held; qore#9552);
+    \c "quic-client-abort-lock": the abort() of the QUIC client poll operation of an HTTP/3 client poll operation is
+    about to take the lock that serializes it with the thread that drives the operation (the aborting thread, with no
+    lock held; qore#9552);
+    \c "quic-client-output": the QUIC client poll operation of an HTTP/3 client poll operation took its session to
+    report a completed response and has not read it yet (the thread that takes the output, after continuePoll(), with
+    no lock held; qore#9552);
     \c "h2-read-closed": an HTTP/2 client poll operation recorded the close of the connection and notified its
     pending streams (with a release Counter of 0, it only reports it; with another, it holds the I/O thread with no
     lock held, as described below; qore#9387);
@@ -56771,7 +56891,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
-    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the
+    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
+    \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
+    must be one; without one, the point holds the first thread that reaches it for any operation), the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
@@ -56915,6 +57037,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterSendWrite);
     } else if (!strcmp(name->c_str(), "h1-after-duplex-recv-armed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterDuplexRecvArmed);
+    } else if (!strcmp(name->c_str(), "quic-client-sent")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientSent);
+    } else if (!strcmp(name->c_str(), "quic-client-abort-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientAbortLock);
+    } else if (!strcmp(name->c_str(), "quic-client-output")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -56983,6 +57111,30 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
             return QoreValue();
         }
         h.target = *sock;
+    } else if (h.target && (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientSent)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientAbortLock)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput))) {
+        // the QUIC client poll operation knows its socket's private data; compared only
+        const void* sock_key = nullptr;
+        QoreObject* target_obj = const_cast<QoreObject*>(target.get<const QoreObject>());
+        if (target_obj->getClass()->getClass(CID_HTTP3CLIENTPOLLOPERATIONBASE)) {
+            PrivateDataRefHolder<Http3ClientPollOperationPriv> op(target_obj, CID_HTTP3CLIENTPOLLOPERATIONBASE,
+                xsink);
+            if (*op) {
+                sock_key = op->dbgSocketKey();
+            }
+        }
+        if (!sock_key) {
+            h.reached->deref(xsink);
+            h.release->deref(xsink);
+            h = DbgHttpHold();
+            if (!*xsink) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the target of point '%s' must be an "
+                    "Http3ClientPollOperationBase with a socket", name->c_str());
+            }
+            return QoreValue();
+        }
+        h.target = sock_key;
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
@@ -56994,6 +57146,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_h3_fast_read_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::Http3PreFlush)) {
         qore_dbg_h3_pre_flush_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientSent)) {
+        qore_dbg_quic_client_sent_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput)) {
+        qore_dbg_quic_client_output_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -57221,6 +57377,8 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_quic_client_sent_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h1_recv_hold_min_bytes.store(0, std::memory_order_release);
     return QoreValue();
 }
@@ -61617,6 +61775,22 @@ void init_debug_functions(QoreNamespace& qns) {
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_type_wait_entries", f_dbg_type_wait_entries, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_type_retirement_hold_arm", f_dbg_type_retirement_hold_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_type_retirement_hold_wait", f_dbg_type_retirement_hold_wait, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_type_retirement_hold_release", f_dbg_type_retirement_hold_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "done_timeout_ms");
+    qns.addBuiltinVariant("dbg_program_set_deletable_decls", f_dbg_program_set_deletable_decls, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", boolTypeInfo,
+        QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_type_delete_quiescent", f_dbg_type_delete_quiescent, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    qns.addBuiltinVariant("dbg_type_decl_spec_tombstones", f_dbg_type_decl_spec_tombstones, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, listTypeInfo, 1, autoTypeInfo, QORE_PARAM_NO_ARG, "value");
     qns.addBuiltinVariant("dbg_quiescent_wait_misuse", f_dbg_quiescent_wait_misuse, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "arm");
     qns.addBuiltinVariant("dbg_quiescent_wait_depth", f_dbg_quiescent_wait_depth, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

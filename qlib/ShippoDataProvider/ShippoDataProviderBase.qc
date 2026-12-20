@@ -304,7 +304,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCarrierAccounts: error fetching carrier accounts: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCarrierAccounts: error fetching carrier accounts: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -335,7 +336,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceShipments: error fetching shipments: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceShipments: error fetching shipments: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -362,7 +364,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceTransactions: error fetching transactions: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceTransactions: error fetching transactions: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -389,7 +392,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceOrders: error fetching orders: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceOrders: error fetching orders: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

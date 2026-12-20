@@ -375,6 +375,46 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   the lock (the tombstones are made under their own registry lock, which is taken before `ctl`), then the epoch is
   incremented and recorded for the derived types and, after `retireTypeOwner()`, for the declaration.  An epoch
   recorded is therefore always after the orphaning stores that it covers.
+- **A derived type whose named declarations are retired concurrently is orphaned from each of them** (issue #8442).
+  - A retirement publishes the thread's epoch before the purge and keeps it until its derived types are orphaned, and
+    marks the declaration's `retired_derived_naming` entry taken (`QoreTypeOwner::type_owner_naming_taken`, under
+    `ctl`).
+  - A pair (declaration, derived type) found afterwards is recorded in the entry unless it is taken; then the thread
+    that found it orphans the type from the declaration at once, within its epoch, and takes the declaration's epoch
+    again if it has one (`qore_record_named_decl()`, `qore_orphan_late_derived_types()`).  The purge, and the hand-off
+    of derived types made immortal (`qore_retire_immortal_derived_types()`, whose epoch spans from its read of the
+    retired bases to the end), both do so.  A pair of an unfreeable declaration is dropped (its pointers need no
+    orphaning), and each pair is processed once, so the orphaning ends.
+  - The hand-off also takes the epochs of the retired bases that it orphaned the types from again, after the
+    orphaning stores: once the types are unlinked, such a base can be an ordinary candidate of the same free, and a
+    thread that entered Qore code after its retirement can hold a pointer read before the orphaning.
+  - A retired derived type is unlinked from its bases when it is recorded (`qore_record_retired_derived_type()`, after
+    the record, so that a failed record leaves it linked).  The link kept its retired bases, and the type can still name
+    them until they are orphaned from it (by a late orphaning or a hand-off in another thread): the retired bases that
+    it is unlinked from take the recording's epoch, which the recording thread took under the lock after its own
+    epoch was published, so that it holds their free back until it has orphaned them.  The hand-off skips a type that
+    such a recording unlinked before it read its bases.
+  - A free compares a declaration's epoch with the one it read with its candidates, and leaves a declaration whose
+    epoch was taken again to a later scan (`qore_type_retirement_free()`); the free of a group skips a declaration
+    whose epoch was taken after the scan read the global epoch, or that a thread in Qore code has not passed
+    (`qore_free_derived_type_groups()`).
+  - A failed allocation after the entry was taken keeps every declaration that the types concerned name until library
+    cleanup (`QoreDerivedTypeOrphaner::keeper()`, which allocates nothing).  A hand-off whose allocation fails keeps
+    the bases of the types still linked and what those types name the same way and returns normally: the types stay
+    linked, and as their bases are unfreeable, they are not handed off again.  A type that is not linked anymore was
+    recorded, by a retirement of one of its bases or by the hand-off itself before the failure, and is left to that
+    record: its bases can have been freed, and are not read.  A live base made unfreeable so is not orphaned from the
+    types when it is retired later (its pairs are dropped): they keep naming it, which is safe as it is never freed
+    before library cleanup.  Only allocations fail there: the hand-off catches `std::bad_alloc` only.
+  - Debug hooks: `dbg_type_retirement_hold_arm()`, `dbg_type_retirement_hold_wait()` and
+    `dbg_type_retirement_hold_release()` hold a thread at a point of the retirement or free of declarations
+    (`QoreTypeRetirementHoldPoint`); `dbg_type_delete_quiescent()` deletes an object with the calling thread
+    quiescent; `dbg_type_retirement_fail_alloc_at()` makes an allocation of the retirement or free of declarations
+    fail at a point (`qore_retirement_alloc_point_e`), in the calling thread;
+    `dbg_program_set_deletable_decls()` makes a Program's declarations keep their derived types until
+    library cleanup, as those of a Program that an embedder creates; `dbg_type_decl_spec_tombstones()` tells whether
+    the specs of a type name tombstones (`examples/test/qore/classes/type-retirement-concurrent-naming.qtest`,
+    `type-retirement-unfreeable-naming.qtest`).
 
 ### Publishing the epoch
 

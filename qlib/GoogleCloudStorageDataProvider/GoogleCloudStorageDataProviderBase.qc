@@ -349,7 +349,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceBuckets: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceBuckets: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -559,7 +559,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         if (ex.err != "REST-RESPONSE-ERROR") {

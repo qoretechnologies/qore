@@ -154,7 +154,8 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceOrganizations: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceOrganizations: error: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -341,7 +342,7 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         if (ex.err != "REST-RESPONSE-ERROR") {

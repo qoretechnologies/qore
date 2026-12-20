@@ -37,7 +37,7 @@
 %requires(reexport) Util >= 3.0
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 %requires(reexport) ProviderIndexUtil
 %requires i18n
 
@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.25";
+    version = "3.24";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -68,8 +68,8 @@ module DataProvider {
 %ifndef NoXml
         extra += XmlExpressionImplementations;
 %endif
-        if (extra) {
-            AbstractDataProvider::ExtraExpressionImplementations = extra;
+        foreach hash<auto> i in (extra.pairIterator()) {
+            AbstractDataProvider::registerExpressionImplementation(i.key, i.value);
         }
 
         # register the data provider factory
@@ -2005,7 +2005,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_25 DataProvider v3.25
+    @section dataprovider_v3_24 DataProvider v3.24
     - registered factories and the types of the process-wide type cache are published to every %Program, and the
       type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
       them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
@@ -2023,6 +2023,27 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       that reaches what restricted code created, and the code of a sandboxed or restricted Program that a trusted
       initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
+      @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+    - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change
+      it, also code that sandboxed code calls, and its implementations are used for the expressions of every caller;
+      trusted code registers an implementation with
+      @ref DataProvider::AbstractDataProvider::registerExpressionImplementation()
+      "AbstractDataProvider::registerExpressionImplementation()" and reads them with
+      @ref DataProvider::AbstractDataProvider::getExtraExpressionImplementations()
+      "AbstractDataProvider::getExtraExpressionImplementations()", which refuse sandboxed code; any code gets the
+      descriptions of the expressions with @ref DataProvider::AbstractDataProvider::getExtraExpressionInfo()
+      "AbstractDataProvider::getExtraExpressionInfo()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9497">issue 9497</a>)
+    - @ref DataProvider::Observable "Observable" keys its observers, and the type descriptions, comparisons and soft
+      type conversions key the types they visit, by the identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by its \c uniqueHash() method, which the
+      class of an observer or a type can declare: an observer can no longer replace or remove the registration of
+      another, and a type can no longer pass for another one
+      (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+    - the errors that the data providers and pipelines log, and the records of the debug log of a pipeline, are
+      masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold
@@ -3266,9 +3287,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       serialization (\c make_yaml, \c parse_yaml, \c make_json, \c parse_json, \c make_xml,
       \c parse_xml)
     - added \c now() function returning current timestamp with microsecond precision
-    - added
-      @ref DataProvider::AbstractDataProvider::ExtraExpressionImplementations "ExtraExpressionImplementations" static member for module-conditional expression
-      registration (YAML, JSON, XML expressions registered when modules are available)
+    - added the \c ExtraExpressionImplementations static member (removed in @ref dataprovider_v3_24) for
+      module-conditional expression registration (YAML, JSON, XML expressions registered when modules are available)
     - added @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()"
       public function to retrieve all available expression metadata
     - added 60+ operator alias mappings for user-friendly expression names

@@ -486,13 +486,18 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
         @param body the request body, sent verbatim
         @param content_type the content type of \a body
         @param hdr any additional headers
+        @param retry_io @ref True to send the request again after a socket error; @ref False for a request that is
+        not idempotent, such as one that creates an object, as the server may have processed a request whose
+        connection was closed before the response arrived
 
         @return the REST response
 
-        @since OpenAiDataProvider 1.7
+        @since
+        - OpenAiDataProvider 1.7
+        - OpenAiDataProvider 1.8 the \c retry_io parameter
     */
     private hash<auto> doRestRawCommand(string method, string path, data body, string content_type,
-            *hash<auto> hdr) {
+            *hash<auto> hdr, bool retry_io = True) {
         hdr = (hdr ?? {}) + {"Content-Type": content_type};
         int retries = 0;
         while (True) {
@@ -503,7 +508,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                 }
                 return rest.restDoRawRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
-                if (retry(ex, \retries)) {
+                if (retry_io && retry(ex, \retries)) {
                     continue;
                 }
                 # socket-level errors carry no HTTP status; keep the original argument so that any response
@@ -524,7 +529,7 @@ public class OpenAiDataProviderCommon inherits DataProvider::AbstractDataProvide
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         return False;

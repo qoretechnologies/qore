@@ -378,7 +378,7 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "BaseLinker reference data (%s) failed: %s: %s",
-                type, ex.err, ex.desc);
+                type, ex.err, log_get_masked_exception_desc(ex));
         }
     }
 

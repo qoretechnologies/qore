@@ -213,6 +213,23 @@ static void check_utf8_offsets() {
         }
     }
 
+    QoreString mixed("a\xc2\xa2\0\xe2\x82\xac\xf0\x9f\x98\x80", 11, QCS_UTF8);
+    check(mixed, 0, 'a');
+    check(mixed, 1, 0xa2);
+    check(mixed, 2, 0);
+    check(mixed, 3, 0x20ac);
+    check(mixed, 4, 0x1f600);
+    check(mixed, 5, 0);
+    check(mixed, 12, 0);
+    check(mixed, -1, 0x1f600);
+    check(mixed, -6, 'a');
+
+    // Invalid bytes before, at or after the requested character also take precedence over past-end.
+    QoreString broken("a\xc2\xa2\xe2\x82", 5, QCS_UTF8);
+    for (int off : {-1, 0, 1, 2, 3, 6}) {
+        check(broken, off, static_cast<unsigned>(-1));
+    }
+
     QoreString str("abcd", 4, QCS_UTF8);
     check(str, -5, 'a');
     // Keep known bytes after the terminator so decoding four bytes at offset zero fails deterministically.

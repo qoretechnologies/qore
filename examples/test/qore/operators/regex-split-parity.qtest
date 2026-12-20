@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - anchored matches with the native PCRE2 JIT on macOS
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%exec-class RegexSplitParityTest
+
+class RegexSplitParityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RegexSplitParityTest", "1.0") {
+        addTestCase("empty input and terminal separators", \boundaries());
+        addTestCase("anchored SKIP cannot retry at a later offset", \anchored());
+        addTestCase("lazy and eager split agree across patterns and options", \corpus());
+        set_return_value(main());
+    }
+
+    list<string> collect(AbstractIterator i) {
+        list<string> pieces = ();
+        while (i.next()) {
+            pieces += i.getValue();
+        }
+        assertFalse(i.valid());
+        assertFalse(i.next());
+        return pieces;
+    }
+
+    boundaries() {
+        assertEq(("a",), collect("a,".splitLinesRegex(",")));
+        assertEq((), collect("".splitLinesRegex("x*")));
+        assertEq(("", "a"), collect("ab".splitLinesRegex("b*")));
+        assertEq(("", "", "a"), collect(",,a,".splitLinesRegex(",")));
+        assertEq((",", ",", "a,"), collect(",,a,".splitLinesRegex(",", 0, True)));
+        assertEq(("a", "b,"), "a,b,".splitRegex(",", False, 2));
+        assertEq(("a",), "a,".splitRegex(",", False, 2));
+    }
+
+    anchored() {
+        string pat = "a(*SKIP)(*FAIL)|";
+        assertFalse(regex("ab", pat, RE_Anchored));
+        assertEq(("ab",), "ab".splitRegex(pat, RE_Anchored, False));
+        assertEq(("ab",), collect("ab".splitLinesRegex(pat, RE_Anchored)));
+        assertEq("ab", regex_subst("ab", pat, "-", RE_Anchored | RE_Global));
+        assertTrue(regex("ab", pat));
+    }
+
+    corpus() {
+        foreach string s in ("", "a", "ab", "a,", ",,", ",a,b,", "äaβ", "A\nb") {
+            foreach string pat in (",", ",|$", "b*", "(?:)", "^", "$", "(?=b)", "(?<=a)", "|a", "a??",
+                    "a\\K", "a\\Kb", "\\G.", "a(*SKIP)(*FAIL)|") {
+                foreach int opts in (0, RE_Anchored, RE_Caseless, RE_MultiLine) {
+                    foreach bool keep in (False, True) {
+                        list<string> expected = s.splitRegex(pat, opts, keep);
+                        StringRegexSplitIterator i(s, pat, opts, keep);
+                        string msg = sprintf("%y /%s/ options %d keep %y", s, pat, opts, keep);
+                        assertEq(expected, collect(i), msg);
+                        i.reset();
+                        assertEq(expected, collect(i), msg);
+                        assertEq(expected, collect(s.splitLinesRegex(pat, opts, keep)), msg);
+                    }
+                }
+            }
+        }
+    }
+}

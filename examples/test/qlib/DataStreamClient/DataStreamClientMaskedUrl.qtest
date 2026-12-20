@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+/*  The request information of a DataStreamClient request that raises an exception, and the description and the
+    argument of the exception, have the user information of the URLs in the response headers and in the reason phrase
+    masked, also in headers that are not URL headers (qore#9392): checked on the chunked send path
+    (sendDataStream()), on the request path (get()), which DataStreamClient implements apart from RestClient, and on
+    the raw stream path (sendRawStream()); the response body is the caller's data
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires HttpServer
+%requires Mime
+%requires yaml
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires HttpServerUtil
+%requires QUnit
+
+%exec-class DataStreamClientMaskedUrlTest
+
+#! Answers each request with an error status, headers that carry URLs with credentials and a YAML body
+class CredentialHeaderHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the headers of each response
+        hash<auto> headers;
+    }
+
+    private {
+        int status;
+        hash<auto> body;
+    }
+
+    constructor(int status, hash<auto> body) {
+        self.status = status;
+        self.body = body;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(status, make_yaml(self.body), headers + {"Content-Type": MimeTypeYaml});
+    }
+}
+
+#! Answers one request with a status line whose reason phrase is the given text and a YAML body
+class ReasonPhrasePeer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket s();
+        Counter done(1);
+        string reason;
+    }
+
+    constructor(string reason) {
+        self.reason = reason;
+        s.bind("127.0.0.1:0");
+        s.listen();
+        port = s.getSocketInfo().port;
+        background serve();
+    }
+
+    private serve() {
+        on_exit done.dec();
+        try {
+            *Socket c = s.accept(30s);
+            if (!c) {
+                return;
+            }
+            on_exit c.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += c.recv(-1, 30s);
+            }
+            string body = "message: try later\n";
+            c.send(sprintf("HTTP/1.1 503 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+                reason, MimeTypeYaml, body.size(), body));
+        } catch (hash<ExceptionInfo> ex) {
+            # the test fails on the missing response
+        }
+    }
+
+    stop() {
+        done.waitForZero();
+        s.close();
+    }
+}
+
+class DataStreamClientMaskedUrlTest inherits QUnit::Test {
+    public {
+        const Secret = "DSCSECRET";
+        #! passwords that end the user information of a URL early for a parser of free text
+        const Passwords = (Secret, "ab " + Secret, "ab\"" + Secret, "ab@" + Secret, "a<b>" + Secret,
+            "ab#" + Secret);
+        #! the keys of the request information that hold message bodies, which are the caller's data
+        const BodyKeys = ("response-body", "response-body-raw", "request-body");
+    }
+
+    private {
+        HttpServer server;
+        #! a server-defined exception (the DataStream protocol)
+        CredentialHeaderHandler ds_error(500, {"err": "DS-ERROR", "desc": "simulated server error"});
+        #! an error response that is not a server-defined exception
+        CredentialHeaderHandler plain_error(503, {"message": "try later"});
+        string url;
+    }
+
+    constructor() : QUnit::Test("DataStreamClientMaskedUrl", "1.0") {
+        addTestCase("chunked send path", \chunkedSendTest());
+        addTestCase("request path", \requestTest());
+        addTestCase("raw stream path", \rawStreamTest());
+        addTestCase("reason phrase", \reasonPhraseTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("ds-error", "/ds-error", NOTHING, ds_error);
+        server.setHandler("plain-error", "/plain-error", NOTHING, plain_error);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! sets the headers of the error responses for the given password
+    private setHeaders(string pw) {
+        string cred_url = sprintf("http://user:%s@h.invalid/x", pw);
+        hash<auto> headers = {
+            "Location": cred_url,
+            "X-Info": "see " + cred_url + " now",
+            "Warning": "199 - \"moved to " + cred_url + "\"",
+        };
+        ds_error.headers = headers;
+        plain_error.headers = headers;
+    }
+
+    #! checks that the request information has no password outside of message bodies and has the masked headers
+    private checkInfo(*hash<auto> info, string label) {
+        assertEq(-1, sprintf("%y", info - BodyKeys).find(Secret), label + ": request information");
+        hash<auto> rh = info."response-headers".headers ?? info."response-headers";
+        assertEq("see http://<masked>@h.invalid/x now", rh."x-info", label + ": X-Info in the request information");
+        assertEq("http://<masked>@h.invalid/x", rh."location", label + ": Location in the request information");
+    }
+
+    #! returns the exception raised by the given call
+    private hash<ExceptionInfo> getException(code c, string label) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-EXCEPTION", label + ": no exception";
+    }
+
+    #! the chunked send path: sendDataStream() raises the server-defined exception from the body
+    chunkedSendTest() {
+        foreach string pw in (Passwords) {
+            setHeaders(pw);
+            string label = sprintf("password %y", pw);
+            DataStreamClient client({"url": url, "timeout": 30000, "protocol": "datastream"}, True);
+            on_exit client.disconnect();
+            hash<auto> info;
+            hash<ExceptionInfo> ex = getException(sub () {
+                client.sendDataStream(auto sub () { return NOTHING; }, "POST", "/ds-error", 20s, \info);
+            }, label);
+            assertEq("DS-ERROR", ex.err, label);
+            assertEq(500, ex.arg.status_code, label + ": status code");
+            assertEq(-1, sprintf("%y", ex.arg).find(Secret), label + ": argument");
+            assertEq(-1, ex.desc.find(Secret), label + ": description");
+            checkInfo(info, label);
+        }
+    }
+
+    #! the request path of DataStreamClient (its own sendAndDecodeResponse())
+    requestTest() {
+        foreach string pw in (Passwords) {
+            setHeaders(pw);
+            string label = sprintf("password %y", pw);
+            DataStreamClient client({"url": url, "timeout": 30000, "protocol": "datastream"}, True);
+            on_exit client.disconnect();
+            # a server-defined exception
+            hash<auto> info;
+            hash<ExceptionInfo> ex = getException(sub () { client.get("/ds-error", NOTHING, \info); }, label);
+            assertEq("DS-ERROR", ex.err, label);
+            assertEq(-1, sprintf("%y", ex.arg).find(Secret), label + ": argument");
+            assertEq(-1, ex.desc.find(Secret), label + ": description");
+            checkInfo(info, label);
+
+            # an error response that is not a server-defined exception
+            info = {};
+            ex = getException(sub () { client.get("/plain-error", NOTHING, \info); }, label);
+            assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", ex.err, label);
+            assertEq(-1, sprintf("%y", ex.arg - "body").find(Secret), label + ": plain argument");
+            hash<auto> fields = ex.arg.headers ?? ex.arg;
+            assertEq("see http://<masked>@h.invalid/x now", fields."x-info", label + ": X-Info in the argument");
+            assertEq(-1, ex.desc.find(Secret), label + ": plain description");
+            checkInfo(info, label + ": plain");
+        }
+    }
+
+    #! the raw stream path of sendRawStream(), whose HTTP-CLIENT-RECEIVE-ERROR comes from HTTPClient; getRawStream()
+    #! gives an error response to its callback and raises no status error
+    rawStreamTest() {
+        foreach string pw in (Passwords) {
+            setHeaders(pw);
+            string label = sprintf("password %y", pw);
+            DataStreamClient client({"url": url, "timeout": 30000, "protocol": "datastream"}, True);
+            on_exit client.disconnect();
+            hash<auto> info;
+            hash<ExceptionInfo> ex = getException(sub () {
+                client.sendRawStream(auto sub () { return NOTHING; }, "POST", "/plain-error", 20s, \info);
+            }, label);
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, label);
+            assertEq(-1, sprintf("%y", ex.arg - "body").find(Secret), label + ": argument");
+            assertEq(-1, ex.desc.find(Secret), label + ": description");
+            checkInfo(info, label);
+        }
+    }
+
+    #! the reason phrase in the description and in the argument of DATASTREAM-CLIENT-RECEIVE-ERROR
+    reasonPhraseTest() {
+        foreach string pw in (Passwords) {
+            string label = sprintf("password %y", pw);
+            string reason = sprintf("moved to http://user:%s@h.invalid/x", pw);
+            ReasonPhrasePeer rp(reason);
+            on_exit rp.stop();
+            DataStreamClient client({"url": "http://127.0.0.1:" + rp.port, "timeout": 30000,
+                "protocol": "datastream"}, True);
+            on_exit client.disconnect();
+            hash<auto> info;
+            hash<ExceptionInfo> ex = getException(sub () { client.get("/x", NOTHING, \info); }, label);
+            assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", ex.err, label);
+            assertRegex("^HTTP status code 503 received: message: \"moved to http://<masked>@h\\.invalid/x\"",
+                ex.desc, label + ": description");
+            assertEq(http_mask_text_url_user_info(reason), ex.arg.status_message, label + ": status_message");
+            assertEq(-1, sprintf("%y", info - BodyKeys).find(Secret), label + ": request information");
+        }
+    }
+}

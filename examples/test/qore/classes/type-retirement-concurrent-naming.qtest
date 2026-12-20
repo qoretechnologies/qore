@@ -1,0 +1,752 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TypeRetirementConcurrentNamingTest
+
+#! A derived type whose named declarations are retired concurrently is orphaned from each of them (issue #8442)
+/** A derived type kept by a value names the declarations of two Programs (a union of a class of each one, made by a
+    third Program, which is deleted first).  The two Programs are deleted in two threads, and the retirements of their
+    declarations, and the frees of the retired declarations, overlap; debug holds make each overlap deterministic.
+    The declarations are not freed while a thread can read them, and once they are freed, every declaration that the
+    kept type names is a tombstone, and the type still accepts the values of Programs of the same sources (see
+    design/derived-type-retirement.md).  The cases cover the derived types kept until library cleanup (as those of a
+    Program that an embedder creates) and the derived types made immortal or handed to the orphaning by the free of
+    the mortal ones.
+*/
+class TypeRetirementConcurrentNamingTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        const SrcY = "class Y { public { int y = 2; } }
+list<Y> sub mk() { list<Y> l = (); return l; }
+Y sub obj() { return new Y(); }";
+
+        const SrcX = "class X { public { int x = 1; } }
+list<X> sub mk() { list<X> l = (); return l; }
+X sub obj() { return new X(); }";
+
+        #! makes the union of two types (of other Programs), which it no longer references once it is deleted
+        const SrcU = "list<auto> sub mk<A, B>(list<A> a, list<B> b) { list<union<A, B>> u = (); return u; }";
+
+        #! a class whose only derived types are those of the value that mk() returns
+        const SrcZ = "class Z { public { int z = 3; } }
+list<auto> sub mk() { list<union<Z, int>> u = (); return u; }
+Z sub obj() { return new Z(); }";
+
+        #! classes whose only derived types are those of the union that SrcObjU makes
+        const SrcObjX = "class X { public { int x = 1; } }
+X sub obj() { return new X(); }";
+        const SrcObjY = "class Y { public { int y = 2; } }
+Y sub obj() { return new Y(); }";
+        #! makes the union of the classes of two objects (of other Programs)
+        const SrcObjU = "list<auto> sub mk<A, B>(A a, B b) { list<union<A, B>> u = (); return u; }";
+
+        #! the timeout of a wait for a hold; reached only if the test fails
+        const WaitTimeout = 120000;
+
+        #! the hold points (see dbg_type_retirement_hold_arm())
+        const P_RETIRED = 0;
+        const P_PURGED = 1;
+        const P_ORPHANED = 2;
+        const P_LATE = 3;
+        const P_FREE_CANDIDATES = 4;
+        const P_IMMORTAL_ORPHANED = 5;
+        const P_IMMORTAL_START = 6;
+        const Points = (P_RETIRED, P_PURGED, P_ORPHANED, P_LATE, P_FREE_CANDIDATES, P_IMMORTAL_ORPHANED,
+            P_IMMORTAL_START);
+
+        #! the allocation failure points of the hand-off (see dbg_type_retirement_fail_alloc_at())
+        const QRAP_HANDOFF_ORPHANED = 2;
+        const QRAP_HANDOFF_RECORDED = 6;
+    }
+
+    private {
+        #! the declarations that the cases keep until library cleanup
+        int kept_decls = 0;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementConcurrentNamingTest", "1.0", \ARGV) {
+        addTestCase("overlapping retirements: a type kept until cleanup", \overlapKept());
+        addTestCase("overlapping retirements: a type made immortal", \overlapImmortal());
+        addTestCase("a retirement in a thread outside Qore code", \retirementWithoutEpoch());
+        addTestCase("a free of retired declarations whose epoch changes", \freeCandidateEpoch());
+        addTestCase("a free of a group whose declaration's epoch changes", \freeGroupEpoch());
+        addTestCase("the hand-off of a type made immortal", \immortalHandOff());
+        addTestCase("the hand-off of a type made immortal to a retirement that took its record",
+            \immortalHandOffTaken());
+        addTestCase("a free after the hand-off of a type made immortal", \immortalHandOffEpoch());
+        addTestCase("a free while a retirement orphans a type from a base it unlinked", \unlinkedBaseLate());
+        addTestCase("a free while a hand-off orphans a type that a retirement unlinked", \unlinkedBaseHandOff());
+        addTestCase("a hand-off of a type that a retirement unlinked before it started", \unlinkedBeforeHandOff());
+        addTestCase("a failed hand-off of a type that a retirement unlinked before it started",
+            \unlinkedBeforeHandOffAllocFailure());
+        # last: the declarations that they keep are kept until library cleanup
+        addTestCase("a hand-off of a type made immortal that fails to allocate", \immortalHandOffAllocFailure());
+        addTestCase("a hand-off of a type made immortal that fails to allocate after its records",
+            \immortalHandOffRecordedAllocFailure());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_type_retirement_hold_arm")) {
+            testSkip("requires a debug build of the library");
+        }
+    }
+
+    #! overlapping retirements of the declarations of a derived type kept until library cleanup
+    overlapKept() {
+        hash<auto> s = setup(True);
+        int freed = freedCount();
+        list<int> tids;
+        on_exit releaseAll(tids);
+        Queue go();
+        tids += background sub () { go.get(); delete s.px; }();
+        # X's retirement is held after it orphaned the kept type; Y is retired in this thread meanwhile
+        assertTrue(arm(P_ORPHANED, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_ORPHANED), "the retirement is held");
+        delete s.py;
+        release(P_ORPHANED);
+        thread_join(tids[0]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! overlapping retirements of the declarations of a derived type made immortal
+    overlapImmortal() {
+        hash<auto> s = setup(False);
+        # the type is mortal; made immortal, it is kept until library cleanup and orphaned when they are retired
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+        int freed = freedCount();
+        list<int> tids;
+        on_exit releaseAll(tids);
+        Queue go();
+        tids += background sub () { go.get(); delete s.px; }();
+        assertTrue(arm(P_ORPHANED, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_ORPHANED), "the retirement is held");
+        delete s.py;
+        release(P_ORPHANED);
+        thread_join(tids[0]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! a declaration named by a derived type is not freed while a retirement in a thread outside Qore code orphans it
+    retirementWithoutEpoch() {
+        hash<auto> s = setup(True);
+        int freed = freedCount();
+        list<int> tids;
+        on_exit releaseAll(tids);
+        Queue go();
+        tids += background sub () { go.get(); call_function("dbg_type_delete_quiescent", s.px); }();
+        # X's retirement, in a thread with no published epoch, is held after it took the kept type from the caches
+        assertTrue(arm(P_PURGED, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_PURGED), "the retirement is held");
+        delete s.py;
+        call_function("dbg_type_retirement_free");
+        assertEq(freed, freedCount(), "Y is not freed while the type that names it is being orphaned");
+        release(P_PURGED);
+        thread_join(tids[0]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! a free that read a retired declaration as a candidate before its epoch was taken again does not free it
+    freeCandidateEpoch() {
+        hash<auto> s = setup(True);
+        int freed = freedCount();
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        list<int> tids;
+        on_exit {
+            if (locked) {
+                m.unlock();
+            }
+            releaseAll(tids);
+        }
+        Queue go();
+        tids += background sub () { go.get(); delete s.px; }();
+        # X's retirement is held after it orphaned the kept type, and then before it orphans it from Y
+        assertTrue(arm(P_ORPHANED, tids[0]));
+        assertTrue(arm(P_LATE, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_ORPHANED), "the retirement is held");
+        delete s.py;
+        release(P_ORPHANED);
+        assertTrue(wait(P_LATE), "the retirement is held before its late orphaning");
+
+        # a free reads Y as a candidate and is held before it reads the epochs of the threads
+        Queue go2();
+        tids += background sub () { go2.get(); call_function("dbg_type_retirement_free"); }();
+        assertTrue(arm(P_FREE_CANDIDATES, tids[1]));
+        go2.push(1);
+        assertTrue(wait(P_FREE_CANDIDATES), "the free is held");
+
+        # a thread in Qore code since after Y's retirement
+        Queue started();
+        tids += background sub () { started.push(1); m.lock(); m.unlock(); }();
+        started.get();
+
+        # X orphans the kept type from Y: Y's epoch is taken again
+        release(P_LATE);
+        thread_join(tids[0]);
+        # the free runs while this thread is quiescent
+        assertTrue(release(P_FREE_CANDIDATES, WaitTimeout), "the free returned");
+        assertEq(freed, freedCount(), "Y is not freed while the thread can read it");
+
+        m.unlock();
+        locked = False;
+        thread_join(tids[1]);
+        thread_join(tids[2]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! a group whose snapshot was taken before its declaration's epoch was taken again is not freed
+    freeGroupEpoch() {
+        hash<auto> s = setup(False);
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+        int freed = freedCount();
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        list<int> tids;
+        on_exit {
+            if (locked) {
+                m.unlock();
+            }
+            releaseAll(tids);
+        }
+        Queue go();
+        tids += background sub () { go.get(); delete s.px; }();
+        assertTrue(arm(P_ORPHANED, tids[0]));
+        assertTrue(arm(P_LATE, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_ORPHANED), "the retirement is held");
+        delete s.py;
+        release(P_ORPHANED);
+        assertTrue(wait(P_LATE), "the retirement is held before its late orphaning");
+
+        # a scan takes the snapshot of Y's group (X's thread holds its free back)
+        call_function("dbg_type_retirement_free");
+        assertEq(freed, freedCount());
+
+        # a thread in Qore code since after the snapshot
+        Queue started();
+        tids += background sub () { started.push(1); m.lock(); m.unlock(); }();
+        started.get();
+
+        # X orphans the kept type from Y: Y's epoch is taken again
+        release(P_LATE);
+        thread_join(tids[0]);
+        call_function("dbg_type_retirement_free");
+        assertEq(freed, freedCount(), "Y is not freed while the thread can read it");
+
+        m.unlock();
+        locked = False;
+        thread_join(tids[1]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! the hand-off of a derived type made immortal records it for a declaration retired before its purge
+    immortalHandOff() {
+        hash<auto> s = setup(False);
+        int freed = freedCount();
+        # X is retired; the mortal type is not purged, and is made immortal afterwards
+        delete s.px;
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+
+        list<int> tids;
+        on_exit releaseAll(tids);
+        # a free hands the type to the orphaning, and is held after it orphaned it from X; this thread waits for the
+        # holds without quiescent waits, whose end would run a free, which would hand the type off itself
+        Queue go();
+        tids += background sub () { go.get(); call_function("dbg_type_retirement_free"); }();
+        assertTrue(arm(P_IMMORTAL_ORPHANED, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_IMMORTAL_ORPHANED), "the hand-off is held");
+
+        # Y's retirement is held after Y was marked retired, before its purge; the thread starts without a quiescent
+        # wait, whose end would run a free, which would hand the type off itself
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        on_exit if (locked) {
+            m.unlock();
+        }
+        tids += background sub () { m.lock(); m.unlock(); delete s.py; }();
+        assertTrue(arm(P_RETIRED, tids[1]));
+        m.unlock();
+        locked = False;
+        assertTrue(wait(P_RETIRED), "the retirement is held");
+
+        release(P_IMMORTAL_ORPHANED);
+        thread_join(tids[0]);
+        release(P_RETIRED);
+        thread_join(tids[1]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! the hand-off of a derived type made immortal orphans it from a declaration whose retirement took its record
+    immortalHandOffTaken() {
+        hash<auto> s = setup(False);
+        int freed = freedCount();
+        delete s.px;
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+
+        list<int> tids;
+        on_exit releaseAll(tids);
+        # a free hands the type to the orphaning, and is held after it orphaned it from X
+        Queue go();
+        tids += background sub () { go.get(); call_function("dbg_type_retirement_free"); }();
+        assertTrue(arm(P_IMMORTAL_ORPHANED, tids[0]));
+        assertTrue(arm(P_LATE, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_IMMORTAL_ORPHANED), "the hand-off is held");
+
+        # Y's retirement takes the type from the caches and its record, and is held before it orphans the type
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        on_exit if (locked) {
+            m.unlock();
+        }
+        tids += background sub () { m.lock(); m.unlock(); delete s.py; }();
+        assertTrue(arm(P_PURGED, tids[1]));
+        m.unlock();
+        locked = False;
+        assertTrue(wait(P_PURGED), "the retirement is held");
+
+        # the hand-off orphans the type from Y itself
+        release(P_IMMORTAL_ORPHANED);
+        assertTrue(wait(P_LATE), "the hand-off orphans the type from Y");
+        release(P_LATE);
+        thread_join(tids[0]);
+        release(P_PURGED);
+        thread_join(tids[1]);
+        tids = ();
+
+        checkFreed(s, freed);
+    }
+
+    #! a free that follows the hand-off of a derived type made immortal does not free a retired base that a thread can
+    #! read
+    immortalHandOffEpoch() {
+        flush();
+        Program pz(Opts);
+        pz.parse(SrcZ, "z");
+        list<auto> kept = pz.callFunction("mk");
+        assertEq((False,), call_function("dbg_type_decl_spec_tombstones", kept));
+        int freed = freedCount();
+        # Z is retired; the mortal types are not purged
+        delete pz;
+
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        list<int> tids;
+        on_exit {
+            if (locked) {
+                m.unlock();
+            }
+            releaseAll(tids);
+        }
+        # a thread in Qore code since after Z's retirement
+        Queue started();
+        tids += background sub () { started.push(1); m.lock(); m.unlock(); }();
+        started.get();
+
+        # made immortal, the types are handed to the orphaning by a free, which is held after the orphaning, and then
+        # after it read its candidates: Z is one, as no derived type is linked to it anymore
+        assertTrue(call_function("dbg_make_type_immortal", kept));
+        Queue go();
+        tids += background sub () { go.get(); call_function("dbg_type_retirement_free"); }();
+        assertTrue(arm(P_IMMORTAL_ORPHANED, tids[1]));
+        assertTrue(arm(P_FREE_CANDIDATES, tids[1]));
+        go.push(1);
+        assertTrue(wait(P_IMMORTAL_ORPHANED), "the hand-off is held");
+        release(P_IMMORTAL_ORPHANED);
+        assertTrue(wait(P_FREE_CANDIDATES), "the free is held");
+        # the free runs while this thread is quiescent
+        assertTrue(release(P_FREE_CANDIDATES, WaitTimeout), "the free returned");
+        assertEq(freed, freedCount(), "Z is not freed while the thread can read it");
+
+        m.unlock();
+        locked = False;
+        thread_join(tids[0]);
+        thread_join(tids[1]);
+        tids = ();
+
+        call_function("dbg_type_retirement_free");
+        assertGe(freed + 1, freedCount(), "Z is freed");
+        assertEq((True,), call_function("dbg_type_decl_spec_tombstones", kept));
+        Program pz2(Opts);
+        pz2.parse(SrcZ, "z2");
+        list<auto> l = kept;
+        l += pz2.callFunction("obj");
+        assertEq(3, l[0].z);
+    }
+
+    #! a retired base that a retirement of another base unlinked a type from is not freed before it is orphaned
+    unlinkedBaseLate() {
+        hash<auto> s = setupObj();
+        int freed = freedCount();
+        # X is retired; the mortal types are not purged; made immortal, Y's purge retires them
+        delete s.px;
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+
+        list<int> tids;
+        on_exit releaseAll(tids);
+        # Y's retirement, in a thread outside Qore code, unlinks the types from X and is held before it orphans them
+        # from X; the thread starts without a quiescent wait, whose end would run a free, which would hand the types
+        # off itself
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        on_exit if (locked) {
+            m.unlock();
+        }
+        tids += background sub () { m.lock(); m.unlock(); call_function("dbg_type_delete_quiescent", s.py); }();
+        assertTrue(arm(P_LATE, tids[0]));
+        m.unlock();
+        locked = False;
+        assertTrue(wait(P_LATE), "the retirement is held before its late orphaning");
+
+        call_function("dbg_type_retirement_free");
+        assertEq(freed, freedCount(), "X is not freed while a type names it");
+
+        release(P_LATE);
+        thread_join(tids[0]);
+        tids = ();
+        checkFreedObj(s, freed);
+    }
+
+    #! a retired base that a retirement of another base unlinked a type from is not freed while a hand-off orphans it
+    unlinkedBaseHandOff() {
+        hash<auto> s = setupObj();
+        int freed = freedCount();
+        delete s.px;
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+
+        list<int> tids;
+        on_exit releaseAll(tids);
+        # a free hands the types to the orphaning, and is held after it orphaned them from X
+        Queue go();
+        tids += background sub () { go.get(); call_function("dbg_type_retirement_free"); }();
+        assertTrue(arm(P_IMMORTAL_ORPHANED, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_IMMORTAL_ORPHANED), "the hand-off is held");
+
+        # Y's retirement, in a thread outside Qore code, retires the types and unlinks them from X
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        on_exit if (locked) {
+            m.unlock();
+        }
+        tids += background sub () { m.lock(); m.unlock(); call_function("dbg_type_delete_quiescent", s.py); }();
+        m.unlock();
+        locked = False;
+        thread_join(tids[1]);
+
+        call_function("dbg_type_retirement_free");
+        # the hand-off thread holds the free of Y back, and X is not freed while the hand-off reads it
+        assertEq(freed, freedCount(), "X is not freed while the hand-off reads it");
+
+        release(P_IMMORTAL_ORPHANED);
+        thread_join(tids[0]);
+        tids = ();
+        checkFreedObj(s, freed);
+    }
+
+    #! a hand-off does not read the bases of a type that a retirement recorded and unlinked before the hand-off started
+    /** The bases can be freed by then: the check is that the hand-off does not read them (valgrind)
+    */
+    unlinkedBeforeHandOff() {
+        handOffAfterUnlink(False);
+    }
+
+    #! a hand-off that fails to allocate does not keep the bases of a type that a retirement recorded and unlinked
+    #! before the hand-off started
+    /** The bases can be freed by then: they are not written (a debug build asserts that the bases it keeps are live)
+    */
+    unlinkedBeforeHandOffAllocFailure() {
+        handOffAfterUnlink(True);
+    }
+
+    #! runs a hand-off held before it publishes its epoch while a retirement records and unlinks the types and the
+    #! bases are freed; \a fail: the hand-off fails to allocate after its orphaning
+    private handOffAfterUnlink(bool fail) {
+        hash<auto> s = setupObj();
+        int freed = freedCount();
+        delete s.px;
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+
+        list<int> tids;
+        on_exit releaseAll(tids);
+        # the countdown of the allocation failure left in the hand-off thread: 0 once the failure fired
+        int left = -1;
+        # a free, run quiescent, finds the types to hand off, and is held before the hand-off publishes its epoch; the
+        # thread starts without a quiescent wait, whose end would run a free with its epoch published
+        Mutex m0();
+        m0.lock();
+        bool locked0 = True;
+        on_exit if (locked0) {
+            m0.unlock();
+        }
+        tids += background sub () {
+            m0.lock();
+            m0.unlock();
+            if (fail) {
+                call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_ORPHANED, 1);
+            }
+            on_exit if (fail) {
+                left = call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_ORPHANED, 0);
+            }
+            call_function("dbg_type_retirement_free");
+        }();
+        assertTrue(arm(P_IMMORTAL_START, tids[0]));
+        m0.unlock();
+        locked0 = False;
+        assertTrue(wait(P_IMMORTAL_START), "the hand-off is held");
+
+        # Y's retirement, in a thread outside Qore code, records the types and unlinks them; X and Y are freed
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        on_exit if (locked) {
+            m.unlock();
+        }
+        tids += background sub () { m.lock(); m.unlock(); call_function("dbg_type_delete_quiescent", s.py); }();
+        m.unlock();
+        locked = False;
+        thread_join(tids[1]);
+        call_function("dbg_type_retirement_free");
+        assertGe(freed + 2, freedCount(), "X and Y are freed");
+
+        # the hand-off finds the types unlinked
+        release(P_IMMORTAL_START);
+        thread_join(tids[0]);
+        tids = ();
+        if (fail) {
+            assertEq(0, left, "the allocation failure fired in the hand-off");
+        }
+        assertEq((True, True), call_function("dbg_type_decl_spec_tombstones", s.kept));
+    }
+
+    #! a hand-off of a derived type made immortal whose allocation fails keeps what the type names
+    immortalHandOffAllocFailure() {
+        flush();
+        Program pz(Opts);
+        pz.parse(SrcZ, "z");
+        list<auto> kept = pz.callFunction("mk");
+        int freed = freedCount();
+        delete pz;
+        assertTrue(call_function("dbg_make_type_immortal", kept));
+
+        # the hand-off of this thread fails after the orphaning
+        on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_ORPHANED, 0);
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_ORPHANED, 1));
+        # the free returns; Z is kept until library cleanup
+        call_function("dbg_type_retirement_free");
+        assertEq(0, call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_ORPHANED, 0),
+            "the hand-off failed");
+        call_function("dbg_type_retirement_free");
+        call_function("dbg_type_retirement_free");
+        assertEq(freed, freedCount(), "Z is kept");
+        ++kept_decls;
+        assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations");
+
+        # the type still accepts the values of a Program of the same source
+        Program pz2(Opts);
+        pz2.parse(SrcZ, "z2");
+        list<auto> l = kept;
+        l += pz2.callFunction("obj");
+        assertEq(3, l[0].z);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> u = kept; u += "string"; });
+    }
+
+    #! a hand-off of a derived type made immortal whose allocation fails after it recorded the declarations that the
+    #! type names, one of them to orphan the type from at once, keeps them
+    immortalHandOffRecordedAllocFailure() {
+        hash<auto> s = setup(False);
+        int freed = freedCount();
+        delete s.px;
+        assertTrue(call_function("dbg_make_type_immortal", s.kept));
+
+        list<int> tids;
+        on_exit releaseAll(tids);
+        # a free hands the type to the orphaning, and is held after it orphaned it from X; its allocation fails after
+        # the records
+        Queue go();
+        tids += background sub () {
+            call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_RECORDED, 1);
+            on_exit call_function("dbg_type_retirement_fail_alloc_at", QRAP_HANDOFF_RECORDED, 0);
+            go.get();
+            call_function("dbg_type_retirement_free");
+        }();
+        assertTrue(arm(P_IMMORTAL_ORPHANED, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_IMMORTAL_ORPHANED), "the hand-off is held");
+
+        # Y's retirement takes the type from the caches and its record, and is held before it orphans the type: the
+        # hand-off then has a pair to orphan at once when it fails
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        on_exit if (locked) {
+            m.unlock();
+        }
+        tids += background sub () { m.lock(); m.unlock(); delete s.py; }();
+        assertTrue(arm(P_PURGED, tids[1]));
+        m.unlock();
+        locked = False;
+        assertTrue(wait(P_PURGED), "the retirement is held");
+
+        release(P_IMMORTAL_ORPHANED);
+        thread_join(tids[0]);
+        release(P_PURGED);
+        thread_join(tids[1]);
+        tids = ();
+
+        # X and Y are kept until library cleanup; the type names their tombstones
+        call_function("dbg_type_retirement_free");
+        call_function("dbg_type_retirement_free");
+        assertEq(freed, freedCount(), "X and Y are kept");
+        kept_decls += 2;
+        assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations");
+        assertEq((True, True), call_function("dbg_type_decl_spec_tombstones", s.kept));
+        Program py2(Opts);
+        py2.parse(SrcY, "y2");
+        list<auto> l = s.kept;
+        l += py2.callFunction("obj");
+        assertEq(2, l[0].y);
+    }
+
+    #! returns the Programs of classes whose only derived types are those of the kept union of them
+    private hash<auto> setupObj() {
+        flush();
+        Program py(Opts);
+        Program px(Opts);
+        py.parse(SrcObjY, "y");
+        px.parse(SrcObjX, "x");
+        list<auto> l;
+        {
+            Program pu(Opts);
+            pu.parse(SrcObjU, "u");
+            l = pu.callFunction("mk", px.callFunction("obj"), py.callFunction("obj"));
+        }
+        assertEq((False, False), call_function("dbg_type_decl_spec_tombstones", l));
+        return {"px": px, "py": py, "kept": l};
+    }
+
+    #! frees the retired declarations and checks that both classes were freed and the kept type names their tombstones
+    private checkFreedObj(hash<auto> s, int freed) {
+        call_function("dbg_type_retirement_free");
+        assertGe(freed + 2, freedCount(), "both classes are freed");
+        assertEq((True, True), call_function("dbg_type_decl_spec_tombstones", s.kept));
+        Program py2(Opts);
+        py2.parse(SrcObjY, "y2");
+        Program px2(Opts);
+        px2.parse(SrcObjX, "x2");
+        list<auto> l = s.kept;
+        l += py2.callFunction("obj");
+        l += px2.callFunction("obj");
+        assertEq(2, l[0].y);
+        assertEq(1, l[1].x);
+    }
+
+    #! frees the declarations retired by the earlier cases, so that the counts of a case are its own
+    private flush() {
+        # a group of mortal derived types is freed in a second scan
+        for (int i = 0; i < 3; ++i) {
+            call_function("dbg_type_retirement_free");
+        }
+        assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations",
+            "nothing is left from the earlier cases but what they keep until library cleanup");
+    }
+
+    #! returns the Programs and the kept value; \a kept: the Programs make derived types kept until library cleanup
+    /** The declarations retired by the earlier cases are freed first, so that the counts of the case are its own
+    */
+    private hash<auto> setup(bool kept) {
+        flush();
+        Program py(Opts);
+        Program px(Opts);
+        if (kept) {
+            call_function("dbg_program_set_deletable_decls", py, False);
+            call_function("dbg_program_set_deletable_decls", px, False);
+        }
+        py.parse(SrcY, "y");
+        px.parse(SrcX, "x");
+        list<auto> l;
+        {
+            Program pu(Opts);
+            pu.parse(SrcU, "u");
+            l = pu.callFunction("mk", px.callFunction("mk"), py.callFunction("mk"));
+        }
+        assertEq("list<*union<object<X>, object<Y>>>", l.fullType());
+        # the classes of the live Programs
+        assertEq((False, False), call_function("dbg_type_decl_spec_tombstones", l));
+        return {"px": px, "py": py, "kept": l};
+    }
+
+    #! frees the retired declarations and checks that both classes were freed and the kept type names their tombstones
+    private checkFreed(hash<auto> s, int freed) {
+        call_function("dbg_type_retirement_free");
+        assertGe(freed + 2, freedCount(), "both classes are freed");
+        assertEq((True, True), call_function("dbg_type_decl_spec_tombstones", s.kept));
+
+        # the kept type accepts the values of Programs of the same sources
+        Program py2(Opts);
+        py2.parse(SrcY, "y2");
+        Program px2(Opts);
+        px2.parse(SrcX, "x2");
+        list<auto> l = s.kept;
+        l += py2.callFunction("obj");
+        l += px2.callFunction("obj");
+        assertEq(2, l.size());
+        assertEq(2, l[0].y);
+        assertEq(1, l[1].x);
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> u = s.kept; u += "string"; });
+    }
+
+    private int freedCount() {
+        return call_function("dbg_type_retirement_info")."freed declarations";
+    }
+
+    private bool arm(int point, int tid) {
+        return call_function("dbg_type_retirement_hold_arm", point, tid);
+    }
+
+    private bool wait(int point) {
+        return call_function("dbg_type_retirement_hold_wait", point, WaitTimeout);
+    }
+
+    private bool release(int point, int done_timeout = 0) {
+        return call_function("dbg_type_retirement_hold_release", point, done_timeout);
+    }
+
+    #! releases every hold and joins the threads, so that a failed case ends
+    private releaseAll(list<int> tids) {
+        map release($1), Points;
+        map thread_join($1), tids;
+    }
+}

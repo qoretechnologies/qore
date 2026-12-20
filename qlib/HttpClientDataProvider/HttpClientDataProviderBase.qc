@@ -271,7 +271,13 @@ public class HttpClientDataProviderBase inherits AbstractDataProvider {
 
         if (!error_passthru && (resp.status_code < 100 || resp.status_code >= 300)) {
             # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
-            hash<auto> arg = http_mask_value(resp.headers) + {
+            # http_mask_value() gives a string if it cannot mask the headers (qore#9392)
+            auto masked_hdr = http_mask_value(resp.headers);
+            # the status message can hold a URL with credentials too (qore#9392)
+            if (exists msg) {
+                msg = http_mask_text_url_user_info(msg);
+            }
+            hash<auto> arg = (masked_hdr.typeCode() == NT_HASH ? masked_hdr : {"headers": masked_hdr}) + {
                 "status_code": resp.status_code,
                 "status_message": msg,
                 "body": resp_body,

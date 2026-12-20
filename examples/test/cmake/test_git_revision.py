@@ -144,6 +144,33 @@ class GitRevisionTest(unittest.TestCase):
         self.command(CMAKE, "--build", build)
         self.header(output, self.git(source, "rev-parse", "HEAD"))
 
+    def test_one_build_updates_the_compiled_revision(self):
+        # The header can already be current when the executable still reports the previous HEAD (#9121).
+        for generator, tool in (("Ninja", "ninja"), ("Unix Makefiles", "make")):
+            if not shutil.which(tool):
+                continue
+            with self.subTest(generator=generator):
+                source = self.source("source " + generator)
+                build = self.root / ("build " + generator)
+                shutil.copyfile(ROOT / "lib/qore_git_revision.cpp", source / "revision.cpp")
+                (source / "main.cpp").write_text(
+                    '#include <cstdio>\nextern "C" const char* qore_git_hash;\n'
+                    'int main() { std::puts(qore_git_hash); }\n')
+                with (source / "CMakeLists.txt").open("a") as f:
+                    f.write('enable_language(CXX)\nadd_executable(version main.cpp revision.cpp)\n'
+                            'target_include_directories(version PRIVATE "${CMAKE_BINARY_DIR}/include")\n'
+                            'add_dependencies(version UpdateGitRevision)\n')
+                self.command(CMAKE, "-S", source, "-B", build, "-G", generator)
+                version = build / "version"
+                for step in range(2):
+                    if step:
+                        self.git(source, "commit", "-q", "--allow-empty", "-m", "advance HEAD")
+                    self.command(CMAKE, "--build", build, "--target", "version")
+                    self.assertEqual(self.git(source, "rev-parse", "HEAD"), self.command(version).stdout.strip())
+                stamp = version.stat().st_mtime_ns
+                self.command(CMAKE, "--build", build, "--target", "version")
+                self.assertEqual(stamp, version.stat().st_mtime_ns)
+
     def test_linked_worktree_uses_its_own_head(self):
         source = self.source("repository")
         original = self.git(source, "rev-parse", "HEAD")

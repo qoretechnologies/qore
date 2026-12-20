@@ -807,7 +807,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "desc": getDescription(),
             "type": getType().getInfo(),
             # a field in a type graph description has no unique key, so the description is always the same
-            "unique_key": tgraph ? "" : self.uniqueHash(),
+            "unique_key": tgraph ? "" : get_object_unique_hash(self),
             "attr": attr,
         };
     }
@@ -836,7 +836,7 @@ public class AbstractDataField inherits Qore::Serializable {
             "element_allowed_values": element_allowed_values,
             "element_allowed_values_creatable": element_allowed_values_creatable ?? False,
             # a field in a type graph description has no unique key, so the description is always the same
-            "unique_key": tgraph ? "" : self.uniqueHash(),
+            "unique_key": tgraph ? "" : get_object_unique_hash(self),
             "attr": attr,
         };
     }

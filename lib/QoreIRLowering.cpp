@@ -11881,7 +11881,8 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
 
     bool force_int = dynamic_cast<const QoreIntPlusEqualsOperatorNode*>(node) != nullptr;
     const AbstractQoreNode* left_node = op->getLeft().getInternalNode();
-    auto* left_var = dynamic_cast<const VarRefNode*>(left_node);
+    // Keep timeout units on the lvalue path even when a local's type is dynamic.
+    auto* left_var = op->hasTimeoutOperand() ? nullptr : dynamic_cast<const VarRefNode*>(left_node);
     // a float local (exactly float: not *float, softfloat, an enum or a union) of this frame that no delete or
     // remove leaves without a value: += adds to it natively (AddAssignFloat) when its right operand is proven to be a
     // float, an int or a bool, see isExactFloatAddOperand() and design/qore-ir-spec.md, "Native float accumulation";
@@ -12084,7 +12085,8 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         // member types (ex: list<auto> fields) or in-place container semantics.
         {
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
-                op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::AddAssign);
+                op->getLeft(), &right, op->loc, error, AssignmentMode::Normal,
+                op->hasTimeoutOperand() ? LVCompoundOp::AddAssignTimeout : LVCompoundOp::AddAssign);
             if (path_result.isValid()) {
                 return path_result;
             }
@@ -12254,7 +12256,8 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
 
     bool force_int = dynamic_cast<const QoreIntMinusEqualsOperatorNode*>(node) != nullptr;
     const AbstractQoreNode* left_node = op->getLeft().getInternalNode();
-    auto* left_var = dynamic_cast<const VarRefNode*>(left_node);
+    // Keep timeout units on the lvalue path even when a local's type is dynamic.
+    auto* left_var = op->hasTimeoutOperand() ? nullptr : dynamic_cast<const VarRefNode*>(left_node);
     // Force lvalue path for types where load-compute-store produces wrong result types:
     // - float/number: NOTHING - int = int (needs coercion to float/number)
     // - References: need lvalue semantics for write-through
@@ -12353,7 +12356,8 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
         // Prefer true lvalue semantics for member/subscript compound assignments.
         {
             QoreIRValue path_result = tryEmitLValuePathOp(QoreIROpcode::LValuePathCompound,
-                op->getLeft(), &right, op->loc, error, AssignmentMode::Normal, LVCompoundOp::SubAssign);
+                op->getLeft(), &right, op->loc, error, AssignmentMode::Normal,
+                op->hasTimeoutOperand() ? LVCompoundOp::SubAssignTimeout : LVCompoundOp::SubAssign);
             if (path_result.isValid()) {
                 return path_result;
             }

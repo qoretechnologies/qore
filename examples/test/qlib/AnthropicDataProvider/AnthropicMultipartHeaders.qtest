@@ -1,0 +1,192 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that the file and skill uploads of the AnthropicDataProvider module write their multipart part headers from
+# checked and escaped values: a filename, content type or skill name cannot add a part header or a parameter
+# (qore#9094)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires AnthropicDataProvider
+
+%exec-class AnthropicMultipartHeadersTest
+
+#! A local Anthropic API server that records the requests it receives
+class MultipartRecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests += {
+            "method": hdr.method,
+            "path": hdr.path,
+            "content-type": hdr."content-type",
+            "body": binary(body ?? binary()),
+        };
+        hash<auto> rv = hdr.path =~ /skills/
+            ? {"id": "skill_1", "type": "skill", "display_title": "Title", "source": "custom"}
+            : {"id": "file_1", "type": "file", "filename": "x.txt", "mime_type": "text/plain", "size_bytes": 3};
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": make_json(rv),
+            "hdr": {"Content-Type": MimeTypeJson},
+        };
+    }
+}
+
+#! Gives the skill upload directly a skill name that the request type would not accept
+class SkillUploadProvider inherits AnthropicSkillCreateDataProvider {
+    constructor(RestClientIo rest) : AnthropicSkillCreateDataProvider(rest) {
+    }
+
+    hash<auto> upload(string skill_name) {
+        return doMultipartSkillUpload("POST", "skills", "---\nname: x\n---\n", "Title", skill_name);
+    }
+}
+
+public class AnthropicMultipartHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MultipartRecordingHandler handler();
+        RestClientIo rest;
+    }
+
+    constructor() : Test("AnthropicMultipartHeadersTest", "1.0") {
+        addTestCase("file upload: escaped filename", \fileEscapedFilenameTest());
+        addTestCase("file upload: refused line breaks", \fileRefusedLineBreakTest());
+        addTestCase("file upload: empty values", \fileEmptyValuesTest());
+        addTestCase("skill upload: escaped skill name", \skillEscapedNameTest());
+        addTestCase("skill upload: refused line breaks", \skillRefusedLineBreakTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("anthropic", "", NOTHING, handler);
+        server.setDefaultHandler("anthropic", handler);
+        rest = new RestClientIo({"url": "http://127.0.0.1:" + port + "/v1", "token": "x", "data": "json"});
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Returns the request for an upload of a file with the given name and content type
+    private static hash<auto> getFileRequest(string name, string mime_type) {
+        return {
+            "file": {
+                "name": name,
+                "content": make_base64_string("abc"),
+                "mime_type": mime_type,
+            },
+        };
+    }
+
+    #! Returns the parts of the last request received
+    private list<hash<FormDataMessageInfo>> getLastParts() {
+        return MultiPartFormDataMessage::parseMessageParts(handler.requests.last()."content-type",
+            handler.requests.last().body);
+    }
+
+    #! A filename with a double quote is sent as one escaped quoted-string parameter
+    fileEscapedFilenameTest() {
+        handler.requests = ();
+        AnthropicFileUploadDataProvider prov(rest);
+        string name = "x.txt\"; filename=\"evil.txt\"; name=\"other";
+        prov.doRequest(getFileRequest(name, "text/plain"));
+        assertEq(1, handler.requests.size());
+        list<hash<FormDataMessageInfo>> parts = getLastParts();
+        assertEq(("file",), (map $1.name, parts));
+        assertEq(name, parts[0].filename);
+        hash<MimeHeaderValueInfo> cd = mime_parse_header_value(parts[0].hdr."content-disposition");
+        assertEq(("name", "filename"), keys cd.params);
+        assertEq("text/plain", parts[0].hdr."content-type");
+        assertEq("abc", parts[0].body.toString());
+    }
+
+    #! A filename or content type with a CR, LF or NUL character is refused, and nothing is sent
+    fileRefusedLineBreakTest() {
+        handler.requests = ();
+        AnthropicFileUploadDataProvider prov(rest);
+        foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "x" + chr(0) + "y") {
+            assertThrows("PART-ERROR", \prov.doRequest(), (getFileRequest("x.txt" + bad, "text/plain"),));
+            assertThrows("PART-ERROR", \prov.doRequest(), (getFileRequest("x.txt", "text/plain" + bad),));
+        }
+        assertThrows("PART-ERROR", \prov.doRequest(), (getFileRequest("x.txt\"\r\n\r\ninjected", "text/plain"),));
+        assertEq(0, handler.requests.size());
+    }
+
+    #! An empty filename or content type, or the content type "auto", is replaced
+    fileEmptyValuesTest() {
+        AnthropicFileUploadDataProvider prov(rest);
+        handler.requests = ();
+        prov.doRequest(getFileRequest("", ""));
+        list<hash<FormDataMessageInfo>> parts = getLastParts();
+        assertEq("upload", parts[0].filename);
+        assertEq(MimeTypeOctetStream, parts[0].hdr."content-type");
+
+        prov.doRequest(getFileRequest("x.txt", "auto"));
+        parts = getLastParts();
+        assertEq("x.txt", parts[0].filename);
+        assertEq(MimeTypeText, parts[0].hdr."content-type");
+
+        # with an empty filename the file data type leaves "auto" as it is, and the upload resolves it itself
+        prov.doRequest(getFileRequest("", "auto"));
+        parts = getLastParts();
+        assertEq("upload", parts[0].filename);
+        assertEq(MimeTypeOctetStream, parts[0].hdr."content-type");
+        assertEq(3, handler.requests.size());
+    }
+
+    #! A skill name with a double quote is sent as part of one escaped quoted-string filename
+    skillEscapedNameTest() {
+        handler.requests = ();
+        SkillUploadProvider prov(rest);
+        string name = "s\"; name=\"display_title";
+        prov.upload(name);
+        assertEq(1, handler.requests.size());
+        list<hash<FormDataMessageInfo>> parts = getLastParts();
+        assertEq(("display_title", "files[]"), (map $1.name, parts));
+        assertEq(name + "/SKILL.md", parts[1].filename);
+        hash<MimeHeaderValueInfo> cd = mime_parse_header_value(parts[1].hdr."content-disposition");
+        assertEq(("name", "filename"), keys cd.params);
+        assertEq("Title", parts[0].body.toString());
+
+        # the request of the create provider is sent the same way
+        handler.requests = ();
+        AnthropicSkillCreateDataProvider create(rest);
+        create.doRequest({"name": "my-skill", "display_title": "My \"Skill\"", "description": "d"});
+        assertEq(1, handler.requests.size());
+        parts = getLastParts();
+        assertEq(("display_title", "files[]"), (map $1.name, parts));
+        assertEq("My \"Skill\"", parts[0].body.toString());
+        assertEq("my-skill/SKILL.md", parts[1].filename);
+        assertEq("text/markdown", parts[1].hdr."content-type" =~ x/^([^;]*)/[0]);
+    }
+
+    #! A skill name with a CR, LF or NUL character is refused, and nothing is sent
+    skillRefusedLineBreakTest() {
+        handler.requests = ();
+        SkillUploadProvider prov(rest);
+        foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "x" + chr(0) + "y") {
+            assertThrows("PART-ERROR", \prov.upload(), ("s" + bad,));
+        }
+        assertEq(0, handler.requests.size());
+    }
+}

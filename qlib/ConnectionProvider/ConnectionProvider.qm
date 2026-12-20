@@ -27,8 +27,8 @@
 
 %modern
 
-%requires(reexport) Util
-%requires Logger
+%requires(reexport) Util >= 3.1
+%requires Logger >= 1.3
 %requires(reexport) DataProvider >= 3.23
 %requires AsyncSocketIo
 %requires FtpClientIo
@@ -301,6 +301,24 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       restricted code created, and the code of a sandboxed or restricted Program that a trusted initialization calls
       is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
+      header options whose values the connection information redacts, for the clients of a connection to redact in
+      their diagnostics
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - URL user names and passwords for FTP are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
+
+    @section connectionprovider_3_8 ConnectionProvider 3.8
+    - security fix: a callback of restricted or sandboxed code given to
+      @ref ConnectionProvider::ConnectionSchemeCache::publishStableRegistrySnapshot()
+      "ConnectionSchemeCache::publishStableRegistrySnapshot()" or, as the scheme loader, to
+      @ref ConnectionProvider::ConnectionSchemeCache::getSchemeImpl() "ConnectionSchemeCache::getSchemeImpl()" runs
+      without the lock of the scheme registry, so it can no longer stop the scheme lookups and registrations of the
+      process, and the scheme that the loader of code restricted from process control gives is no longer registered
+      process-wide (see the methods; <a href="https://github.com/qoretechnologies/qore/issues/9320">issue 9320</a>)
 
     @section connectionprovider_3_7 ConnectionProvider 3.7
     - added @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit", which finds the options
@@ -1306,7 +1324,7 @@ public *hash<string, AbstractConnection> sub get_connections(*bool verbose) {
                 # the stdout constant needs terminal I/O only when it is written, so that the module can be loaded
                 # by code without it; such code gets no output (qore#6438)
                 if (verbose && SandboxManager::isTerminalIoAllowed()) {
-                    stdout.printf("%s: %s: %s\n", get_ex_pos(ex), ex.err, ex.desc);
+                    stdout.printf("%s: %s: %s\n", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }

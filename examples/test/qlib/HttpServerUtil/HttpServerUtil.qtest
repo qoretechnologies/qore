@@ -75,6 +75,7 @@ public class HttpServerUtilTest inherits QUnit::Test {
         addTestCase("http_mask_value", \maskValueTest());
         addTestCase("http_mask_url and URL-bearing headers", \maskUrlTest());
         addTestCase("URL-bearing headers with passwords that end user information early", \maskUrlHeaderPasswordTest());
+        addTestCase("URLs with user information in free text and in other URL forms", \maskTextUrlUserInfoTest());
         addTestCase("request target query values", \maskRequestTargetTest());
         addTestCase("hashdecl tests", \hashdeclTests());
         addTestCase("socket handler listener refcount", \socketHandlerListenerRefcountTest());
@@ -637,6 +638,137 @@ public class HttpServerUtilTest inherits QUnit::Test {
     #! the user information of the URLs of URL-bearing headers is masked whole after get_masked_url(), also with a
     #! password with white space, a quote, an angle bracket or "@#", which end the user information of
     #! http_mask_url() (qore#8885)
+    #! the user information of a URL anywhere in a string, as in a header that is not a URL header, and in the forms of
+    #! URL headers that are not parsed as URLs (qore#9392)
+    maskTextUrlUserInfoTest() {
+        string secret = "TXTSECRET";
+        hash<string, string> passwords = {
+            "plain": secret,
+            "space": "ab " + secret,
+            "tab": "ab\t" + secret,
+            "double quote": "ab\"" + secret,
+            "single quote": "ab'" + secret,
+            "angle brackets": "a<b>" + secret,
+            "at": "ab@" + secret,
+            "at hash": "@#" + secret,
+            "question mark": "ab?" + secret,
+            "hash": "ab#" + secret,
+            "semicolon": "ab;" + secret,
+            "comma": "ab," + secret,
+            "gt comma": "ab>, " + secret,
+            "gt semicolon": "ab>;" + secret,
+        };
+        foreach hash<auto> pw in (passwords.pairIterator()) {
+            string url = sprintf("http://user:%s@h.invalid/x", pw.value);
+            string label = pw.key;
+            # free text, as in a header that is not a URL header
+            foreach string key in ("X-Location", "Content-Disposition", "Warning", "X-Redirect-To", "Origin") {
+                foreach string value in (url, "see " + url + " now", "attachment; filename=\"" + url + "\"",
+                        "199 - \"moved to " + url + "\"") {
+                    assertEq(-1, http_mask_text_url_user_info(value).find(secret), sprintf("%s: %s (%s)", key, value,
+                        label));
+                    assertEq(-1, http_mask_value({key: value}){key}.find(secret), sprintf("%s value (%s)", key,
+                        label));
+                }
+            }
+            # the forms of URL headers that the URL parser does not take
+            hash<string, list<string>> forms = {
+                "Location": (
+                    "\"" + url + "\"", "<" + url + ">", "'" + url + "'",
+                    sprintf("http:\\\\user:%s@h.invalid\\x", pw.value),
+                    sprintf("http:/\\user:%s@h.invalid/x", pw.value),
+                    # without "//"
+                    sprintf("user:%s@h.invalid/x", pw.value), sprintf(" user:%s@h.invalid", pw.value),
+                ),
+                "Content-Location": (sprintf("user:%s@h.invalid/x?q=1", pw.value),),
+                "Refresh": ("0; " + url, "0 url=" + url, "0; foo=1; url=" + url, "url=" + url, url,
+                    # without "//"
+                    sprintf("0;user:%s@h.invalid/x", pw.value), sprintf("0; url='user:%s@h.invalid'", pw.value)),
+                # after a special scheme without "//", as a URL parser takes it
+                "X-Scheme": (
+                    sprintf("http:user:%s@h.invalid/x", pw.value), sprintf("HTTP:/user:%s@h.invalid/x", pw.value),
+                    sprintf("https:\\user:%s@h.invalid/x", pw.value), sprintf("see wss:user:%s@h.invalid", pw.value),
+                    sprintf("ftp:/user:%s@h.invalid", pw.value),
+                ),
+                "Link": (
+                    "<http://h.invalid/a>; anchor=\"" + url + "\"", "<http://h.invalid/a>; title=\"" + url + "\"",
+                    url + "; rel=next", "<" + url + ">; rel=next",
+                ),
+            };
+            foreach hash<auto> form in (forms.pairIterator()) {
+                foreach string value in (form.value) {
+                    assertEq(-1, http_mask_url_header_user_info(form.key, value).find(secret),
+                        sprintf("http_mask_url_header_user_info %s: %y (%s)", form.key, value, label));
+                    assertEq(-1, http_mask_value({form.key: value}){form.key}.find(secret),
+                        sprintf("http_mask_value %s: %y (%s)", form.key, value, label));
+                }
+            }
+        }
+        # the user information is replaced, the rest of the text is kept
+        assertEq("see http://<masked>@h.invalid/x now", http_mask_text_url_user_info(
+            "see http://user:ab " + secret + "@h.invalid/x now"));
+        assertEq("a //<masked>@b/c //<masked>@d", http_mask_text_url_user_info("a //u:p q@b/c //v@d"));
+        assertEq("http:\\\\<masked>@h\\x", http_mask_text_url_user_info("http:\\\\u:p q@h\\x"));
+        # after a special scheme without "//"
+        assertEq("http:<masked>@h.invalid/x", http_mask_text_url_user_info("http:u:p q@h.invalid/x"));
+        assertEq("http:/<masked>@h.invalid/x", http_mask_text_url_user_info("http:/u:p@h.invalid/x"));
+        assertEq("HTTP:\\<masked>@h.invalid/x", http_mask_text_url_user_info("HTTP:\\u:p@h.invalid/x"));
+        assertEq("0; url=http:<masked>@h", http_mask_text_url_user_info("0; url=http:u:p@h"));
+        # a URL parser removes the tabs of a URL: the text without its tabs is masked
+        foreach string value in ("http:/\t/u:" + secret + "@h", "h\tttp:u:" + secret + "@h",
+                "http\t:u:" + secret + "@h", "http:\t/u:" + secret + "@h", "ht\ttp:/u:" + secret + "@h", "x ht\ttp://u:" + secret + "@h") {
+            assertEq(-1, http_mask_text_url_user_info(value).find(secret), sprintf("tab: %y", value));
+            assertEq(-1, http_mask_value({"X-Tab": value})."X-Tab".find(secret), sprintf("tab in a header: %y", value));
+        }
+        assertEq("http://<masked>@h", http_mask_text_url_user_info("http:/\t/u:p@h"));
+        # a tab that is not in a URL is kept
+        assertEq("x\thttp:<masked>@h", http_mask_text_url_user_info("x\thttp:u:p@h"));
+        assertEq("a\tb@c", http_mask_text_url_user_info("a\tb@c"));
+        # a Refresh delay followed by white space, and white space after a quote
+        assertEq("0 <masked>@h", http_mask_url_header_user_info("Refresh", "0 u:pw@h"));
+        assertEq("0 url=<masked>@h", http_mask_url_header_user_info("Refresh", "0 url=u:pw@h"));
+        assertEq("\" <masked>@h\"", http_mask_url_header_user_info("Location", "\" u:pw@h\""));
+        # a scheme that is not special, or a special scheme in a longer name, is not taken for one
+        assertEq("xhttp:u@h", http_mask_text_url_user_info("xhttp:u@h"));
+        assertEq("mailto:a@b.invalid", http_mask_text_url_user_info("mailto:a@b.invalid"));
+        # a quote or angle bracket before the value of a single-URL header is kept
+        assertEq("\"<masked>@h\"", http_mask_url_header_user_info("Location", "\"u:pw@h\""));
+        assertEq("<<masked>@h>", http_mask_url_header_user_info("Location", "<u:pw@h>"));
+        assertEq("0;<masked>@h", http_mask_url_header_user_info("Refresh", "0;u:pw@h"));
+        # the scheme-less form of a single-URL header
+        assertEq("<masked>@h.invalid/x", http_mask_url_header_user_info("Location", "user:ab " + secret
+            + "@h.invalid/x"));
+        assertEq(" <masked>@h.invalid", http_mask_url_header_user_info("Destination", " user:" + secret
+            + "@h.invalid"));
+        # text without user information is kept
+        foreach string value in ("http://h.invalid/a@b", "mail a@b.invalid", "//h.invalid/x", "no url",
+                "http://h.invalid\n@x", "", "@", "//", "a//b") {
+            assertEq(value, http_mask_text_url_user_info(value), sprintf("unchanged: %y", value));
+        }
+        assertEq("Paris", http_mask_url_header_user_info("Location", "Paris"));
+        assertEq("/r?a=1", http_mask_url_header_user_info("Location", "/r?a=1"));
+        # a path is not taken for user information, nor an "@" after the first "/"
+        assertEq("/p@x", http_mask_url_header_user_info("Location", "/p@x"));
+        assertEq("h.invalid:8080/x?e=a@b", http_mask_url_header_user_info("Location", "h.invalid:8080/x?e=a@b"));
+        # without "//", the user information is masked to the last "@" before the first "/" or "\\", as a password
+        # can hold "?" and "#"
+        assertEq("<masked>@h.invalid/x", http_mask_url_header_user_info("Referer", "u:a?b#c@d@h.invalid/x"));
+        # an invalid string is not given
+        string invalid = "http://user:ab " + binary_to_string(<ff>, "UTF-8") + "@h.invalid/";
+        assertEq(sprintf("<masked: invalid string of %d bytes>", invalid.size()),
+            http_mask_text_url_user_info(invalid));
+        # linear time: values of 1 MB with many starts and no end, and with an "@" at the end of each run
+        foreach string value in (strmul("//", 500000), strmul("//a", 333333) + "@", strmul("\\\\x@", 250000),
+                "//" + strmul("a", 1000000) + "@", strmul("/\\", 500000), strmul("http:", 200000),
+                "@" + strmul("http:", 200000), strmul("http:/", 200000), strmul("http:a@", 150000)) {
+            date start = now_us();
+            string rv = http_mask_text_url_user_info(value);
+            int us = (now_us() - start).durationMicroseconds();
+            assertTrue(rv.size() > 0, "linear value masked");
+            assertLt(30000000, us, sprintf("linear time: %d us for a value of %d bytes", us, value.size()));
+        }
+    }
+
     maskUrlHeaderPasswordTest() {
         # white space before the scheme: the password with a space is not given (the value is masked whole)
         assertEq(-1, http_mask_value({"Location": " \t http://user:p wHDRSECRET@h/x"}).Location.find("HDRSECRET"),
@@ -684,15 +816,18 @@ public class HttpServerUtilTest inherits QUnit::Test {
         }
         # a list of two values whose first is taken for a sensitive name has its first value masked too
         auto pair = http_mask_value(("http://user:" + secret + "@h.invalid/x?q=1", "v"));
-        assertEq("http://user:<masked>@h.invalid/x?q=1", pair[0], "the name of a pair is masked");
+        # the user information of the URL is masked whole, as in any string (qore#9392)
+        assertEq("http://<masked>@h.invalid/x?q=1", pair[0], "the name of a pair is masked");
         pair = http_mask_value({"Location": ("http://user:" + secret + "@h.invalid/x?q=1", "v")}).Location;
         assertEq("http://<masked>@h.invalid/x?q=<masked>", pair[0], "the name of a pair is masked as a URL");
         assertEq("<masked>", pair[1], "the value of a pair is masked");
-        # a password with "@#", which no host follows for http_mask_url(): get_masked_url() masks the URL whole
+        # a password with "@#", which no host follows for http_mask_url(): the user information is masked up to the
+        # last "@" before the path (qore#9392), as get_masked_url() masks the URL whole
         string at_hash = "http://user:@#" + secret + "@h.invalid/x";
-        assertEq({"Location": "<masked>"}, http_mask_value({"Location": at_hash}));
-        assertEq({"Link": "<<masked>>; rel=next"}, http_mask_value({"Link": "<" + at_hash + ">; rel=next"}));
-        assertEq({"Refresh": "0; url=<masked>"}, http_mask_value({"Refresh": "0; url=" + at_hash}));
+        assertEq({"Location": "http://<masked>@h.invalid/x"}, http_mask_value({"Location": at_hash}));
+        assertEq({"Link": "<http://<masked>@h.invalid/x>; rel=next"},
+            http_mask_value({"Link": "<" + at_hash + ">; rel=next"}));
+        assertEq({"Refresh": "0; url=http://<masked>@h.invalid/x"}, http_mask_value({"Refresh": "0; url=" + at_hash}));
         # a quoted Refresh URL
         assertEq({"Refresh": "0; url='http://<masked>@h.invalid/x'"},
             http_mask_value({"Refresh": "0; url='http://user:ab " + secret + "@h.invalid/x'"}));
@@ -731,8 +866,12 @@ public class HttpServerUtilTest inherits QUnit::Test {
             http_mask_url_header_user_info("link", "<http://user:ab\"" + secret + "@h.invalid/a>; rel=next, "
                 "<http://h.invalid/b?page=3>; rel=prev"));
         assertEq("/missing?sig=s1&page=3", http_mask_url_header_user_info("Location", "/missing?sig=s1&page=3"));
+        # the user information of a URL in the value of another header is masked too (qore#9392)
         string other = "http://user:" + secret + "@h.invalid/";
-        assertEq(other, http_mask_url_header_user_info("X-Other", other), "not a URL-bearing header");
+        assertEq("http://<masked>@h.invalid/", http_mask_url_header_user_info("X-Other", other),
+            "not a URL-bearing header");
+        # the value of another header without "//" is not taken for user information
+        assertEq("a:b@c", http_mask_url_header_user_info("X-Other", "a:b@c"), "not a URL without //");
     }
 
     hashdeclTests() {

@@ -222,7 +222,8 @@ public class HttpClientPollOperation inherits AbstractPollOperation<auto> {
             "desc": desc,
         };
         state = STATE_CLOSED;
-        log(LoggerLevel::ERROR, "connection error: %s: %s", err, desc);
+        # the description of the error of a connection can carry a credential: it is logged masked (qore#9272)
+        log(LoggerLevel::ERROR, "connection error: %s: %s", err, log_mask_data(desc));
         notifyPendingStreams(error_info);
     }
 
@@ -244,7 +245,8 @@ public class HttpClientPollOperation inherits AbstractPollOperation<auto> {
             try {
                 conn.onConnectionReady();
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "onConnectionReady exception: %s: %s", ex.err, ex.desc);
+                log(LoggerLevel::ERROR, "onConnectionReady exception: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
             }
         }
     }

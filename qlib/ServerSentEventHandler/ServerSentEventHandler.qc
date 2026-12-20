@@ -310,12 +310,13 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         try {
             conn.connectionClosed();
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception closing ServerSentEvent connection %y: %s", cid, get_exception_string(ex));
+            logError("Exception closing ServerSentEvent connection %y: %s", cid, log_get_masked_exception_string(ex));
         }
         try {
             deregisterConnectionImpl(conn);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception deregistering ServerSentEvent connection %y: %s", cid, get_exception_string(ex));
+            logError("Exception deregistering ServerSentEvent connection %y: %s", cid,
+                log_get_masked_exception_string(ex));
         }
         # the heartbeat message callback of the stream refers to the connection, and the stream can still be held by
         # the server (a multiplexed stream, until its client closes it): the callback is released here, so that the
@@ -327,7 +328,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             }
         } catch (hash<ExceptionInfo> ex) {
             logError("Exception releasing the heartbeat message callback of ServerSentEvent connection %y: %s", cid,
-                get_exception_string(ex));
+                log_get_masked_exception_string(ex));
         }
     }
 
@@ -541,7 +542,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         try {
             conn.registered();
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception registering ServerSentEvent connection: %s", get_exception_string(ex));
+            logError("Exception registering ServerSentEvent connection: %s", log_get_masked_exception_string(ex));
             rwl.writeLock();
             on_exit rwl.writeUnlock();
             removeConnectionLocked(cid);
@@ -681,14 +682,15 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                     rethrow;
                 }
                 logDebug("SSE connection %y dropped from a send to all connections: %s: %s", conn.cid, ex.err,
-                    ex.desc);
+                    log_get_masked_exception_desc(ex));
                 # a stream that nothing has ended yet (its state could not be read) is stopped, so that its client
                 # does not keep an open stream that gets no more events
                 if (ex.err != HttpServerAsyncIo::SseClientOverflowErr && ex.err != "SSE-CLOSED") {
                     try {
                         conn.stop();
                     } catch (hash<ExceptionInfo> ex1) {
-                        logError("error stopping SSE connection %y: %s", conn.cid, get_exception_string(ex1));
+                        logError("error stopping SSE connection %y: %s", conn.cid,
+                            log_get_masked_exception_string(ex1));
                     }
                 }
                 # deregistered by the end of its stream when the server reports it; a connection whose stream has no
@@ -729,7 +731,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             # and runs the close hooks) so the slow client cannot continue to consume server memory
             conn.stop();
         } catch (hash<ExceptionInfo> ex) {
-            logError("error stopping overflowing SSE connection %y: %s", conn.cid, get_exception_string(ex));
+            logError("error stopping overflowing SSE connection %y: %s", conn.cid, log_get_masked_exception_string(ex));
         }
         # NOTE: must NOT be called while holding the connection lock (deregisterConnection() takes the write lock)
         deregisterConnection(conn.cid);

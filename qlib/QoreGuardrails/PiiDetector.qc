@@ -154,14 +154,20 @@ public class PiiDetector inherits AbstractGuardrailRule {
     /** @param severity violation severity level
         @param params optional parameters:
             - \c action (string): "block", "redact", or "warn" (default "block")
-            - \c types (list<string>): PII types to detect (default all built-in types)
+            - \c types (list<string>): PII types to detect (default all built-in types); each is a built-in type or
+              the name of a custom pattern; the custom patterns are always enabled
             - \c custom_patterns (list<hash>): custom patterns, each with:
               - \c name (string): unique PII type name
               - \c pattern (string): regex pattern
               - \c validator (code): optional \c code<bool(string)> post-match validator
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, action or PII type, or a custom pattern without a name or a
+        pattern, with an unknown key, a validator that cannot be called or a regular expression that does not compile
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params)
             : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         action = params.action ?? ACTION_BLOCK;
         if (action != ACTION_BLOCK && action != ACTION_REDACT && action != ACTION_WARN) {
             throw "GUARDRAIL-CONFIG-ERROR",
@@ -181,16 +187,43 @@ public class PiiDetector inherits AbstractGuardrailRule {
 
         # Register custom patterns and add them to enabled_types
         custom_patterns = params.custom_patterns ?? ();
+        hash<string, bool> custom_types;
         foreach hash<auto> cp in (custom_patterns) {
-            enabled_types{cp.name} = True;
+            # a custom pattern that the rule cannot use would otherwise fail at every evaluation, and an unknown
+            # key (ex: a misspelled validator) would be ignored
+            foreach string key in (keys cp) {
+                if (!inlist(key, ("name", "pattern", "validator"))) {
+                    throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: a custom pattern has unknown key %y; expected: "
+                        "name, pattern, validator", key);
+                }
+            }
+            if (cp.name.typeCode() != NT_STRING || !cp.name.val()) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: a custom pattern needs a name; got: %y", cp);
+            }
+            if (!exists cp.pattern) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: custom pattern %y has no pattern", cp.name);
+            }
+            if (exists cp.validator && !cp.validator.callp()) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: the validator of custom pattern %y is not a call "
+                    "reference or closure: %y", cp.name, cp.validator);
+            }
+            # the rule matches the pattern in a group of its own
+            checkPatterns("custom_patterns", (cp.pattern,), "(", ")");
+            custom_types{cp.name} = True;
         }
 
         if (params.types) {
-            enabled_types = {};
+            # a type name that is not known would disable the detection that it was meant to enable
             foreach string t in (params.types) {
-                enabled_types{t} = True;
+                if (!enabled_types{t} && !custom_types{t}) {
+                    throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: unknown PII type %y in parameter \"types\"; "
+                        "expected one of: %s, or the name of a custom pattern", t, (keys enabled_types).join(", "));
+                }
             }
+            enabled_types = map {$1: True}, params.types;
         }
+        # the custom patterns are always enabled, also when "types" narrows the built-in types
+        enabled_types += custom_types;
     }
 
     string getRuleName() {
@@ -370,7 +403,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
     }
 
     #! Returns True if the rule redacts the PII that it finds (the \c "redact" action)
-    /** @since QoreGuardrails 1.1
+    /** @since QoreGuardrails 1.0.0
     */
     bool redacts() {
         return action == ACTION_REDACT;
@@ -386,7 +419,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
         the placeholder of its type (\c "[EMAIL_REDACTED]" for example); the text unchanged when it holds none, or
         when the rule does not redact (its action is \c "block" or \c "warn")
 
-        @since QoreGuardrails 1.1
+        @since QoreGuardrails 1.0.0
     */
     string redactText(string text, *string source) {
         if (action != ACTION_REDACT) {
@@ -528,6 +561,12 @@ public class PiiDetector inherits AbstractGuardrailRule {
             *list<string> match = regex_extract(remaining, "(" + pattern + ")");
             if (!match) {
                 break;
+            }
+            # a pattern that can match the empty string (ex: "z*") matches it here and finds nothing; the search
+            # goes on after the next character, as staying at the same position would match it again forever
+            if (match[0] == "") {
+                remaining = remaining.substr(1);
+                continue;
             }
             push findings, {
                 "pii_type": pii_type,

@@ -23,6 +23,7 @@
 */
 
 %requires qore >= 3.0
+%requires Logger >= 1.3
 
 %modern
 
@@ -57,7 +58,7 @@ module QoreRepl {
     # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
     # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.4";
+    version = "1.5";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -384,6 +385,11 @@ server.waitStop();
     @endcode
 
     @section qorerepl_relnotes Release Notes
+
+    @subsection qorerepl_v1_5 v1.5
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection qorerepl_v1_4 v1.4
     - initial release
