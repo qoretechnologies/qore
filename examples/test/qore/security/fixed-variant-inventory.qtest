@@ -25,7 +25,7 @@
 class FixedVariantInventoryTest inherits QUnit::Test {
     public {
         #! the number of variants that the module calls
-        const Variants = 37;
+        const Variants = 39;
     }
 
     private {

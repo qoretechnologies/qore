@@ -77,6 +77,7 @@
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QoreTimeZoneManager.h"
 #include <qore/QoreSSLPrivateKey.h>
+#include "qore/intern/QC_SSLCertificate.h"
 #include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -30374,30 +30375,7 @@ static EVP_PKEY* ut_tls_make_key() {
 
 //! Returns a new self-signed certificate for the key, or nullptr
 static X509* ut_tls_make_cert(EVP_PKEY* key) {
-    X509* x = X509_new();
-    if (!x) {
-        return nullptr;
-    }
-    ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
-    X509_gmtime_adj(X509_getm_notBefore(x), 0);
-    X509_gmtime_adj(X509_getm_notAfter(x), 3600);
-    X509_set_pubkey(x, key);
-    // OpenSSL 4 returns the subject name as const, so the name is made here and set as both subject and issuer
-    X509_NAME* name = X509_NAME_new();
-    if (!name) {
-        X509_free(x);
-        return nullptr;
-    }
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("localhost"), -1, -1,
-        0);
-    X509_set_subject_name(x, name);
-    X509_set_issuer_name(x, name);
-    X509_NAME_free(name);
-    if (!X509_sign(x, key, EVP_sha256())) {
-        X509_free(x);
-        return nullptr;
-    }
-    return x;
+    return qore_create_certificate(key, nullptr, nullptr);
 }
 
 //! A TLS server peer, made with OpenSSL directly, that records whether the client's close_notify alert arrived

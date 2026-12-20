@@ -38,5 +38,8 @@
 DLLEXPORT extern qore_classid_t CID_SSLPRIVATEKEY;
 DLLEXPORT extern QoreClass* QC_SSLPRIVATEKEY;
 DLLLOCAL QoreClass* initSSLPrivateKeyClass(QoreNamespace& ns);
+DLLLOCAL void preinitSSLPrivateKeyClass();
+DLLLOCAL TypedHashDecl* init_hashdecl_SSLKeyOptions(QoreNamespace& ns);
+DLLLOCAL extern const TypedHashDecl* hashdeclSSLKeyOptions;
 
 #endif // _QORE_CLASS_SSLPRIVATEKEY_H
