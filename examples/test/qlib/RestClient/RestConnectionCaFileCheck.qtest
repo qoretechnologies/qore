@@ -199,11 +199,14 @@ class RestConnectionCaFileCheckTest inherits QUnit::Test {
         # the TLS handshake loads only PEM certificates from the CA file: a valid certificate in DER format would
         # pass a check that took it, and fail at the handshake
         binary der = new SSLCertificate(ReadOnlyFile::readTextFile(s.pki.ca_file)).getDER();
-        foreach hash<auto> i in ({"name": "ca.der", "content": der},
-                {"name": "ca-junk.der", "content": der + binary("trailing bytes secret-9124")}) {
+        # a certificate in DER format with more bytes after it (ex: a key in DER format) is refused as a private key
+        # by the one rule of the CA certificate options, before the content is parsed (qore#9124)
+        foreach hash<auto> i in ({"name": "ca.der", "content": der, "error": "PEM format"},
+                {"name": "ca-junk.der", "content": der + binary("trailing bytes secret-9124"),
+                    "error": "private key"}) {
             string file = writeFile(i.name, i.content);
             on_exit unlink(file);
-            refused(file, "PEM format", ("secret-9124",));
+            refused(file, i.error, ("secret-9124",));
         }
     }
 

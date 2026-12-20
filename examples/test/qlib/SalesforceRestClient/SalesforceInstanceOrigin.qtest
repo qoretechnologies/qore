@@ -24,6 +24,12 @@
 %requires RestClientIo
 %requires SalesforceRestClient
 %requires ../../TlsClientOptionsFixture.qm
+
+# the bulk API is sent with "rawxml" serialization, which needs the xml module
+%try-module xml >= 1.3
+%define NoXml
+%endtry
+
 %exec-class SalesforceInstanceOriginTest
 
 #! The REST API versions of the servers
@@ -448,6 +454,9 @@ class SalesforceInstanceOriginTest inherits QUnit::Test {
     #! the bulk API URL is derived from the path of the URL only, and its requests are verified: an instance host with
     #! "data" in it or starting with "v" and a digit is kept
     bulkTest() {
+%ifdef NoXml
+        testSkip("no xml module: the bulk API is sent with \"rawxml\" serialization");
+%endif
         checkPki();
         foreach string host in ("mydata.my.example.com", "v1x.example.com", "datav2.example.com") {
             foreach hash<auto> v in (variants()) {

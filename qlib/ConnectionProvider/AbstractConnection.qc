@@ -787,6 +787,153 @@ conn.checkSandboxAccess(True);
         }
     }
 
+    #! Checks the CA file of a connection that takes the \c ssl_ca_file option when it is created (qore#9124)
+    /** Called by the constructors of the connections that take the \c ssl_ca_file option of
+        @ref ConnectionProvider::HttpConnection "HttpConnection" (HttpConnection, HttpBasedConnection and its
+        subclasses, such as the REST connections, and the WebSocket, ServerSentEvent, DataStream, IMAP, POP3, SMTP,
+        MLLP, Redis and Memcached connections); \c examples/test/runner/test_ca_file_option_checks.py checks that every qlib
+        connection that takes the option calls it.
+
+        The file of the \c ssl_ca_file option must hold certificates in PEM format, as the TLS handshake loads only
+        those (\c CERTIFICATE blocks, also with the labels \c X509 \c CERTIFICATE and \c TRUSTED \c CERTIFICATE that
+        OpenSSL reads), and no private key, which would be exposed to every reader of a file that is meant to be
+        public (the handshake loads only the certificates and CRLs of the file, and never uses a key in it): a file
+        that holds a private key (ex: the client key given as the CA file by mistake), no certificate, a malformed
+        certificate or a certificate in DER format, which the handshake would not load, is refused when the
+        connection is created, rather than failing or being used at its first TLS handshake.
+
+        A private key is found, before the content is parsed, by the one rule of every CA certificate option,
+        @ref HttpClientIo::http_client_ca_data_has_private_key() "http_client_ca_data_has_private_key()": a private
+        key object that OpenSSL's PEM reader reads from the content, as it reads the file of a TLS connection; a line
+        that holds \c "begin", then \c "private", then \c "key", in any case, wherever it is in the line (also an
+        indented key, a key in a comment or after other text, and a BEGIN line without its END line or with an END
+        line of another label); PEM text that holds the bytes of binary data (ex: a key in DER format after the
+        certificates); a \c "-----BEGIN " that does not start a complete block (with the END line of its label) of
+        the labels of a file of CA certificates (\c CERTIFICATE, \c X509 \c CERTIFICATE, \c TRUSTED
+        \c CERTIFICATE, \c X509 \c CRL, \c PUBLIC \c KEY and the \c PARAMETERS labels), or a block whose data is
+        not one DER structure that holds no key at any level, also not an encrypted one (a certificate block holds
+        only its certificate, a \c TRUSTED \c CERTIFICATE block trust settings too small to hold a key after it);
+        or a certificate in DER format followed by more bytes.  The check finds a key that is in the file by mistake
+        in PEM or DER format, encrypted or not, also wrapped in another DER structure; text outside the PEM blocks is
+        examined only for the BEGIN header of a key (a key in another format, such as a PuTTY key, is not found), and
+        data that a writer of the file hides on purpose in pieces in the fields of a structure (ex: the extensions of
+        a certificate) cannot be found.  An \c ssl_ca_file location with a
+        scheme and the \c ssl_ca_cert_data option are checked with the same rule, so that the same content gives the
+        same result in every form.
+
+        The file is checked when the connection is created, also from its configuration; it is not checked again
+        when the connection is restored from its serialized form or its client is created, so a file that is
+        replaced after the connection is created is not checked.
+
+        The file is read only when the option is set, and only as the TLS client files of a REST connection are:
+        for a path (a value without a scheme), and not for code that is restricted or that the connection is lent to,
+        whose reads are left to the TLS handshake; the path is read as given, as the TLS handshake opens it (the
+        environment variables of the option are substituted when the options are validated).  A location with a
+        scheme (ex: \c file:// or \c https://) is not read here: it is read with the \c FileLocationHandler module
+        when the connection's client is created, and its content is checked then in the same way, with the same
+        errors (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()").  The file is
+        opened once without waiting for a writer,
+        its type is checked on the opened file, and it is read only until more than 8 MiB of it are read (in blocks of
+        64 KiB), also when its size is not known (ex: a file of procfs, whose size is 0); a file of /proc or /sys is
+        not refused by its path, but by its content or its size, as any other file.  A file that cannot be opened or
+        read (ex: a missing file, or one that a file-system policy of a sandbox denies) or that is not a regular file
+        (ex: a FIFO or a device) is not checked, and fails at the handshake, as before; a file larger than 8 MiB is
+        refused.
+
+        @param location the value of the \c ssl_ca_file option
+
+        @throw CONNECTION-OPTION-ERROR the file holds a private key (by the rule above, which is checked first), no
+        certificate, a malformed certificate or a certificate in DER format, or is larger than 8 MiB; the exception
+        names the option, but neither the path nor the content of the file
+
+        @since ConnectionProvider 3.11
+    */
+    private static checkCaFileOption(*string location) {
+        if (!location.val() || SandboxManager::isLentToRestricted(DOM_FILESYSTEM) || SandboxManager::isRestricted()) {
+            return;
+        }
+        # a location with a scheme is read and checked when the client is created (qore#8969); the same test as
+        # HttpClientIo's, which gives a client a path to read itself and reads a location into a trust store
+        if (location =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) {
+            return;
+        }
+        string path = location;
+        int max = 8 * 1024 * 1024;
+        *binary content;
+        try {
+            # a FIFO or a device is not opened: its open can block or have an effect
+            *hash<StatInfo> st = hstat(path);
+            if (!st || st.type != "REGULAR") {
+                return;
+            }
+            # the file is opened without waiting for a writer, and its type is checked on the opened file, so that a
+            # file that is replaced after the check above is not read; its size is not trusted (a file of procfs has
+            # the size 0), so it is read in blocks until its end or until more than the limit is read (a block of
+            # 64 KiB, a multiple of the record size of procfs files such as /proc/self/pagemap, which refuse a read
+            # of another size)
+            File f();
+            f.open2(path, O_RDONLY | O_NONBLOCK);
+            if (f.hstat().type != "REGULAR") {
+                return;
+            }
+            content = binary();
+            while (content.size() <= max) {
+                *binary block = f.readBinary(64 * 1024);
+                if (!block) {
+                    break;
+                }
+                content += block;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # a file that cannot be opened or read (also one that a file-system policy denies) fails at the TLS
+            # handshake, as before
+            return;
+        }
+        if (content.size() > max) {
+            throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that is larger than 8 MiB; it must "
+                "hold only the CA certificates that the server is verified against";
+        }
+        # the content is never shown: a file given by mistake can hold a secret
+        string pem = content ? content.toString("ISO-8859-1") : "";
+        # the one rule of every CA certificate option, before the content is parsed (qore#9124)
+        if (HttpClientIo::http_client_ca_data_has_private_key(content)) {
+            throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that holds a private key, or a PEM "
+                "block that a file of CA certificates does not hold; it must hold only the CA certificates that the "
+                "server is verified against";
+        }
+        # the PEM certificate blocks that OpenSSL loads as trust: every one must be complete and hold a valid
+        # certificate (for a TRUSTED CERTIFICATE, the certificate at the start of its content, which its trust
+        # settings follow)
+        int begins = elements (pem =~ x/(-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----)/g);
+        *list<string> blocks = (pem =~ x/-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([^-]*)-----END \1-----/gs);
+        bool cert = begins && elements blocks == 2 * begins;
+        for (int i = 1; cert && i < elements blocks; i += 2) {
+            try {
+                new SSLCertificate(parse_base64_string(blocks[i]));
+            } catch () {
+                cert = False;
+            }
+        }
+        if (cert) {
+            return;
+        }
+        if (!begins && content) {
+            # a certificate in DER format, which the TLS handshake does not load
+            bool der;
+            try {
+                new SSLCertificate(content);
+                der = True;
+            } catch () {
+            }
+            if (der) {
+                throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that holds a certificate in DER "
+                    "format; it must hold the CA certificates in PEM format";
+            }
+        }
+        throw "CONNECTION-OPTION-ERROR", "option \"ssl_ca_file\" names a file that does not hold certificates in PEM "
+            "format";
+    }
+
     #! Resolves a file location path against a connection base path, rejecting any result outside the base
     /** @param conn_name the connection name; used in error messages
         @param base the connection's base path; use \c "/" for no confinement

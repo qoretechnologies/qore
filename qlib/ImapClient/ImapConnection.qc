@@ -178,6 +178,8 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
     constructor(string name, string description, string url, hash<auto> attributes = {},
             hash<auto> options = {})
             : AbstractConnectionWithInfo(name, description, url, attributes, options) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! creates the ImapConnection object
@@ -194,6 +196,8 @@ public class ImapConnection inherits ConnectionProvider::AbstractConnectionWithI
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! returns \c "imap"
