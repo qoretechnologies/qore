@@ -410,24 +410,19 @@ class InfrastructureTest inherits QUnit::Test {
 
     testCompletionResolve() {
         # Resolve a completion item — should enrich with documentation
-        hash<auto> item = {
-            "label": "Mutex",
-            "kind": 7,  # Class
-            "data": {
-                "name": "Mutex",
-                "symbolKind": "class",
-            },
-        };
+        string uri = setupDoc("%modern\nMute");
+        *hash<auto> item = (select sendCompletion(uri, 1, 4).items, $1.label == "Mutex")[0];
+        if (!item) {
+            testSkip("Mutex not found in completions (metadata may not be available)");
+        }
+        # the item identifies the class by its qualified name
+        assertEq("Qore::Thread::Mutex", item.data.builtinName);
 
         hash<auto> resolved = sendCompletionResolve(item);
         assertEq("Mutex", resolved.label, "label should be preserved");
-        if (resolved.documentation) {
-            assertTrue(resolved.documentation.value.find("Mutex") >= 0
-                || resolved.documentation.value.find("class") >= 0,
-                "resolved documentation should mention Mutex");
-        } else {
-            testSkip("no documentation from resolve (metadata may not be available)");
-        }
+        # plain text for the client of the test, which gives no documentation format
+        assertEq(Type::String, resolved.documentation.type());
+        assertRegex("class Qore::Thread::Mutex", resolved.documentation, "resolved documentation should be of Mutex");
     }
 
     testCompletionResolveNoData() {
@@ -1190,10 +1185,11 @@ class InfrastructureTest inherits QUnit::Test {
             "- `INVOICE-ERROR` — the invoice is invalid",), sendHover(uri, 22, 7).contents);
         assertEq(("```qore\nclass InvoiceCounter\n```\n\nCounts invoices",), sendHover(uri, 21, 6).contents);
 
-        # signature help has the description and the parameter descriptions
+        # signature help has the description and the parameter descriptions, as plain text for the client of the
+        # test, which gives no documentation format
         hash<auto> sig = sendSignatureHelp(uri, 22, 21).signatures[0];
-        assertRegex("^Processes an invoice", sig.documentation.value);
-        assertEq(("the invoice", "if `True`, nothing is posted"), (map $1.documentation.value, sig.parameters));
+        assertRegex("^Processes an invoice", sig.documentation);
+        assertEq(("the invoice", "if True, nothing is posted"), (map $1.documentation, sig.parameters));
 
         # completion items have the descriptions
         hash<auto> item = (select sendCompletion(uri, 23, 6).items, $1.label == "processInvoice")[0];
