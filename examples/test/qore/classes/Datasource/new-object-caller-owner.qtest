@@ -37,6 +37,12 @@ class FactoryWrapper {
     }
 }
 
+#! a host function that a Program imports: called by that Program's code, it runs in the host's Program, with the
+#! calling Program as its call Program context (qore#9581)
+AbstractDatasource sub host_new_ds(AbstractDatasource d) {
+    return d.newDatasource();
+}
+
 class NewObjectCallerOwnerTest inherits QUnit::Test {
     public {
         const DsConnStr = "dbitest:u/p@db";
@@ -532,7 +538,10 @@ bool sub cancel(int tid) {
     #! factory makes for it is not the host's, also on a receiver of a tenant, whose frames and call Program context
     #! are not the calling code's (qore#9581: the manager of the receiver's frames was found, the calling code's
     #! context then had none, and the new object recorded nothing); trusted code that calls the same factories on the
-    #! same receivers gets the host's objects
+    #! same receivers of the managed tenant gets the host's objects.  (Trusted code that calls a factory on a receiver
+    #! that the flag-only Program created gets an object that counts as governed: that receiver records no provenance,
+    #! so the calling code's call Program context cannot be told from the receiver's, and the receiver's sandboxed
+    #! Program counts, which fails closed; not checked here.)
     testUnmanagedSandboxedFactory() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library (dbg_make_program_flag_only())");
@@ -541,7 +550,9 @@ bool sub cancel(int tid) {
         hash<auto> o = a.callFunction("own_objects", new Datasource(DsConnStr));
         Program u(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         u.importClass("FactoryWrapper");
+        u.importFunction("host_new_ds");
         u.parse(TenantSource + "
+AbstractDatasource sub via_host_function(AbstractDatasource d) { return host_new_ds(d); }
 Mutex sub new_mutex() { return new Mutex(); }
 AbstractDatasource sub new_ds(AbstractDatasource d) { return d.newDatasource(); }
 auto sub call(code c) { return c(); }
@@ -597,7 +608,16 @@ auto sub call(code c) { return c(); }
             assertFalse(SandboxManager::isGovernedObject(h), "host: A's pool." + f + "()");
         }
 
-        # a lost record of the receiver's frame: every frame counts, so the tenant's sandbox governs it
+        # a host function that it imports calls the factories: the host's code runs in the host's Program with the
+        # flag-only Program as its call Program context, which counts in place of the receiver's (the builtin call
+        # replaced it with the tenant's Program; see QoreProvenanceFrameSkip::callProgramContext())
+        foreach string r in ("ds", "pool") {
+            assertTrue(SandboxManager::isGovernedObject(u.callFunction("via_host_function", o{r})),
+                "an imported host function on A's " + r);
+        }
+
+        # a control, not a fail-first row (also governed before qore#9581): a lost record of the receiver's frame makes
+        # every frame count, so the tenant's sandbox governs the new object
         {
             on_exit call_function("dbg_fail_next_receiver_records", 0);
             call_function("dbg_fail_next_receiver_records", 100);

@@ -128,7 +128,6 @@ gate - lib/thread.cpp qore_calling_code_is_restricted
 gate - lib/thread.cpp qore_check_process_control
 gate - lib/thread.cpp qore_get_thread_visibility_intern
 gate - lib/thread.cpp qore_granted_caller_is_sandboxed
-gate - lib/thread.cpp qore_host_code_sandboxed_app_id
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern
