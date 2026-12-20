@@ -570,6 +570,9 @@ log("started listener on %s", lh.desc);
       connection; the server's tables of listeners and connections use @ref Qore::get_object_unique_hash()
       "get_object_unique_hash()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
+      not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
+      socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -8629,7 +8632,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     logIntern("cid %d: handler %y returned a response after it started the response of its stream: "
                         "the response that it returned is not sent", cx.id, cx.handler_name);
                 }
-                request_helper.stream_error_sender.endStream(s, request_helper.hs_state.isStreamResponseEnded());
+                request_helper.stream_error_sender.endStream(s, request_helper.hs_state);
             }
 
             if (is_multiplexed && request_helper.stream_error_sender
@@ -15702,13 +15705,20 @@ class MultiplexedErrorSender {
         (hasSubmittedError() returns @ref True).  A stream that cannot be ended is reset.  Raises no exception: a
         stream or a connection that is gone is not ended
 
+        The stream is then terminal, ended or reset, and the shared state of the request records it (qore#9561): the
+        views of the handler socket do not end or reset it again, also from a callback that runs after the response.
+
         @param s the connection's socket of the request
-        @param ended True if the handler ended the response itself: the stream is only left alone
+        @param st the shared state of the request's handler socket: the response of the stream is only left alone
+        if it records that the handler ended it
     */
-    final endStream(Socket s, bool ended) {
+    final endStream(Socket s, HandlerSocketState st) {
         error_submitted = True;
-        if (ended) {
+        if (st.isStreamResponseEnded()) {
             return;
+        }
+        on_exit {
+            st.markStreamResponseEnded();
         }
         try {
             StreamSendBound bound = StreamSendBound::forHeaderInfo(StreamStallTimeout, send_info);
@@ -16237,6 +16247,11 @@ class Http3HandlerSocket inherits Qore::Socket {
         if (!EndStreamOnClose) {
             return;
         }
+        # a response whose end was sent (by the handler through any view, or by the server) is not ended again: a
+        # second end of the stream is redundant, and its failure would cancel a stream that has ended (qore#9540)
+        if (isResponseEnded()) {
+            return;
+        }
         # the end of the stream (FIN) after its pending data
         try {
             real.submitQuicStreamData(session_id, stream_id, NOTHING, True);
@@ -16354,6 +16369,12 @@ class Http3HandlerSocket inherits Qore::Socket {
     #! object or by the server (see RequestHelper::markStreamResponseStarted())
     private:internal synchronized bool isResponseStarted() {
         return response_started || (rh && rh.isStreamResponseStarted());
+    }
+
+    #! Returns @ref True "True" if the response of the request's stream was ended, by any view of the request's handler
+    #! socket (they share the state of the request)
+    private:internal bool isResponseEnded() {
+        return rh && rh.isStreamResponseEnded();
     }
 }
 
@@ -16857,6 +16878,12 @@ class Http2HandlerSocket inherits Qore::Socket {
         return response_started || (rh && rh.isStreamResponseStarted());
     }
 
+    #! Returns @ref True "True" if the response of the request's stream was ended, by any view of the request's handler
+    #! socket (they share the state of the request)
+    private:internal bool isResponseEnded() {
+        return rh && rh.isStreamResponseEnded();
+    }
+
     #! Records a stream that the handler promised
     private:internal synchronized addPromisedStream(int id) {
         if (id > 0) {
@@ -16875,6 +16902,11 @@ class Http2HandlerSocket inherits Qore::Socket {
     */
     private:internal endStream(bool reset_if_needed) {
         if (!takeEnd()) {
+            return;
+        }
+        # a response whose end was sent (by the handler through any view, or by the server) is not ended again: a
+        # second end of the stream is redundant, and its failure would reset a stream that has ended (qore#9540)
+        if (isResponseEnded()) {
             return;
         }
         # a stream whose response has not started is reset: an end of the stream (END_STREAM) before the response's
