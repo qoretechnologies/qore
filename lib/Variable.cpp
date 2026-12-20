@@ -1655,6 +1655,13 @@ bool qore_dbg_objcount_rec_release(const QoreListNode* l) {
 }
 #endif
 
+namespace {
+//! the copies of the containers of a registered graph that the lvalues of the thread change through weak references,
+//! by the helper that makes them (see LValueHelper::WeakRegisteredWrite): in the thread's table, not in the helper,
+//! which is limited in size; helpers nest, and the entry of a helper is found from the newest
+thread_local std::vector<std::pair<const LValueHelper*, LValueHelper::WeakRegisteredWrite*>> weak_registered_table;
+}
+
 LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::move(o.tvec)), lvid_set(o.lvid_set),
         ref_pgms(std::move(o.ref_pgms)), ocvec(std::move(o.ocvec)), path_has_weak_step(o.path_has_weak_step),
         cold_flags(o.cold_flags), before(o.before), rdt(o.rdt), weak_lock_count(o.weak_lock_count),
@@ -1679,8 +1686,20 @@ LValueHelper::LValueHelper(LValueHelper&& o) : vl(std::move(o.vl)), tvec(std::mo
         buffer_lvalue_value(o.buffer_lvalue_value), val(o.val), qv(o.qv), typeInfo(o.typeInfo),
         bind_retry(nullptr) {
     o.qv = nullptr;
-    // the write of a member of a registered object belongs to the new helper (qore#7882)
-    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified | ColdRegisteredCell);
+    // the marking of the value that a write of a registered path leaves belongs to the new helper (qore#8936): the
+    // old one holds no lock of the lvalue anymore
+    o.cold_flags &= ~ColdRegisteredPath;
+    // the write of a member of a registered object belongs to the new helper (qore#7882), as do the copies of the
+    // containers of a registered graph that it changes through weak references (qore#8936)
+    if (o.cold_flags & ColdWeakRegistered) {
+        for (auto i = weak_registered_table.rbegin(); i != weak_registered_table.rend(); ++i) {
+            if (i->first == &o) {
+                i->first = this;
+                break;
+            }
+        }
+    }
+    o.cold_flags &= ~(ColdRegisteredWrite | ColdVivified | ColdRegisteredCell | ColdWeakRegistered);
     // the values kept for lack of memory belong to the new helper (qore#8081)
     if (o.cold_flags & ColdPendingRelease) [[unlikely]] {
         pending_release[0] = o.pending_release[0];
@@ -2002,6 +2021,21 @@ LValueHelper::~LValueHelper() {
     }
 #endif
 
+    // the copies of lists and hashes of a registered graph that code that no sandbox governs changed through weak
+    // references are committed with the lvalue's locks held, after the object counts of the path were written to them
+    // (qore#8936)
+    if (cold_flags & ColdWeakRegistered) [[unlikely]] {
+        commitWeakRegistered();
+    }
+
+    // the pinned containers of the value that a write of a path of a registered graph left there are marked as part of
+    // the graph, whatever the rule of the write (qore#8936), also when the operation raised an exception after it
+    // changed the value (a merge that stored a key before it refused another one keeps the change, see above); a
+    // refused write of a registered member or captured variable leaves no value bound (val and qv are cleared)
+    if ((cold_flags & ColdRegisteredPath) && (val || qv) && !unchanged_lvalue && read_access == RA_NONE) [[unlikely]] {
+        markRegisteredPathValue();
+    }
+
 #ifndef NDEBUG
     // the changes through the weak reference end before the container is released (see getListForChange())
     if (weak_change_list) {
@@ -2171,6 +2205,11 @@ LValueHelper::~LValueHelper() {
         }
         if (cold_flags & ColdRegisteredCell) {
             releaseRegisteredCellWrite();
+        }
+        // the record of the copies of lists and hashes of a registered graph; the copies and the originals are
+        // released with the helper's weak locks below (qore#8936)
+        if (cold_flags & ColdWeakRegistered) {
+            releaseWeakRegistered();
         }
         // the values that tvec could not take for lack of memory, after the scans, in the order in which they were
         // kept (qore#8081)
@@ -2733,11 +2772,336 @@ QoreListNode* LValueHelper::lockWeakList() {
         return nullptr;
     }
     QoreListNode* l = getValue().get<WeakListReferenceNode>()->lock();
+    // a list of a registered graph: the rule of its owner, which the write does not resolve (qore#8936)
+    if (qore_list_private::isWeakRegistered(*l)) [[unlikely]] {
+        return static_cast<QoreListNode*>(weakRegisteredTarget(l));
+    }
     holdWeakLock(l);
     if (recordCellWeakTarget(l)) {
         return nullptr;
     }
     return l;
+}
+
+LValueHelper::WeakRegisteredWrite* LValueHelper::weakRegistered() const noexcept {
+    assert(cold_flags & ColdWeakRegistered);
+    for (auto i = weak_registered_table.rbegin(); i != weak_registered_table.rend(); ++i) {
+        if (i->first == this) {
+            return i->second;
+        }
+    }
+    assert(false);
+    return nullptr;
+}
+
+AbstractQoreNode* LValueHelper::weakRegisteredTarget(AbstractQoreNode* n) {
+    // the reference of the lock is held with the helper's other weak locks, whatever the write does
+    holdWeakLock(n);
+    // a list or a hash that a registered object or a registered captured variable holds, which a weak reference
+    // designates: the write would change it in place, without resolving its owner, whose rule it would skip; code that
+    // a sandbox governs (under an isolation domain, trusted or restricted) changes it only through its owner
+    if (qore_registered_caller_decision()) {
+        vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot change a %s "
+            "through a weak reference to it when a registered object, or a variable that a closure of a registered "
+            "graph captured, holds it (a process-wide registration accepted its owner); it can be changed only "
+            "through the member or the variable that holds it", n->getTypeName());
+        return nullptr;
+    }
+    // code that no sandbox governs: the path changes a copy, which is committed once its graph is marked (see
+    // WeakRegisteredWrite); a container that the path reached already is changed through the same copy
+    if (cold_flags & ColdWeakRegistered) {
+        for (const WeakRegisteredWrite::Entry& e : weakRegistered()->entries) {
+            if (e.orig == n) {
+                e.copy->ref();
+                holdWeakLock(e.copy);
+                return e.copy;
+            }
+        }
+    } else {
+        // the state is kept by the thread (see weakRegistered()): the helper is limited in size, and the lvalues that
+        // change a container of a registered graph through a weak reference are rare
+        std::unique_ptr<WeakRegisteredWrite> w(new WeakRegisteredWrite);
+        weak_registered_table.reserve(weak_registered_table.size() + 1);
+        weak_registered_table.emplace_back(this, w.release());
+        cold_flags |= ColdWeakRegistered;
+    }
+    // room for the entry first, so that nothing fails after the copy is held
+    weakRegistered()->entries.reserve(weakRegistered()->entries.size() + 1);
+    AbstractQoreNode* copy = n->realCopy();
+    // pinned, as the original is: its holders count it as needing a scan whatever it holds (qore#7318)
+    qore_weak_target_pin(QoreValue(copy));
+    // the reference of the copy is held with the helper's weak locks; holdWeakLock() releases it if it throws
+    holdWeakLock(copy);
+    // the entry holds a reference to the original of its own, released after the locks
+    n->ref();
+    weakRegistered()->entries.push_back({n, copy, true});
+    return copy;
+}
+
+bool LValueHelper::reserveWeakRegisteredCopy(const AbstractQoreNode* n) {
+    // a pinned container that only the original and its copy hold (the path's copy replaces it in the copy, so the
+    // count is that of the original that holds it and of the copy that is changed): without the copy of its parent,
+    // the change would have been made in place, and a weak reference to it would see it; one that something else
+    // holds is copied by the rule of a shared container, as it would have been anyway (qore#7342)
+    if (n->reference_count() != 2 || !qore_weak_target_is_pinned(n)) {
+        return false;
+    }
+    weakRegistered()->entries.reserve(weakRegistered()->entries.size() + 1);
+    return true;
+}
+
+void LValueHelper::noteWeakRegisteredCopy(AbstractQoreNode* orig, AbstractQoreNode* copy) noexcept {
+    assert(weakRegistered()->entries.capacity() > weakRegistered()->entries.size());
+    orig->ref();
+    weakRegistered()->entries.push_back({orig, copy, false});
+}
+
+namespace {
+//! the count of the commits of changes made through weak references to the list or hash \a n of a registered graph
+//! (see LValueHelper::commitWeakRegistered()): a commit that waited with the lvalue's lock released tells by it that
+//! another change of one of its originals was committed meanwhile
+uint16_t weak_registered_commits(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        return qore_list_private::weakCommits(*static_cast<const QoreListNode*>(n));
+    }
+    assert(n->getType() == NT_HASH);
+    return qore_hash_private::weakCommits(*static_cast<const QoreHashNode*>(n));
+}
+
+//! counts a commit of a change made through weak references to the list or hash \a n of a registered graph
+void weak_registered_note_commit(const AbstractQoreNode* n) {
+    if (n->getType() == NT_LIST) {
+        qore_list_private::noteWeakCommit(*static_cast<const QoreListNode*>(n));
+    } else {
+        assert(n->getType() == NT_HASH);
+        qore_hash_private::noteWeakCommit(*static_cast<const QoreHashNode*>(n));
+    }
+}
+}
+
+int LValueHelper::markWeakRegisteredCopies() noexcept {
+    static const char* what = "change a list or a hash of a registered graph through a weak reference";
+    WeakRegisteredWrite& w = *weakRegistered();
+    try {
+        // the walk is kept, with the values that it read, until releaseWeakRegistered() releases it after the locks
+        assert(!w.walk);
+        w.walk = qore_registered_mark_walk_new(false, false, what, nullptr);
+        QoreRegisteredMarkWalk* walk = w.walk;
+        for (const WeakRegisteredWrite::Entry& e : w.entries) {
+            if (e.root) {
+                walk->addValue(QoreValue(e.copy));
+            }
+        }
+        // the commit counts of the originals, compared after a wait
+        std::vector<uint16_t> commits;
+        commits.reserve(w.entries.size());
+        int rv = 0;
+        for (;;) {
+            // the thread holds the lvalue's lock: the walk takes no lock that another thread holds
+            int rc = walk->run(nullptr, true);
+            if (!rc) {
+                break;
+            }
+            if (rc < 0) {
+                qore_registered_raise_mark_error(walk->failure(), what, nullptr, vl.xsink);
+                rv = -1;
+                break;
+            }
+            // another thread holds a lock of the value that the walk reads (of an object that the change added, or of a
+            // variable that a closure that it holds captured): the lvalue's lock, if it holds one, is released while
+            // the thread waits for it, so that no thread waits for a lock while it holds an lvalue's lock, and taken
+            // again, as for a write of a registered member (see markRegisteredWrite()).  The lock's owner stays
+            // referenced (by the lvalue's lock container for an object; a variable by its Program or by the closure
+            // that the thread runs), as do the originals and their copies (by the entries and the helper)
+            // what the walk waits for, described before the wait, which forgets it
+            std::string blocked = walk->blockedDesc();
+            commits.clear();
+            for (const WeakRegisteredWrite::Entry& e : w.entries) {
+                commits.push_back(weak_registered_commits(e.orig));
+            }
+            // an lvalue holds the write lock of its container (see setAndLock()), which is taken again after the wait
+            QoreVarRWLock* l = qore_auto_vlock_ops(&vl).getRWL();
+            assert(!l || qore_var_rwlock_ops(l).writeLockedByCurrentThread());
+            if (l) {
+                l->unlock();
+            }
+            walk->waitBlocked();
+#ifdef DEBUG
+            // a test runs code here, with the lvalue's lock released (another thread changing an original)
+            {
+                ExceptionSink hxs;
+                qore_dbg_run_registered_write_wait_hook(&hxs);
+                hxs.clear();
+            }
+#endif
+            if (l) {
+                qore_var_rwlock_ops(l).wrlock();
+            }
+            // a change of an original committed meanwhile (through the same lvalue, whose lock the thread released, or
+            // through another weak reference to it): the change, computed from the contents that it had before, is
+            // refused, as it is not computed again
+            bool changed = false;
+            for (size_t i = 0; i < w.entries.size(); ++i) {
+                if (weak_registered_commits(w.entries[i].orig) != commits[i]) {
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) {
+                vl.xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s: the change was not made: changed "
+                    "meanwhile: another change of the list or the hash was made while the thread waited, with the "
+                    "lvalue's lock released, for the lock of %s, and the change was computed from the contents that it "
+                    "had before; writers of the same list or hash of a registered graph must be serialized", what,
+                    blocked.c_str());
+                rv = -1;
+                break;
+            }
+        }
+        return rv;
+    } catch (std::bad_alloc&) {
+        vl.xsink->outOfMemory();
+        return -1;
+    }
+}
+
+void LValueHelper::commitWeakRegistered() noexcept {
+    WeakRegisteredWrite& w = *weakRegistered();
+    // the whole graph of each copy is marked first: the objects of the original are registered, and those that the
+    // change added are marked now, as are the pinned containers that it holds.  If a graph cannot be marked in full,
+    // nothing is applied, with the exception raised: the originals are unchanged (the recorded copies are in the
+    // graphs of the copies made by weakRegisteredTarget())
+    if (markWeakRegisteredCopies()) {
+        return;
+    }
+    size_t room = 0;
+    for (const WeakRegisteredWrite::Entry& e : w.entries) {
+        if (e.orig->getType() == NT_LIST) {
+            room += static_cast<const QoreListNode*>(e.orig)->size();
+        } else {
+            room += static_cast<const QoreHashNode*>(e.orig)->size();
+        }
+    }
+    // room for the values that the changes release, and for the elements of each list, so that applying a list
+    // cannot fail
+    try {
+        w.released.reserve(room);
+        for (const WeakRegisteredWrite::Entry& e : w.entries) {
+            if (e.orig->getType() == NT_LIST) {
+                qore_list_private::reserveContents(*static_cast<QoreListNode*>(e.orig),
+                    *static_cast<const QoreListNode*>(e.copy));
+            }
+        }
+    } catch (std::bad_alloc&) {
+        vl.xsink->outOfMemory();
+        return;
+    }
+    // a slot of a copy that holds a recorded copy where the original of its parent holds the original of the
+    // recorded copy, as the same kind of reference (ordinary or opaque), keeps the original, and so its identity for
+    // every reference that designates it; the change of the recorded copy is applied to that original after its
+    // parent, which comes first in the entries, as the path copied it first.  A recorded copy that the change moved
+    // elsewhere is stored as it is
+    auto keep = [&w] (const QoreValue& cv, const QoreValue& old) -> bool {
+        if (!cv.isPointer() || !old.isPointer() || cv.isOpaque() != old.isOpaque()) {
+            return false;
+        }
+        const AbstractQoreNode* c = cv.getInternalNode();
+        const AbstractQoreNode* o = old.getInternalNode();
+        for (WeakRegisteredWrite::Entry& e : w.entries) {
+            if (!e.root && e.copy == c && e.orig == o) {
+                e.reached = true;
+                return true;
+            }
+        }
+        return false;
+    };
+    try {
+        for (WeakRegisteredWrite::Entry& e : w.entries) {
+            // a recorded copy that the copy of its parent no longer holds is not part of the change
+            if (!e.root && !e.reached) {
+                continue;
+            }
+            // counted before the change is applied (see markWeakRegisteredCopies())
+            weak_registered_note_commit(e.orig);
+            if (e.orig->getType() == NT_LIST) {
+                qore_list_private::applyContents(*static_cast<QoreListNode*>(e.orig),
+                    *static_cast<const QoreListNode*>(e.copy), keep, w.released);
+            } else {
+                assert(e.orig->getType() == NT_HASH);
+                qore_hash_private::applyContents(*static_cast<QoreHashNode*>(e.orig),
+                    *static_cast<const QoreHashNode*>(e.copy), keep, w.released);
+            }
+            // the original of a recorded copy takes its place in the graph again
+            if (!e.root) {
+                qore_weak_target_mark_registered(QoreValue(e.orig));
+            }
+        }
+    } catch (std::bad_alloc&) {
+        // lack of memory (a key that a hash did not hold could not be added) ends the process
+        // (ExceptionSink::outOfMemory()), so no change applied in part can be observed
+        vl.xsink->outOfMemory();
+    }
+}
+
+void LValueHelper::releaseWeakRegistered() {
+    // the values that the originals no longer hold, then the references of the entries to the originals; the copies
+    // are released with the helper's weak locks
+    for (QoreValue& v : weakRegistered()->released) {
+        v.discard(vl.xsink);
+    }
+    for (const WeakRegisteredWrite::Entry& e : weakRegistered()->entries) {
+        e.orig->deref(vl.xsink);
+    }
+    // the values that the marking walk read (markWeakRegisteredCopies())
+    if (weakRegistered()->walk) {
+        weakRegistered()->walk->release(vl.xsink);
+        delete weakRegistered()->walk;
+    }
+    // the entry of the table is the last one of the helper (see weakRegistered())
+    for (auto i = weak_registered_table.rbegin(); i != weak_registered_table.rend(); ++i) {
+        if (i->first == this) {
+            delete i->second;
+            weak_registered_table.erase(std::next(i).base());
+            break;
+        }
+    }
+    cold_flags &= ~ColdWeakRegistered;
+}
+
+void LValueHelper::markRegisteredPathValue() noexcept {
+    // a pinned container that the write left in a registered graph (also one that a weak reference designated before
+    // it was stored there): a write through a weak reference to it applies the rule of its owner from now on
+    try {
+        qore_weak_target_mark_pinned_graph(getValue());
+    } catch (std::bad_alloc&) {
+        // lack of memory ends the process (ExceptionSink::outOfMemory()), so no state in which a value is stored with
+        // its pinned containers unmarked can be observed
+        vl.xsink->outOfMemory();
+    }
+}
+
+void LValueHelper::pinWeakSource() {
+    // a pinned list or hash of a registered graph that the path reached through the copy of its parent (see
+    // WeakRegisteredWrite) is held by the original and by that copy only: it is the container that a weak reference to
+    // it designates, and making it unique here would copy it into the copy of its parent, which the commit discards
+    // (the original of the entry stays in the graph), so that the new weak reference would designate a container that
+    // is freed at the end of the statement (qore#8936); the weak reference is bound to the original, and the path
+    // does not change it
+    bool designates_original = false;
+    if (cold_flags & ColdWeakRegistered) [[unlikely]] {
+        const QoreValue cur = getValue();
+        if (cur.isPointer()) {
+            const AbstractQoreNode* n = cur.getInternalNode();
+            designates_original = (n->getType() == NT_HASH || n->getType() == NT_LIST) && n->reference_count() == 2
+                && qore_weak_target_is_pinned(n);
+        }
+    }
+    if (!designates_original) {
+        ensureUnique();
+    }
+    const QoreValue v = getValue();
+    // the weak reference designates it: it is pinned, and the helper writes the change of its state up the path
+    // (qore#7318)
+    qore_weak_target_pin(v);
 }
 
 int LValueHelper::viewWeakContainer() {
@@ -2817,6 +3181,10 @@ QoreHashNode* LValueHelper::lockWeakHash() {
         return nullptr;
     }
     QoreHashNode* h = getValue().get<WeakHashReferenceNode>()->lock();
+    // a hash of a registered graph: the rule of its owner, which the write does not resolve (qore#8936)
+    if (qore_hash_private::isWeakRegistered(*h)) [[unlikely]] {
+        return static_cast<QoreHashNode*>(weakRegisteredTarget(h));
+    }
     holdWeakLock(h);
     if (recordCellWeakTarget(h)) {
         return nullptr;
@@ -2936,6 +3304,11 @@ QoreHashNode* LValueHelper::getWeakRemovalHash() {
 
 void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
     qore_trace_cow_copy(current_value);
+    // the copy of a container of a registered graph that a weak reference changes (qore#8936): a pinned container in
+    // it is recorded, so that the change is applied to the original (see WeakRegisteredWrite)
+    bool record = (cold_flags & ColdWeakRegistered) && reserveWeakRegisteredCopy(current_value);
+    // a copy made by a path of a registered graph stays in the graph (qore#8936)
+    bool reg = (cold_flags & ColdRegisteredPath) || (cold_flags & (ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered));
     if (qv) {
         // a value stored in a container can be held through an opaque reference: the copy keeps its
         // representation, and the value replaced is released as it is held (see qore_value_copy_on_write())
@@ -2943,7 +3316,10 @@ void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
         reserveTemp();
         saveTemp(qore_value_copy_on_write(*qv));
         // the copy of a pinned container is pinned, as the container that holds it counts it so (qore#7318)
-        qore_weak_target_pin_copy(current_value, qv->getInternalNode());
+        qore_weak_target_pin_copy(current_value, qv->getInternalNode(), reg);
+        if (record) [[unlikely]] {
+            noteWeakRegisteredCopy(current_value, qv->getInternalNode());
+        }
         return;
     }
     // a variable holds its node as an ordinary reference (QoreLValue never holds an opaque value)
@@ -2952,7 +3328,10 @@ void LValueHelper::copyOnWriteNode(AbstractQoreNode* current_value) {
     reserveTemp();
     AbstractQoreNode* old = current_value;
     assignNodeIntern(current_value->realCopy());
-    qore_weak_target_pin_copy(old, val->getValue().getInternalNode());
+    qore_weak_target_pin_copy(old, val->getValue().getInternalNode(), reg);
+    if (record) [[unlikely]] {
+        noteWeakRegisteredCopy(old, val->getValue().getInternalNode());
+    }
     saveTemp(old);
 }
 
@@ -3356,6 +3735,10 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, boo
         ensureUnique();
         // held by the helper while the change through the weak reference is made (qore#7198)
         QoreHashNode* h = lockWeakHash();
+        // nullptr: the write is refused (an exception was raised)
+        if (!h) {
+            return -1;
+        }
         pushPathContainer(h, true, removal_path_info);
         // Convert the index to a hash key in the default encoding for hash member access
         QoreHashKeyHelper key(*rh, vl.xsink);
@@ -3549,6 +3932,10 @@ int LValueHelper::doListLValueImpl(const QoreSquareBracketsOperatorNode* op, Run
         ensureUnique();
         // held by the helper while the change through the weak reference is made (qore#7198)
         QoreHashNode* h = lockWeakHash();
+        // nullptr: the write is refused (an exception was raised)
+        if (!h) {
+            return -1;
+        }
         pushPathContainer(h, true, removal_path_info);
         // Convert the index to a hash key in the default encoding for hash member access
         QoreHashKeyHelper key(*rh, vl.xsink);
@@ -4234,7 +4621,8 @@ void LValueHelper::undescendRegisteredWrite(RegisteredMemberWrite& rw) {
     for (size_t i = 0; i < k; ++i) {
         const RegisteredMemberWrite::DescendedStep& step = rw.path[i];
         // the copy of a pinned container is pinned, as the step's copy on write does (qore#7318)
-        qore_weak_target_pin_copy(step.con, copies[i]);
+        // and it stays in the registered graph, as it replaces the container there (qore#8936)
+        qore_weak_target_pin_copy(step.con, copies[i], true);
         QoreValue* e;
         if (copies[i]->getType() == NT_HASH) {
             HashMember* m = qore_hash_private::get(*static_cast<QoreHashNode*>(copies[i]))->findMember(
@@ -6351,6 +6739,14 @@ int qore_weak_assignment_conversion(const QoreValue& source, const QoreValue& co
     return -1;
 }
 
+int LValueHelper::detachRegisteredStore(QoreValue& v) {
+    // no weak reference designates a container in the process: nothing to detach
+    if (!qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
+        return 0;
+    }
+    return qore_weak_target_detach(v, vl.xsink);
+}
+
 void LValueHelper::keepFailedInput(QoreValue& n) noexcept {
     // the value that the operation owns and has not stored or saved: the assignment makes room for each save before
     // the step that gives up the value, so a failure leaves it in n; released after the locks (qore#8081)
@@ -6415,9 +6811,9 @@ QoreValue qore_weak_assignment_source_borrowed(const QoreValue& v, ExceptionSink
                 return QoreValue();
             }
             if (source.getType() == NT_HASH || source.getType() == NT_LIST) {
-                source.ensureUnique();
-                // the weak reference designates it: it is pinned, as by the step of any other source (qore#7318)
-                qore_weak_target_pin(source.getValue());
+                // the weak reference designates it: it is pinned, as by the step of any other source (qore#7318), and
+                // marked if it is part of a registered graph (qore#8936)
+                source.pinWeakSource();
             }
             return qore_weak_assignment_source(source.getReferencedValue(), xsink);
         }
@@ -6479,6 +6875,17 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     }
     if (n.hasNode() && n.getInternalNode() == &Nothing) {
         n.set(static_cast<AbstractQoreNode*>(nullptr));
+    }
+    // a value stored on the path of a registered graph holds no container that a weak reference designates (it is
+    // copied, with the containers on the path to it): a write through that reference, made outside the graph, cannot
+    // reach what the graph holds (qore#8936); tested only if a weak reference designates a container at all
+    if constexpr (!WeakOrOpaque) {
+        if (needsRegisteredDetach()) [[unlikely]] {
+            if (detachRegisteredStore(n)) {
+                keepFailedInput(n);
+                return -1;
+            }
+        }
     }
     // the source of a weak assignment, held weakly while the path was resolved (qore#7405), is assigned as its
     // container, which the lvalue's type checks as it checks any other value, or as a new empty one that cannot be
@@ -9249,6 +9656,10 @@ int ClosureVarValue::getLValue(LValueHelper& lvh, bool for_remove, bool initial_
     // objects (qore#7937).  The flag is read with the lock held (a registered variable is never frame-exclusive, so
     // the lock is held), after the registration set it before it read the value
     if (registered.load(std::memory_order_acquire)) [[unlikely]] {
+        // a path of the registered graph, whatever the rule of the write: the pinned containers that the write leaves
+        // and the container that the source of a weak assignment designates are marked as part of the graph
+        // (qore#8936)
+        lvh.noteRegisteredPath();
         int rc = lvh.setRegisteredCellWrite(const_cast<ClosureVarValue*>(this), (QoreLValueGeneric&)val, vti);
         if (rc < 0) {
             return -1;
