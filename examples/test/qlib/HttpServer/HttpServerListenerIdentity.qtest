@@ -106,7 +106,7 @@ public class HttpServerListenerIdentityTest inherits QUnit::Test {
         HttpListener l = server.first;
         bool stopped = False;
         bool ended = server.endDeletedListenerStop(li.id, get_object_unique_hash(l), l.getAddress(), l.getName(),
-            sub () { server.stopListenerID(li.id); stopped = True; }, True);
+            sub () {}, sub () { server.stopListenerID(li.id); stopped = True; }, True);
         assertTrue(ended);
         assertTrue(stopped, "the regular stop completed inside the deleted listener callback");
         assertEq(1, server.getListenerCount());
@@ -133,9 +133,11 @@ public class HttpServerListenerIdentityTest inherits QUnit::Test {
         # each call alone would end or change the listener's stop; the stop of a deleted listener is tried first, while
         # the listener is still listed
         bool ended_threads = False;
+        bool stopped_handlers = False;
         bool ended = server.endDeletedListenerStop(id, get_object_unique_hash(forged), "127.0.0.1", "forged",
-            sub () { ended_threads = True; }, True);
+            sub () { stopped_handlers = True; }, sub () { ended_threads = True; }, True);
         assertFalse(ended, "the stop of the listener is not ended for another object");
+        assertFalse(stopped_handlers, "the caller's code is not run as the stop of the listener's handlers");
         assertFalse(ended_threads, "the caller's code is not run as the end of the listener's threads");
         assertEq(1, server.getListenerCount(), "the listener is still listed after endDeletedListenerStop()");
 
