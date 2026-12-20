@@ -7,7 +7,7 @@
 # Skips gracefully if the external pgsql binary module is absent or QORE_DB_CONNSTR_PGSQL is unset.
 
 %modern
-%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 
 %try-module pgsql
