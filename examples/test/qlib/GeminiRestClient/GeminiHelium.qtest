@@ -1,0 +1,63 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GeminiBodyShape
+%exec-class GeminiHeliumTest
+
+class GeminiHeliumTest inherits QUnit::Test {
+    constructor() : Test("GeminiHeliumTest", "1.0", \ARGV) {
+        addTestCase("Helium model families and resources", \models());
+        addTestCase("Helium reasoning efforts", \efforts());
+        addTestCase("Helium budgets and native levels", \budgets());
+        set_return_value(main());
+    }
+
+    models() {
+        foreach string model in (("gemini-helium", "models/gemini-helium", "gemini-helium-001",
+                "projects/p/locations/global/publishers/google/models/gemini-helium-preview",
+                "models/gemini-helium.1", "gemini-helium@001")) {
+            assertTrue(GeminiBodyShape::usesThinkingLevel(model), model);
+            assertTrue(GeminiBodyShape::reasoningAlwaysOn(model), model);
+            assertEq("MINIMAL", GeminiBodyShape::lowestThinkingLevel(model), model);
+            assertEq("XHIGH", GeminiBodyShape::highestThinkingLevel(model), model);
+        }
+        foreach string model in (("gemini-heliumx", "custom-gemini-helium", "models/gemini-helium/other")) {
+            assertFalse(GeminiBodyShape::usesThinkingLevel(model), model);
+            assertEq("HIGH", GeminiBodyShape::highestThinkingLevel(model), model);
+        }
+    }
+
+    private hash<auto> config(hash<auto> options) {
+        return GeminiBodyShape::shapeChatBody((), NOTHING, NOTHING,
+            {"model": "models/gemini-helium-001"} + options).generationConfig;
+    }
+
+    efforts() {
+        foreach string effort in (("minimal", "low", "medium", "high", "xhigh", "max")) {
+            string level = effort == "max" ? "XHIGH" : toupper(effort);
+            assertEq({"thinkingLevel": level}, config({"reasoning_effort": effort,
+                "reasoning_token_budget": 0}).thinkingConfig, effort);
+        }
+        assertEq({"thinkingLevel": "MINIMAL"}, config({"disable_reasoning": True,
+            "reasoning_effort": "high"}).thinkingConfig);
+        assertThrows("GEMINI-GENERATION-CONFIG-ERROR", \config(), ({"reasoning_effort": "unknown"},));
+        assertEq({"thinkingLevel": "MEDIUM"}, config({"reasoning_effort": "high", "extra_body": {
+            "generationConfig": {"thinkingConfig": {"thinkingLevel": "medium"}},
+        }}).thinkingConfig);
+    }
+
+    budgets() {
+        assertEq({"thinkingLevel": "MINIMAL"}, config({"reasoning_token_budget": 0}).thinkingConfig);
+        foreach int budget in ((-1, 1024)) {
+            assertFalse(config({"reasoning_token_budget": budget}).hasKey("thinkingConfig"));
+        }
+        hash<auto> body = GeminiBodyShape::normalizeGenerationConfig("gemini-helium", {
+            "generation_config": {"thinking_config": {"thinking_level": "xhigh", "thinking_budget": 0}},
+        });
+        assertEq({"thinkingConfig": {"thinkingLevel": "XHIGH"}}, body.generationConfig);
+    }
+}

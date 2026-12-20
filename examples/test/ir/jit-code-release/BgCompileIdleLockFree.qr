@@ -1,0 +1,50 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The background JIT compiler is not idle while its thread still holds the compile lock for a compile that has ended,
+# and the compile lock is free once dbg_wait_bg_compile_idle() returns (qore#8653); see BgCompileIdleLockFree.qtest.
+# With the argument "leave", the script ends with the compile held.
+
+%modern
+%no-child-restrictions
+
+# the debug hooks of the background compiler exist only in a debug build of the library
+if (!Option::HAVE_LIBRARY_DEBUGGING) {
+    print("no library debugging\n");
+    exit(0);
+}
+
+#! milliseconds to wait for each step of the background compile thread
+const T = 60000;
+
+int sub f(int x) {
+    int s = 0;
+    for (int i = 0; i < x; ++i) {
+        s += i % 7;
+    }
+    return s;
+}
+
+# the compile of f is stopped at its end, after it is cleared as the compile in progress: the compile thread holds the
+# compile lock, which the recompilation below needs (it does not wait for the lock)
+call_function("dbg_hold_bg_compile", "done");
+for (int i = 0; i < 3; ++i) {
+    f(10);
+}
+bool held = call_function("dbg_wait_bg_compile_held", "done", T);
+
+if (ARGV[0] == "leave") {
+    # the script ends with the compile held: qore_cleanup() lets it go, as for the other hold points
+    printf("held=%y\n", held);
+} else {
+    # the compiler is not idle there: dbg_wait_bg_compile_idle() does not return, so a recompilation made after it does
+    # not find the compile lock held by the compile thread, which made it install no native code
+    bool idle = call_function("dbg_bg_compile_idle");
+
+    bool continued = call_function("dbg_continue_bg_compile", T);
+    call_function("dbg_wait_bg_compile_idle");
+    bool idle_after = call_function("dbg_bg_compile_idle");
+    bool native = call_function("dbg_jit_recompile_native_code", \f());
+
+    printf("held=%y idle=%y continued=%y idle_after=%y native=%y\n", held, idle, continued, idle_after, native);
+}

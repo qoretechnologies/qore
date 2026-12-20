@@ -2699,7 +2699,7 @@ thread_local int extrunc;
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {
     #! The source type, retained so that no other type can take its identity while the memo is live
-    /** The \c uniqueHash() object pseudo-method identifies an object by its address, so a source type released
+    /** The engine's identity of an object (get_object_unique_hash()) is based on its address, so a source type released
         during the conversion could otherwise be replaced at the same address by an unrelated type, which would
         then be given the first type's soft type.  Holding a reference here keeps the address unavailable.
     */

@@ -251,6 +251,10 @@ install(FILES
 )
 install(FILES
     ${ASTPARSER_HIGHLIGHT_QUERY}
+    ${TS_QORE_GRAMMAR_DIR}/queries/indents.scm
+    ${TS_QORE_GRAMMAR_DIR}/queries/folds.scm
+    ${TS_QORE_GRAMMAR_DIR}/queries/locals.scm
+    ${TS_QORE_GRAMMAR_DIR}/queries/textobjects.scm
     DESTINATION ${CMAKE_INSTALL_DATADIR}/qore/treesitter/tree-sitter-qore/queries
     COMPONENT ${QORE_BINARY_MODULE_INSTALL_COMPONENT}
 )

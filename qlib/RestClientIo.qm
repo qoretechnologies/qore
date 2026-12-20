@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.3
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.12
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
@@ -165,7 +165,8 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
 
     %RestClientIo supports OAuth2 token acquisition and automatic refresh:
     - \c client_credentials and \c password grant types with automatic login
-    - Token refresh via refresh tokens (proactive for stale tokens, reactive via 401 retry)
+    - Token refresh via refresh tokens, or a new token for \c client_credentials (proactive before a request, reactive
+      via 401 retry)
     - Concurrent refresh serialization — only one thread refreshes at a time
     - Configurable basic auth for token requests
 
@@ -174,6 +175,12 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     \c token_type, and \c oauth2_refresh_token only when those values change, plus
     \c oauth2_token_expiry when an expiry is available. Refresh tokens are optional for
     \c client_credentials; token-type changes that differ only in case are not persisted.
+
+    A token whose expiry is known (from the \c expires_in value of the token response, the
+    \c oauth2_token_expiry option or the \c oauth2_token_expiry_hint option) is renewed before a request from
+    @ref RestClient::RestClient::Oauth2TokenRefreshWindow "10 minutes" before it expires, or halfway through its
+    remaining lifetime if that is shorter, so a token that lives only a few minutes is not renewed before every
+    request (see @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()").
 
     @par OAuth2 Example
     @code{.py}
@@ -256,6 +263,19 @@ resp = rc.restGet("/api/data");
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the owners of the asynchronous requests and event streams are the engine's identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not a \c uniqueHash() method that a subclass
+      can declare (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    - an OAuth2 token whose expiry is known is renewed before a request from 10 minutes before it expires, or
+      halfway through its remaining lifetime if that is shorter, where it was renewed only after it expired (see
+      @ref restclientio_oauth2)
+    - the \c oauth2_token_expiry_hint option gives the expiry of a \c token given when the client is created, where
+      it was ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
+    - added the \c redacted_value_headers option and @ref RestClientIo::RestClientIo::getRedactedValueHeaders()
+      "getRedactedValueHeaders()" to scrub echoed credential-derived header values from failed-response exceptions;
+      signed requests now carry the signature header via @ref RestClient::RestRequestContext::signer_header so
+      subclasses overriding \c buildResponse() with the 8-parameter signature are still dispatched
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -702,6 +722,11 @@ hash<RestResponseInfo> resp = f.get(30s);
           echoes them, nor change which headers are sent; a name that is not a non-empty string or that contains a
           control character raises \c SENSITIVE-HEADER-ERROR, as for \c sensitive_headers (since RestClientIo 1.3;
           qore#8748)
+        - \c redacted_value_headers: a list of names of further headers whose request values are credential-derived
+          and must be scrubbed wherever echoed in exception messages, arguments, response headers, response bodies,
+          and error logs, without redacting response keys of the same name or changing which headers are sent on the
+          wire; a name that is not a non-empty string or that contains a control character raises
+          \c SENSITIVE-HEADER-ERROR (since RestClientIo 1.3; qore#9536)
         - \c token: authentication token
         - \c token_type: authentication token type (default: \c "Bearer")
         - \c token_api_key_header: the name of a header to send the token in as an API key, without a type prefix,
@@ -818,6 +843,7 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c oauth2_token_auth_secret_only: if \c True, use only the secret for Basic auth
         - \c oauth2_token_expiry_hint: hint for token expiry in seconds
         - \c oauth2_token_expiry: known expiry timestamp for an initial token; enables proactive pre-expiry refresh
+          (see @ref restclientio_oauth2)
         - \c oauth2_refresh_token: initial refresh token
         - \c negotiate_auth: enables Kerberos/SPNEGO HTTP Negotiate authentication for request/response APIs,
           SSE reader/stream APIs, and polling pings
@@ -900,6 +926,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         private:internal {
+            #! The time from which the token is renewed before a request
+            /** set with \c oauth2_token_expiry; see
+                @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()"
+            */
+            *date oauth2_token_refresh_time;
+
             #! Optional callback to mask secret URL path segments in error messages and diagnostic logs
             /** @since RestClientIo 1.0
             */
@@ -1121,6 +1153,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 @since RestClientIo 1.3
             */
             hash<string, bool> redacted_headers = {};
+
+            #! Lower-case names of headers whose values are credential-derived and are scrubbed wherever echoed in
+            #! diagnostic strings, error messages, and logs (see the \c redacted_value_headers option; qore#9536)
+            /** @since RestClientIo 1.3
+            */
+            hash<string, bool> redacted_value_headers = {};
 
             #! Key/value pattern that marks a 200-OK body as an auth failure (triggers token refresh)
             *hash<auto> rest_body_auth_error_check;
@@ -1372,6 +1410,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "headers": True,
                 "sensitive_headers": True,
                 "redacted_headers": True,
+                "redacted_value_headers": True,
                 # REST schema validator
                 "validator": True,
                 "swagger": True,
@@ -1619,6 +1658,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (exists opts.redacted_headers) {
                 redacted_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
             }
+            if (exists opts.redacted_value_headers) {
+                redacted_value_headers =
+                    RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_value_headers);
+            }
 
             # Must be set before setToken() so it routes the initial token correctly
             if (opts.token_api_key_header.val()) {
@@ -1634,6 +1677,10 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             setupNegotiateAuth(opts);
 
+            # the lifetime hint is set before a token that is given, whose expiry it gives when none is set
+            if (exists opts.oauth2_token_expiry_hint) {
+                oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint.toInt();
+            }
             if (opts.token) {
                 string tt = opts.token_type ?? "Bearer";
                 setToken(tt, opts.token, NOTHING, opts.oauth2_token_expiry);
@@ -1740,9 +1787,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             if (exists opts.oauth2_token_auth_secret_only) {
                 oauth2_token_auth_secret_only = opts.oauth2_token_auth_secret_only.toBool();
-            }
-            if (exists opts.oauth2_token_expiry_hint) {
-                oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint.toInt();
             }
             if (opts.oauth2_refresh_token) {
                 refresh_token = opts.oauth2_refresh_token;
@@ -4117,9 +4161,34 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
+            *string shdr = op.getSignerHeader();
+            # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
+            # override throws directly without calling RestClientIo::buildResponse() (qore#9536)
+            on_error {
+                hash<string, bool> extra = getSensitiveHeaderSet();
+                if (shdr.val()) {
+                    extra{shdr.lwr()} = True;
+                }
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, op.getRequestHeaders(), extra,
+                    getRedactedValueHeaderSet());
+                set_masked_chain(safe.next);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
+            *hash<RestClient::RestRequestContext> request_context = op.getRequestContext();
+            if (shdr.val()) {
+                if (request_context) {
+                    request_context.signer_header = shdr;
+                } else {
+                    AutoReadLock al(config_lock);
+                    request_context = <RestClient::RestRequestContext>{
+                        "path": op.getPath(),
+                        "validator": validator,
+                        "signer_header": shdr,
+                    };
+                }
+            }
             return buildResponse(raw, op.getErrorPassthru(), op.getAllowAnyResponse(),
-                op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), op.getRequestContext(),
-                op.getSignerHeader());
+                op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), request_context);
         }
 
         #! Sends an async generic REST request and returns a RestFuture
@@ -4703,12 +4772,24 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
+            # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
+            # override throws directly without calling RestClientIo::buildResponse() (qore#9536)
+            on_error {
+                hash<string, bool> extra = getSensitiveHeaderSet();
+                if (shdr.val()) {
+                    extra{shdr.lwr()} = True;
+                }
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, hdr, extra, getRedactedValueHeaderSet());
+                set_masked_chain(safe.next);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
             *hash<RestClient::RestRequestContext> request_context;
             ensureToken();
 
             # 1. Snapshot config state and serialize body
             hash<auto> prepared = prepareRequest(method, \path, body, \hdr, request_context);
             request_context = prepared.request_context;
+            request_context.signer_header = shdr;
             *auto negotiate_context = prepared.negotiate_context;
             bool negotiate_retry = True;
 
@@ -4743,12 +4824,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 } catch () {
                     return buildResponse(raw, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
-                        prepared.serialized_body, prepared.request_context, shdr);
+                        prepared.serialized_body, request_context);
                 }
                 # Strip stale auth header from hdr (see restDoRequest comment)
                 hdr -= getAuthHeaderName();
                 # Re-snapshot headers with new token
                 prepared = prepareRequest(method, \path, body, \hdr, request_context);
+                request_context = prepared.request_context;
+                request_context.signer_header = shdr;
                 sig = signer({"path": path, "body": prepared.serialized_body,
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
@@ -4761,7 +4844,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 6. Deserialize
             hash<RestClient::RestResponseInfo> resp = buildResponse(raw, prepared.error_passthru,
                 prepared.allow_any_response, method, path, hdr,
-                prepared.serialized_body, prepared.request_context, shdr);
+                prepared.serialized_body, request_context);
 
             # 7. Body-level auth error retry (see restDoRequest)
             if (isBodyAuthError(resp) && canRetryAuth()) {
@@ -4772,6 +4855,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 }
                 hdr -= getAuthHeaderName();
                 prepared = prepareRequest(method, \path, body, \hdr, request_context);
+                request_context = prepared.request_context;
+                request_context.signer_header = shdr;
                 sig = signer({"path": path, "body": prepared.serialized_body,
                     "hdr": hdr - shdr});
                 hdr{shdr} = sig;
@@ -4779,7 +4864,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     getCookieRequestOptions(shdr));
                 resp = buildResponse(raw, prepared.error_passthru,
                     prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, prepared.request_context, shdr);
+                    prepared.serialized_body, request_context);
             }
 
             return resp;
@@ -5110,6 +5195,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             return keys redacted_headers;
         }
 
+        #! Returns the names of the headers declared with the \c redacted_value_headers option
+        /** @return the lower-case names of the headers declared with the \c redacted_value_headers constructor option
+
+            @since RestClientIo 1.3
+        */
+        list<string> getRedactedValueHeaders() {
+            AutoReadLock al(config_lock);
+            return keys redacted_value_headers;
+        }
+
         #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
         /** With a callback:
             - everything that the client logs is masked by a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper"
@@ -5429,7 +5524,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
-            return RestClient::RestDiagnostics::redact(value, request_headers, getSensitiveHeaderSet());
+            return RestClient::RestDiagnostics::redact(value, request_headers, getSensitiveHeaderSet(),
+                getRedactedValueHeaderSet());
         }
 
         #! Returns the set of lower-case header names declared sensitive for this client
@@ -5438,16 +5534,31 @@ rest.addSensitiveHeaders("Qorus-Token");
             return sensitive_headers;
         }
 
+        #! Returns the set of lower-case header names declared with the \c redacted_value_headers option
+        /** @since RestClientIo 1.3
+        */
+        private hash<string, bool> getRedactedValueHeaderSet() {
+            AutoReadLock al(config_lock);
+            return redacted_value_headers;
+        }
+
         #! Returns the set of lower-case header names whose values the diagnostics of this client redact in the
         #! request headers that they show
-        /** @return the headers declared sensitive and those declared with the \c redacted_headers option
-            (qore#8748)
+        /** @return the headers declared sensitive and those declared with the \c redacted_headers and
+            \c redacted_value_headers options (qore#8748, qore#9536)
 
             @since RestClientIo 1.3
         */
         private hash<string, bool> getRequestHeaderSet() {
             AutoReadLock al(config_lock);
-            return redacted_headers ? sensitive_headers + redacted_headers : sensitive_headers;
+            hash<string, bool> rv = sensitive_headers;
+            if (redacted_headers) {
+                rv += redacted_headers;
+            }
+            if (redacted_value_headers) {
+                rv += redacted_value_headers;
+            }
+            return rv;
         }
 
         #! Internal: deserializes a raw HTTP response into a RestResponseInfo hash
@@ -5475,13 +5586,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             hash<string, bool> request_set = getRequestHeaderSet();
             # the header of a signature authenticates the request that it signs: its value is redacted in the
-            # diagnostics of that request (qore#8748)
-            if (shdr.val()) {
-                extra{shdr.lwr()} = True;
-                request_set{shdr.lwr()} = True;
+            # diagnostics of that request (qore#8748); also read from request_context.signer_header so 8-parameter
+            # subclass overrides are dispatched for signed requests (qore#9536)
+            *string sig_hdr = shdr.val() ? shdr : request_context.signer_header;
+            if (sig_hdr.val()) {
+                extra{sig_hdr.lwr()} = True;
+                request_set{sig_hdr.lwr()} = True;
             }
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -5639,7 +5753,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             # the response headers of an error, and any credential of the request echoed in it, are redacted
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -5970,9 +6085,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 self.refresh_token = new_refresh_token;
             }
             if (token_expiry) {
-                oauth2_token_expiry = token_expiry;
+                setTokenExpiryIntern(token_expiry);
             } else if (oauth2_token_expiry_hint) {
-                oauth2_token_expiry = now_us() + seconds(oauth2_token_expiry_hint);
+                setTokenExpiryIntern(now_us() + seconds(oauth2_token_expiry_hint));
             }
             token_timestamp = now_us();
         }
@@ -6060,7 +6175,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
                 }
                 if (new_opts.oauth2_token_expiry) {
-                    oauth2_token_expiry = new_opts.oauth2_token_expiry;
+                    setTokenExpiryIntern(new_opts.oauth2_token_expiry);
                 }
                 if (new_opts.username) {
                     username = new_opts.username;
@@ -6293,11 +6408,28 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Returns True if the token needs to be refreshed
+        /** A token is renewed before a request from the time that
+            @ref RestClient::RestClient::getTokenRefreshTime() "RestClient::getTokenRefreshTime()" gives for its
+            expiry
+        */
         private bool requiresRefresh() {
             AutoReadLock al(config_lock);
-            return token_val.val() && (refresh_token.val() || oauth2_grant_type == "client_credentials")
-                && oauth2_token_expiry.val()
-                && ((now_us() + RestClient::RestClient::Oauth2TokenRefreshWindow) > oauth2_token_expiry);
+            if (!token_val.val() || !(refresh_token.val() || oauth2_grant_type == "client_credentials")
+                || !oauth2_token_expiry.val()) {
+                return False;
+            }
+            date now = now_us();
+            if (oauth2_token_refresh_time) {
+                return now >= oauth2_token_refresh_time;
+            }
+            return (now + RestClient::RestClient::Oauth2TokenRefreshWindow) > oauth2_token_expiry;
+        }
+
+        #! Sets the expiry of the token, and the time from which it is renewed before a request; config_lock must be
+        #! held for writing
+        private:internal setTokenExpiryIntern(date expiry) {
+            oauth2_token_expiry = expiry;
+            oauth2_token_refresh_time = RestClient::RestClient::getTokenRefreshTime(now_us(), expiry);
         }
 
         #! Checks if an initial OAuth2 login is needed
@@ -6782,7 +6914,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             # no OAuth2 auth injection, no REST schema validation
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -7317,13 +7450,20 @@ obs.observersReady();
                 }
             } else if (exists not_stream_type) {
                 hash<string, bool> extra = getSensitiveHeaderSet();
+                on_error {
+                    hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                        getRedactedValueHeaderSet());
+                    set_masked_chain(safe.next);
+                    rethrow safe.err, safe.desc, safe.arg;
+                }
                 throw "REST-RESPONSE-ERROR",
                     sprintf("HTTP %d response with Content-Type %y received; expected an AWS event stream "
                         "(Content-Type %y)", raw.status_code, not_stream_type, MimeTypeAwsEventStream),
                     <RestClient::RestResponseInfo>{
                         "status_code": raw.status_code,
                         # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
-                        "headers": RestClient::RestDiagnostics::redact(raw.headers ?? {}, NOTHING, extra),
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers ?? {}, request_headers, extra,
+                            getRedactedValueHeaderSet()),
                         "body": body,
                         "content_type": not_stream_type,
                         "response_body_raw": body,
@@ -7372,7 +7512,8 @@ obs.observersReady();
             # as for the response errors of restSseReader(), any credential of the request echoed in the error is
             # redacted
             on_error {
-                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra,
+                    getRedactedValueHeaderSet());
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -7966,7 +8107,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             "spop": self,
             # a request timeout of 0 means no deadline; a negative controller timeout means none
             "to": to_ms > 0 ? milliseconds(to_ms) : -1,
-            "owner": "restclientio-async:" + self.uniqueHash(),
+            "owner": "restclientio-async:" + get_object_unique_hash(self),
             "has_on_complete": True,
         });
     }
@@ -8569,7 +8710,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 "to": start_timeout_ms
                     ? milliseconds(start_timeout_ms)
                     : (rcio.getTimeout() > 0 ? milliseconds(rcio.getTimeout()) : -1),
-                "owner": "restclientio-sse-observable:" + self.uniqueHash(),
+                "owner": "restclientio-sse-observable:" + get_object_unique_hash(self),
                 "has_on_complete": True,
             });
         } catch (hash<ExceptionInfo> ex) {

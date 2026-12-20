@@ -2080,10 +2080,15 @@ unsigned qore_render_diagnostic_frames(const std::vector<QoreDiagnostic>& diags,
             ++errors;
         }
         const char* sev = d.error ? "error" : "warning";
-        // header: file:line:col: severity[semantic-id]: message
-        fprintf(os, "%s:%d", d.file.empty() ? "<input>" : d.file.c_str(), d.start_line);
-        if (d.start_column >= 0) {
-            fprintf(os, ":%d", d.start_column);
+        // header: file[:line[:column]]: severity[semantic-id]: message; the line and column are 1-based, as in the text
+        // form of the diagnostic (file:line:column, see ExceptionSink.cpp), and an unknown line or column is left
+        // out; the caret below stands at the 0-based offset of the column, which the JSON form gives (qore#9444)
+        fprintf(os, "%s", d.file.empty() ? "<input>" : d.file.c_str());
+        if (d.start_line >= 0) {
+            fprintf(os, ":%d", d.start_line);
+            if (d.start_column >= 0) {
+                fprintf(os, ":%d", d.start_column + 1);
+            }
         }
         fprintf(os, ": %s[%s]: %s\n", sev, d.metadata.id.c_str(), d.message.c_str());
 
@@ -2958,7 +2963,7 @@ void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     creator_ids.insert(creator_ids.end(), creator.priv->creator_ids.begin(), creator.priv->creator_ids.end());
     // a Program that the code of a user module creates, or that a Program of such code creates, is kept by the module
     // for all of its callers (qore#8703)
-    module_created = qore_program_created_by_module_code(creator.priv);
+    module_created.store(qore_program_created_by_module_code(creator.priv), std::memory_order_relaxed);
 }
 
 void qore_program_private_base::addCreatorChain(const QoreProgram& creator) {
@@ -2966,8 +2971,8 @@ void qore_program_private_base::addCreatorChain(const QoreProgram& creator) {
     assert(!creator_ids.empty());
     // a child of a Program that module code made with ProgramControl::createEvalProgram() is kept by the module as well
     // (the parent, whose chain was set, is not the module's)
-    if (!module_created && qore_program_created_by_module_code(creator.priv)) {
-        module_created = true;
+    if (!module_created.load(std::memory_order_relaxed) && qore_program_created_by_module_code(creator.priv)) {
+        module_created.store(true, std::memory_order_relaxed);
     }
     qore_program_id_t creator_id = creator.priv->getProgramId();
     if (!isCreatedBy(creator_id)) {

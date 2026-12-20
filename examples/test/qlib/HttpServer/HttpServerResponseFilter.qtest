@@ -280,6 +280,16 @@ class FilterTestInlineHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A handler that returns reply_sent without sending a response (unless path is ok)
+class FilterTestNoSendReplySentHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "ok" || hdr.path == "/ok") {
+            return <HttpResponseInfo>{"code": 200, "body": "ok", "hdr": {"Content-Type": "text/plain"}};
+        }
+        return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+    }
+}
+
 #! A handler that sends its response itself through the socket of its request (reply_sent)
 class FilterTestSocketReplyHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -843,6 +853,8 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             \testTenantPromisedAfterHandOver());
         addTestCase("a tenant's event stream handed over without a filter sends nothing once a filter is set",
             \testTenantUnfilteredStreamThenFilter());
+        addTestCase("the HTTP/2 and HTTP/3 500 error for reply_sent without sending passes the response filter",
+            \testReplySentErrorFiltered());
         set_return_value(main());
     }
 
@@ -1824,8 +1836,12 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tfake-" + proto,
                 LoggerLevel::getLevelFatal())});
             hs.setDefaultHandler("tenant", p.callFunction("tenant_socket_handler"));
+            Counter calls(0);
+            Queue seen_codes();
             hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                     *HttpServer::AbstractHttpRequestHandler h) {
+                calls.inc();
+                seen_codes.push(rv."code");
                 return rv;
             });
             hash<auto> t = protoStart(hs, proto);
@@ -1837,6 +1853,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
 
             string method = {"h1": "sendHTTPResponse", "h2": "submitHttp2Response", "h3": "submitQuicResponse"}{proto};
             list<string> kinds = proto == "h1" ? ("fake",) : ("fake", "fakestream", "bodystream");
+            int n = 0;
             foreach string kind in (kinds) {
                 string label = proto + " " + kind;
                 hash<auto> r;
@@ -1849,6 +1866,8 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
                 }
                 assertEq(500, r.code, label + ": an error response");
                 assertEq(-1, r.body.find("SECRET"), label + ": nothing of the tenant");
+                assertEq(++n, calls.getCount(), label + ": the filter saw the 500 error response");
+                assertEq(500, seen_codes.get(Timeout), label + ": the filter saw status 500");
             }
         }
     }
@@ -2068,9 +2087,8 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             hash<auto> r = res.get(Timeout);
             assertRefused(r, proto + " late REST class");
             assertNothing(r.hdr."x-tenant" ?? r.hdr."X-Tenant", proto + ": no header of the tenant's response");
-            # HTTP/1.x: the error response of the class's refused send is filtered; HTTP/2 and HTTP/3: reply_sent
-            # after a refused send gets the server's own error response (as without a filter)
-            assertEq(proto == "h1" ? 1 : 0, calls.getCount(), proto + ": the response that the filter saw");
+            # every protocol routes the error response of the class's refused send / reply_sent through the filter
+            assertEq(1, calls.getCount(), proto + ": the response that the filter saw");
         }
     }
 
@@ -2292,5 +2310,68 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         r = mgr.request(t.url, "GET", "/chunked", {});
         assertEq("SECRET-chunked", bodyStr(r.body), proto + ": a chunked body passed through");
         assertEq(3, calls.getCount(), proto + ": the filter saw the chunked response");
+    }
+
+    #! on HTTP/2 and HTTP/3, the 500 error generated when a handler sets reply_sent without sending a response
+    #! passes through the response filter (qore#9253)
+    testReplySentErrorFiltered() {
+        foreach string proto in ("h2", "h3") {
+            FilterTestNoSendReplySentHandler handler();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-replysent-" + proto,
+                LoggerLevel::getLevelFatal())});
+            hs.setDefaultHandler("nosend", handler);
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            on_exit mgr.closeAll();
+
+            # 1. Control without a filter: server sends the plain 500 error directly
+            hash<auto> r0 = mgr.request(t.url, "GET", "/nosend", {});
+            assertEq(500, r0.status_code, proto + " unfiltered: 500 error");
+            # the body names no handler, which is named in the log only (qore#9540)
+            assertEq("the handler sent no response", bodyStr(r0.body), proto + " unfiltered: error body");
+
+            # 2. Modifying filter: sees the 500 response and handler, and replaces status, header and body
+            Counter calls(0);
+            Queue seen();
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
+                    hash<HttpResponseInfo> rv, *HttpServer::AbstractHttpRequestHandler h) {
+                calls.inc();
+                seen.push({"code": rv."code", "body": rv.body, "same_handler": h === handler});
+                if (rv."code" == 500) {
+                    return <HttpResponseInfo>{
+                        "code": 503,
+                        "body": "filtered-reply-sent",
+                        "hdr": {"Content-Type": "text/plain", "X-Filtered": "reply-sent"},
+                    };
+                }
+                return rv;
+            });
+            hash<auto> r1 = mgr.request(t.url, "GET", "/nosend", {});
+            assertEq(503, r1.status_code, proto + " modifying filter: replaced status");
+            assertEq("filtered-reply-sent", bodyStr(r1.body), proto + " modifying filter: replaced body");
+            assertEq("reply-sent", r1.headers."x-filtered", proto + " modifying filter: added header");
+            assertEq(1, calls.getCount(), proto + " modifying filter: filter called once");
+            hash<auto> s1 = seen.get(Timeout);
+            assertEq(500, s1.code, proto + " modifying filter: filter saw status 500");
+            assertEq("the handler sent no response", s1.body, proto + " modifying filter: filter saw error body");
+            assertTrue(s1.same_handler, proto + " modifying filter: filter received the handler");
+
+            # Subsequent request on the same multiplexed connection succeeds (close=False preserved)
+            hash<auto> rok = mgr.request(t.url, "GET", "/ok", {});
+            assertEq(200, rok.status_code, proto + " connection reusable after filtered reply_sent error");
+            assertEq("ok", bodyStr(rok.body), proto + " subsequent request body");
+            assertEq(2, calls.getCount(), proto + " filter saw subsequent request");
+            seen.get(Timeout);
+
+            # 3. Refusing filter (throws): fails closed with fixed 500 body and no Connection header
+            Counter refuse_calls(0);
+            hs.setResponseFilter(refuseAll(refuse_calls));
+            hash<auto> r2 = mgr.request(t.url, "GET", "/nosend", {});
+            assertEq(500, r2.status_code, proto + " refusing filter: fail-closed 500");
+            assertEq(RefusedBody, bodyStr(r2.body), proto + " refusing filter: fixed refusal body");
+            assertFalse(exists r2.headers.connection, proto + " refusing filter: no Connection header");
+            assertEq(1, refuse_calls.getCount(), proto + " refusing filter: filter called once");
+        }
     }
 }

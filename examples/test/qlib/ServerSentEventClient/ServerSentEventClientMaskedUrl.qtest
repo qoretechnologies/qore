@@ -207,9 +207,17 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
             }
         }
 
-        # 2. 302 redirect whose Location header contains a space, tab, or quote in the password -> 404
+        # 2. 302 redirect whose Location header contains a space, tab, or quote in the password
         #    Exercises ServerSentEventClient::maskRedirect() including redirect response headers.location (S2)
-        foreach string rpath in ("/redir-space", "/redir-tab", "/redir-quote") {
+        #    A space or quote is followed to the 404; a tab, a control character, is refused as an invalid authority
+        #    of the redirect target (qore#9082)
+        hash<string, string> redirect_errors = {
+            "/redir-space": "HTTP-CLIENT-RECEIVE-ERROR",
+            "/redir-tab": "HTTP-CLIENT-REDIRECT-ERROR",
+            "/redir-quote": "HTTP-CLIENT-RECEIVE-ERROR",
+        };
+        foreach hash<auto> i in (redirect_errors.pairIterator()) {
+            string rpath = i.key;
             CapturingLoggerAppender cap();
             Logger logger("sse-redir-" + rpath, LoggerLevel::getLevelDebug());
             logger.addAppender(cap);
@@ -219,9 +227,12 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
             });
             try {
                 sse.connect();
-                fail(sprintf("expected 404 after redirect %s", rpath));
+                fail(sprintf("expected %s after redirect %s", i.value, rpath));
             } catch (hash<ExceptionInfo> ex) {
-                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(i.value, ex.err, sprintf("redirect %s: %s", rpath, ex.desc));
+                if (i.value == "HTTP-CLIENT-REDIRECT-ERROR") {
+                    assertRegex("has an invalid authority", ex.desc, rpath);
+                }
                 assertEq(-1, ex.desc.find(Secret),
                     sprintf("SSE redirect %s exception must not leak password", rpath));
             }

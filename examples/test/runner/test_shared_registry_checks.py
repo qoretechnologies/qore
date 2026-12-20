@@ -44,10 +44,10 @@ NAME = re.compile(r"^(register|deregister|unregister|tryRegister|set[A-Z]\w*(Loo
                   r"registerOrReplace|remove(Type|Scheme|Handler|Codec|Factory|App|Cached|Schema|Resolver|Lookup|"
                   r"Catalog|Listener)|clear|add\w*ToCache$|\w*_register_|\w*_unregister_)")
 CHECK = re.compile(r"isSandboxed\(\)|checkRegistration\(|checkSharedRegistration\(|checkChildRegistration\(|"
-                   r"mayRegisterShared\(|checkChange\(|checkPublishedIndexChange\(|checkNotGoverned\(|"
+                   r"mayRegisterShared\(|checkChange\(|checkPublishedIndexChange\(|checkProcessWideCallback\(|"
                    r"checkNotSandboxed\(|"
                    r"checkProcessWideRegistration(Of)?\(|isProcessWideRegistrationAllowed(For)?\(|"
-                   r"checkRegistrationOf\(|checkSharedRegistrationOf\(|mayRegisterSharedValue\(|"
+                   r"checkRegistrationOf\(|checkPublicationOf\(|checkSharedRegistrationOf\(|mayRegisterSharedValue\(|"
                    r"checkNotRestricted\(")
 
 #! the child data provider registries: a child class that one caller registers is created for every caller that

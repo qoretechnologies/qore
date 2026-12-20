@@ -1608,18 +1608,40 @@ bool qore_shared_object_trace() {
 }
 }
 
-int qore_object_private::registeredCallerDecision() const {
-    // a change in an update scope for the object, by the code of the Program that opened it, as for a shared object:
-    // the object's own class code, in a Program that no restricting sandbox governs, decides what it stores there
-    if (!qore_shared_update_scopes.empty()) {
-        const QoreProgram* pgm = getProgram();
-        for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
-            // not if any code that a sandbox governs (also trusted, governed, code) was entered since the scope opened:
-            // the code of the scope then acts for it
-            if (scope.obj == this && scope.pgm == pgm && !qore_thread_sandboxed_entered_since(scope.marker, true)) {
-                return 2;
-            }
+bool qore_object_private::inOwnUpdateScope(bool governed) const {
+    if (qore_shared_update_scopes.empty()) {
+        return false;
+    }
+    const QoreProgram* pgm = getProgram();
+    for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
+        if (scope.obj == this && scope.pgm == pgm && !qore_thread_sandboxed_entered_since(scope.marker, governed)) {
+            return true;
         }
+    }
+    return false;
+}
+
+bool qore_object_private::inProgramUpdateScope() const {
+    if (qore_shared_update_scopes.empty()) {
+        return false;
+    }
+    // the innermost scope only: its code is the code that runs; an outer scope's code called it.
+    // Both the running code (::getProgram()) and this object (this->pgm) must belong to the scope's Program so an
+    // update scope of one trusted Program cannot submit to a shared pool owned by another trusted Program (qore#8245)
+    const SharedUpdateScope& scope = qore_shared_update_scopes.back();
+    const QoreProgram* cur_pgm = ::getProgram();
+    return cur_pgm && pgm == cur_pgm && scope.pgm == cur_pgm
+        && !qore_thread_sandboxed_entered_since(scope.marker, false)
+        && !qore_thread_restricted_entered_since(scope.marker);
+}
+
+int qore_object_private::registeredCallerDecision(bool submit) const {
+    // a change in an update scope for the object, by the code of the Program that opened it, as for a shared object:
+    // the object's own class code, in a Program that no restricting sandbox governs, decides what it stores there;
+    // not if any code that a sandbox governs (also trusted, governed, code) was entered since the scope opened: the
+    // code of the scope then acts for it
+    if (inOwnUpdateScope(true)) {
+        return 2;
     }
     // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed
     if (isShared()) {
@@ -1629,7 +1651,10 @@ int qore_object_private::registeredCallerDecision() const {
         } catch (...) {
             restricted = true;
         }
-        if (restricted) {
+        // a submission of work in an update scope of the object's own Program that no restricted code was entered in
+        // is allowed by the shared-object rule (checkSharedSubmitChange(), qore#8245); the registration rule below
+        // still applies
+        if (restricted && (!submit || !inProgramUpdateScope())) {
             return -1;
         }
     }
@@ -1738,10 +1763,10 @@ void qore_object_private::raiseRegisteredChangeError(const char* what, const cha
 }
 
 int qore_object_private::checkRegisteredChange(int kind, const QoreValue* values, size_t count, const char* what,
-        ExceptionSink* xsink) const {
+        ExceptionSink* xsink, bool submit) const {
     assert(isRegistered());
     assert(values || !count);
-    int decision = registeredCallerDecision();
+    int decision = registeredCallerDecision(submit);
     if (decision == 2) {
         return 0;
     }
@@ -1982,13 +2007,8 @@ int qore_object_private::checkSharedRuleIntern(const char* mem, ExceptionSink* x
     // scope's code calls in another Program, such as a callback of the caller, nor by code of the scope's Program
     // that sandboxed code called in the scope (a callback or a destructor of sandboxed code that calls a method of
     // the object's class)
-    if (!qore_shared_update_scopes.empty()) {
-        const QoreProgram* pgm = getProgram();
-        for (const SharedUpdateScope& scope : qore_shared_update_scopes) {
-            if (scope.obj == this && scope.pgm == pgm && !qore_thread_sandboxed_entered_since(scope.marker)) {
-                return 0;
-            }
-        }
+    if (inOwnUpdateScope(false)) {
+        return 0;
     }
     if (qore_shared_object_trace()) {
         fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s of class '%s'%s%s\n", del ? "delete" : "change",
@@ -2178,6 +2198,33 @@ int qore_object_private::checkSharedMethodChange(const char* what, ExceptionSink
     return -1;
 }
 
+int qore_object_private::checkSharedUpdateChange(const char* what, ExceptionSink* xsink) const {
+    // fails closed, as checkSharedChangeIntern(); the update-scope exemption of a member write (qore#8245)
+    if (!isShared() || !qore_caller_is_restricted() || inOwnUpdateScope(false)) {
+        return 0;
+    }
+    if (qore_shared_object_trace()) {
+        fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s'\n", what, theclass->getName());
+    }
+    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    return -1;
+}
+
+int qore_object_private::checkSharedSubmitChange(const char* what, ExceptionSink* xsink) const {
+    // fails closed, as checkSharedChangeIntern(); the exemption of work that the code of an update scope of the
+    // object's own Program hands to it (qore#8245)
+    if (!isShared() || !qore_caller_is_restricted() || inProgramUpdateScope()) {
+        return 0;
+    }
+    if (qore_shared_object_trace()) {
+        fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: %s object of class '%s'\n", what, theclass->getName());
+    }
+    xsink->raiseException("SHARED-OBJECT-ERROR", "code that is sandboxed or acts for sandboxed code cannot %s an "
+        "object of class '%s': the object is shared by every Program of the process", what, theclass->getName());
+    return -1;
+}
+
 int qore_object_private::checkSharedOwnerChange(const char* what, ExceptionSink* xsink) const {
     // decides as checkSharedMethodChange(); only the phrasing of \a what differs ("change the logger of")
     if (!isShared() || !qore_caller_is_restricted()) {
@@ -2246,6 +2293,47 @@ void qore_shared_object_api_raise(ExceptionSink* xsink, const char* err, const c
         // without memory for the exception, nothing more can be reported
     }
 }
+}
+
+int qore_check_shared_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink) {
+    assert(xsink);
+    if (!obj) {
+        return 0;
+    }
+    try {
+        return qore_object_private::get(*obj)->checkSharedSubmitChange(what, xsink);
+    } catch (const std::bad_alloc&) {
+        qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a shared "
+            "object");
+    } catch (...) {
+        qore_shared_object_api_raise(xsink, "SHARED-OBJECT-ERROR", "the change of a shared object could not be "
+            "checked");
+    }
+    // fails closed
+    return -1;
+}
+
+int qore_check_registered_object_submit(const QoreObject* obj, const char* what, ExceptionSink* xsink) {
+    assert(xsink);
+    assert(what);
+    if (!obj) {
+        return 0;
+    }
+    const qore_object_private* priv = qore_object_private::get(*obj);
+    if (!priv->isRegistered()) [[likely]] {
+        return 0;
+    }
+    try {
+        return priv->checkRegisteredChange(QRCK_DATA, nullptr, 0, what, xsink, true);
+    } catch (const std::bad_alloc&) {
+        qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a registered "
+            "object");
+    } catch (...) {
+        qore_shared_object_api_raise(xsink, "SANDBOX-REGISTRATION-ERROR", "the change of a registered object could "
+            "not be checked");
+    }
+    // fails closed
+    return -1;
 }
 
 bool qore_caller_creates_shared_objects() {
@@ -2497,6 +2585,24 @@ int qore_check_shared_object_change(const QoreObject* obj, const char* what, Exc
     }
     try {
         return qore_object_private::get(*obj)->checkSharedMethodChange(what ? what : "change the object", xsink);
+    } catch (const std::bad_alloc&) {
+        qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a shared "
+            "object");
+    } catch (...) {
+        qore_shared_object_api_raise(xsink, "SHARED-OBJECT-ERROR", "the change of a shared object could not be "
+            "checked");
+    }
+    // fails closed
+    return -1;
+}
+
+int qore_check_shared_object_update(const QoreObject* obj, const char* what, ExceptionSink* xsink) {
+    assert(xsink);
+    if (!obj) {
+        return 0;
+    }
+    try {
+        return qore_object_private::get(*obj)->checkSharedUpdateChange(what ? what : "change", xsink);
     } catch (const std::bad_alloc&) {
         qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while checking a change of a shared "
             "object");

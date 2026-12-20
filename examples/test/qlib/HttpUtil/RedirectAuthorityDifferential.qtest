@@ -1,0 +1,259 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpUtil
+%requires HttpClientIo
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires UrlDownloader
+
+%exec-class RedirectAuthorityDifferentialTest
+
+#! Records requests received by a loopback test server
+class PeerHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        hash<string, hash<auto>> routes = {};
+        list<hash<auto>> requests = ();
+    }
+
+    setRedirect(string path, int code, string location) {
+        AutoLock al(m);
+        routes{path} = {"code": code, "location": location};
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *hash<auto> route;
+        {
+            AutoLock al(m);
+            push requests, {"path": cx.raw_path, "headers": hdr};
+            route = routes{cx.raw_path};
+        }
+        if (route) {
+            return makeResponse({"Location": route.location}, route.code, binary());
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, binary('{"ok": true}'));
+    }
+}
+
+#! Verifies that every redirect-following HTTP client refuses redirect authorities with invalid userinfo characters
+#! and accepts valid RFC 3986 userinfo (qore#9082)
+public class RedirectAuthorityDifferentialTest inherits QUnit::Test {
+    private {
+        HttpServer server_a;
+        HttpServer server_b;
+        PeerHandler peer_a();
+        PeerHandler peer_b();
+        int port_a;
+        int port_b;
+        string url_a;
+        string url_b;
+    }
+
+    constructor() : Test("RedirectAuthorityDifferentialTest", "1.0", \ARGV) {
+        addTestCase("all redirect-following clients refuse invalid authority userinfo", \refusedAuthoritiesTest());
+        addTestCase("all redirect-following clients accept valid RFC 3986 userinfo", \validUserInfoTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server_a = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server_a.setDefaultHandler("peer-a", peer_a);
+        port_a = server_a.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url_a = sprintf("http://127.0.0.1:%d", port_a);
+
+        server_b = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server_b.setDefaultHandler("peer-b", peer_b);
+        port_b = server_b.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url_b = sprintf("http://127.0.0.1:%d", port_b);
+
+        # refused redirect targets: backslash or control characters in authority before '@'
+        peer_a.setRedirect("/bs", 302, sprintf("http://127.0.0.1:%d\\@127.0.0.1:%d/reached", port_a, port_b));
+        peer_a.setRedirect("/netpath-bs", 302, sprintf("//127.0.0.1:%d\\@127.0.0.1:%d/reached", port_a, port_b));
+        peer_a.setRedirect("/secret-bs", 302, sprintf("http://user:s3cr3tPw\\@127.0.0.1:%d/reached", port_b));
+        peer_a.setRedirect("/bs-mid", 302, sprintf("http://127.0.0.1:%d\\x:y@127.0.0.1:%d/reached", port_a, port_b));
+        peer_a.setRedirect("/tab-userinfo", 302, sprintf("http://user:s3cr3tPw\t@127.0.0.1:%d/reached", port_b));
+
+        # accepted userinfo where RFC 3986 and WHATWG agree on the host (userinfo is stripped and not forwarded)
+        peer_a.setRedirect("/valid-userinfo", 302, sprintf("http://user:pass@127.0.0.1:%d/ok", port_b));
+        peer_a.setRedirect("/valid-at", 302, sprintf("http://u:p@ss@127.0.0.1:%d/ok", port_b));
+        peer_a.setRedirect("/valid-space", 302, sprintf("http://user:ab pass@127.0.0.1:%d/ok", port_b));
+        peer_a.setRedirect("/valid-caret", 302, sprintf("http://127.0.0.1:%d^@127.0.0.1:%d/ok", port_a, port_b));
+        peer_a.setRedirect("/valid-brace", 302, sprintf("http://127.0.0.1:%d{@127.0.0.1:%d/ok", port_a, port_b));
+    }
+
+    globalTearDown() {
+        if (server_a) {
+            server_a.stop();
+        }
+        if (server_b) {
+            server_b.stop();
+        }
+    }
+
+    private drivePoll(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), pi.poll_timeout_ms ?? 1000);
+            }
+        }
+    }
+
+    private list<hash<auto>> makeClients() {
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "connect_timeout": 30s,
+            "request_timeout": 30s,
+            "max_redirects": 5,
+        });
+        RestClient rc({"url": url_a, "max_redirects": 5}, True);
+        RestClientIo::RestClientIo rcio({"url": url_a, "max_redirects": 5});
+        HttpConnection conn("hconn", "test", url_a, {}, {"max_redirects": 5});
+        UrlDownloader::UrlDownloader dl(<UrlDownloader::UrlDownloadOptions>{"max_redirects": 5, "output": "-"});
+        return (
+            {
+                "name": "HTTPClient sync",
+                "call": sub (string path) {
+                    HTTPClient hc({"url": url_a, "max_redirects": 5});
+                    hc.get(path);
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "HTTPClient async poll",
+                "call": sub (string path) {
+                    HTTPClient hc({"url": url_a, "max_redirects": 5});
+                    AbstractPollOperation op = hc.startPollSendRecv("GET", path);
+                    drivePoll(op);
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "RestClient",
+                "call": sub (string path) {
+                    rc.get(path);
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "HttpClientIo request()",
+                "call": sub (string path) {
+                    mgr.request(url_a, "GET", path);
+                },
+                "close": sub () { mgr.closeAll(); },
+            },
+            {
+                "name": "HttpClientIo request() with max_response_body_size",
+                "call": sub (string path) {
+                    mgr.request(url_a, "GET", path, NOTHING, NOTHING, NOTHING, False,
+                        <HttpClientIo::HttpClientRequestOptions>{"max_response_body_size": 65536});
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "HttpClientIo requestAsync()",
+                "call": sub (string path) {
+                    mgr.requestAsync(url_a, "GET", path).get();
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "ConnectionProvider HttpRequestPollOperation",
+                "call": sub (string path) {
+                    AbstractPollOperation op = conn.startPollRequest("GET", path);
+                    drivePoll(op);
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "RestClientIo sync",
+                "call": sub (string path) {
+                    rcio.restGet(path);
+                },
+                "close": sub () { rcio.close(); },
+            },
+            {
+                "name": "RestClientIo async",
+                "call": sub (string path) {
+                    rcio.restGetAsync(path).get();
+                },
+                "close": sub () {},
+            },
+            {
+                "name": "UrlDownloader",
+                "err": "DOWNLOAD-PROTOCOL-ERROR",
+                "call": sub (string path) {
+                    dl.download(url_a + path, NOTHING, new BinaryOutputStream());
+                },
+                "close": sub () {},
+            },
+        );
+    }
+
+    refusedAuthoritiesTest() {
+        list<hash<auto>> clients = makeClients();
+        on_exit {
+            foreach hash<auto> cl in (clients) {
+                cl.close();
+            }
+        }
+        foreach hash<auto> cl in (clients) {
+            foreach string path in (("/bs", "/netpath-bs", "/secret-bs", "/bs-mid", "/tab-userinfo")) {
+                peer_b.clear();
+                string label = sprintf("%s %s", cl.name, path);
+                try {
+                    cl.call(path);
+                    fail(label + ": redirect was followed instead of refused");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(cl.err ?? "HTTP-CLIENT-REDIRECT-ERROR", ex.err, label + ": error code");
+                    assertRegex("has an invalid authority", ex.desc, label + ": error desc");
+                    assertEq(-1, sprintf("%y", ex).find("s3cr3tPw"), label + ": password masked in error");
+                }
+                assertEq(0, peer_b.getRequests().size(), label + ": server B received no request");
+            }
+        }
+    }
+
+    validUserInfoTest() {
+        list<hash<auto>> clients = makeClients();
+        on_exit {
+            foreach hash<auto> cl in (clients) {
+                cl.close();
+            }
+        }
+        foreach hash<auto> cl in (clients) {
+            foreach string path in (("/valid-userinfo", "/valid-at", "/valid-space", "/valid-caret", "/valid-brace")) {
+                peer_b.clear();
+                string label = sprintf("%s %s", cl.name, path);
+                cl.call(path);
+                list<hash<auto>> b_reqs = peer_b.getRequests();
+                assertEq(1, b_reqs.size(), label + ": server B received the redirected request");
+                assertFalse(b_reqs[0].headers.hasKey("authorization"),
+                    label + ": userinfo in redirect Location is not sent as Authorization");
+            }
+        }
+    }
+}

@@ -40,7 +40,7 @@ Program take the ordinary call (`qore_rt_dot_eval_pseudo_method_direct_aot_consu
 `qore_rt_call_direct_aot_consume_args()`), which takes the argument over as the caller gave it, so their results and
 errors are those of the ordinary call.
 
-`QoreAOTBuiltinCallFrame` does what `CodeEvaluationHelper` does for such a call, in the same order: it takes the
+`QoreBuiltinCallFrame` does what `CodeEvaluationHelper` does for such a call, in the same order: it takes the
 pending call site and the call reference's mark, checks the stack, takes the caller's parse options (the first call in
 a `QoreCallbackCallerHelper` scope), enters the call's Program for `trim()` (with the call Program context that
 `QoreFunction::evalFunctionTmpArgs()` sets) and switches the runtime parse options to its options, sets the return type

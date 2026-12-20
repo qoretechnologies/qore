@@ -266,6 +266,14 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         if (!opts.logger && logger) {
             opts.logger = logger;
         }
+        *list<string> redacted_hdrs = getRedactedHeaderNames();
+        if (redacted_hdrs) {
+            opts.redacted_headers = redacted_hdrs;
+        }
+        *list<string> cred_hdrs = getCredentialHeaderNames();
+        if (cred_hdrs) {
+            opts.redacted_value_headers = cred_hdrs;
+        }
 
         ServerSentEventClient sse(opts);
         if (connect) {
@@ -288,6 +296,14 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
             + self.opts;
         if (!async_opts.logger && logger) {
             async_opts.logger = logger;
+        }
+        *list<string> redacted_hdrs = getRedactedHeaderNames();
+        if (redacted_hdrs) {
+            async_opts.redacted_headers = redacted_hdrs;
+        }
+        *list<string> cred_hdrs = getCredentialHeaderNames();
+        if (cred_hdrs) {
+            async_opts.redacted_value_headers = cred_hdrs;
         }
 
         ServerSentEventClientIo sse(async_opts);

@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class BgCompileIdleLockFreeTest
+
+#! issue #8653: the background JIT compiler is idle only once its thread has released the compile lock
+/** The compile thread counted a finished compile out of its active work (finishBgCompileWork()) while it still held
+    the compile lock until the end of its iteration.  dbg_wait_bg_compile_idle() waits until no work is queued or
+    active, so it could return in between, and a native recompilation after it (dbg_jit_recompile_native_code(), which
+    does not wait for the compile lock) found the lock held and installed no native code:
+    call-local-alloc-failure.qtest failed so under load with "the functions are compiled to native code".
+
+    The script stops the compile at its end ("done", where the compile lock is still held) with the debug hooks of the
+    compiler, so that each run takes the same steps: the compiler must not be idle there, and the lock is free, so
+    that the function is compiled to native code, when the wait for the idle compiler returns after the compile is let
+    go.  It runs with background compiles in a child process for the JIT and tiered execution.
+*/
+class BgCompileIdleLockFreeTest inherits QUnit::Test {
+    public {
+        #! the output of the script
+        const Expected = "held=True idle=False continued=True idle_after=True native=True\n";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string script;
+    }
+
+    constructor() : QUnit::Test("background compiler idle with the compile lock held", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        script = get_script_dir() + "/BgCompileIdleLockFree.qr";
+        foreach string mode in (("jit", "tiered")) {
+            addTestCase(mode + ": not idle while the compile thread holds the compile lock", \idleTest(), (mode,));
+            addTestCase(mode + ": a compile held at its end does not keep the process from ending", \leaveTest(),
+                (mode,));
+        }
+        set_return_value(main());
+    }
+
+    #! runs the script with background compiles, every function submitted at its first call
+    private idleTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the background compile holds require a debug build");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env -u QORE_JIT_SYNC_COMPILE %s "
+            "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 %s --exec-mode=%s %s", env, qore_bin, mode, script));
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        assertEq(Expected, r.stdout, mode);
+    }
+
+    #! the script ends with the compile held at "done": the process ends (qore_cleanup() lets the compile go)
+    private leaveTest(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the background compile holds require a debug build");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("env -u QORE_JIT_SYNC_COMPILE %s "
+            "QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 %s --exec-mode=%s %s leave", env, qore_bin, mode, script));
+        assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", mode, r.out));
+        assertEq("held=True\n", r.stdout, mode);
+    }
+}

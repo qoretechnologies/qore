@@ -3513,13 +3513,27 @@ struct qore_httpclient_priv {
         if (ref.has_scheme || ref.has_authority) {
             // user information in a reference is never used as credentials
             std::string authority = resolved.authority;
+            std::string userinfo;
+            bool has_userinfo = false;
             size_t at = authority.rfind('@');
             if (at != std::string::npos) {
+                userinfo = authority.substr(0, at);
+                has_userinfo = true;
                 authority.erase(0, at + 1);
             }
             if (authority.empty()) {
                 xsink->raiseException(err, "%s has no host", what.get().c_str());
                 return -1;
+            }
+            // refuse characters in userinfo that terminate the authority in WHATWG URL parsers ('\\') or
+            // are control characters, which cause a host parser differential with RFC 3986 (qore#9082)
+            if (has_userinfo) {
+                for (unsigned char c : userinfo) {
+                    if (c == '\\' || c < 0x20 || c == 0x7f) {
+                        xsink->raiseException(err, "%s has an invalid authority", what.get().c_str());
+                        return -1;
+                    }
+                }
             }
             // the host is sent in the Host header and, through a proxy, in the request line
             if (!QoreUriReference::isValidAuthority(authority)) {

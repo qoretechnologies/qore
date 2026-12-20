@@ -1,0 +1,768 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires reflection
+%requires json
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class DataProviderPublishedRegistriesTest
+
+#! The publication of the process-wide factories, types and type cache of DataProvider (qore#8245)
+/** A factory or type that is registered is published to every Program (registered and frozen with every type and
+    field that it reaches) before the registry stores it; the type cache and its entries are shared objects that only
+    trusted code changes, and what an entry stores is published or marked when it is stored.  Restricted code cannot
+    change, delete, copy or serialize any of them.  A publication that fails (a lock held elsewhere, a value that
+    records a sandbox) fails the registration, which stores nothing.  The host's code plays the library.
+*/
+
+#! a factory of the host (library code)
+class HostFactory inherits AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProviderFactoryInfo>{
+            "name": name,
+            "desc": "test factory",
+        };
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return <DataProviderInfo>{"type": "HostChild"};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("HostChild");
+    }
+}
+
+#! a child data provider of the host
+class HostChild inherits AbstractDataProvider {
+    constructor(*hash<auto> opts) {
+    }
+
+    string getName() {
+        return "host-child";
+    }
+
+    *string getDesc() {
+        return "host child";
+    }
+
+    hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "host-child", "type": "HostChild"};
+    }
+}
+
+#! a type of the host that can hold any value, such as code
+class HostHoldingType inherits HashDataType {
+    public {
+        auto held;
+    }
+
+    constructor(string name) : HashDataType(name) {
+    }
+}
+
+#! the names of the cases
+our int seq;
+
+#! the IDs of the threads that ran the deferred registration of the last pending app
+our list<int> init_tids;
+
+string sub new_name(string prefix) {
+    return sprintf("%s-%d-%d", prefix, getpid(), ++seq);
+}
+
+HostFactory sub host_factory(string name) {
+    return new HostFactory(name);
+}
+
+#! a hash type with a field whose type is a hash type with a field, so that the entry of a type has children
+AbstractDataProviderType sub host_type(string name) {
+    HashDataType inner(name + "-inner");
+    inner.addField(new QoreDataField("leaf", "a leaf", AbstractDataProviderTypeMap."string"));
+    HashDataType outer(name);
+    outer.addField(new QoreDataField("inner", "an inner hash", inner));
+    return outer;
+}
+
+HostHoldingType sub host_holding_type(string name) {
+    return new HostHoldingType(name);
+}
+
+#! a scheme lookup callback of the host
+code sub host_lookup() {
+    return *hash<auto> sub (string scheme) {};
+}
+
+class DataProviderPublishedRegistriesTest inherits QUnit::Test {
+    public {
+        #! the code of the tenant
+        const TenantSource = "%requires reflection
+%requires DataProvider
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+string sub delete_it(object o) {
+    return run(sub () { delete o; return 'deleted'; });
+}
+
+string sub copy_it(object o) {
+    return run(sub () { object c = o.copy(); return 'copied'; });
+}
+
+string sub serialize_it(Serializable o) {
+    return run(sub () { Serializable::serialize(o); return 'serialized'; });
+}
+
+string sub mark_entry(DataProviderTypeEntry e) {
+    return run(sub () { e.markShared(); return 'changed'; });
+}
+
+string sub factory_detached(string name) {
+    return run(sub () {
+        DataProvider::DataProvider::registerFactory(SandboxManager::callDetached(sub () {
+            return host_factory(name);
+        }));
+        return 'registered';
+    });
+}
+
+string sub type_detached(string path) {
+    return run(sub () {
+        DataProvider::DataProvider::registerType(path, SandboxManager::callDetached(sub () {
+            return host_type('q8245');
+        }));
+        return 'registered';
+    });
+}
+
+#! a type built detached that holds a closure of the tenant, which captures a variable of the tenant
+string sub type_with_closure(string path) {
+    int calls = 0;
+    HostHoldingType t = SandboxManager::callDetached(sub () { return host_holding_type('q8245-held'); });
+    t.held = sub () { return ++calls; };
+    return run(sub () {
+        DataProvider::DataProvider::registerType(path, t);
+        return 'registered';
+    });
+}
+
+string sub pending_app(string app) {
+    return run(sub () {
+        DataProvider::DataProviderActionCatalog::registerPendingApp(app, SandboxManager::callDetached(sub () {
+            return host_app_init(app);
+        }));
+        return 'registered';
+    });
+}
+
+int sub tid() {
+    return gettid();
+}
+
+string sub read_app(string app) {
+    return run(sub () { return exists DataProvider::DataProviderActionCatalog::getApp(app); });
+}
+
+string sub set_lookup_own() {
+    return run(sub () {
+        return DataProvider::DataProviderActionCatalog::setSchemeLookupCallback(*hash<auto> sub (string s) {});
+    });
+}
+
+string sub set_lookup_detached() {
+    return run(sub () {
+        return DataProvider::DataProviderActionCatalog::setSchemeLookupCallback(SandboxManager::callDetached(
+            \\host_lookup()));
+    });
+}
+
+string sub clear_lookup() {
+    return run(sub () { DataProvider::DataProviderActionCatalog::clearSchemeLookupCallback(); return 'cleared'; });
+}
+";
+        #! loads a module by its path; returns 'loaded' or the error
+        const LoadSource = "
+string sub load_it(string path) {
+    try {
+        load_module(path);
+        return 'loaded';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("DataProviderPublishedRegistriesTest", "1.0") {
+        addTestCase("factories and types are published", \publishedTest());
+        addTestCase("the type cache and its entries are shared objects", \typeCacheTest());
+        addTestCase("the free-form information of a type is published", \infoTest());
+        addTestCase("a governed detached registration is published", \governedTest());
+        addTestCase("a type that holds a closure of a tenant is refused", \closureTest());
+        addTestCase("a busy publication fails the registration, which stores nothing", \busyTest());
+        addTestCase("a trusted deferred registration is published on the worker for a restricted reader",
+            \deferredTest());
+        addTestCase("a trusted deferred registration runs on the worker for a reader that a trusted sandbox governs",
+            \governedReaderTest());
+        addTestCase("a trusted deferred registration runs on the worker for a reader with restricting parse options",
+            \restrictedReaderTest());
+        addTestCase("a failing trusted deferred registration fails for the reader only as it does for trusted code",
+            \restrictedReaderFailureTest());
+        addTestCase("a reader with restricting parse options in a module load leaves a trusted deferred registration "
+            "pending", \restrictedReaderModuleLoadTest());
+        addTestCase("process-wide callbacks follow the value-aware registration rule", \callbackTest());
+        addTestCase("restricted code cannot register the factories of a module outside of library code",
+            \outOfLibraryTest());
+        addTestCase("restricted code cannot register the types of a module outside of library code",
+            \outOfLibraryTypeTest());
+        addTestCase("restricted code can register the factories of a library module", \libraryModuleTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager manager(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_app_init", "host_lookup")) {
+            p.importFunction(f);
+        }
+        p.importClass("HostHoldingType");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! checks that restricted code cannot delete, copy or serialize an object that every caller shares
+    /** A class with a copy() method of its own (the types) gives restricted code a private copy, which is not shared
+        (qore#6843)
+    */
+    private checkRestricted(Program p, object o, string what, *bool serializable, *bool private_copy) {
+        assertRegex("^error: ", p.callFunction("delete_it", o), what + ": delete");
+        if (private_copy) {
+            assertEq("\"copied\"", p.callFunction("copy_it", o), what + ": private copy");
+        } else {
+            assertRegex("^error: ", p.callFunction("copy_it", o), what + ": copy");
+        }
+        if (serializable) {
+            assertRegex("^error: ", p.callFunction("serialize_it", o), what + ": serialize");
+        }
+    }
+
+    publishedTest() {
+        string name = new_name("q8245-factory");
+        HostFactory f = host_factory(name);
+        DataProvider::registerFactory(f);
+        assertTrue(SandboxManager::isSharedObject(f), "the factory");
+        string path = "/qore/test/" + new_name("q8245-type");
+        AbstractDataProviderType t = host_type("q8245");
+        DataProvider::registerType(path, t);
+        assertTrue(SandboxManager::isSharedObject(t), "the type");
+        # and every type and field that it reaches
+        AbstractDataField field = t.getFields().inner;
+        assertTrue(SandboxManager::isSharedObject(field), "a field of the type");
+        assertTrue(SandboxManager::isSharedObject(field.getType()), "the type of a field");
+        Program p = tenant(manager("restricting"));
+        checkRestricted(p, DataProvider::getFactoryEx(name), "factory");
+        checkRestricted(p, DataProvider::getType(path), "type", True, True);
+        # the registries still have them
+        assertEq(name, DataProvider::getFactoryEx(name).getName());
+        assertEq("q8245", DataProvider::getType(path).getName());
+    }
+
+    typeCacheTest() {
+        string path = "/qore/test/" + new_name("q8245-cache");
+        DataProvider::registerType(path, host_type("q8245"));
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        DataProviderTypeEntry root = DataProvider::getTypeRoot();
+        DataProviderTypeEntry entry = cache.lookupTypeEntryFromPathEx(path);
+        # the entry of a field of the type, and of a field of that field's type
+        DataProviderTypeEntry field_entry = entry.getChildEx("inner");
+        DataProviderTypeEntry leaf_entry = field_entry.getChildEx("leaf");
+        foreach hash<auto> i in ({"cache": cache, "root": root, "entry": entry, "field entry": field_entry,
+                "leaf entry": leaf_entry}.pairIterator()) {
+            assertTrue(SandboxManager::isSharedObject(i.value), i.key);
+        }
+        # an intermediate entry, created by getCreateChild()
+        assertTrue(SandboxManager::isSharedObject(root.getChildEx("qore")), "intermediate entry");
+        Program p = tenant(manager("restricting"));
+        checkRestricted(p, cache, "cache", True);
+        checkRestricted(p, root, "root", True);
+        checkRestricted(p, entry, "entry", True);
+        checkRestricted(p, field_entry, "field entry", True);
+        # a method of the class that changes it for restricted code
+        assertRegex("^error: ", p.callFunction("mark_entry", entry));
+        # trusted code still changes it
+        string other = path + "-other";
+        DataProvider::registerType(other, host_type("q8245"));
+        assertEq("q8245", DataProvider::getType(other).getName());
+        # an entry that a Program creates itself is not shared
+        assertFalse(SandboxManager::isSharedObject(new DataProviderTypeEntry()));
+        assertFalse(SandboxManager::isSharedObject(new DataProviderTypeCache()));
+    }
+
+    infoTest() {
+        string path = "/qore/test/" + new_name("q8245-info");
+        AbstractDataProviderType held = host_type("q8245-info-held");
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        cache.registerOrReplaceType(path, host_type("q8245"), NOTHING, {"held": held});
+        assertTrue(SandboxManager::isSharedObject(held), "a type in the information");
+        assertEq(held, DataProvider::getTypeCache().lookupTypeEntryFromPathEx(path).getFreeFormInfo().held);
+    }
+
+    governedTest() {
+        SandboxManager sm = manager("trusted");
+        Program p = tenant(sm);
+        string name = new_name("q8245-gfactory");
+        assertEq("\"registered\"", p.callFunction("factory_detached", name));
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getFactoryEx(name)), "factory");
+        string path = "/qore/test/" + new_name("q8245-gtype");
+        assertEq("\"registered\"", p.callFunction("type_detached", path));
+        AbstractDataProviderType t = DataProvider::getType(path);
+        assertTrue(SandboxManager::isSharedObject(t), "type");
+        AbstractDataField field = t.getFields().inner;
+        assertTrue(SandboxManager::isSharedObject(field.getType()), "type of a field");
+        DataProviderTypeEntry entry = DataProvider::getTypeCache().lookupTypeEntryFromPathEx(path);
+        assertTrue(SandboxManager::isSharedObject(entry), "entry");
+        assertTrue(SandboxManager::isSharedObject(entry.getChildEx("inner")), "field entry");
+        # restricted code cannot register at all
+        p = tenant(manager("restricting"));
+        assertRegex("^error: (DATA-PROVIDER-REGISTRATION-DENIED|SANDBOX-CAPABILITY-ERROR)$",
+            p.callFunction("factory_detached", new_name("q8245-r")));
+        assertRegex("^error: (DATA-PROVIDER-REGISTRATION-DENIED|SANDBOX-CAPABILITY-ERROR)$",
+            p.callFunction("type_detached", "/qore/test/" + new_name("q8245-r")));
+    }
+
+    closureTest() {
+        Program p = tenant(manager("trusted"));
+        string path = "/qore/test/" + new_name("q8245-closure");
+        assertEq("error: DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("type_with_closure", path));
+        assertEq(NOTHING, DataProvider::getTypeCache().lookupTypeFromPath(path));
+    }
+
+    busyTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only in a debug build");
+        }
+        string name = new_name("q8245-busy");
+        HostFactory f = host_factory(name);
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-BUSY",
+            \DataProvider::registerFactory(), f);
+        assertEq(NOTHING, DataProvider::getFactory(name), "nothing stored");
+        # not retried: the next registration publishes it
+        DataProvider::registerFactory(f);
+        assertEq(f, DataProvider::getFactoryEx(name));
+        assertTrue(SandboxManager::isSharedObject(f));
+
+        string path = "/qore/test/" + new_name("q8245-busy");
+        AbstractDataProviderType t = host_type("q8245");
+        call_function("dbg_publication_busy_next", 1);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-BUSY",
+            \DataProvider::registerType(), (path, t));
+        assertEq(NOTHING, DataProvider::getTypeCache().lookupTypeFromPath(path), "nothing stored");
+        DataProvider::registerType(path, t);
+        assertEq(t, DataProvider::getType(path));
+    }
+
+    #! a trusted deferred registration that a reader governed by a trusted (governed) sandbox needs runs on the
+    #! catalog worker
+    /** The reader is not restricted, but on its thread what the registration creates would record the provenance of
+        its sandbox, so its publication would be refused (qore#8245)
+    */
+    governedReaderTest() {
+        string app = new_name("q8245-gpending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string name = new_name("q8245-gfactory");
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            DataProvider::registerFactory(host_factory(name));
+            host_app_init(app)();
+        });
+        Program p = tenant(manager("trusted"));
+        int reader_tid = p.callFunction("tid");
+        assertEq("True", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        AbstractDataProviderFactory f = DataProvider::getFactoryEx(name);
+        assertTrue(SandboxManager::isSharedObject(f), "factory");
+        assertFalse(SandboxManager::isFromSandboxedProgram(f), "factory provenance");
+    }
+
+    deferredTest() {
+        string app = new_name("q8245-pending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string name = new_name("q8245-dfactory");
+        string path = "/qore/test/" + new_name("q8245-dtype");
+        init_tids = ();
+        # a deferred registration of trusted code
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            DataProvider::registerFactory(host_factory(name));
+            DataProvider::registerType(path, host_type("q8245"));
+            host_app_init(app)();
+        });
+        assertEq((), init_tids, "deferred");
+        # a restricted reader needs it: it runs on the catalog worker, as trusted code
+        Program p = tenant(manager("restricting"));
+        int reader_tid = p.callFunction("tid");
+        assertEq("True", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        assertNeq(gettid(), init_tids[0], "not on the test's thread");
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getFactoryEx(name)), "factory");
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(path)), "type");
+        # a restricted registrar defers nothing: its registration is refused
+        string other = new_name("q8245-rpending");
+        assertRegex("^error: (DATA-PROVIDER-REGISTRATION-DENIED|SANDBOX-CAPABILITY-ERROR)$",
+            p.callFunction("pending_app", other));
+        assertFalse(exists DataProviderActionCatalog::getApp(other));
+        # a governed registrar's registration runs when it is made, on its own thread, by the governed rules
+        p = tenant(manager("trusted"));
+        assertEq("\"registered\"", p.callFunction("pending_app", other));
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(other);
+        assertTrue(exists DataProviderActionCatalog::getApp(other));
+    }
+
+    #! a reader that parse options restrict (no sandbox): what it creates records its restrictions
+    private static Program restrictedReader(*string extra) {
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        foreach string f in (("host_factory", "host_type", "host_holding_type", "host_app_init", "host_lookup")) {
+            p.importFunction(f);
+        }
+        p.importClass("HostHoldingType");
+        p.parse(TenantSource + (extra ?? ""), "restricted-reader");
+        return p;
+    }
+
+    #! a trusted deferred registration that a reader with restricting parse options needs runs on the catalog worker
+    /** On the reader's own thread, what the registration creates would record the reader's restrictions, so its
+        publication would be refused and the app would fail for every caller (qore#8245)
+    */
+    restrictedReaderTest() {
+        string app = new_name("q8245-ppending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        string name = new_name("q8245-pfactory");
+        string path = "/qore/test/" + new_name("q8245-ptype");
+        string cpath = "/qore/test/" + new_name("q8245-pctype");
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            DataProvider::registerFactory(host_factory(name));
+            DataProvider::registerType(path, host_type("q8245"));
+            # a type stored in the cache directly
+            DataProviderTypeCache cache = DataProvider::getTypeCache();
+            cache.registerOrReplaceType(cpath, host_type("q8245-c"));
+            host_app_init(app)();
+        });
+        Program p = restrictedReader();
+        int reader_tid = p.callFunction("tid");
+        assertEq("True", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        # registered and published with the provenance of trusted code
+        AbstractDataProviderFactory f = DataProvider::getFactoryEx(name);
+        assertTrue(SandboxManager::isSharedObject(f), "factory");
+        assertFalse(SandboxManager::isFromRestrictedProgram(f), "factory provenance");
+        AbstractDataProviderType t = DataProvider::getType(path);
+        assertTrue(SandboxManager::isSharedObject(t), "type");
+        assertFalse(SandboxManager::isFromRestrictedProgram(t), "type provenance");
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(cpath)), "cached type");
+        # and the app exists for every caller
+        assertTrue(exists DataProviderActionCatalog::getApp(app), "trusted reader");
+    }
+
+    #! a trusted deferred registration that fails for a reader with restricting parse options fails as it does for
+    #! a trusted reader: the reader's restrictions play no part
+    restrictedReaderFailureTest() {
+        string app = new_name("q8245-pfpending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            throw "Q8245-INIT-ERROR", "the init fails";
+        });
+        Program p = restrictedReader();
+        int reader_tid = p.callFunction("tid");
+        assertEq("False", p.callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+        assertNeq(reader_tid, init_tids[0], "not on the reader's thread");
+        list<hash<DataProviderInitializationFailureInfo>> failures =
+            DataProviderActionCatalog::getInitializationFailures((app,));
+        assertEq(1, failures.size());
+        assertEq("Q8245-INIT-ERROR", failures[0].error, "the init's own error is retained, not a refusal");
+    }
+
+    #! a reader with restricting parse options that loads a module cannot run a trusted deferred registration or wait
+    #! for the worker (the module that it loads cannot be loaded by another thread meanwhile): it is refused, and the
+    #! registration stays pending for the next reader
+    restrictedReaderModuleLoadTest() {
+        string app = new_name("q8245-pmpending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        init_tids = ();
+        DataProviderActionCatalog::registerPendingApp(app, sub () {
+            init_tids += gettid();
+            host_app_init(app)();
+        });
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = "Q8245ReaderInLoad";
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { DataProvider::DataProviderActionCatalog::getApp(%y); };
+}
+", mod, app));
+        f.close();
+        Program p = restrictedReader(LoadSource);
+        assertRegex("^DATA-PROVIDER-LAZY-INIT-ERROR: ", p.callFunction("load_it", path));
+        assertEq((), init_tids, "not run");
+        # nothing sticks: the next reader runs it
+        assertEq("True", restrictedReader().callFunction("read_app", app));
+        assertEq(1, init_tids.size());
+    }
+
+    callbackTest() {
+        bool had = DataProviderActionCatalog::hasSchemeLookupCallback();
+        if (had) {
+            testSkip("a scheme lookup callback is set");
+        }
+        on_exit DataProviderActionCatalog::clearSchemeLookupCallback();
+        Program p = tenant(manager("restricting"));
+        # (restricted code cannot create a callback detached either)
+        assertRegex("^error: (DATA-PROVIDER-CALLBACK-ERROR|SANDBOX-CAPABILITY-ERROR)$",
+            p.callFunction("set_lookup_detached"));
+        assertEq("error: DATA-PROVIDER-CALLBACK-ERROR", p.callFunction("set_lookup_own"));
+        assertEq("error: DATA-PROVIDER-CALLBACK-ERROR", p.callFunction("clear_lookup"));
+        assertFalse(DataProviderActionCatalog::hasSchemeLookupCallback());
+        p = tenant(manager("trusted"));
+        # a callback of the tenant's own code is refused; one that records no sandbox is set, and can be cleared
+        assertEq("error: DATA-PROVIDER-CALLBACK-ERROR", p.callFunction("set_lookup_own"));
+        assertFalse(DataProviderActionCatalog::hasSchemeLookupCallback());
+        assertEq("True", p.callFunction("set_lookup_detached"));
+        assertTrue(DataProviderActionCatalog::hasSchemeLookupCallback());
+        assertEq("\"cleared\"", p.callFunction("clear_lookup"));
+        assertFalse(DataProviderActionCatalog::hasSchemeLookupCallback());
+    }
+
+    #! writes a module that registers a factory when it is initialized; returns its path
+    private static string writeFactoryModule(string dir, string mod, string factory) {
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { DataProvider::registerFactory(new %s::Factory()); };
+}
+public namespace %s {
+public class Factory inherits AbstractDataProviderFactory {
+    private {
+        const FactoryInfo = <DataProviderFactoryInfo>{\"name\": %y, \"desc\": \"fixture\"};
+    }
+    hash<DataProviderFactoryInfo> getInfoImpl() {
+        return FactoryInfo;
+    }
+    hash<DataProviderInfo> getProviderInfoImpl() {
+        return <DataProviderInfo>{\"type\": %y};
+    }
+    Class getClassImpl() {
+        return new Class(\"%s::Factory\");
+    }
+}
+}
+", mod, mod, mod, factory, factory, mod));
+        f.close();
+        return path;
+    }
+
+    #! loads the module at the given path in the Program; returns 'loaded' or the error
+    private static string loadIn(Program p, string path) {
+        p.parse(LoadSource, "load");
+        return p.callFunction("load_it", path);
+    }
+
+    #! checks the refusal of the factory of a module that is not library code, which restricted code loaded first
+    private checkRefused(string result, string mod, string path, string factory, string what) {
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", result, what);
+        assertTrue(result.find(sprintf("module %y (%s)", mod, path)) >= 0, what + ": the module and its file: " + result);
+        assertRegex("install the module in a directory of library code", result, what + ": the remedy");
+        assertFalse(inlist(factory, DataProvider::listFactories()), what + ": nothing is registered");
+    }
+
+    #! A module that is not library code takes the restrictions of the code that loads it first: if restricted code
+    #! loads it first, its classes are declared by restricted code, and its factory is not published (qore#8245)
+    outOfLibraryTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+
+        # code with a restricting parse option
+        string mod = "Q8245PoRestricted";
+        string path = writeFactoryModule(dir, mod, "q8245-po-restricted");
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        checkRefused(loadIn(p, path), mod, path, "q8245-po-restricted", "parse option");
+
+        # sandboxed code
+        mod = "Q8245Sandboxed";
+        path = writeFactoryModule(dir, mod, "q8245-sandboxed");
+        Program sp(PO_NEW_STYLE);
+        sp.setSandboxManager(manager("restricting"));
+        checkRefused(loadIn(sp, path), mod, path, "q8245-sandboxed", "sandbox");
+
+        # code that is not restricted registers the factory of such a module, which is published
+        mod = "Q8245Unrestricted";
+        path = writeFactoryModule(dir, mod, "q8245-unrestricted");
+        load_module(path);
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getFactoryEx("q8245-unrestricted")));
+    }
+
+    #! writes a module that registers a type of a class that it declares
+    private static string writeTypeModule(string dir, string mod, string type_path) {
+        string path = dir + DirSep + mod + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+module %s {
+    version = \"1.0\"; desc = \"qore#8245 fixture\"; author = \"Qore Technologies\"; license = \"MIT\";
+    init = sub () { DataProvider::registerType(%y, new %s::T()); };
+}
+public namespace %s {
+public class T inherits HashDataType {
+    constructor() : HashDataType(\"q8245-module-type\") {
+    }
+}
+}
+", mod, type_path, mod, mod));
+        f.close();
+        return path;
+    }
+
+    #! A type of a class that restricted code declared, as a module that is not library code and that restricted code
+    #! loads first declares, is refused with the module, its file and the remedy, as a factory is (qore#8245)
+    outOfLibraryTypeTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+
+        string mod = "Q8245PoRestrictedType";
+        string type_path = "/qore/test/" + new_name("q8245-po-type");
+        string path = writeTypeModule(dir, mod, type_path);
+        Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string result = loadIn(p, path);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", result);
+        assertTrue(result.find(sprintf("the type's class is declared by module %y (%s)", mod, path)) >= 0,
+            "the module and its file: " + result);
+        assertRegex("install the module in a directory of library code", result, "the remedy");
+        assertFalse(exists DataProvider::getType(type_path), "nothing is registered");
+
+        # code that is not restricted registers the type of such a module, which is published
+        mod = "Q8245UnrestrictedType";
+        type_path = "/qore/test/" + new_name("q8245-type");
+        path = writeTypeModule(dir, mod, type_path);
+        load_module(path);
+        assertTrue(SandboxManager::isSharedObject(DataProvider::getType(type_path)));
+    }
+
+    #! The factory of a library module that restricted code loads first is published: the module is library code
+    #! (in the module path when the library is initialized), so it runs in a child process (qore#8245)
+    libraryModuleTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string mod = "Q8245LibraryFactory";
+        writeFactoryModule(dir, mod, "q8245-library");
+        string script = dir + DirSep + "load.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("%modern
+%requires DataProvider
+%requires json
+%requires FsUtil
+Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+p.parse(\"string sub load_it(string mod) { try { load_module(mod); return 'loaded'; } \"
+    \"catch (hash<ExceptionInfo> ex) { return ex.err + ': ' + ex.desc; } }\", \"load\");
+string result = p.callFunction(\"load_it\", ARGV[0]);
+*AbstractDataProviderFactory factory = DataProvider::getFactory(ARGV[1]);
+printf(\"%s\\n\", make_json({
+    \"result\": result,
+    \"library\": get_module_hash(){ARGV[0]}.library ?? False,
+    \"registered\": exists factory,
+    \"shared\": factory ? SandboxManager::isSharedObject(factory) : False,
+}));
+");
+        f.close();
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string err = dir + DirSep + "err.txt";
+        string cmd = sprintf("env QORE_MODULE_DIR=%s QORE_DATA_PROVIDERS= %s %s %s %s 2>%s < /dev/null",
+            quote(dir + PathSep + qlib + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "")),
+            quote(TestInterpreter::qore_interpreter()), quote(script), quote(mod), quote("q8245-library"),
+            quote(err));
+        string out = backquote(cmd);
+        hash<auto> r;
+        try {
+            r = parse_json(out);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "CHILD-ERROR", out + (ReadOnlyFile::readTextFile(err) ?? "");
+        }
+        assertTrue(r.library, "the module is library code");
+        assertEq("loaded", r.result);
+        assertTrue(r.registered, "the factory is registered");
+        assertTrue(r.shared, "the factory is published");
+    }
+
+    #! returns a quoted shell argument
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}
+
+#! an initialization of library code that registers an app
+code sub host_app_init(string app) {
+    return sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>({
+            "name": app,
+            "display_name": app + " Display",
+            "short_desc": "test",
+            "desc": "test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": "image/svg+xml",
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        }));
+    };
+}

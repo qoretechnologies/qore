@@ -43,6 +43,17 @@ class SameHashA2aConnection inherits A2aServerConnection {
 }
 
 #! an A2A handler that registers connections directly
+#! a hash type whose class returns the same uniqueHash() for every object
+class SameHashType inherits HashDataType {
+    constructor(string name) : HashDataType(name) {
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+}
+
 class TestA2aHandler inherits A2aServerHandler {
     constructor() : A2aServerHandler(new Logger("a2a"), {
         "name": "TestAgent",
@@ -71,6 +82,11 @@ class TestA2aHandler inherits A2aServerHandler {
 
     list<auto> getConnections(string sid) {
         return (smap{sid}.ssemap ?? {}).values();
+    }
+
+    *ServerSentEventConnection removeConnection(string cid) {
+        AutoWriteLock al(rwl);
+        return removeConnectionLocked(cid);
     }
 }
 
@@ -101,7 +117,11 @@ class SameHashMcpStream inherits McpSubscriptionStream {
 
 #! an MCP handler that registers and removes connections directly
 class TestMcpHandler inherits McpServerHandler {
-    constructor() : McpServerHandler(new Logger("mcp"), new AbstractAuthenticator()) {
+    constructor() : McpServerHandler(new Logger("mcp", LoggerLevel::getLevelInfo()), new AbstractAuthenticator()) {
+    }
+
+    *hash<auto> getInputSchema(AbstractDataProviderType input) {
+        return getTool("test", "test tool", input, auto sub (auto x) {}).input;
     }
 
     register(string cid, ServerSentEventConnection conn) {
@@ -128,6 +148,8 @@ public class SseConnectionIdentityKeysTest inherits QUnit::Test {
         addTestCase("A2A: connections of a session with the same uniqueHash() stay registered apart", \a2aTest());
         addTestCase("MCP: connections of a session with the same uniqueHash() stay registered apart", \mcpTest());
         addTestCase("MCP: subscription streams with the same uniqueHash() stay registered apart", \mcpStreamTest());
+        addTestCase("MCP: types with the same uniqueHash() are described apart in a tool's schema",
+            \mcpToolSchemaTest());
         set_return_value(main());
     }
 
@@ -143,6 +165,11 @@ public class SseConnectionIdentityKeysTest inherits QUnit::Test {
         list<auto> conns = h.getConnections(sid);
         assertEq(1, (select conns, $1 == c1).size(), "the first connection is registered");
         assertEq(1, (select conns, $1 == c2).size(), "the second connection is registered");
+        # an ended connection leaves its session (qore#9539)
+        assertEq(c2, h.removeConnection("c2"), "the second connection is removed");
+        assertEq(1, h.getConnectionCount(sid), "the first connection is still registered");
+        assertEq(c1, h.removeConnection("c1"), "the first connection is removed");
+        assertEq(0, h.getConnectionCount(sid), "no connection is left in the session");
         assertEq(0, Shared::uniqueHashCalls, "the connections' uniqueHash() is never called");
     }
 
@@ -173,5 +200,31 @@ public class SseConnectionIdentityKeysTest inherits QUnit::Test {
         assertEq(s1, h.removeConnection("s1"), "the first stream is removed");
         assertEq(1, h.getStreamCount(), "the second stream is still registered");
         assertEq(0, Shared::uniqueHashCalls, "the streams' uniqueHash() is never called");
+    }
+
+    mcpToolSchemaTest() {
+        Shared::uniqueHashCalls = 0;
+        TestMcpHandler h();
+        SameHashType b("b");
+        b.addField(new QoreDataField("y", "a string", StringType));
+        SameHashType c("c");
+        c.addField(new QoreDataField("z", "an int", IntType));
+
+        # a child type is not taken for its parent: it is described, not referred to as a definition of the parent
+        SameHashType a("a");
+        a.addField(new QoreDataField("child", "the child", b));
+        *hash<auto> schema = h.getInputSchema(a);
+        assertNothing(schema."$defs", "no type is described as a definition");
+        assertEq(("y",), keys schema.properties.child.properties, "the child's fields are described");
+
+        # two sibling types are described each with its own fields
+        SameHashType top("top");
+        top.addField(new QoreDataField("b", "the first", b));
+        top.addField(new QoreDataField("c", "the second", c));
+        schema = h.getInputSchema(top);
+        assertNothing(schema."$defs", "no type is described as a definition");
+        assertEq(("y",), keys schema.properties.b.properties, "the first type's fields are described");
+        assertEq(("z",), keys schema.properties.c.properties, "the second type's fields are described");
+        assertEq(0, Shared::uniqueHashCalls, "the types' uniqueHash() is never called");
     }
 }

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?eclipse version="3.4"?>
+<plugin>
+  <!-- Content type for all Qore source files (qualified ID: org.qore.eclipse.qore) -->
+  <extension point="org.eclipse.core.contenttype.contentTypes">
+    <content-type
+        id="org.qore.eclipse.qore"
+        name="Qore Source File"
+        base-type="org.eclipse.core.runtime.text"
+        priority="normal"
+        file-extensions="q,qm,qr,qtest,qc,ql,qsd,qfd,qwf,qjob,qclass,qconst,qconn,qsm,qstep,qmc"/>
+  </extension>
+
+  <!-- Open Qore files with Eclipse's Generic Text Editor (powers TM4E + LSP4E) -->
+  <extension point="org.eclipse.ui.editors">
+    <editorContentTypeBinding
+        contentTypeId="org.qore.eclipse.qore"
+        editorId="org.eclipse.ui.genericeditor.GenericEditor"/>
+  </extension>
+
+  <!-- TM4E syntax highlighting grammar -->
+  <extension point="org.eclipse.tm4e.registry.grammars">
+    <grammar
+        scopeName="source.qore"
+        path="syntaxes/qore.tmLanguage.json"/>
+    <scopeNameContentTypeBinding
+        scopeName="source.qore"
+        contentTypeId="org.qore.eclipse.qore"/>
+  </extension>
+
+  <!-- TM4E language configuration (brackets, comments, auto-closing pairs) -->
+  <extension point="org.eclipse.tm4e.languageconfiguration.languageConfigurations">
+    <languageConfiguration
+        contentTypeId="org.qore.eclipse.qore"
+        path="qore.configuration.json"/>
+  </extension>
+
+  <!-- LSP4E Qore Language Server (qls) -->
+  <extension point="org.eclipse.lsp4e.languageServer">
+    <server
+        id="org.qore.qls"
+        label="Qore Language Server (QLS)"
+        class="org.qore.eclipse.QlsStreamConnectionProvider"/>
+    <contentTypeMapping
+        id="org.qore.qls"
+        contentType="org.qore.eclipse.qore"
+        languageId="qore"/>
+  </extension>
+</plugin>

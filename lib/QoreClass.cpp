@@ -11505,12 +11505,16 @@ const QoreMethod* qore_class_private::parseFindNormalMethod(const char* nme, con
 }
 
 //! Whether a static lookup should bind to the caller's own method before looking at overrides (qore#7456).
+/** Only for a call that names the caller's own class or a class that inherits it (Child::label() in the code of
+    Base); a call that names a parent class or an unrelated class calls the method of that class, also when the
+    caller's own method is private:internal (qore#9307)
+*/
 static bool parse_prefers_own_static_method(const qore_class_private& receiver, const qore_class_private& caller,
         const QoreMethod& method) {
     ClassAccess access = Public;
-    return qore_method_private::getAccess(method) == Internal
-        || (qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants()
-            && receiver.inAccessHierarchy(caller, access));
+    return receiver.inAccessHierarchy(caller, access)
+        && (qore_method_private::getAccess(method) == Internal
+            || qore_method_private::get(method)->getFunction()->hasPrivateInternalVariants());
 }
 
 const QoreMethod* qore_class_private::parseFindStaticMethod(const char* nme, const qore_class_private* class_ctx) {
@@ -11591,6 +11595,15 @@ const QoreMethod* qore_class_private::parseFindAnyMethodStaticFirst(const char* 
     if (class_ctx) {
         m = class_ctx->parseFindLocalStaticMethod(nme);
         if (m && !parse_prefers_own_static_method(*this, *class_ctx, *m)) {
+            m = nullptr;
+        }
+        // a call that names the caller's own class (C::foo() in the code of C) calls its private:internal normal
+        // method: the lookups below skip private:internal methods, so that they would find a method of the name of
+        // a parent class instead, or no method (qore#9307).  A call that names another class, such as a parent
+        // class (B::foo(), which calls B's version), never finds the caller's private:internal method, and the
+        // special methods are never called this way
+        if (!m && sameClass(*class_ctx) && strcmp(nme, "constructor") && strcmp(nme, "destructor")
+                && strcmp(nme, "copy")) {
             m = class_ctx->parseFindLocalMethod(nme);
             if (m && qore_method_private::getAccess(*m) != Internal) {
                 m = nullptr;
@@ -11629,15 +11642,23 @@ const QoreMethod* qore_class_private::parseResolveSelfMethod(const QoreProgramLo
         const qore_class_private* class_ctx) {
     initialize();
 
+    // parseResolveSelfMethodIntern() checks the access of each method that it finds (doMethodAccess()), and it never
+    // returns a private:internal method, not even one of the caller's own class: the calls of new-style code find the
+    // caller's own private:internal methods before they come here (parseFindSelfMethod()).  The other calls of the
+    // class's own code ($.foo(), C::$.foo() and their call references) find its private:internal methods here first
+    // (qore#9307); a call of a method of another class, such as a parent class, never finds a private:internal
+    // method of that class.  The special methods are refused below
     const QoreMethod* m = nullptr;
-
-    if (class_ctx) {
-        const QoreMethod* m = class_ctx->parseFindAnyLocalMethod(nme);
-        if (m && qore_method_private::getAccess(*m) != Internal)
+    if (class_ctx && sameClass(*class_ctx)) {
+        // as parseResolveSelfMethodIntern(): the normal method of the name first, then the static method
+        m = parseFindAnyLocalMethod(nme);
+        if (m && qore_method_private::getAccess(*m) != Internal) {
             m = nullptr;
+        }
     }
-    if (!m)
+    if (!m) {
         m = parseResolveSelfMethodIntern(loc, nme, class_ctx);
+    }
 
     if (!m) {
         parse_error(*loc, "no method %s::%s() has been defined; if you want to make a call to a method that will " \
@@ -20420,6 +20441,19 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalPseudoMethodImpl(L
         const AbstractQoreFunctionVariant* variant, const QoreValue n, const QoreListNode* args,
         const qore_class_private* cctx) const {
     //QORE_TRACE("NormalMethodFunction::evalPseudoMethod()");
+    // a call without arguments of a builtin pseudo-method that has one variant for it needs no variant search and no
+    // CodeEvaluationHelper (qore#7936): the variant is the one the search selects (also when the parser committed it),
+    // and the call has no Program to enter; a call with an exception pending or a Program entry waiting for a call
+    // takes the ordinary path, which handles them
+    if (pseudo_no_args_variant && (!variant || variant == pseudo_no_args_variant) && (!args || args->empty())
+            && !*xsink && !qore_has_pending_program_entry()
+#ifdef DEBUG
+            // dbg_pseudo_no_args_handoffs() compares the call with the ordinary one
+            && !qore_dbg_pseudo_no_args_ordinary
+#endif
+            ) {
+        return evalPseudoMethodNoArgs(rc, n, Lexical ? policy.nativeFlags() : 0, xsink);
+    }
     const char* mname = getName();
     //printd(5, "NormalMethodFunction::evalPseudoMethod() '%s' cctx: '%s'\n", mname,
     //    cctx ? cctx->name.c_str() : "n/a");
@@ -20871,8 +20905,12 @@ QoreValue BuiltinNormalMethodVariantBase::evalMethod(QoreObject* self, CodeEvalu
     });
 }
 
-QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh,
-        ExceptionSink* xsink) const {
+// inlined in both callers, so that the ordinary call pays no extra call for the shared body; an instance for each
+// caller gives each a lambda of its own, so that the call wrapper is inlined too: with one lambda for both, the
+// compiler calls one out-of-line instance of qore_eval_builtin_call() from both (qore#7936)
+template <int Caller>
+QORE_INTERN_ALWAYS_INLINE QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethodBody(const QoreValue n,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), nullptr, runtime_get_class());
     QoreValue arg = n;
     ValueHolder materialized(xsink);
@@ -20886,8 +20924,18 @@ QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, Co
         }
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return evalImpl(nullptr, (AbstractPrivateData*)&arg, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+        return evalImpl(nullptr, (AbstractPrivateData*)&arg, args, rc, xsink);
     });
+}
+
+QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh,
+        ExceptionSink* xsink) const {
+    return evalPseudoMethodBody<0>(n, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+}
+
+QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethodIntern(const QoreValue n, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) const {
+    return evalPseudoMethodBody<1>(n, args, rc, xsink);
 }
 
 std::vector<QoreMethod*> qore_methods_in_declaration_order(const hm_method_t& m) {

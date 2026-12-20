@@ -34,6 +34,8 @@
 
 #include <fcntl.h>
 
+#include <atomic>
+
 //! reopen event
 constexpr int64 EVENT_REOPEN = 1001;
 
@@ -85,7 +87,8 @@ public:
 protected:
     File* f = nullptr;
     const QoreEncoding* enc = nullptr;
-    bool lifecycle_markers = false;
+    //! read by the thread that logs, without the appender's lock
+    std::atomic<bool> lifecycle_markers{false};
 
     DLLLOCAL void init(const QoreStringNode* filename, const QoreEncoding* enc, ExceptionSink* xsink);
 

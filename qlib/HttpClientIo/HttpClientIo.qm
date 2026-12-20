@@ -319,6 +319,10 @@ if (state == HttpClientConnectionState::Draining) {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the register of the creator proofs, the grants of a proof and the check of a connection manager's own cookie jar
+      know an object by the engine's identity (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by
+      a \c uniqueHash() method that the class of the object can declare, so that no object of another class can pass
+      for a proof (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection httpclientio_v1_4 Version 1.4
     - a request is sent again without using up its \c max_request_retries after the server ended the pooled

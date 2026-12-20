@@ -1222,7 +1222,8 @@ authenticate();
     - exit hooks: @ref Qore::register_exit_hook() "register_exit_hook()", which raises \c EXIT-HOOK-ERROR
     - the async I/O loggers and callbacks: @ref Qore::set_async_io_logger() "set_async_io_logger()",
       @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()" and
-      @ref Qore::AsyncIoController::setTimerCallback() "AsyncIoController::setTimerCallback()"
+      @ref Qore::AsyncIoController::setTimerCallback() "AsyncIoController::setTimerCallback()"; the loggers are
+      published, which freezes their configuration (see @ref sandbox_published_objects)
     - the settings of the process-wide async I/O controller, which apply to the operations of every caller:
       @ref Qore::AsyncIoController::setAutostop() "AsyncIoController::setAutostop()",
       @ref Qore::AsyncIoController::setMaxCallbackWorkers() "AsyncIoController::setMaxCallbackWorkers()" and
@@ -1267,7 +1268,8 @@ authenticate();
     the client identity providers, server host key providers and host key stores of the \c sshutil module's
     \c SshUtilRegistry, which also refuses to give its providers to sandboxed code, as they can hold credentials;
     the entries of the process-wide type cache of \c DataProvider refuse changes with
-    \c DATA-PROVIDER-REGISTRATION-DENIED.  The storage of these registries is \c private:internal, so a subclass
+    \c DATA-PROVIDER-REGISTRATION-DENIED, and its factories and types are published (see
+    @ref sandbox_published_objects).  The storage of these registries is \c private:internal, so a subclass
     cannot change it either.  A module that keeps a
     registry of its own calls
     @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "SandboxManager::checkProcessWideRegistrationOf()"
@@ -2124,6 +2126,95 @@ authenticate();
     @ref sandbox_lazy_shared_values).  C++ code uses \c qore_freeze_published_objects()
     (<tt>qore/QoreSharedObject.h</tt>, \c QORE_HAVE_FREEZE_PUBLISHED_OBJECTS).
 
+    The setters of the process-wide async I/O loggers (@ref Qore::set_async_io_logger() "set_async_io_logger()" and
+    @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()", which
+    \c AsyncSocketIo::AsyncSocketIoController and \c HttpServer call) publish the logger that they are given, with the
+    classes \c LoggerInterfaceBase and the \c Logger module's \c LoggerAppender, \c LoggerAppenderQueue, \c LoggerLayout
+    and \c LoggerFilter, and @ref Qore::Thread::ThreadPool "ThreadPool" (every thread pool that the logger reaches, such
+    as the pool of a \c LoggerAppenderQueueThreadPool: a pool that the host also lends to other code then takes no tasks
+    from restricted code), before they set it: the logger's own configuration is frozen, so that restricted code that is
+    given the logger (or reaches it) logs through it, but cannot change its level, appenders, the queues of its
+    appenders, layouts or filters, nor copy, serialize or delete them, nor stop the thread pool of a queue, submit tasks
+    to it or set its callbacks. The module's classes are found in the module's own namespace, which the declarations of
+    a %Program cannot shadow. An object of another class that the logger reaches (such as an object that a user appender
+    holds in a member) is registered, not frozen. Code that a sandbox governs publishes the logger as it publishes any
+    value: it freezes only what its own sandbox created detached, and the objects of the host are registered; the logger
+    is frozen in full when code that no sandbox governs sets it. A logger that reaches an object or code that records
+    the provenance of a sandbox (an appender that restricted code created, for example), or the restrictions of the code
+    that created it (an appender that a %Program with restricting @ref parse_options "parse options", such as
+    \c PO_NO_TERMINAL_IO, and no sandbox created, whose code would run with those restrictions for every caller), cannot
+    be published, whoever sets it: the setters refuse it with \c SANDBOX-REGISTRATION-ERROR, which names the cause, and
+    the objects that set their logger on the controller as well (\c AsyncSocketIo::AsyncSocketIoController and
+    \c HttpServer) use it only for themselves, as for a logger that the calling code may not register. Such a %Program
+    sets a logger that the host's code (or other code whose %Program has no restricting parse options) created and gave
+    it. A logger is published only the first time that code that no sandbox governs sets it: a logger that is set again
+    (a server that restores the logger that it replaced when it stops) is neither published nor checked again, so what
+    other code attached to it since is not frozen, and the code that attaches it answers for it. Parse options alone do
+    not make code restricted for a shared object: code of a %Program with restricting parse options and no sandbox still
+    configures a frozen logger, and an appender that it attaches records its restrictions, which apply to that
+    appender's own code. An appender of the \c Logger module processes each event of restricted code in an update scope
+    for itself (see @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so that
+    restricted code that logs through a frozen logger does not stop an appender, also one written in %Qore, from keeping
+    state in its own members (a buffer of events, for example). The scope runs no code of the caller: the event's
+    message, whose parameters (\c LoggerEventParameter) run code that the caller gives, is rendered first, in the
+    caller's context, where a call that changes the appender is refused. What the appender's code keeps in its members,
+    also an event of restricted code and the objects that it holds, is the appender's choice: an appender of a frozen
+    logger that keeps events gives every user of it the events of every other user. The filters of a frozen appender,
+    its own serialization (\c serializeImpl()) and its layout run in update scopes for themselves in the same way, so
+    that a filter, a layout or an appender written in %Qore that counts or buffers what it sees keeps working when
+    restricted code logs; code of an isolation domain, which changes no object that a process-wide registration
+    accepted, logs through such a logger in the same way. What an appender writes to is protected as the appender is:
+    restricted code cannot call the event processing of the appenders that write to files and streams or call the host's
+    code (\c processEventImpl() of \c LoggerAppenderFile and its subclasses, \c LoggerAppenderStream and the
+    \c HttpServer callback appender, which check their caller with
+    @ref Qore::SandboxManager::checkSharedObjectUpdate() "SandboxManager::checkSharedObjectUpdate()"), push an event to
+    an appender (\c rotate() and \c reopen() of the rotating file appenders, \c LoggerAppenderFileArchive::archive()),
+    nor get what it writes to
+    (\c LoggerAppenderFile::getFile(), \c LoggerAppenderStream::getStreamWriter(), the REST client of the
+    \c ElasticSearchLoggerAppender and \c OpenSearchLoggerAppender), so that it can neither forge, rename, truncate or
+    close the host's log files and streams nor get the client of the host's appender. The logger classes' methods that
+    change state kept outside the object's members (the level, appenders, filters, layout and pattern, the queue of an
+    appender and the events that it holds, the file and its lifecycle markers) refuse restricted code for an object that
+    is shared also when only @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" shared it. A
+    thread pool that the logger reaches takes no task from restricted code, also from the code of an appender that
+    processes an event of restricted code in its update scope, which is for the appender only. This holds for every pool
+    that the logger reaches, also one that the host's code uses for other work (the pool of an object that an appender
+    holds in a member), and, for a pool that a process-wide registration accepted, for code of an isolation domain. An
+    appender written in %Qore that writes to what it holds outside its members checks its caller in its
+    \c processEventImpl() with
+    @ref Qore::SandboxManager::checkSharedObjectUpdate() "SandboxManager::checkSharedObjectUpdate()": only that check
+    refuses restricted code that calls the method itself. If no update scope can be opened for an appender (restricted
+    code that logs again from code that the logging of an event ran), the appenders that check their caller refuse the
+    event with \c SHARED-OBJECT-ERROR. The message of an event is rendered first for an appender that is shared or that
+    the caller cannot change: a filter or a layout that the host also attaches to an appender that the caller can change
+    runs the caller's code in its update scope then, where that code acts for the caller and changes nothing. Processing
+    the queued events of a frozen appender (\c LoggerAppenderQueue::process() and the \c getEvent() of its subclasses,
+    such as \c LoggerAppenderQueueThreadPool, and \c LoggerAppender::processEvent()) is a change of it that restricted
+    code cannot make; it is refused before an event is taken, and the queued events stay queued. Code of an isolation
+    domain cannot process the events of a queue that a process-wide registration accepted either. A logger that only
+    code that a sandbox governs set is published in full by the next set of other code, also by a server that restores
+    it. A refused publication marks nothing as shared. As for any publication, a lock of an object that the logger
+    reaches that another thread holds refuses the setter with \c SANDBOX-REGISTRATION-BUSY, and the previous logger
+    stays set: set a logger before other code uses it (a logger written in %Qore that holds its own lock while it logs
+    makes the setter fail so while it logs).
+
+    The registries of \c DataProvider publish what they store: a factory that
+    @ref DataProvider::DataProvider::registerFactory() "DataProvider::registerFactory()" registers, and every type
+    that the process-wide type cache stores (with the free-form information of its entry), are published before they
+    are stored, and a refused publication, also \c SANDBOX-REGISTRATION-BUSY, fails the registration with
+    \c DATA-PROVIDER-REGISTRATION-DENIED and stores nothing.  The type cache and its entries, which trusted code
+    keeps changing, are not frozen, but get the shared mark when trusted code creates them, so that restricted code
+    cannot change, delete, copy or serialize them, also through their own methods.  A module that is not library code
+    takes the restrictions of the code that loads it first (see @ref sandbox_module_init): if restricted code loads it
+    first, its classes are declared by restricted code, which a publication refuses, so its factories and types cannot
+    be registered (\c DATA-PROVIDER-REGISTRATION-DENIED, which names the module and its file); install such a module in
+    a directory of library code, or load it first from code that is not restricted.  This also applies to a module
+    that an entry of \c QORE_DATA_PROVIDERS given as a path names, which the code that reads the environment variable
+    loads.  A deferred registration that trusted code made (see
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()") never runs on the thread
+    of a sandboxed or restricted reader, also one that only parse options restrict: the catalog's worker runs it as
+    trusted code while the reader waits, so that what it registers is published with the provenance of trusted code.
+
     @subsubsection sandbox_published_objects_3_0_limits 3.0 State and Limits (Publication Model)
 
     In %Qore 3.0, a registry that publishes values provides defence in depth for governed code running host-provided
@@ -2143,7 +2234,9 @@ authenticate();
     - The \c DataProvider action catalog registers entries through
       @ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()", resolves
       deferred \c get_output_type and \c get_dynamic_options callbacks eagerly for governed callers, and runs
-      non-governed deferred callbacks for routed readers on its worker.  Migration of \c qlib registries to
+      non-governed deferred callbacks for routed readers on its worker.  The \c DataProvider factory and type
+      registries and the setters of the process-wide async I/O loggers publish what they store (see above);
+      migration of the other \c qlib registries to
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" is tracked in
       <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>.
 
@@ -3267,22 +3360,36 @@ pgm.setTempDir(tmp);
     of the external-information domain that it uses itself are not refused.  A call made where no %Program of the
     borrower is on the stack (from a thread of module code that runs for it) gives no %Program's information.  The
     rule also applies in nested calls into other lent %Programs; every other check of the %Program's code (its file
-    system and network access, for example) and the host's own calls into the %Program are unchanged.
+    system and network access, for example) and the host's own calls into the %Program are unchanged, except for a
+    %Program that module code created, whose own sandbox adds to the caller's (see below).
 
     A %Program that module code creates (with <tt>new Program</tt> or a child %Program, also one that such a %Program
     creates) is lent to every caller of the module in the same way, without a call of the %Program object's methods:
     the methods, closures and destructors of its objects, and its call references, answer for the code that uses them
     when that code is restricted from external information, also when the module keeps and hands them out.  The module's
     own privileges do not follow such a %Program (it does not inherit \c PO_IN_MODULE), and a sandbox of its own (a
-    @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of a restricted caller instead of replacing it: the
-    file system and network access of its code stay within what the caller's own sandbox allows.  A %Program that C++
-    code of a module creates with no %Program on the stack is not recognized.
+    @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of the caller instead of replacing it, whatever the
+    caller is (a caller without a sandbox changes nothing): the file system and network access of its code stay within
+    what the caller's own sandbox allows.  When code of a caller that is restricted from external information calls the
+    module again from inside such a call, as an event dispatcher that runs the callback of another tenant does, the
+    call answers for the caller that makes it, not for the one that started the first call.  The global variable
+    initializers and the top-level code of such a %Program answer for the %Program itself, as the host's code does, but
+    restricted code cannot make them run: a %Program that module code creates while it serves restricted code takes its
+    restrictions, and module code that adds code to its %Program for such a caller is refused
+    (\c SANDBOX-ACCESS-ERROR).
+    A %Program that C++ code of a binary module creates with the constructors of the
+    <tt>QoreProgram</tt> class (<tt>QoreProgram()</tt>, <tt>QoreProgram(int64)</tt>) has no creator and is not
+    recognized, whichever code calls it; one that module code creates through the %Program class is.  While such a call
+    runs for a sandboxed caller whose sandbox governs the call alone, the threads that
+    \c cancel_thread() called by the %Program's code may cancel are those of the caller's scope, not those of the
+    %Program.
 
     Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
     reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
     the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
-    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    returns.  A %Program that module code created (above) is the exception: all calls of its objects, closures and call
+    references answer for the code that makes them.  A value that the borrower fetches by name from a global variable of the %Program
     (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
     @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
     @ref Qore::ProgramControl "ProgramControl", and

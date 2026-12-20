@@ -1077,6 +1077,21 @@ public:
 
     DLLLOCAL virtual QoreValue evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh, ExceptionSink* xsink) const;
 
+    //! the body of evalPseudoMethod() with the arguments and the runtime configuration that its frame gives
+    DLLLOCAL QoreValue evalPseudoMethodIntern(const QoreValue n, const QoreListNode* args, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
+private:
+    //! the body of evalPseudoMethod() and evalPseudoMethodIntern(), inlined in both (QoreClass.cpp)
+    /** @tparam Caller one value for each caller, so that each has a call wrapper of its own
+        (qore_eval_builtin_call() with the lambda of its instance), which is inlined as it has one call
+    */
+    template <int Caller>
+    DLLLOCAL QoreValue evalPseudoMethodBody(const QoreValue n, const QoreListNode* args, RuntimeConfig& rc,
+            ExceptionSink* xsink) const;
+
+public:
+
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
         RuntimeConfig& rc, ExceptionSink* xsink) const = 0;
 };
@@ -1472,6 +1487,32 @@ public:
             const QoreListNode* args, bool tmp_args, const qore_class_private* cctx,
             const name_vec_t& arg_names,
             LexicalSemanticPolicy policy = {}) const;
+
+    //! marks the method of a builtin pseudo-class for the calls without arguments that need no CodeEvaluationHelper
+    /** Called once for each method of the builtin pseudo-classes when they are set up (pseudo_classes_init()), after
+        their ancestries are final: the classes, their methods and their variants do not change afterwards.  Returns
+        true if the method was marked (see QorePseudoNoArgsCalls.cpp, qore#7936).
+    */
+    DLLLOCAL bool initPseudoNoArgsCall();
+
+    //! the variant that a call of the pseudo-method without arguments selects, if it can be made without
+    //! CodeEvaluationHelper (see initPseudoNoArgsCall()), otherwise nullptr
+    DLLLOCAL const BuiltinNormalMethodVariantBase* getPseudoNoArgsVariant() const {
+        return pseudo_no_args_variant;
+    }
+
+    //! makes a call of the pseudo-method without arguments with its getPseudoNoArgsVariant()
+    /** @param native_flags the native semantic policy of a lexical call, or 0
+    */
+    DLLLOCAL QoreValue evalPseudoMethodNoArgs(RuntimeConfig& rc, const QoreValue n, q_rt_flags_t native_flags,
+            ExceptionSink* xsink) const;
+
+private:
+    //! see getPseudoNoArgsVariant()
+    const BuiltinNormalMethodVariantBase* pseudo_no_args_variant = nullptr;
+    //! the name of the frame of a call made by evalPseudoMethodNoArgs(), as CodeEvaluationHelper names it (ex:
+    //! "<string>::size")
+    std::string pseudo_no_args_call_name;
 };
 
 #define NMETHF(f) (reinterpret_cast<NormalMethodFunction*>(f))

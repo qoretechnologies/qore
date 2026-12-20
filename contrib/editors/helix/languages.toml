@@ -1,0 +1,25 @@
+# Helix language and LSP configuration for Qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Merge this into ~/.config/helix/languages.toml
+
+[language-server.qls]
+command = "qls"
+
+[[language]]
+name = "qore"
+scope = "source.qore"
+injection-regex = "qore"
+file-types = [
+  "q", "qm", "qr", "qtest", "qc", "ql",
+  "qsd", "qfd", "qwf", "qjob", "qclass", "qconst", "qconn", "qsm", "qstep", "qmc"
+]
+shebangs = ["qore"]
+comment-token = "#"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["qls"]
+
+[[grammar]]
+name = "qore"
+source = { git = "https://github.com/qoretechnologies/tree-sitter-qore", rev = "main" }

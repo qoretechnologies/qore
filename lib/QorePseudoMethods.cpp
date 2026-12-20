@@ -114,6 +114,15 @@ void pseudo_classes_init() {
     qore_class_private::closeAncestry(*pseudo_buffer);
     qore_class_private::closeAncestry(*pseudo_char);
 
+    // the classes, their methods and their variants are final now: the calls without arguments that need no
+    // CodeEvaluationHelper are decided once (qore#7936)
+    qore_pseudo_init_no_args_calls(*QC_PSEUDOVALUE);
+    for (unsigned i = 0; i < NODE_ARRAY_LEN + 2; ++i) {
+        qore_pseudo_init_no_args_calls(*po_list[i]);
+    }
+    qore_pseudo_init_no_args_calls(*pseudo_buffer);
+    qore_pseudo_init_no_args_calls(*pseudo_char);
+
 #ifdef DEBUG
     // called after the static system namespace is set up (qore_init()): every builtin class of it has all its base
     // classes, so no class waits for the ancestry of a parent class to be final (qore#7614)

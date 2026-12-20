@@ -1656,6 +1656,16 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         smap{a2a_conn.getSession()}.ssemap{get_object_unique_hash(conn)} = a2a_conn;
     }
 
+    #! Called while holding the write lock to remove a connection; also removes it from its session (qore#9539)
+    private *ServerSentEventConnection removeConnectionLocked(string cid) {
+        *ServerSentEventConnection conn = ServerSentEventHandler::removeConnectionLocked(cid);
+        if (conn instanceof A2aServerConnection) {
+            A2aServerConnection a2a_conn = cast<A2aServerConnection>(conn);
+            remove smap{a2a_conn.getSession()}.ssemap{get_object_unique_hash(a2a_conn)};
+        }
+        return conn;
+    }
+
     #! Sets up JSON-RPC method dispatch for both v0.3 and v1.0 method names
     private setupMethods() {
         # Helper to create a method entry
