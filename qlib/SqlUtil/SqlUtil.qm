@@ -927,7 +927,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
-    @section sqlutilv3_14_0 SqlUtil v3.14.0
+    @section sqlutilv3_18_0 SqlUtil v3.18.0
     - removed \c AbstractSqlUtilBase::setDatasourceOwner(): code that is lent a table or database object now gets its
       datasource, statements, description objects and SQL text methods instead of \c PERMISSION-DENIED unless it is
       restricted from database access (\c PO_NO_DATABASE); the sandbox's SQL policy

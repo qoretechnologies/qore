@@ -366,15 +366,15 @@ class <X_SCHEMA_NAME> inherits AbstractSchema {
             m_ds = ds;
             m_name = name;
             m_options = opts ?? {};
+            # the database object is created with this object, so that it has this object's owner: code restricted
+            # from database access gets its connection only if it created this object
+            m_db = new SqlUtil::Database(m_ds);
         }
 
         private:internal {
             # the ID of the Program whose code created the object, which datasource() needs for code restricted from
             # database access
             transient *int ds_owner = SandboxManager::getCallerProgramId();
-            # the database object is created with this object, so that it has this object's owner: code restricted
-            # from database access gets its connection only if it created this object
-            m_db = new SqlUtil::Database(m_ds);
         }
 
         #! @return current AbstractDatasource
