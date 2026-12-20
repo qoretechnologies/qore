@@ -302,6 +302,10 @@ if (inspection.diagnostics.truncated) {
     @section providerindexutil_v1_6 ProviderIndexUtil v1.6
     - Added @ref ProviderIndexUtil::ProviderIndexDiagnosticReason codes for catalog metadata, request type, action
       options, action output and registration failures during provider discovery (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
+    - added @ref ProviderIndexUtil::ProviderIndexUtil::getIndexedActionInfo()
+      "ProviderIndexUtil::getIndexedActionInfo()", which gives registered actions in the serializable form of
+      indexed actions
+      (<a href="https://github.com/qoretechnologies/qore/issues/9560">issue 9560</a>)
 
     @section providerindexutil_v1_5 ProviderIndexUtil v1.5
     - the configured index directory is read from the environment when the module is loaded (and set with

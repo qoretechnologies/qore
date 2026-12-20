@@ -1873,6 +1873,50 @@ if (published && published.sha256 != ProviderIndexUtil::getIndexSha256()) {
         return actions ? actions.values() : NOTHING;
     }
 
+    #! Returns registered actions in the form of the actions of the index
+    /** This is the form that @ref tryGetActionMetadataForApp() gives an indexed action in: option types are
+        described by plain data, the data provider info is a \c DataProvider::IndexedDataProviderInfo hash, and
+        dynamic callbacks and output types are left out, so the result can be serialized, for example with JSON or
+        YAML, also when no index is used.  As when the index is created, dynamic type and default value callbacks
+        are not run (see \c DataProvider::DataProviderStaticMetadataHelper).
+
+        The result has the content of @ref tryGetActionMetadataForApp() for the same actions with two differences
+        of form: a member that a type description does not have is left out, where the index gives it with no
+        value, and the \c unique_key of a type description is the key of the type in this process, where the index
+        gives a key of its own type table that does not depend on the process.
+
+        @param actions registered actions as \c DataProvider::DataProviderActionInfo hashes, for example from
+        \c DataProvider::DataProviderActionCatalog::getActions()
+
+        @return the actions as \c DataProvider::DataProviderIndexedActionInfo hashes, in the order given
+
+        @par Example:
+        @code{.py}
+list<hash<auto>> actions = ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions("Csv"));
+        @endcode
+
+        @throw PERMISSION-DENIED the calling code is restricted from loading modules or from reflection, which the
+        conversion uses
+
+        @since ProviderIndexUtil 1.6
+    */
+    static list<hash<auto>> getIndexedActionInfo(*list<hash<auto>> actions) {
+        if (SandboxManager::isCallerRestricted(DOM_MODULE | DOM_REFLECTION)) {
+            throw "PERMISSION-DENIED", "the calling code may not convert actions to their indexed form, as it is "
+                "restricted from loading modules or from reflection";
+        }
+        if (!actions) {
+            return ();
+        }
+        hash<MetadataDeserializeContext> ctx = createMetadataDeserializeContext();
+        # the result is static metadata, as in the index: dynamic type and default value callbacks must not run
+        # (DataProvider::DataProviderStaticMetadataHelper, which cannot be required here: see
+        # createMetadataDeserializeContext())
+        object static_metadata = Class::forName("DataProvider::DataProviderStaticMetadataHelper").newObject();
+        on_exit delete static_metadata;
+        return map getIndexedAction($1, ctx), actions;
+    }
+
     #! Returns the actions of the given app that declare an alternative to its scheme connection
     /** An action declares an alternative with a \c connection_alternative key in its metadata; the declaration
         itself is not validated here.  The declarations are recorded in the routing index, so no app's metadata is
