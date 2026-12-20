@@ -1015,11 +1015,11 @@ list<int> getgroups() [dom=EXTERNAL_INFO] {
    if (n == -1)
       return xsink->raiseErrnoException("GETGROUPS-ERROR", errno, "error calling getgroups()");
 
-   QoreListNode* rv = new QoreListNode(bigIntTypeInfo);
+   ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
    for (int i = 0; i < n; ++i) {
       rv->push(l[i], xsink);
    }
-   return rv;
+   return rv.release();
 #else
    missing_function_error("getgroups", "UNIX_USERMGT", xsink);
 #endif

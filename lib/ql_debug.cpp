@@ -28170,10 +28170,10 @@ public:
         if (err.empty()) {
             return nullptr;
         }
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         h->setKeyValue("err", new QoreStringNode(err), nullptr);
         h->setKeyValue("desc", new QoreStringNode(desc), nullptr);
-        return h;
+        return h.release();
     }
 
 private:
@@ -38763,11 +38763,11 @@ static QoreValue f_dbg_fork_while_class_lock_held(const QoreListNode* params, Ru
         kill(pid, SIGKILL);
         waitpid(pid, &status, 0);
     }
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     h->setKeyValue("copy", is_copy, nullptr);
     h->setKeyValue("hang", hang, nullptr);
     h->setKeyValue("status", hang ? -1 : (WIFEXITED(status) ? WEXITSTATUS(status) : -1), nullptr);
-    return h;
+    return h.release();
 }
 
 //! Debug-only: creates a child process with fork() while another thread holds the lock of a registered fork handler
@@ -40236,11 +40236,11 @@ static QoreValue f_dbg_add_runtime_static_var_class(const QoreListNode* params, 
 }
 
 static QoreHashNode* make_unit_test_result(UnitTestCounters& c, ExceptionSink* xsink) {
-    QoreHashNode* result = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
     result->setKeyValue("test_count", c.test_count, xsink);
     result->setKeyValue("pass_count", c.pass_count, xsink);
     result->setKeyValue("fail_count", c.fail_count, xsink);
-    return result;
+    return result.release();
 }
 
 #ifdef DEBUG
@@ -40936,10 +40936,10 @@ static QoreValue f_dbg_ir_release_reads_steps(const QoreListNode* params, Runtim
 static QoreValue f_dbg_ir_inline_site_states(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     int64 eligible, suspended;
     qore_ir_dbg_inline_site_states(eligible, suspended);
-    QoreHashNode* h = new QoreHashNode(bigIntTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
     h->setKeyValue("eligible", eligible, xsink);
     h->setKeyValue("suspended", suspended, xsink);
-    return h;
+    return h.release();
 }
 #endif
 
@@ -50029,11 +50029,11 @@ static QoreValue f_dbg_ir_body_locals(const QoreListNode* params, RuntimeConfig&
             v.push_back(lv->getName());
         }
         std::sort(v.begin(), v.end());
-        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), xsink);
         for (const std::string& name : v) {
             l->push(new QoreStringNode(name), xsink);
         }
-        return l;
+        return l.release();
     };
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("locals", names(ir->all_body_locals), xsink);
@@ -58850,10 +58850,10 @@ static QoreValue f_dbg_cares_set_hosts_file(const QoreListNode* params, RuntimeC
 */
 static QoreValue f_dbg_happy_eyeballs_counters(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     auto pair = [](const std::atomic<int64_t>* counts) {
-        QoreHashNode* h = new QoreHashNode(bigIntTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), nullptr);
         h->setKeyValue("inet", counts[0].load(std::memory_order_relaxed), nullptr);
         h->setKeyValue("inet6", counts[1].load(std::memory_order_relaxed), nullptr);
-        return h;
+        return h.release();
     };
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
     rv->setKeyValue("started", pair(qore_dbg_he_counters.started), xsink);
@@ -59372,11 +59372,11 @@ static QoreValue f_dbg_file_redirect_rendezvous_result(const QoreListNode* param
     int arrived, timed_out;
     QoreDbgFileRedirectOutcome outcome;
     qore_dbg_file_redirect_rendezvous_result(arrived, timed_out, outcome);
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("arrived", arrived, xsink);
     h->setKeyValue("timed_out", timed_out, xsink);
     h->setKeyValue("outcome", new QoreStringNode(dbg_file_redirect_outcome_name(outcome)), xsink);
-    return h;
+    return h.release();
 }
 
 //! Makes the next step of an entry into another Program at the given site fail with std::bad_alloc
@@ -59468,6 +59468,75 @@ static QoreValue f_dbg_exit_registration_race(const QoreListNode* params, Runtim
         xsink->raiseException("DBG-ERROR", "dbg_exit_registration_race(): the race could not be set up");
     }
     return QoreValue();
+}
+
+//! Makes the given allocation of the given kind (as for dbg_fail_allocation()) in the next call that publishes the end
+//! of a thread to the subscribers of its Program's thread events fail, in the thread that ends; returns the value to
+//! give to dbg_wait_thread_finished() (qore#8772)
+static QoreValue f_dbg_fail_next_thread_finished(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_fail_next_thread_finished(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt());
+}
+
+//! Waits until the call armed by dbg_fail_next_thread_finished() has returned; returns False if the given time in
+//! milliseconds passed first (qore#8772)
+static QoreValue f_dbg_wait_thread_finished(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_wait_thread_finished(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBigInt());
+}
+
+//! Returns the error that the last call armed by dbg_fail_next_thread_finished() raised, or NOTHING if it raised none;
+//! the call records it instead of reporting it as an unhandled exception of the thread that ends (qore#8772)
+static QoreValue f_dbg_thread_finished_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    std::string err = qore_dbg_thread_finished_error();
+    if (err.empty()) {
+        return QoreValue();
+    }
+    return new QoreStringNode(err);
+}
+
+//! Makes the next copy of an object in the current thread delete its source after the source has been checked, before
+//! its members are copied, as another thread can (qore#8772)
+static QoreValue f_dbg_delete_next_copy_source(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_delete_next_copy_source();
+    return QoreValue();
+}
+
+//! Makes the next construction of a Program in the current thread fail with std::bad_alloc at the given point (qore#8772)
+/** 0: after its base has been constructed and it has been registered; 1: after the external data has been copied
+    from the parent (the modules' copy() and init() have run); 2: as a define is recorded as not set by a host (a
+    Program created by restricted or untrusted code only); 3: as a copy of the external data is stored; 4: as the
+    entry of a define is created; -1 disarms it; the construction fails when the point is reached for the n th time
+*/
+static QoreValue f_dbg_fail_next_program_construction(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    int64 n = get_param_value(params, 1).getAsBigInt();
+    if (point < -1 || point > QDBG_PCF_DEFINE_ENTRY || n < 1) {
+        xsink->raiseException("DEBUG-ERROR", "dbg_fail_next_program_construction(): invalid point " QLLD " or count "
+            QLLD, point, n);
+        return QoreValue();
+    }
+    qore_dbg_fail_next_program_construction(point, n);
+    return QoreValue();
+}
+
+//! Returns the number of members of the family of thread-local data of the current Program's family root (qore#8772)
+static QoreValue f_dbg_program_family_members(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_program_family_members(getProgram());
+}
+
+//! Makes the next batch of declarations made in the current thread fail after its references (qore#8772)
+static QoreValue f_dbg_fail_next_type_owner_batch(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_type_owner_batch();
+    return QoreValue();
+}
+
+//! Returns True once if a batch armed by dbg_fail_next_type_owner_batch() failed, and disarms it (qore#8772)
+static QoreValue f_dbg_type_owner_batch_failed(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_type_owner_batch_failed();
 }
 
 //! Makes the given allocation of a string's or a list's storage of at least the given size that follows in the current
@@ -62085,6 +62154,24 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_fail_allocation", f_dbg_fail_allocation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
+    qns.addBuiltinVariant("dbg_fail_next_thread_finished", f_dbg_fail_next_thread_finished, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "kind");
+    qns.addBuiltinVariant("dbg_wait_thread_finished", f_dbg_wait_thread_finished, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "done", bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    qns.addBuiltinVariant("dbg_thread_finished_error", f_dbg_thread_finished_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        stringOrNothingTypeInfo);
+    qns.addBuiltinVariant("dbg_delete_next_copy_source", f_dbg_delete_next_copy_source, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_next_program_construction", f_dbg_fail_next_program_construction, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QoreValue((int64)0), "point", bigIntTypeInfo,
+        QoreValue((int64)1), "n");
+    qns.addBuiltinVariant("dbg_program_family_members", f_dbg_program_family_members, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_fail_next_type_owner_batch", f_dbg_fail_next_type_owner_batch, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_type_owner_batch_failed", f_dbg_type_owner_batch_failed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_raise_exception", f_dbg_raise_exception, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "how", stringTypeInfo, QORE_PARAM_NO_ARG, "err",
         anyTypeInfo, QORE_PARAM_NO_ARG, "desc", anyTypeInfo, QORE_PARAM_NO_ARG, "arg");

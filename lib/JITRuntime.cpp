@@ -6066,11 +6066,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_static_var_by_path_for_call_aot(QoreA
         class_path, var_name, xsink, true);
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772)
 extern "C" DLLEXPORT uint64_t qore_rt_new_object(const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
-        const QoreListNode* args, ExceptionSink* xsink) {
+        const QoreListNode* args, ExceptionSink* xsink) try {
     RuntimeConfig& rc = rc_get_current_ref();
     return toBits(qore_class_private::execConstructor(*qc, rc, variant, args, xsink));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Constant loading helper ---
 
@@ -27831,9 +27832,10 @@ static const QoreClass* qore_rt_resolve_new_object_class(const QoreClass* qc,
     return mapped;
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772)
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb(const QoreClass* qc,
         const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* object_type_info,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     if (!qc) {
         xsink->raiseException("AOT-ERROR", "null class pointer in new object call");
         return toBits(QoreValue());
@@ -27850,7 +27852,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb(const QoreClass* qc,
     // the list is the call's own, which gives its values to the constructor (tmp_args)
     return toBits(qore_class_private::execConstructor(*qc, rc, variant,
         nargs > 0 ? *arg_list : nullptr, xsink, object_type_info, true));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx, const char* class_path,
         const char* variant_sig, const QoreTypeInfo* object_type_info, uint64_t* args, int nargs,
@@ -27875,10 +27877,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx,
     return qore_rt_new_object_nb(qc, variant, object_type_info, args, nargs, xsink);
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772); the
+// arguments are given to the list before the constructor runs
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         const QoreTypeInfo* object_type_info, uint64_t* args, uint64_t** arg_cleanups, int nargs,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     if (!qc) {
         xsink->raiseException("AOT-ERROR", "null class pointer in new object call");
         clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
@@ -27897,7 +27901,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
     // the list is the call's own, which gives its values to the constructor (tmp_args)
     return toBits(qore_class_private::execConstructor(*qc, rc, variant,
         nargs > 0 ? *arg_list : nullptr, xsink, object_type_info, true));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb_consume_args(QoreAOTContext* ctx, const char* class_path,
         const char* variant_sig, const QoreTypeInfo* object_type_info, uint64_t* args,

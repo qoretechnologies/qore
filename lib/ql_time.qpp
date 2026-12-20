@@ -123,8 +123,8 @@ QoreHashNode* date_info(const DateTime& d) {
     qore_tm info;
     d.getInfo(info);
 
-    QoreHashNode* h = new QoreHashNode(hashdeclDateTimeInfo, nullptr);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclDateTimeInfo, nullptr), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("relative", d.isRelative());
     ph->setKeyValueIntern("year", info.year);
     ph->setKeyValueIntern("month", info.month);
@@ -143,7 +143,7 @@ QoreHashNode* date_info(const DateTime& d) {
         ph->setKeyValueIntern("zone", new QoreObject(QC_TIMEZONE, 0, new TimeZoneData(info.zone)));
     }
 
-    return h;
+    return h.release();
 }
 
 DateTimeNode* make_date_with_mask(const AbstractQoreZoneInfo* tz, const QoreString& dtstr, const QoreString& mask, ExceptionSink* xsink) {
@@ -1460,13 +1460,13 @@ hash<IsoWeekInfo> getISOWeekHash(date dt) [flags=CONSTANT,DEPRECATED] {
     int week, day;
     dt->getISOWeek(year, week, day);
 
-    QoreHashNode* h = new QoreHashNode(hashdeclIsoWeekInfo, xsink);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclIsoWeekInfo, xsink), xsink);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("year", year);
     ph->setKeyValueIntern("week", week);
     ph->setKeyValueIntern("day", day);
 
-    return h;
+    return h.release();
 }
 
 //! This function variant does nothing at all; it is only included for backwards-compatibility with qore prior to version 0.8.0 for functions that would ignore type errors in arguments
@@ -1498,13 +1498,13 @@ hash<IsoWeekInfo> get_iso_week_hash(date date_value) [flags=CONSTANT,NAMED_ARGS]
     int week, day;
     date_value->getISOWeek(year, week, day);
 
-    QoreHashNode* h = new QoreHashNode(hashdeclIsoWeekInfo, xsink);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclIsoWeekInfo, xsink), xsink);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("year", year);
     ph->setKeyValueIntern("week", week);
     ph->setKeyValueIntern("day", day);
 
-    return h;
+    return h.release();
 }
 
 //! Returns a string representing the ISO-8601 calendar week information for the @ref absolute_dates "absolute date" passed (ex: 2006-01-01 = "2005-W52-7")

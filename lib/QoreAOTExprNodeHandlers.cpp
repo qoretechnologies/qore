@@ -441,7 +441,8 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
         method_name = last_sep + 1;
     }
     uint16_t num_children = readU16(ctx.ptr, ctx.end);
-    QoreListNode* ql = nullptr;
+    // the arguments are released if the call cannot be built (std::bad_alloc; qore#8772)
+    ReferenceHolder<QoreListNode> ql(nullptr);
     if (num_children > 0) {
         ql = qore_list_private::newList(true);
         for (uint16_t i = 0; i < num_children && !ctx.failed; ++i) {
@@ -456,9 +457,6 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
         }
     }
     if (ctx.failed) {
-        if (ql) {
-            ql->deref(nullptr);
-        }
         return QoreValue();
     }
     // the call is made with the arguments as a temporary list, which is passed as it is; the arguments of a named call
@@ -468,13 +466,10 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
         size_t nargs = ql ? ql->size() : 0;
         if (named.source_to_param.size() != nargs) {
             printd(0, "AOT EXPR_TREE: named call arguments that do not match the arguments of a self call\n");
-            if (ql) {
-                ql->deref(nullptr);
-            }
             ctx.failed = true;
             return QoreValue();
         }
-        QoreListNode* positional = qore_list_private::newList(true);
+        ReferenceHolder<QoreListNode> positional(qore_list_private::newList(true), nullptr);
         for (size_t i = 0; i < named.result_size; ++i) {
             positional->push(QoreValue(), nullptr);
         }
@@ -482,8 +477,7 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
             QoreValue v = ql->retrieveEntry(i);
             positional->setEntry(named.source_to_param[i], v.refSelf(), nullptr);
         }
-        ql->deref(nullptr);
-        ql = positional;
+        ql = positional.release();
         named.has_map = false;
         named.source_to_param.clear();
     }
@@ -491,9 +485,6 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
     if (!qc) {
         printd(0, "AOT EXPR_TREE: cannot resolve class '%s' for self call '%s'\n",
             class_name.c_str(), method_full_name ? method_full_name : "");
-        if (ql) {
-            ql->deref(nullptr);
-        }
         ctx.failed = true;
         return QoreValue();
     }
@@ -501,7 +492,6 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
     if (method_full_name && !strcmp(method_full_name, "copy")) {
         if (ql && !ql->empty()) {
             printd(0, "AOT EXPR_TREE: implicit self copy() call cannot have arguments\n");
-            ql->deref(nullptr);
             ctx.failed = true;
             return QoreValue();
         }
@@ -512,9 +502,6 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
     if (!m) {
         printd(1, "AOT EXPR_TREE: cannot find method '%s::%s'\n",
             class_name.c_str(), method_name ? method_name : "");
-        if (ql) {
-            ql->deref(nullptr);
-        }
         ctx.failed = true;
         return QoreValue();
     }
@@ -534,7 +521,7 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
         class_name.c_str(), method_name ? method_name : "", static_cast<int>(num_children), m);
     if (m->isStatic()) {
         StaticMethodCallNode base(&loc_builtin, m, nullptr);
-        StaticMethodCallNode* smcn = new StaticMethodCallNode(base, ql);
+        StaticMethodCallNode* smcn = new StaticMethodCallNode(base, ql.release());
         if (resolved_variant) {
             smcn->setVariant(resolved_variant);
             if (!type_param_instantiation.type_args.empty()) {
@@ -546,7 +533,7 @@ static QoreValue read_node_EN_SELF_CALL_body(AOTExprNodeReadCtx& ctx, QoreAOTNam
     SelfFunctionCallNode* base = new SelfFunctionCallNode(&loc_builtin,
         strdup(method_full_name), nullptr, m,
         qc, qcp);
-    SelfFunctionCallNode* sfcn = new SelfFunctionCallNode(*base, ql);
+    SelfFunctionCallNode* sfcn = new SelfFunctionCallNode(*base, ql.release());
     base->deref(nullptr);
     if (method_ref.abstract_self_call) {
         // as SelfFunctionCallNode::parseInitCall() marked it: a call to an abstract method is resolved at run time on

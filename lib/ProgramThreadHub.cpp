@@ -35,10 +35,16 @@
 #include "qore/intern/QoreException.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreValueExceptionOps.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <utility>
+#ifdef DEBUG
+#include <condition_variable>
+#include <mutex>
+#endif
 
 const TypedHashDecl* hashdeclProgramThreadEventOptions = nullptr;
 const TypedHashDecl* hashdeclProgramThreadInfo = nullptr;
@@ -164,8 +170,8 @@ void ProgramThreadHub::releaseQueues(sub_list_t& released, ExceptionSink* xsink)
 }
 
 QoreHashNode* ProgramThreadHub::makeThreadEvent(const char* event, const ThreadRecord& rec) const {
-    QoreHashNode* h = new QoreHashNode(hashdeclProgramThreadEvent, nullptr);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclProgramThreadEvent, nullptr), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("program_id", static_cast<int64>(pgm_id));
     ph->setKeyValueIntern("event", new QoreStringNode(event));
     ph->setKeyValueIntern("tid", static_cast<int64>(rec.tid));
@@ -174,7 +180,7 @@ QoreHashNode* ProgramThreadHub::makeThreadEvent(const char* event, const ThreadR
     ph->setKeyValueIntern("parent_thread_id", rec.id.parent_thread_id);
     ph->setKeyValueIntern("name", new QoreStringNode(rec.name));
     ph->setKeyValueIntern("start", pth_make_date(rec.zone, rec.start_epoch_us));
-    return h;
+    return h.release();
 }
 
 void ProgramThreadHub::publishIntern(int64 event_bit, QoreHashNode* event, uint64_t gen) {
@@ -191,26 +197,36 @@ void ProgramThreadHub::publishIntern(int64 event_bit, QoreHashNode* event, uint6
             }
             sub.activity_gen = gen;
         }
-        QoreHashNode* h = event->copy();
-        qore_hash_private::get(*h)->setKeyValueIntern("subscription_id", sub.id);
+        // held until it is pushed: memory that cannot be allocated for a member (std::bad_alloc) frees it (qore#8772)
+        ReferenceHolder<QoreHashNode> h(event->copy(), nullptr);
+        qore_hash_private::get(**h)->setKeyValueIntern("subscription_id", sub.id);
         // the queue has no maximum size, so this never blocks; it takes the reference, and releases it if the queue
         // is in an error state, which runs no Qore code, as the event refers to no objects or code
-        sub.queue->pushAndTakeRef(h);
+        sub.queue->pushAndTakeRef(h.release());
     }
 }
 
 void ProgramThreadHub::publishClosedIntern(sub_list_t& released) {
     assert(closed && !close_published && threads.empty());
     close_published = true;
-    if (!subs.empty()) {
-        QoreHashNode* h = new QoreHashNode(hashdeclProgramThreadEvent, nullptr);
-        ReferenceHolder<QoreHashNode> holder(h, nullptr);
-        qore_hash_private* ph = qore_hash_private::get(*h);
-        ph->setKeyValueIntern("program_id", static_cast<int64>(pgm_id));
-        ph->setKeyValueIntern("event", new QoreStringNode("CLOSED"));
-        ph->setKeyValueIntern("running", static_cast<int64>(0));
-        publishIntern(QORE_PTE_CLOSED, h);
+    // the hub is closed also when the event cannot be built (std::bad_alloc), which is rethrown then (qore#8772)
+    try {
+        if (!subs.empty()) {
+            ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclProgramThreadEvent, nullptr), nullptr);
+            qore_hash_private* ph = qore_hash_private::get(**h);
+            ph->setKeyValueIntern("program_id", static_cast<int64>(pgm_id));
+            ph->setKeyValueIntern("event", new QoreStringNode("CLOSED"));
+            ph->setKeyValueIntern("running", static_cast<int64>(0));
+            publishIntern(QORE_PTE_CLOSED, *h);
+        }
+    } catch (const std::bad_alloc&) {
+        removeSubscriptionsIntern(released);
+        throw;
     }
+    removeSubscriptionsIntern(released);
+}
+
+void ProgramThreadHub::removeSubscriptionsIntern(sub_list_t& released) {
     // only the interest of the subscriptions removed: a subscription being made has added its interest, and removes
     // it when it finds the hub closed
     int removed = 0;
@@ -292,16 +308,137 @@ int64 ProgramThreadHub::getCancelGenerationCount(int64 thread_id) const {
 }
 #endif
 
+#ifdef DEBUG
+namespace {
+//! the allocation failure armed for the next call of ProgramThreadHub::threadFinished() (qore#8772)
+struct QoreDbgThreadFinishedFailure {
+    std::mutex m;
+    std::condition_variable cv;
+    //! the allocation that fails; 0: none
+    int64 n = 0;
+    //! the kind of allocation counted, as for dbg_fail_allocation()
+    int64 kind = 0;
+    //! the number of armed calls that have returned
+    int64 done = 0;
+    //! the error of the last armed call, or empty if it raised none
+    std::string error;
+};
+
+QoreDbgThreadFinishedFailure& qore_dbg_thread_finished_failure() {
+    // not destroyed: threads can end while static objects are destroyed
+    static QoreDbgThreadFinishedFailure* f = new QoreDbgThreadFinishedFailure;
+    return *f;
+}
+
+//! arms the failure for the call of ProgramThreadHub::threadFinished() in its scope, if one is armed, in the ending
+//! thread, and disarms it and counts the call when the call returns
+class QoreDbgThreadFinishedScope {
+public:
+    QoreDbgThreadFinishedScope() {
+        QoreDbgThreadFinishedFailure& f = qore_dbg_thread_finished_failure();
+        int64 n;
+        int64 kind;
+        {
+            std::lock_guard<std::mutex> lg(f.m);
+            n = f.n;
+            kind = f.kind;
+            f.n = 0;
+        }
+        if (!n) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lg(f.m);
+            f.error.clear();
+        }
+        armed = true;
+        if (kind < 0) {
+            qore_dbg_fail_hash_member(n);
+        } else {
+            qore_dbg_fail_allocation(n, static_cast<size_t>(kind));
+        }
+    }
+
+    ~QoreDbgThreadFinishedScope() {
+        if (!armed) {
+            return;
+        }
+        qore_dbg_fail_hash_member(0);
+        qore_dbg_fail_allocation(0, 0);
+        QoreDbgThreadFinishedFailure& f = qore_dbg_thread_finished_failure();
+        std::lock_guard<std::mutex> lg(f.m);
+        ++f.done;
+        f.cv.notify_all();
+    }
+
+    //! records the error of an armed call instead of letting the caller report it; returns true if it was recorded
+    bool record(ExceptionSink& xsink) {
+        if (!armed || !xsink) {
+            return false;
+        }
+        QoreStringValueHelper err(xsink.getExceptionErr());
+        {
+            QoreDbgThreadFinishedFailure& f = qore_dbg_thread_finished_failure();
+            std::lock_guard<std::mutex> lg(f.m);
+            f.error = err->c_str();
+        }
+        xsink.clear();
+        return true;
+    }
+
+    QoreDbgThreadFinishedScope(const QoreDbgThreadFinishedScope&) = delete;
+    QoreDbgThreadFinishedScope& operator=(const QoreDbgThreadFinishedScope&) = delete;
+
+private:
+    bool armed = false;
+};
+}
+
+int64 qore_dbg_fail_next_thread_finished(int64 n, int64 kind) {
+    QoreDbgThreadFinishedFailure& f = qore_dbg_thread_finished_failure();
+    std::lock_guard<std::mutex> lg(f.m);
+    f.n = n > 0 ? n : 0;
+    f.kind = kind;
+    return f.done;
+}
+
+bool qore_dbg_wait_thread_finished(int64 done, int64 timeout_ms) {
+    QoreDbgThreadFinishedFailure& f = qore_dbg_thread_finished_failure();
+    std::unique_lock<std::mutex> ul(f.m);
+    return f.cv.wait_for(ul, std::chrono::milliseconds(timeout_ms), [&f, done] () { return f.done > done; });
+}
+
+std::string qore_dbg_thread_finished_error() {
+    QoreDbgThreadFinishedFailure& f = qore_dbg_thread_finished_failure();
+    std::lock_guard<std::mutex> lg(f.m);
+    return f.error;
+}
+#endif
+
 void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outcome, QoreHashNode* error,
         int64 exception_count, QoreHashNode* cleanup_error) {
+#ifdef DEBUG
+    QoreDbgThreadFinishedScope dbg_scope;
+#endif
     ReferenceHolder<QoreHashNode> error_holder(error, nullptr);
     ReferenceHolder<QoreHashNode> cleanup_error_holder(cleanup_error, nullptr);
 
     int64 end_epoch_us = pth_epoch_us();
     int64 end_mono_us = q_clock_getmicros_monotonic();
-    QoreString name;
+    // the thread is removed, and the hub closed, also when an event cannot be built (std::bad_alloc); the failure is
+    // then reported as the thread's own exceptions are (qore#8772)
+    bool event_failed = false;
+    // the thread's current name, or empty if it has none, when the event has the name that the thread had when it
+    // started; a name that cannot be read (std::bad_alloc) fails the event
+    std::string name;
 #ifdef QORE_HAVE_THREAD_NAME
-    q_get_thread_name(name);
+    try {
+        QoreString thread_name;
+        q_get_thread_name(thread_name);
+        name = thread_name.c_str();
+    } catch (const std::bad_alloc&) {
+        event_failed = true;
+    }
 #endif
 
     ReferenceHolder<QoreHashNode> event(nullptr);
@@ -313,38 +450,61 @@ void ProgramThreadHub::threadFinished(int64 thread_id, ProgramThreadOutcome outc
         if (i == threads.end()) {
             return;
         }
-        if (name.empty()) {
-            name.set(i->second.name.c_str());
-        } else {
-            i->second.name = name.c_str();
-        }
-        event = makeThreadEvent("FINISHED", i->second);
         const AbstractQoreZoneInfo* zone = i->second.zone;
         int64 duration_us = end_mono_us - i->second.start_mono_us;
+        if (!event_failed) {
+            try {
+                if (!name.empty()) {
+                    i->second.name = std::move(name);
+                }
+                event = makeThreadEvent("FINISHED", i->second);
+            } catch (const std::bad_alloc&) {
+                event_failed = true;
+            }
+        }
         threads.erase(i);
 
-        qore_hash_private* ph = qore_hash_private::get(**event);
-        ph->setKeyValueIntern("running", static_cast<int64>(threads.size()));
-        ph->setKeyValueIntern("end", pth_make_date(zone, end_epoch_us));
-        ph->setKeyValueIntern("duration_us", duration_us < 0 ? 0 : duration_us);
-        ph->setKeyValueIntern("outcome", new QoreStringNode(program_thread_outcome_name(outcome)));
-        ph->setKeyValueIntern("exception_count", exception_count);
-        if (error) {
-            ph->setKeyValueIntern("error", error_holder.release());
+        if (event) {
+            try {
+                qore_hash_private* ph = qore_hash_private::get(**event);
+                ph->setKeyValueIntern("running", static_cast<int64>(threads.size()));
+                ph->setKeyValueIntern("end", pth_make_date(zone, end_epoch_us));
+                ph->setKeyValueIntern("duration_us", duration_us < 0 ? 0 : duration_us);
+                ph->setKeyValueIntern("outcome", new QoreStringNode(program_thread_outcome_name(outcome)));
+                ph->setKeyValueIntern("exception_count", exception_count);
+                if (error) {
+                    ph->setKeyValueIntern("error", error_holder.release());
+                }
+                if (cleanup_error) {
+                    ph->setKeyValueIntern("cleanup_error", cleanup_error_holder.release());
+                }
+                publishIntern(QORE_PTE_FINISHED, *event);
+            } catch (const std::bad_alloc&) {
+                event_failed = true;
+            }
         }
-        if (cleanup_error) {
-            ph->setKeyValueIntern("cleanup_error", cleanup_error_holder.release());
-        }
-        publishIntern(QORE_PTE_FINISHED, *event);
 
         // the last thread of a Program being destroyed closes the hub
         if (closed && !close_published && threads.empty()) {
-            publishClosedIntern(released);
+            try {
+                publishClosedIntern(released);
+            } catch (const std::bad_alloc&) {
+                event_failed = true;
+            }
         }
     }
-    if (!released.empty()) {
+    if (!released.empty() || event_failed) {
         ExceptionSink xsink;
+        if (event_failed) {
+            qore_raise_allocation_failure(&xsink, "an event of a Program's threads");
+        }
         releaseQueues(released, &xsink);
+#ifdef DEBUG
+        // a call armed by a test records its error for the test instead of reporting it (qore#8772)
+        if (dbg_scope.record(xsink)) {
+            return;
+        }
+#endif
         // releasing a queue can run the destructors of values that its consumer pushed to it; their exceptions are
         // reported as the thread's own exceptions are, and do not affect the Program
         xsink.handleExceptions();
@@ -430,8 +590,8 @@ QoreHashNode* ProgramThreadHub::subscribe(Queue* queue, int64 events, uint64_t g
             });
             for (const ThreadRecord* recp : ordered) {
                 const ThreadRecord& rec = *recp;
-                QoreHashNode* h = new QoreHashNode(hashdeclProgramThreadInfo, nullptr);
-                qore_hash_private* ph = qore_hash_private::get(*h);
+                ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclProgramThreadInfo, nullptr), nullptr);
+                qore_hash_private* ph = qore_hash_private::get(**h);
                 ph->setKeyValueIntern("tid", static_cast<int64>(rec.tid));
                 ph->setKeyValueIntern("thread_id", rec.id.thread_id);
                 ph->setKeyValueIntern("parent_tid", static_cast<int64>(rec.id.parent_tid));
@@ -439,7 +599,7 @@ QoreHashNode* ProgramThreadHub::subscribe(Queue* queue, int64 events, uint64_t g
                 ph->setKeyValueIntern("name", new QoreStringNode(rec.name));
                 ph->setKeyValueIntern("start", pth_make_date(rec.zone, rec.start_epoch_us));
                 ph->setKeyValueIntern("cancel_requested", rec.cancel_requested);
-                l->push(h, nullptr);
+                l->push(h.release(), nullptr);
             }
 
             qore_hash_private* ph = qore_hash_private::get(**rv);
@@ -485,6 +645,7 @@ bool ProgramThreadHub::unsubscribe(int64 id, ExceptionSink* xsink) {
 
 void ProgramThreadHub::close(ExceptionSink* xsink) {
     sub_list_t released;
+    bool event_failed = false;
     {
         AutoLocker al(lck);
         if (closed) {
@@ -494,10 +655,18 @@ void ProgramThreadHub::close(ExceptionSink* xsink) {
         // threads that have left the Program but have not published FINISHED yet close the hub when the last one
         // has
         if (threads.empty()) {
-            publishClosedIntern(released);
+            try {
+                publishClosedIntern(released);
+            } catch (const std::bad_alloc&) {
+                // the hub is closed; the event could not be built (qore#8772)
+                event_failed = true;
+            }
         }
     }
     releaseQueues(released, xsink);
+    if (event_failed) {
+        qore_raise_allocation_failure(xsink, "the CLOSED event of a Program's threads");
+    }
 }
 
 size_t ProgramThreadHub::getRunningCount() const {
@@ -528,11 +697,20 @@ void ProgramThreadHub::forkChild(int tid, uint64_t gen, bool idle) {
 
     // a Program being destroyed whose remaining threads did not exist in the child is closed now
     sub_list_t released;
+    bool event_failed = false;
     if (closed && !close_published && threads.empty()) {
-        publishClosedIntern(released);
+        try {
+            publishClosedIntern(released);
+        } catch (const std::bad_alloc&) {
+            // the hub is closed; the event could not be built (qore#8772)
+            event_failed = true;
+        }
     }
-    if (!released.empty()) {
+    if (!released.empty() || event_failed) {
         ExceptionSink xsink;
+        if (event_failed) {
+            qore_raise_allocation_failure(&xsink, "the CLOSED event of a Program's threads");
+        }
         releaseQueues(released, &xsink);
         xsink.handleExceptions();
     }

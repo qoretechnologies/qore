@@ -540,7 +540,7 @@ int HttpAcceptPollOperationPriv::checkAlpn(ExceptionSink* xsink) {
 }
 
 QoreListNode* HttpAcceptPollOperationPriv::buildAlpnList() const {
-    QoreListNode* list = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> list(new QoreListNode(stringTypeInfo), nullptr);
     if (http_version == "auto") {
         // Prefer HTTP/2, fall back to HTTP/1.1
         list->push(new QoreStringNode("h2"), nullptr);
@@ -552,7 +552,7 @@ QoreListNode* HttpAcceptPollOperationPriv::buildAlpnList() const {
         // HTTP/1.x only
         list->push(new QoreStringNode("http/1.1"), nullptr);
     }
-    return list;
+    return list.release();
 }
 
 void HttpAcceptPollOperationPriv::releaseCurrentOp(ExceptionSink* xsink) {

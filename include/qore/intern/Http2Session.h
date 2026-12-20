@@ -2167,7 +2167,7 @@ template<typename Comparator>
 DLLLOCAL inline QoreHashNode* httpMultiHeadersToQoreHash(
     const std::map<std::string, std::vector<std::string>, Comparator>& h2_headers,
     bool lowercase = false) {
-    QoreHashNode* headers = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> headers(new QoreHashNode(autoTypeInfo), nullptr);
     for (const auto& h : h2_headers) {
         std::string name;
         if (lowercase) {
@@ -2200,14 +2200,14 @@ DLLLOCAL inline QoreHashNode* httpMultiHeadersToQoreHash(
             headers->setKeyValue(name.c_str(), joined, nullptr);
         } else {
             // Multiple values: store as list (matches HTTP/1.1 duplicate header behavior)
-            QoreListNode* l = new QoreListNode(autoTypeInfo);
+            ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
             for (const auto& v : vals) {
                 l->push(qore_http_field_value_string(v.data(), v.size()), nullptr);
             }
-            headers->setKeyValue(name.c_str(), l, nullptr);
+            headers->setKeyValue(name.c_str(), l.release(), nullptr);
         }
     }
-    return headers;
+    return headers.release();
 }
 
 #endif // _QORE_HTTP2_SESSION_H

@@ -2660,21 +2660,21 @@ QoreHashNode* QoreNamespace::getClassInfo() const {
 // returns a hash of namespace information
 QoreHashNode* QoreNamespace::getInfo() const {
     qore_root_ns_private::RuntimeNamespaceReadLocker rnl(priv->getRoot());
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
     h->setKeyValue("constants", getConstantInfo(), 0);
     h->setKeyValue("classes", getClassInfo(), 0);
 
     if (!priv->nsl.nsmap.empty()) {
-        QoreHashNode* nsh = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> nsh(new QoreHashNode(autoTypeInfo), nullptr);
 
         for (nsmap_t::iterator i = priv->nsl.nsmap.begin(), e = priv->nsl.nsmap.end(); i != e; ++i)
             nsh->setKeyValue(i->second->priv->name.c_str(), i->second->getInfo(), 0);
 
-        h->setKeyValue("subnamespaces", nsh, 0);
+        h->setKeyValue("subnamespaces", nsh.release(), 0);
     }
 
-    return h;
+    return h.release();
 }
 
 void QoreNamespace::addBuiltinVariant(const char* name, q_func_t f, int64 code_flags, int64 functional_domain, const QoreTypeInfo* returnTypeInfo, unsigned num_params, ...) {
@@ -4878,6 +4878,29 @@ void qore_ns_private::clearConstants(ConstantReleaseList& l) {
         }
     }
     kvmap.clear();
+}
+
+void qore_ns_private::releaseConstants(ExceptionSink* xsink) {
+    // no code of the Program has run, so no destructor that a value runs reads a constant: the values are released
+    // with their entries, as ConstantList::deleteAll() does, without the list of clearConstants(), which allocates
+    // (qore#8772)
+    constant.deleteAll(xsink);
+    classList.clearConstants(xsink);
+    for (auto& i : nsl.nsmap) {
+        i.second->priv->releaseConstants(xsink);
+    }
+    for (QoreNamespace* rns : retained_ns) {
+        rns->priv->releaseConstants(xsink);
+    }
+    // the properties are taken under the lock and released without it
+    kvmap_t kv;
+    {
+        AutoLocker al(kvlck);
+        kv.swap(kvmap);
+    }
+    for (auto& i : kv) {
+        i.second.discard(xsink);
+    }
 }
 
 void qore_ns_private::collectConstantValues(std::vector<QoreValue>& l) const {

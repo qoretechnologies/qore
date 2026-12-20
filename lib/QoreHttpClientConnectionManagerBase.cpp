@@ -2242,12 +2242,13 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
     // The future returns result.refSelf() — a new ref on the SAME hash
     // instance.  If the hash has multiple refs (e.g., the promise still
     // holds one), setKeyValue triggers the uniqueness assertion.  Copy
-    // the hash to ensure we have sole ownership before mutating.
-    QoreHashNode* rv = result.get<QoreHashNode>();
+    // the hash to ensure we have sole ownership before mutating.  The
+    // response is held until it is returned: its copy, or a member set
+    // below, can fail with std::bad_alloc, and the response is released
+    // then (qore#8772)
+    ReferenceHolder<QoreHashNode> rv(result.get<QoreHashNode>(), xsink);
     if (!rv->is_unique()) {
-        QoreHashNode* copy = rv->copy();
-        rv->deref(xsink);
-        rv = copy;
+        rv = rv->copy();
     }
     // Stamp the response with the actual protocol of the connection that
     // served it.  The C++ multiplex ops (H1/H2/H3) don't set this — the
@@ -2277,7 +2278,7 @@ QoreHashNode* qore_http_manager_ops::requestOnceImpl(HttpClientConnectionManager
                 new QoreStringNode(msg), xsink);
         }
     }
-    return rv;
+    return rv.release();
 }
 
 int64_t HttpClientConnectionManagerBase::requestStreaming(const char* method,

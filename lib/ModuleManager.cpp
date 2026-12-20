@@ -2276,9 +2276,9 @@ void QoreAbstractModule::setChildModules(const std::vector<std::string>& specs) 
 }
 
 QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     // the paths of the module are external information
     if (with_filename) {
@@ -2294,26 +2294,26 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
     if (!license.empty())
         ph->setKeyValueIntern("license", new QoreStringNode(license));
     if (!rmod.empty()) {
-        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
         for (name_vec_t::const_iterator i = rmod.begin(), e = rmod.end(); i != e; ++i)
             l->push(new QoreStringNode(*i), nullptr);
-        ph->setKeyValueIntern("reexported-modules", l);
+        ph->setKeyValueIntern("reexported-modules", l.release());
     }
     if (!reqmod.empty()) {
         // the direct requirements of the module (#7796)
-        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
         for (const std::string& r : reqmod) {
             l->push(new QoreStringNode(r), nullptr);
         }
-        ph->setKeyValueIntern("required-modules", l);
+        ph->setKeyValueIntern("required-modules", l.release());
     }
     if (!children.empty()) {
         // child modules declared with %try-child-module, keyed by feature name in declaration order
-        QoreHashNode* ch = new QoreHashNode(autoTypeInfo);
-        qore_hash_private* pch = qore_hash_private::get(*ch);
+        ReferenceHolder<QoreHashNode> ch(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_hash_private* pch = qore_hash_private::get(**ch);
         for (const ChildModuleInfo& c : children) {
-            QoreHashNode* ci = new QoreHashNode(autoTypeInfo);
-            qore_hash_private* pci = qore_hash_private::get(*ci);
+            ReferenceHolder<QoreHashNode> ci(new QoreHashNode(autoTypeInfo), nullptr);
+            qore_hash_private* pci = qore_hash_private::get(**ci);
             pci->setKeyValueIntern("spec", new QoreStringNode(c.spec));
             pci->setKeyValueIntern("status", new QoreStringNode(qore_child_module_status_string(c.status)));
             if (!c.err.empty()) {
@@ -2326,16 +2326,16 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
                     : std::string("the child module failed to load; the description of the error names files of the "
                         "host, which code restricted from external information is not given")));
             }
-            pch->setKeyValueIntern(c.name.c_str(), ci);
+            pch->setKeyValueIntern(c.name.c_str(), ci.release());
         }
-        ph->setKeyValueIntern("child-modules", ch);
+        ph->setKeyValueIntern("child-modules", ch.release());
     }
     ph->setKeyValueIntern("injected", injected);
     ph->setKeyValueIntern("reinjected", reinjected);
     // whether the module is library code (qore#7860)
     ph->setKeyValueIntern("library", trusted);
 
-    return h;
+    return h.release();
 }
 
 void QoreAbstractModule::reexport(ExceptionSink& xsink, QoreProgram* pgm) const {
@@ -3024,9 +3024,9 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
 }
 
 QoreHashNode* QoreBuiltinModule::getHash(bool with_filename) const {
-    QoreHashNode* h = getHashIntern(with_filename);
+    ReferenceHolder<QoreHashNode> h(getHashIntern(with_filename), nullptr);
 
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     ph->setKeyValueIntern("user", false);
     ph->setKeyValueIntern("api_major", api_major);
@@ -3038,7 +3038,7 @@ QoreHashNode* QoreBuiltinModule::getHash(bool with_filename) const {
         ph->setKeyValueIntern("info", info->hashRefSelf());
     }
 
-    return h;
+    return h.release();
 }
 
 namespace {
@@ -10813,14 +10813,14 @@ QoreHashNode* QoreModuleManager::getModuleHash() {
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
-    QoreHashNode* h = new QoreHashNode(hashTypeInfo);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashTypeInfo), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
         if (!i->second->isPrivate())
             ph->setKeyValueIntern(i->second->getName(), i->second->getHash(with_filename));
     }
-    return h;
+    return h.release();
 }
 
 QoreListNode* ModuleManager::getModuleList() {
@@ -10831,13 +10831,13 @@ QoreListNode* QoreModuleManager::getModuleList() {
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
-    QoreListNode* l = new QoreListNode(hashTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(hashTypeInfo), nullptr);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
         if (!i->second->isPrivate())
             l->push(i->second->getHash(with_filename), nullptr);
     }
-    return l;
+    return l.release();
 }
 
 char version_list_t::set(const char* v) {

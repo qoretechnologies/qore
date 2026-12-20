@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -883,10 +883,10 @@ static hash TermIOS::getWindowSize() [flags=RET_VALUE_ONLY; dom=TERMINAL_IO] {
    if (QoreTermIOS::getWindowSize(rows, columns, xsink))
       return QoreValue();
 
-   QoreHashNode *rv = new QoreHashNode(autoTypeInfo);
+   ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
    rv->setKeyValue("rows", rows, xsink);
    rv->setKeyValue("columns", columns, xsink);
-   return rv;
+   return rv.release();
 #else
    return missing_method_error("TermIOS::getWindowSize", "TERMIOS", xsink);
 #endif

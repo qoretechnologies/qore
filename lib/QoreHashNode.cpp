@@ -778,13 +778,13 @@ QoreValue qore_hash_private::takeKeyValueIfExists(const char* key, qore_object_p
 
 QoreListNode* qore_hash_private::getKeys() const {
     assertNotReleasing();
-    QoreListNode* list = new QoreListNode(stringTypeInfo);
-    qore_list_private::get(*list)->reserve(size());
+    ReferenceHolder<QoreListNode> list(new QoreListNode(stringTypeInfo), nullptr);
+    qore_list_private::get(**list)->reserve(size());
 
     for (auto& i : member_list) {
         list->push(new QoreStringNode(i->key), nullptr);
     }
-    return list;
+    return list.release();
 }
 
 QoreListNode* qore_hash_private::getValues() const {

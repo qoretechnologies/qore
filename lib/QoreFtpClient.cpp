@@ -2272,8 +2272,8 @@ struct qore_ftp_private {
 
     DLLLOCAL QoreHashNode* getUsageInfo() const {
         AutoLocker al(m);
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        qore_socket_private::getUsageInfo(control, *h, data);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_socket_private::getUsageInfo(control, **h, data);
         int64 bs = h->getKeyValue("bytes_sent").getAsBigInt() + acc_bytes_sent.load(std::memory_order_relaxed);
         int64 br = h->getKeyValue("bytes_recv").getAsBigInt() + acc_bytes_recv.load(std::memory_order_relaxed);
         int64 us = h->getKeyValue("us_sent").getAsBigInt() + acc_us_sent.load(std::memory_order_relaxed);
@@ -2293,7 +2293,7 @@ struct qore_ftp_private {
         h->setKeyValue("bytes_recv", br, nullptr);
         h->setKeyValue("us_sent", us, nullptr);
         h->setKeyValue("us_recv", ur, nullptr);
-        return h;
+        return h.release();
     }
 
     DLLLOCAL void clearStats() {

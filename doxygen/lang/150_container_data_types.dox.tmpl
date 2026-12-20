@@ -992,6 +992,9 @@ sub test() {
     The incomplete object skips its own destructor and those of its base classes, even if the constructor
     stored a reference to itself elsewhere and the object is collected later. Other objects in the cycle
     that completed construction run their destructors as usual when collected.
+    A copy whose members cannot be copied (because the object copied was deleted, or because memory cannot be
+    allocated for them) is an incomplete object in the same way: neither its \c copy() method nor its destructor
+    runs, and the exception is raised to the code that made the copy.
 
     @anchor destructors_at_stack_limit
     A destructor also runs when its object is released with little stack left, such as in the frames that unwind from

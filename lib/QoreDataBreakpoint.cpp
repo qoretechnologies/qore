@@ -1677,8 +1677,9 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
             return nullptr;
         }
         h->setKeyValue("id", static_cast<int64>(i.id), xsink);
-        h->setKeyValue("target", i.target, xsink);
-        i.target = nullptr;
+        // each value is taken before it is stored: the hash releases a value whose member cannot be created
+        // (std::bad_alloc), which the guard must not release again (qore#8772)
+        h->setKeyValue("target", std::exchange(i.target, nullptr), xsink);
         h->setKeyValue("enabled", i.enabled, xsink);
         h->setKeyValue("active", i.active, xsink);
         h->setKeyValue("kind", new QoreStringNode(dw_kind_name(i.kind)), xsink);
@@ -1692,8 +1693,7 @@ QoreListNode* QoreDataWatchRegistry::getList(ExceptionSink* xsink) const {
         if (i.end_reason) {
             h->setKeyValue("end_reason", new QoreStringNode(i.end_reason), xsink);
         }
-        h->setKeyValue("last_value", i.last, xsink);
-        i.last = QoreValue();
+        h->setKeyValue("last_value", std::exchange(i.last, QoreValue()), xsink);
         rv->push(h.release(), xsink);
         if (*xsink) {
             return nullptr;
@@ -2245,13 +2245,12 @@ QoreListNode* QoreDataWatchRegistry::check(ThreadLocalProgramData* tlpd, Excepti
             return nullptr;
         }
         h->setKeyValue("id", static_cast<int64>(c.id), xsink);
-        h->setKeyValue("target", c.target, xsink);
-        c.target = nullptr;
+        // each value is taken before it is stored: the hash releases a value whose member cannot be created
+        // (std::bad_alloc), which the guard must not release again (qore#8772)
+        h->setKeyValue("target", std::exchange(c.target, nullptr), xsink);
         // the snapshot: an object in it is a weak reference, which gives the object while it exists
-        h->setKeyValue("old_value", c.old_snapshot, xsink);
-        c.old_snapshot = QoreValue();
-        h->setKeyValue("new_value", c.new_value, xsink);
-        c.new_value = QoreValue();
+        h->setKeyValue("old_value", std::exchange(c.old_snapshot, QoreValue()), xsink);
+        h->setKeyValue("new_value", std::exchange(c.new_value, QoreValue()), xsink);
         if (c.foreign) {
             h->setKeyValue("foreign", true, xsink);
             if (c.writer_tid) {

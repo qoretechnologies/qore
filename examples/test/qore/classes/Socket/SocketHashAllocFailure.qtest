@@ -1,0 +1,220 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP socket connect, accept, peer and socket information and close with its event
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../HashAllocFailureSweep.qm
+
+%exec-class SocketHashAllocFailureTest
+
+#! The hashes that a Socket builds are freed with the members that they have when one cannot be created (qore#8772)
+/** Each operation is run with each creation of a hash member, and each allocation of a string's or a list's storage,
+    failing in turn (dbg_fail_allocation(), debug builds; the test is skipped in a release build), until it needs no
+    more.  Each run must succeed or raise MEMORY-ALLOCATION-ERROR, and leave no hash behind (dbg_live_hash_count()),
+    nor the argument of the socket's events and warnings, which each event and warning refers to.
+
+    The hashes: the address information of a socket (getSocketInfo(), getPeerInfo()), its usage information
+    (getUsageInfo()) and its operation warnings, built in a raw pointer before the fix (qore#8772), and its events
+    (setEventQueue()), whose helpers the fix of qore#8743 converted.
+*/
+class SocketHashAllocFailureTest inherits QUnit::Test {
+    public {
+        #! the code that the swept code of each case uses, in its Program (see HashAllocFailureSweep::SweptCode)
+        const CommonSource = "# the argument of the events and warnings of a socket: counts its objects, so that one
+# that an event kept is found
+class EventArg {
+    public {
+        static int created = 0;
+        static int destroyed = 0;
+    }
+
+    constructor() {
+        ++created;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+list<int> sub counts() {
+    return (EventArg::created, EventArg::destroyed);
+}
+
+# closes the given sockets; an allocation fails only once, so a close that failed succeeds when it is made again
+# a socket that is destroyed open is closed by its destructor, which raises an allocation that fails there as
+# MEMORY-ALLOCATION-ERROR; the sockets are closed here, so that a close that failed is made again and each run ends
+# with its sockets closed
+sub close_all(*Socket s1, *Socket s2, *Socket s3) {
+    close_one(s1);
+    close_one(s2);
+    close_one(s3);
+}
+
+# closes the given socket, if any (see close_all())
+sub close_one(*Socket sock) {
+    if (!sock) {
+        return;
+    }
+    while (True) {
+        try {
+            sock.close();
+            break;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != alloc_err) {
+                rethrow;
+            }
+        }
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SocketHashAllocFailure", "1.0") {
+        addTestCase("the address and usage information of a socket", \infoTest());
+        addTestCase("the events of a socket's connect and transfer (qore#8743)", \eventTest());
+        addTestCase("the operation warnings of a socket", \warningTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes allocations fail only in a debug build");
+        }
+    }
+
+    #! sweeps the code with each kind of allocation failing in turn
+    /** at least one run of each kind must fail, and each EventArg that the code created must have been destroyed
+
+        @param label the label of the assertions
+        @param source the source of the code, which defines <tt>sub op()</tt> and can define <tt>sub setup()</tt>,
+        run in a Program of its own with CommonSource (see HashAllocFailureSweep::SweptCode)
+        @param globals the values that the code uses, made before the sweep
+        @param expected_err the error that the code raises when no allocation fails (see HashAllocFailureSweep::sweep())
+    */
+    private check(string label, string source, hash<auto> globals, *string expected_err) {
+        HashAllocFailureSweep::SweptCode code(CommonSource + source, globals + {
+            "alloc_err": "MEMORY-ALLOCATION-ERROR",
+        }, label);
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("%s (%s)", label, kind == HashAllocFailureSweep::HashMember ? "hash members"
+                : "storage");
+            list<int> before = code.call("counts");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code, 5000, True, False,
+                expected_err);
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash");
+            assertTrue(r.done, what + ": the code succeeds once no allocation fails");
+            # each hash has members, while not every one has storage of strings or lists to allocate
+            if (kind == HashAllocFailureSweep::HashMember) {
+                assertGt(0, r.failed, what + ": an allocation of the code failed");
+            }
+            list<int> after = code.call("counts");
+            assertEq(after[0] - before[0], after[1] - before[1], what + ": no event or warning keeps its argument");
+        }
+    }
+
+    #! a listening socket on a port of its own
+    private static Socket listener() {
+        Socket l();
+        on_error l.close();
+        l.bind("127.0.0.1:0");
+        l.listen();
+        return l;
+    }
+
+    infoTest() {
+        Socket l = listener();
+        int port = l.getSocketInfo().port;
+        Socket c();
+        c.connect("127.0.0.1:" + port, 5s);
+        Socket s = l.accept(5s);
+        on_exit {
+            c.close();
+            s.close();
+            l.close();
+        }
+        # data sent and received, so that the usage information has values
+        c.send("x");
+        s.recv(1, 5s);
+        hash<auto> g = {"c": c, "s": s};
+        check("Socket::getSocketInfo()", "sub op() { hash<auto> h = c.getSocketInfo(); }", g);
+        check("Socket::getPeerInfo()", "sub op() { hash<auto> h = s.getPeerInfo(); }", g);
+        check("Socket::getUsageInfo()", "sub op() { hash<auto> h = c.getUsageInfo(); }", g);
+    }
+
+    eventTest() {
+        # the listener and its address are made before each run, where no allocation fails; the run takes them
+        check("events", "our *Socket next_listener;
+our *string next_addr;
+
+sub setup() {
+    next_listener = new Socket();
+    next_listener.bind(bind_addr);
+    next_listener.listen();
+    next_addr = \"127.0.0.1:\" + next_listener.getSocketInfo().port;
+}
+
+sub op() {
+    *Socket l = remove next_listener;
+    *Socket c;
+    *Socket s;
+    on_exit close_all(c, s, l);
+    string addr = remove next_addr;
+    Queue q();
+    c = new Socket();
+    c.setEventQueue(q, new EventArg(), True);
+    c.connect(addr, timeout);
+    s = l.accept(timeout);
+    c.send(request);
+    s.send(response);
+    c.recv(3, timeout);
+}", {
+            "bind_addr": "127.0.0.1:0",
+            "timeout": 5s,
+            "request": "abc",
+            "response": "def",
+        });
+    }
+
+    warningTest() {
+        Socket l = listener();
+        int port = l.getSocketInfo().port;
+        Socket c();
+        c.connect("127.0.0.1:" + port, 5s);
+        Socket s = l.accept(5s);
+        on_exit {
+            c.close();
+            s.close();
+            l.close();
+        }
+        # a receive that times out takes longer than the threshold of 1 ms, so each one posts a warning
+        Queue wq();
+        # the argument is made by a Program of its own, whose EventArg class counts it; its op() is not swept
+        HashAllocFailureSweep::SweptCode arg_code(CommonSource + "EventArg sub new_arg() { return new EventArg(); }
+sub op() {}",
+            {"alloc_err": "MEMORY-ALLOCATION-ERROR"}, "warning argument");
+        c.setWarningQueue(1, 0, wq, arg_code.call("new_arg"), 0);
+        try {
+            c.recv(1, 5ms);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-TIMEOUT", ex.err);
+        }
+        hash<auto> w = wq.get(0);
+        assertEq("SOCKET-OPERATION-WARNING", w.type, "a receive that times out posts an operation warning");
+        assertEq("recv", w.operation);
+        remove w;
+        # the receive times out: the sweep takes the error
+        check("an operation warning", "sub op() {
+    # the warning posted, if any, also when the receive fails otherwise
+    on_exit wq.clear();
+    c.recv(1, short_timeout);
+}", {"c": c, "wq": wq, "short_timeout": 5ms}, "SOCKET-TIMEOUT");
+        c.clearWarningQueue();
+        list<int> counts = arg_code.call("counts");
+        assertEq(counts[0], counts[1], "the argument of the warnings is freed");
+    }
+}

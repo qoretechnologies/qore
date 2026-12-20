@@ -1,0 +1,457 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A list or a hash that the library builds and cannot finish (std::bad_alloc while its storage or a member is created)
+# is freed with what it holds (qore#8772): each API below is run with each creation of a hash member, and each
+# allocation of a string's or a list's storage, failing in turn (dbg_fail_allocation(), debug builds; the test is
+# skipped in a release build), until it needs no more.  Each run must succeed or raise MEMORY-ALLOCATION-ERROR, and
+# leave no hash or list behind (dbg_live_hash_count(), dbg_live_list_count()).  Before the fix, the list was held in a
+# raw pointer while it was filled, and leaked with what it held; a value converted to a softlist was released by the
+# list that could not take it, and again by its owner.  A Program whose construction fails leaves the registry of
+# Programs and its parent's family of thread-local data, which used it after it had been freed, and releases what its
+# construction made (its namespaces, its process-information variables and its defines), which it leaked, also when
+# the copy of the namespaces fails (dbg_live_type_declarations() counts the enums that the copy made) or the
+# construction fails after its base (dbg_fail_next_program_construction()), also when the batch that decides the fate
+# of its declarations cannot be made either (dbg_fail_next_type_owner_batch()): the release then left the family of
+# thread-local data of its parent's root with the Program in it (dbg_program_family_members()), which the root used
+# after it had been freed, or leaked the namespaces; a define of the parent whose entry cannot be created in the child
+# is released (it was leaked); the end
+# of a thread whose FINISHED event cannot be built is still published to the Program's thread hub, and the failure
+# is raised (dbg_thread_finished_error() returns it, as the armed call records it instead of reporting it).
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../HashAllocFailureSweep.qm
+
+%exec-class ListHolderAllocFailureTest
+
+#! a class whose copy is made from a source that is deleted while it is copied: it counts its destructions and the
+#! calls of its copy() method
+class CopySource {
+    public {
+        static int destroyed = 0;
+        static int copied = 0;
+        int a = 1;
+    }
+
+    copy() {
+        ++copied;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class ListHolderAllocFailureTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ListHolderAllocFailure", "1.0") {
+        addTestCase("a value converted to a softlist", \softListTest());
+        addTestCase("stat()", \statTest());
+        addTestCase("split()", \splitTest());
+        addTestCase("the keys of a hash and of an object", \keysTest());
+        addTestCase("foldl", \foldlTest());
+        addTestCase("the copy() method of a class", \copyTest());
+        addTestCase("a copy whose source is deleted while it is copied", \deletedCopySourceTest());
+        addTestCase("get_feature_list()", \featureListTest());
+        addTestCase("getgroups()", \getGroupsTest());
+        addTestCase("the end of a Program's thread", \threadFinishedTest());
+        addTestCase("the construction of a Program", \programConstructionTest());
+        addTestCase("the construction of a Program whose release fails too", \failedReleaseTest());
+        addTestCase("a define whose entry cannot be created", \defineEntryTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes allocations fail only in a debug build");
+        }
+    }
+
+    #! sweeps the code with each kind of allocation failing in turn, counting the hashes and the lists left
+    /** @param label the label of the assertions
+        @param source the source of the code, which defines <tt>sub op()</tt>, run in a Program of its own (see
+        HashAllocFailureSweep::SweptCode)
+        @param globals the values that the code uses, made before the sweep
+        @param need_failure True if a run of each kind must fail
+
+        @return the code, so that the values of its Program can be checked
+    */
+    private HashAllocFailureSweep::SweptCode check(string label, string source, *hash<auto> globals,
+            bool need_failure = True) {
+        HashAllocFailureSweep::SweptCode code(source, globals, label);
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("%s (%s)", label, kind == HashAllocFailureSweep::HashMember ? "hash members"
+                : "storage");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code, 5000, True, True);
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash or list");
+            assertTrue(r.done, what + ": the code succeeds once no allocation fails");
+            if (need_failure && kind == HashAllocFailureSweep::Storage) {
+                assertGt(0, r.failed, what + ": an allocation of the code failed");
+            }
+        }
+        return code;
+    }
+
+    softListTest() {
+        # the value is a hash, which the list and the variable that it is assigned from share: a hash released twice
+        # is freed while the variable holds it
+        hash<auto> h = {"a": 1};
+        hash<auto> g = {"h": h};
+        check("softlist<auto>", "sub op() { softlist<auto> l = h; }", g);
+        check("*softlist<auto>", "sub op() { *softlist<auto> l = h; }", g);
+        check("softlist", "sub op() { softlist l = h; }", g);
+        check("softlist<hash<auto>>", "sub op() { softlist<hash<auto>> l = h; }", g);
+        assertEq({"a": 1}, h, "the variable still holds the hash");
+    }
+
+    statTest() {
+        check("stat()", "sub op() { list<auto> l = stat(dir); }", {"dir": get_script_dir()});
+    }
+
+    splitTest() {
+        check("split()", "sub op() { list<string> l = split(sep, str); }", {"sep": ",", "str": "a,b,c,d,e"});
+    }
+
+    keysTest() {
+        hash<auto> g = {"h": {"a": 1, "b": 2, "c": 3}};
+        check("keys of a hash", "sub op() { list<string> l = keys h; }", g);
+        check("hash::keys()", "sub op() { list<string> l = h.keys(); }", g);
+        check("keys of an object", "class C { public { int a = 1; int b = 2; } }
+our C c;
+sub setup() { c = new C(); }
+sub op() { list<string> l = keys c; }");
+    }
+
+    foldlTest() {
+        check("foldl", "sub op() { int x = foldl $1 + $2, l; }", {"l": (1, 2, 3, 4)});
+    }
+
+    #! a copy whose source is deleted after it has been checked, before its members are copied (as another thread can):
+    #! the copy raises OBJECT-ALREADY-DELETED, and is invalidated without its destructor or its copy() method, as it
+    #! has no members (qore#8772); dbg_delete_next_copy_source() deletes the source there
+    deletedCopySourceTest() {
+%ifdef QoreDebug
+        CopySource::destroyed = 0;
+        CopySource::copied = 0;
+        CopySource o();
+        int hashes = dbg_live_hash_count();
+        dbg_delete_next_copy_source();
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { CopySource c = o.copy(); });
+        assertEq(1, CopySource::destroyed, "only the source is destroyed");
+        assertEq(0, CopySource::copied, "the copy() method does not run");
+        # the members of the source are freed, and the copy has none
+        assertEq(hashes - 1, dbg_live_hash_count(), "the copy leaves no hash");
+        # the hook is used once: a copy of a live object afterwards succeeds
+        CopySource p();
+        CopySource c = p.copy();
+        assertEq(1, CopySource::copied, "the copy() method runs for a copy that succeeds");
+%else
+        testSkip("dbg_delete_next_copy_source() is in debug builds only");
+%endif
+    }
+
+    copyTest() {
+        HashAllocFailureSweep::SweptCode code = check("copy()", "# an object that counts its copies, made by its copy()
+# method
+class Copied {
+    public {
+        static int copies = 0;
+        int a = 1;
+    }
+
+    copy() {
+        ++copies;
+    }
+}
+
+our Copied c;
+sub setup() { c = new Copied(); }
+sub op() { Copied c2 = c.copy(); }
+int sub copies() { return Copied::copies; }", NOTHING, False);
+        assertGt(0, code.call("copies"), "the copy() method ran");
+    }
+
+    featureListTest() {
+        check("get_feature_list()", "sub op() { list<string> l = get_feature_list(); }");
+    }
+
+    getGroupsTest() {
+        if (!Option::HAVE_UNIX_USERMGT) {
+            testSkip("getgroups() is not available on this platform");
+        }
+        check("getgroups()", "sub op() { list<int> l = getgroups(); }", NOTHING, False);
+    }
+
+    #! the construction of a child Program with each allocation failing in turn
+    /** A child joins the family of thread-local data of its parent's root (the Program of this test) and the registry
+        of Programs while it is constructed: one that cannot be constructed must leave them, or the root's destruction
+        at the end of the test, and a lookup in the registry, use it after it has been freed (a valgrind run shows it,
+        and a crash can).  What the construction made before it failed is released (its namespaces, with the lists
+        and the hash of its process-information variables, its defines and the external data that it copied), so the
+        hashes and lists are counted (qore#8772).
+    */
+    programConstructionTest() {
+        HashAllocFailureSweep::SweptCode code("sub op() { Program p(PO_NEW_STYLE); }", NOTHING, "Program()");
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = kind == HashAllocFailureSweep::HashMember ? "hash members" : "storage";
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code, 5000, True, True);
+            assertEq((), r.problems, what + ": every construction fails cleanly and leaves no hash or list");
+            assertTrue(r.done, what + ": a Program is constructed once no allocation fails");
+            assertGt(0, r.failed, what + ": an allocation of the construction failed");
+        }
+%ifdef QoreDebug
+        # the declarations that the construction copies (the enums of the namespaces, for example) are freed too
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = kind == HashAllocFailureSweep::HashMember ? "hash members" : "storage";
+            list<string> left = ();
+            int failed = 0;
+            int successes = 0;
+            for (int n = 1; n <= 5000 && successes < HashAllocFailureSweep::SuccessesToEnd; ++n) {
+                int before = dbg_live_type_declarations();
+                *list<string> ex = code.run(kind, n);
+                int after = dbg_live_type_declarations();
+                if (ex) {
+                    successes = 0;
+                    if (ex[0] == "MEMORY-ALLOCATION-ERROR") {
+                        ++failed;
+                    } else {
+                        left += sprintf("count %d: %s: %s", n, ex[0], ex[1]);
+                    }
+                } else {
+                    ++successes;
+                }
+                if (after != before) {
+                    left += sprintf("count %d: %d declarations left", n, after - before);
+                }
+            }
+            assertEq((), left, what + ": every construction that fails leaves no declaration");
+            assertEq(HashAllocFailureSweep::SuccessesToEnd, successes, what + ": the constructions end with successes");
+            assertGt(0, failed, what + ": an allocation of the construction failed");
+        }
+        # a construction that fails after the base has been constructed and the Program has been registered, where
+        # no allocation that dbg_fail_allocation() fails is made, releases what the base made too; run in the AST
+        # Program of a SweptCode, as the code of the sweeps is
+        HashAllocFailureSweep::SweptCode late("sub op() { dbg_fail_next_program_construction(); "
+            "Program p(PO_NEW_STYLE); }", NOTHING, "Program() after its base");
+        int before = dbg_live_hash_count() + dbg_live_list_count();
+        int decls = dbg_live_type_declarations();
+        # no allocation is made to fail: the hook fails the construction
+        *list<string> ex = late.run(HashAllocFailureSweep::Storage, 0);
+        # the result is a list
+        int after = dbg_live_hash_count() + dbg_live_list_count() - (ex ? 1 : 0);
+        assertEq("MEMORY-ALLOCATION-ERROR", ex[0], "the construction fails after its base");
+        assertEq(before, after, "the construction that fails after its base leaves no hash or list");
+        assertEq(decls, dbg_live_type_declarations(), "the construction that fails after its base leaves no "
+            "declaration");
+        Program p(PO_NEW_STYLE);
+        assertEq(Type::Int, p.getProgramId().type(), "a Program is constructed afterwards");
+%endif
+    }
+
+    #! the construction of a child Program with each allocation failing in turn, and the batch of declarations of the
+    #! release of what it made failing as well
+    /** The release of what a construction that fails made must not throw, or the Program does not leave the family of
+        thread-local data of its parent's root, whose teardown then uses it after it has been freed; and it must
+        release what it can when one of its steps fails: the namespaces are deleted without the batch that decides the
+        fate of their declarations when it cannot be made (qore#8772)
+    */
+    failedReleaseTest() {
+%ifdef QoreDebug
+        HashAllocFailureSweep::SweptCode code("sub op() {
+    dbg_fail_next_type_owner_batch();
+    *Program p;
+    try {
+        p = new Program(PO_NEW_STYLE);
+    } catch (hash<ExceptionInfo> ex) {
+        if (dbg_type_owner_batch_failed()) {
+            ++batch_failures;
+        }
+        rethrow;
+    }
+    # disarmed before the Program is deleted, whose teardown makes a batch too
+    dbg_type_owner_batch_failed();
+}
+int sub get_batch_failures() {
+    return batch_failures;
+}
+# the members of the family of thread-local data that the Programs created here join
+int sub members() {
+    return dbg_program_family_members();
+}", {"batch_failures": 0}, "Program() with its release failing");
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = kind == HashAllocFailureSweep::HashMember ? "hash members" : "storage";
+            list<string> left = ();
+            int failed = 0;
+            int successes = 0;
+            int batch_failures = code.call("get_batch_failures");
+            for (int n = 1; n <= 5000 && successes < HashAllocFailureSweep::SuccessesToEnd; ++n) {
+                int members = code.call("members");
+                int values = dbg_live_hash_count() + dbg_live_list_count();
+                int decls = dbg_live_type_declarations();
+                *list<string> ex = code.run(kind, n);
+                # the result is a list
+                int values_after = dbg_live_hash_count() + dbg_live_list_count() - (ex ? 1 : 0);
+                if (ex) {
+                    successes = 0;
+                    if (ex[0] == "MEMORY-ALLOCATION-ERROR") {
+                        ++failed;
+                    } else {
+                        left += sprintf("count %d: %s: %s", n, ex[0], ex[1]);
+                    }
+                } else {
+                    ++successes;
+                }
+                int members_after = code.call("members");
+                if (members_after != members) {
+                    left += sprintf("count %d: %d members left in the family", n, members_after - members);
+                }
+                if (values_after != values) {
+                    left += sprintf("count %d: %d hashes or lists left", n, values_after - values);
+                }
+                if (dbg_live_type_declarations() != decls) {
+                    left += sprintf("count %d: %d declarations left", n, dbg_live_type_declarations() - decls);
+                }
+            }
+            assertEq((), left, what + ": every construction whose release fails too leaves nothing");
+            assertEq(HashAllocFailureSweep::SuccessesToEnd, successes, what + ": the constructions end with successes");
+            assertGt(0, failed, what + ": an allocation of the construction failed");
+            assertGt(batch_failures, code.call("get_batch_failures"), what + ": the batch of a release failed");
+        }
+
+        # a construction that fails after its base and its registration, whose release fails too
+        HashAllocFailureSweep::SweptCode late("sub op() {
+    dbg_fail_next_program_construction();
+    dbg_fail_next_type_owner_batch();
+    try {
+        Program p(PO_NEW_STYLE);
+    } catch (hash<ExceptionInfo> ex) {
+        if (dbg_type_owner_batch_failed()) {
+            ++batch_failures;
+        }
+        rethrow;
+    }
+}
+int sub get_batch_failures() {
+    return batch_failures;
+}
+int sub members() {
+    return dbg_program_family_members();
+}", {"batch_failures": 0}, "Program() after its base with its release failing");
+        int members = late.call("members");
+        int before = dbg_live_hash_count() + dbg_live_list_count();
+        int decls = dbg_live_type_declarations();
+        *list<string> ex = late.run(HashAllocFailureSweep::Storage, 0);
+        int after = dbg_live_hash_count() + dbg_live_list_count() - (ex ? 1 : 0);
+        assertEq("MEMORY-ALLOCATION-ERROR", ex[0], "the construction fails after its base");
+        assertEq(1, late.call("get_batch_failures"), "the batch of the release failed");
+        assertEq(members, late.call("members"), "the Program has left the family");
+        assertEq(before, after, "the construction whose release fails leaves no hash or list");
+        assertEq(decls, dbg_live_type_declarations(), "the construction whose release fails leaves no declaration");
+        Program p(PO_NEW_STYLE);
+        assertEq(Type::Int, p.getProgramId().type(), "a Program is constructed afterwards");
+%else
+        testSkip("dbg_fail_next_type_owner_batch() is in debug builds only");
+%endif
+    }
+
+    #! the construction of a child Program whose parent has a define with a list value, with the creation of the entry
+    #! of each define failing in turn
+    /** The value is referenced for the child before its entry is created, so that it is released when the entry cannot
+        be created (qore#8772): the list was leaked
+    */
+    defineEntryTest() {
+%ifdef QoreDebug
+        int failed = 0;
+        bool done = False;
+        list<string> left = ();
+        for (int n = 1; n <= 1000 && !done; ++n) {
+            # the list of the define is counted until its parent has been deleted: a reference that the child leaked
+            # keeps it
+            int values = dbg_live_hash_count() + dbg_live_list_count();
+            {
+                Program parent(PO_NEW_STYLE);
+                # a list made at run time (a literal list is held by the code of the test)
+                parent.define("ListHolderAllocFailureDefine", (1, "two", n));
+                parent.parse("sub make_child(int n) { dbg_fail_next_program_construction(4, n); "
+                    "Program p(PO_NEW_STYLE); dbg_fail_next_program_construction(-1); } "
+                    "int sub members() { return dbg_program_family_members(); }", "define-entry");
+                int members = parent.callFunction("members");
+                try {
+                    parent.callFunction("make_child", n);
+                    done = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "MEMORY-ALLOCATION-ERROR") {
+                        ++failed;
+                    } else {
+                        left += sprintf("count %d: %s: %s", n, ex.err, ex.desc);
+                    }
+                }
+                int members_after = parent.callFunction("members");
+                if (members_after != members) {
+                    left += sprintf("count %d: %d members left in the family", n, members_after - members);
+                }
+                assertEq((1, "two", n), parent.getDefine("ListHolderAllocFailureDefine"), sprintf("count %d: the "
+                    "parent's define is intact", n));
+            }
+            int values_after = dbg_live_hash_count() + dbg_live_list_count();
+            if (values_after != values) {
+                left += sprintf("count %d: %d hashes or lists left", n, values_after - values);
+            }
+        }
+        assertEq((), left, "every construction whose define entry fails leaves nothing");
+        assertTrue(done, "a child is constructed once the point is not reached");
+        assertGt(0, failed, "the creation of a define entry failed");
+%else
+        testSkip("dbg_fail_next_program_construction() is in debug builds only");
+%endif
+    }
+
+    #! the FINISHED event of a thread with each allocation of the call that publishes it failing in turn
+    /** The call is made in the thread that ends, after its code has returned: dbg_fail_next_thread_finished() arms
+        the failure there, and dbg_wait_thread_finished() returns when the call has returned.  The thread's end is
+        published to the Program's thread hub whether or not the event can be built: the Program is destroyed
+        afterwards, which waits until no thread is running in it, and publishes CLOSED.
+    */
+    threadFinishedTest() {
+%ifdef QoreDebug
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = kind == HashAllocFailureSweep::HashMember ? "hash members" : "storage";
+            int failed = 0;
+            bool done = False;
+            for (int n = 1; n <= 200 && !done; ++n) {
+                Program p(PO_NEW_STYLE);
+                p.parse("sub start() { background sub () {}(); }", "threads");
+                Queue q();
+                p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{"events": PTE_FINISHED | PTE_CLOSED});
+                int armed = dbg_fail_next_thread_finished(n, kind);
+                p.callFunction("start");
+                assertTrue(dbg_wait_thread_finished(armed, 60000), what + ": the thread has ended");
+                delete p;
+                # the events are in the queue when the Program has been destroyed
+                list<string> events = ();
+                while (!q.empty()) {
+                    events += q.get().event;
+                }
+                # the armed call records the error that it raises instead of reporting it as an unhandled exception
+                # of the thread
+                *string err = dbg_thread_finished_error();
+                if (events == ("FINISHED", "CLOSED")) {
+                    assertEq(NOTHING, err, sprintf("%s, count %d: no error is raised with the event", what, n));
+                    done = True;
+                } else {
+                    assertEq(("CLOSED",), events, sprintf("%s, count %d: only the FINISHED event is lost", what, n));
+                    assertEq("MEMORY-ALLOCATION-ERROR", err, sprintf("%s, count %d: the failure is raised", what, n));
+                    ++failed;
+                }
+            }
+            assertTrue(done, what + ": FINISHED is published once no allocation fails");
+            assertGt(0, failed, what + ": an allocation of the FINISHED event failed");
+        }
+%else
+        testSkip("dbg_fail_next_thread_finished() is in debug builds only");
+%endif
+    }
+}
