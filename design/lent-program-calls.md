@@ -42,13 +42,142 @@ applies.
 The host attestation's walk of the chain (`qore_walk_call_chain()`, `design/host-attestation.md`) counts each record's
 target and borrower as frames and fails while `lent_program_info_failed` is not 0: `HostAttestation::check()` answers
 for the borrower inside a lent call, also in trusted code that a carried reference runs; the records must stay frames
-of the walk.
+of the walk.  The debugger-only records (below) are not frames of the walk: the walk is as without them.
+
+## Debugger-only records
+
+A borrower that may read external information but does not hold the DEBUGGER domain
+(`qore_program_holds_debugger_domain()`: neither `PO_ALLOW_DEBUGGER` nor `createsUnrestrictedPrograms()`, such as a
+Program restricted only with `PO_NO_PROCESS_CONTROL`, or a locked or sandboxed one) gets a *debugger-only* record
+(`QoreLentProgramRecord::debugger_only`) when it calls a target whose own options have `PO_ALLOW_DEBUGGER`
+(qore#8782): without a record, the DEBUGGER checks below would never run for it, and the target's debugger would give
+it the control of any Program.  `qore_lent_call_needs_record()` decides it where it would otherwise make no record
+because the caller may read external information: it reads the target's `PO_ALLOW_DEBUGGER` first (a plain read, so a
+call of a target that does not allow the debugger costs only that), then asks the predicate about the borrower, which
+takes no lock: it reads the borrower's options, then its locks (`po_debugger_locked`, `po_locked`), which are set
+once and never cleared after construction, so that an answer that the borrower holds the domain was true when its
+options were read.  In the fast path the borrower is the current Program; otherwise
+`qore_lent_call_needs_debugger_record()` determines it as for any record (`qore_get_information_calling_program()`,
+with the handling of a borrower that is the target).  When the borrower's own code runs in a call with a
+debugger-only record, the call is a part of that call: its record names the borrower of that call (or none, which
+fails closed), as a nested call of a borrower restricted from external information names the outer borrower, so every
+debugger-only record names a borrower that does not hold the domain, also the record that a thread, a call reference
+or an object carries from an inner call of a chain (B calls H1, which calls H2).  A borrower that is not known (module
+or builtin code with no Program on the stack) gets a record without a borrower (fails closed) only while the thread
+carries restrictions, a sandbox or a lent call (`qore_thread_carries_debugger_restrictions()`: the restrictions of the
+code that started the thread, a provenance or capability frame, a policy barrier, a lent record or a failed one, a
+sandbox); module code on a thread that carries nothing, such as a thread of a module that trusted code loaded, runs for
+trusted code, which holds the domain.  Otherwise a target that does not allow the debugger gets no record: its code
+cannot use the debugger, and module code could do for the borrower what it does.  The nested case is decided for such
+a target too, but only while a record is on the thread (the slow path).  A borrower that holds the domain (the common
+case of trusted code) gets none either.  As every record, it is decided only once a Program has had a restriction or
+may not hold the DEBUGGER domain (`qore_lent_records_possible()`, which `QoreLentProgramInfoHelper`,
+`QoreCarriedLentCall::captureFor()` and the entry of a module-created Program test first): besides
+`qore_program_restrictions_seen`, `qore_program_debugger_lack_seen` is set, never cleared, when a Program is locked
+(every assignment of `po_locked` that locks it, also that of `setParent()` for a child of a parent with
+`PO_NO_CHILD_PO_RESTRICTIONS`), sandboxed (`setSandboxedFlag()`) or given options that its creator passes on
+(`qore_note_program_parse_options()`, for options with `getCreatorRestrictions()` and neither
+`PO_NO_CHILD_PO_RESTRICTIONS` nor `PO_ALLOW_DEBUGGER`), the states in which `qore_program_holds_debugger_domain()` can
+be false, so that a borrower that is only locked or sandboxed gets its record also in a process where no Program has a
+restricting option.  The entry of a module-created Program makes its own record also when the innermost record for the
+Program is a debugger-only one, which decides nothing for information.  A target restricted from external information
+with a temporary directory of its own (a tenant host), which needs no record for information as it answers for itself,
+gets a debugger-only record when it allows the debugger and its borrower does not hold the domain or is not known,
+decided as for a borrower that may read external information: also when the borrower's own code runs in a call with a
+debugger-only record, when the thread carries the decision, and, for a tenant host that does not allow the debugger,
+while a lent call is recorded on the thread, so that a call that its code makes finds the record.  A thread that
+carries the decision is decided for it also where the Program found for the call holds the domain, unless code of that
+Program is on the thread's stack and no record of the thread that lacks the domain names it as the borrower (a call
+reference that trusted code made runs for trusted code; the code of a host that a borrower without the domain called
+runs for that borrower's chain, also in a thread that a host that it called started): the Program found is otherwise
+the caller of the Program whose module code started the work (`qore_lent_code_runs_for_itself()`).  On a thread that
+carries the decision together with a record of a chain without the domain (`qore_thread_runs_for_lacking_chain()`),
+all code runs for that chain for the DEBUGGER checks: only the innermost record is carried, so the Programs that were
+targets in the chain, whose closures can run on the thread, are not known (fails closed; a call reference that trusted
+code made and that runs on such a thread does not get the debugger either).  Work that such code hands on again (a
+thread, a task, an asynchronous step, a call reference made by name) carries, where no record targets the code's
+Program, a debugger-only record of that Program for the borrower of the innermost record of the thread that lacks the
+domain (`qore_lent_carried_record()`), so that the work, and the code of that Program that it runs, also a call
+reference called later on a thread that carries nothing, runs for the chain too; an information record of the chain is
+not carried on as such.  A Program that such code creates loses only the options of the DEBUGGER domain (no record
+applies to it, so it is neither locked nor restricted otherwise).  The initialization of a library module that is loaded
+on such a thread carries no record of the chain: its threads, tasks and asynchronous steps still carry the thread's bit
+(fails closed), and its call references carry nothing.  A closure (or a reference made with `\f()`), which carries no
+record, runs for the Program that made it when it is called later on a thread that carries nothing, as a closure
+returned from a lent call does.
+
+Only the innermost record is carried to a thread, a call reference or an asynchronous step, so the chain that it was
+made in is carried with it as one bit (`QoreLentProgramRecord::lacks_debugger`, `QoreCarriedLentCall`,
+`QoreThreadRuntimeParseOptions::lent_lacks_debugger`, `QoreSandboxContext::lent_lacks_debugger`), computed where the
+work is handed on by `qore_lent_capture_lacks_debugger()`: set if any record of the thread, of either kind, has a
+borrower that does not hold the domain or is not known, or carries the bit, if a record of the thread cannot be pushed,
+if the thread carries it (`ThreadData::thread_lent_lacks_debugger`), or, for a thread, a task or an asynchronous step,
+if the nearest Program on the stack that is not a module's does not hold the domain and is not the target of a lent
+call on the thread (its code runs for the borrower of that call, which the records decide; a Program that the target's
+code calls back into, which calls the target again without a record of its own, is decided for the borrower of the
+outer call, as `qore_get_information_calling_program()` decides it).  The bit is needed for a chain
+whose innermost record names a borrower that holds the domain (D, which does not, calls H1, whose code calls R, a
+Program restricted from external information that allows the debugger, whose code calls H2: the record of H2 is an
+information record for R), and for the work of module code that a borrower without a record (one that is only locked)
+called.  The work that the options of a thread, a task or a step install sets the bit on the record that they push
+and on the thread (`ThreadData::thread_lent_lacks_debugger`, restored with the options, hidden with the records by
+`QoreLentCallMaskHelper`), as does the work of a `QoreSandboxCapture` (`QoreSandboxCaptureHelper`, which saves the
+thread's bit with the restrictions that it replaces; if it cannot save them, it adds the bit, failing closed); a call
+reference sets it on its record only.  The options of work that runs as part of the capturing code's call
+(`QoreThreadRuntimeParseOptions::lent_decided`: those of `captureWithLentCall()`, `captureForThreadWithLentCall()`
+and of an asynchronous step) and a `QoreSandboxCapture` replace the thread's bit, as they replace the restrictions,
+so that a long-lived worker thread does not keep the bit of the borrower of its earlier work; the options of the
+callbacks of later events (`capture()`, such as those of a `CallContext`) do not carry the decision: they carry no
+lent call and no bit, so the work that module code runs in such a context on a thread of its own, with no Program on
+the stack, is decided as the module's own work (a boundary: such callbacks run for whoever registered them, as the
+callbacks of later events do in a lent call); they never clear the bit of the thread either.
+A task of a thread pool decides the bit once, for its `QoreSandboxContext` and its options.  The
+DEBUGGER checks count a record with the bit, or a thread with it, as a borrower that does not hold the domain
+(`qore_lent_record_lacks_debugger()`); `qore_thread_carries_debugger_restrictions()` counts the thread's bit, so that
+a call whose borrower is not known is recorded; the readers of information ignore it.  The bit is computed only where
+work is handed on, never in the fast path of a lent call; trusted code holds the domain, so what it hands on does not
+carry it.
+
+Only the DEBUGGER checks read a debugger-only record: `qore_lent_program_refuses_debugger_builtin()` (which finds the
+record of the code's Program with `qore_find_lent_program_info(..., true)`), `qore_lent_call_check_debugger_class()` and
+`qore_lent_call_positive_options()` (both through `qore_lent_call_record_applies(td, true)`), each of which then reads
+every record of the thread, both kinds.  Where the chain lacks the domain (a debugger-only record or an information
+record whose borrower lacks it or that carries the bit, or the thread's bit), `qore_lent_call_positive_options()`
+removes both options that make a Program hold the domain (`debuggerDomainOptions()`: `PO_ALLOW_DEBUGGER` and
+`PO_NO_CHILD_PO_RESTRICTIONS`, with which `createsUnrestrictedPrograms()` would let the Programs that the new Program
+creates have `PO_ALLOW_DEBUGGER`).  When every record is a debugger-only record, it reports that no record of external
+information applies, so that a Program created in such a call does not take `PO_NO_EXTERNAL_INFO`, and that the Program
+need not be locked: instead of the lock of every option (`po_locked`), which a record of external information sets, the
+Program gets `po_debugger_locked` (`CallerCreationRestrictions::debugger_lock`), so that only those two options cannot
+be set (`checkSetParseOptions()`, also by `replaceParseOptions()` and `forceReplaceParseOptions()`), its other options
+stay settable, and `createsUnrestrictedPrograms()` is false for it, so that the Programs that it creates are locked as
+for a creator with restrictions (`restrictForCreator()`) or are its locked children.  Every other reader skips it
+(`qore_lent_program_record()`, `qore_find_lent_program_info()` without its flag, `qore_lent_call_record_applies(td,
+false)`): the call answers the requests of information, the imports, the grants, the children and the `ProgramControl`
+operations as the host, as without a record.  The work and the callables of the call carry it as the other records
+(`QoreCarriedLentCall`, `QoreThreadRuntimeParseOptions` and `QoreSandboxContext` keep its flag), taking the record of
+external information first when the code has one (`qore_lent_program_record()`), else the debugger-only record
+(`qore_lent_program_debugger_record()`).  A reference to a method of an object made by name in such a call is made
+without the record, as before (its methods run as their class's code, as they do when the borrower calls them on the
+object), and `QoreCarriedLentCall::isForBorrower()` is false for a debugger-only record.  A record that cannot be pushed
+is counted in `lent_program_info_failed`, which fails closed for everything, as for any record: also a debugger-only
+record that cannot be pushed (out of memory) refuses the call, and while one is counted the information of the thread is
+refused as well (`qore_lent_program_record()` returns the failed record, for which no borrower is known), not only the
+debugger.
 
 ## Who the record applies to
 
 - `qore_lent_program_record()`: the record whose target is the nearest Program on the stack that is not a module's
   (module code acts for its caller).  It decides `qore_caller_may_read_external_info()`,
-  `qore_get_information_calling_program()` and the other questions of the domain.
+  `qore_get_information_calling_program()` and the other questions of the domain.  A module function that forwards a
+  call by name (`call_function()`, a call reference that it makes) runs in the module's Program, so the call is
+  decided for the module code's caller, as the record of the nearest Program that is not a module's says.  Module code
+  is not refused the debugger's handles in a lent call (a `ProgramControl` of any Program, `getAllPrograms()`): the
+  module grants what it gives its caller, as it does outside a call; only the operations that grant code, data or
+  control (`createEvalProgram()`, `setGlobalVarValue()`, the imports, breakpoints) and the getters that read a
+  Program's definitions, its source labels or the paths of its files (`getDefine()`, `getAllDefines()`,
+  `getSourceFileNames()`, `getSourceLabels()`, `getStatementIdInfo()`, `getScriptDir()`, `getScriptName()`,
+  `getScriptPath()`) are refused in the call.
 - `qore_lent_program_refuses_external_info_builtin()`: the functions of the external-information domain are refused to
   the code of the target itself (the thread's current Program, if it is not a module's), not to module code that it
   calls.
@@ -90,21 +219,22 @@ of the walk.
   `applyCallerCreationRestrictions()`, and `qore_program_private_base::qore_program_private_base()` before
   `setDefines()`, qore#9559); if a borrower is unknown or a lent record could not be pushed
   (`lent_program_info_failed`), it receives none (fails closed).
-- The DEBUGGER domain of the target's code is decided for the borrowers (`qore_lent_program_refuses_debugger_builtin()`,
-  checked with the external-information domain in `check_sandbox_restricted_builtin()` for every call of a builtin,
-  and in `qore_check_builtin_member_code_domain()`): a builtin of the domain (the functions and methods declared with
-  it, such as `get_thread_vars()`, `get_local_vars()` and `Program::getThreadVars()`, and every method and
-  constructor of the classes of the domain, `ProgramControl`, `Breakpoint` and `DebugProgram`, whose variants take
-  the domain of their class) that the target's own code calls (not module code that it calls) raises
-  `INVALID-FUNCTION-ACCESS` unless every borrower of the lent calls on the thread's stack allows the debugger
-  (`PO_ALLOW_DEBUGGER`); a record that could not be pushed refuses it (fails closed).  Otherwise a target that allows
-  the debugger would give a borrower that does not the `ProgramControl` of any Program (`resolveProgramId()`,
-  `getAllPrograms()`), whose `createEvalProgram()` makes a child that runs that Program's code with its rights outside
-  of any call, and whose `setGlobalVarValue()` writes its globals (qore#8782).  The domains that a call decides
-  (`QORE_CALL_DECIDED_DOMAINS`: these two and the uncontrolled API domain) keep a builtin constructor off the call
-  without a `CodeEvaluationHelper` (`getDirectBuiltinConstructor()`), which would not make the check.  A closure or a
-  call reference that the target's own code makes and hands to the borrower, called after the call, is the target's
-  grant (decision C) and uses its debugger: a Program that allows the debugger must not hand out such code.
+- The DEBUGGER domain of the target's code is decided for the borrowers, with both kinds of record (see "Debugger-only
+  records"; `qore_lent_program_refuses_debugger_builtin()`, checked with the external-information domain in
+  `check_sandbox_restricted_builtin()` for every call of a builtin, and in `qore_check_builtin_member_code_domain()`): a
+  builtin of the domain (the functions and methods declared with it, such as `get_thread_vars()`, `get_local_vars()` and
+  `Program::getThreadVars()`, and every method and constructor of the classes of the domain, `ProgramControl`,
+  `Breakpoint` and `DebugProgram`, whose variants take the domain of their class) that the target's own code calls (not
+  module code that it calls) raises `INVALID-FUNCTION-ACCESS` unless every borrower of the lent calls on the thread's
+  stack holds the DEBUGGER domain (`qore_program_holds_debugger_domain()`); a record that could not be pushed refuses it
+  (fails closed).  Otherwise a target that allows the debugger would give a borrower that does not the `ProgramControl`
+  of any Program (`resolveProgramId()`, `getAllPrograms()`), whose `createEvalProgram()` makes a child that runs that
+  Program's code with its rights outside of any call, and whose `setGlobalVarValue()` writes its globals (qore#8782).
+  The domains that a call decides (`QORE_CALL_DECIDED_DOMAINS`: these two and the uncontrolled API domain) keep a
+  builtin constructor off the call without a `CodeEvaluationHelper` (`getDirectBuiltinConstructor()`), which would not
+  make the check.  A closure or a call reference that the target's own code makes and hands to the borrower, called
+  after the call, is the target's grant (decision C) and uses its debugger: a Program that allows the debugger must not
+  hand out such code.
 - No object of a class of the DEBUGGER domain (also by a base class, such as a module's subclass of `DebugProgram`
   like `LineCoverage::Recorder`) is created while a lent record applies to the calling code, also module code, unless
   every borrower of the lent calls on the thread's stack allows the debugger (`qore_lent_call_check_debugger_class()`,
@@ -127,25 +257,34 @@ of the walk.
   that the callback's code makes has its own record, and the code that the callback runs implicitly (the destructors
   of the values that it releases) runs without the records too.  The callbacks of a debugger that a host attached to
   itself so act for the host in a borrower's call: such a debugger must not give the borrower what it reads.
-- No operation that gives the code, the data or the control of a Program runs while a lent record
-  applies to the calling code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is
-  made on and whether the borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`,
-  `getGlobalVars()`, `setGlobalVarValue()`, `getTopLevelLocalVars()`, `cancelThread()`, `assignBreakpoint()`,
-  `deleteAllBreakpoints()`, `getBreakpoints()`, `getStatementIdInfo()` with its breakpoints,
+- No operation that gives the code, the data or the control of a Program runs while a lent record applies to the calling
+  code (`qore_lent_call_check_program_control()`, `PROGRAM-ERROR`), whatever Program it is made on and whether the
+  borrower allows the debugger or not: `createEvalProgram()`, `getGlobalVariable()`, `getGlobalVars()`, `getDefine()`,
+  `getAllDefines()`, `getSourceFileNames()`, `getScriptDir()`, `getScriptName()`, `getScriptPath()`,
+  `setGlobalVarValue()`, `getTopLevelLocalVars()`, `cancelThread()`,
+  `assignBreakpoint()`, `deleteAllBreakpoints()`, `getBreakpoints()`, `getStatementIdInfo()` (with or without its
+  breakpoints: its result has the statement's source label), `getSourceLabels()`,
   `Breakpoint::assignProgram()`, which assigns a breakpoint as `assignBreakpoint()` does, the methods of a
   `DebugProgram` that act on a Program given to them (`addProgram()`, `removeProgram()`, its data breakpoints,
   `attachThread()`, `jumpThread()`, `getJumpTargets()`, `breakProgram()`, `breakProgramThread()` and
-  `setProgramTerminating()`) and `waitForTerminationAndClear()`, which removes all of its Programs (not its
-  destructor), and the functions and methods that read or write the local and thread-local variables
-  of a Program: `get_local_vars()`, `set_local_var_value()`, `get_thread_vars()`, `set_thread_var_value()`,
-  `Program::getThreadVars()` and `Program::setThreadVarValue()`.  A borrower that allows the
-  debugger can call them with its own debugger, but not with the code of the Program that it was lent.  The methods
-  that only describe a Program (its options, script path, time zone, defines, thread list, statement IDs and function
-  variants) are not refused, nor are the other methods of a `Breakpoint`, which act on the breakpoint, whose
-  statements are of the Program that it is assigned to, and the methods that get the `ProgramControl` of a Program
-  (`getProgram()`, `resolveProgramId()`, `getAllPrograms()`), whose operations are refused as above.  Unlike the
-  DEBUGGER domain above, the rule also applies to module code that the target's code calls in the call (such as
-  `DebugProgramControl::evaluateExpression()`, which makes an eval Program): the operation is refused whatever code
+  `setProgramTerminating()`) and `waitForTerminationAndClear()`, which removes all of its Programs (not its destructor),
+  and the functions and methods that read or write the local and thread-local variables of a Program:
+  `get_local_vars()`, `set_local_var_value()`, `get_thread_vars()`, `set_thread_var_value()`, `Program::getThreadVars()`
+  and `Program::setThreadVarValue()`.  A borrower that allows the debugger can call them with its own debugger, but not
+  with the code of the Program that it was lent.  The rule for the getters: every method that returns a source label
+  or a path is refused.  The methods that only describe a Program, which give no value, code, label, path or control
+  of it, are not refused: `getProgramId()` (the ID that the caller's object has already), `getParseOptions()` and
+  `getTimeZone()` (its settings), `isDefined()` and `existsFunction()` (whether a name exists, without its value or
+  code), `getThreadList()` (the IDs of its threads), `getStatementIds()`, `findStatementId()`, `findStatementIds()` and
+  `findFunctionStatementId()` (statement IDs only: the find methods take a label and only confirm a label that the
+  caller already knows, they do not return one), and `getStepInTargets()` and `findFunctionVariants()` (they return
+  the names of calls and their signatures, for a debugger, but no label or path) (the code
+  of the target can use them in a call only when every borrower holds the DEBUGGER domain, as above; a borrower that
+  does not reaches them only through module code), nor are the other methods of a `Breakpoint`, which act on the
+  breakpoint, whose statements are of the Program that it is assigned to, and the methods that get the `ProgramControl`
+  of a Program (`getProgram()`, `resolveProgramId()`, `getAllPrograms()`), whose operations are refused as above.
+  Unlike the DEBUGGER domain above, the rule also applies to module code that the target's code calls in the call (such
+  as `DebugProgramControl::evaluateExpression()`, which makes an eval Program): the operation is refused whatever code
   makes it while the record applies.
 
 ## Work and callables
@@ -153,7 +292,9 @@ of the walk.
 - Work that the code starts in a lent call runs as part of it: a thread, a `ThreadPool` task, an operation or task
   of the `AsyncIoController`, a one-shot timer.  The captures (`QoreThreadRuntimeParseOptions::captureWithLentCall()`,
   `captureForThreadWithLentCall()`, the sandbox context of `QoreSandboxContext`) take the record of
-  `qore_lent_program_record()`.  The work pushes it when it runs (`QoreThreadRuntimeParseOptionsHelper`,
+  `qore_lent_program_record()`, or else a debugger-only record (`qore_lent_program_debugger_record()`); the context of
+  an asynchronous operation is kept for a debugger-only record also when it carries nothing else
+  (`capture_async_io_sandbox_context()`).  The work pushes it when it runs (`QoreThreadRuntimeParseOptionsHelper`,
   `QoreSandboxCaptureHelper`).
 - Code registered for later events (a signal handler, thread initialization code, thread entry handlers, an exit hook,
   a repeating timer callback, a frame callback, a warning callback, a mutation observer, a lazy builder) is not part
@@ -206,6 +347,19 @@ of the walk.
   call, the hand-outs and the fail-closed paths (qore#8690)
 - `examples/test/qore/security/lent-program-imports.qtest`: imports, child Programs, the DEBUGGER domain and the
   `ProgramControl` operations in a lent call, and their fail-closed paths (qore#8782)
+- `examples/test/qore/security/lent-program-allow-options.qtest`: the positive options of a Program created in a lent
+  call (qore#9559), the debugger-only record of a borrower that may read external information but does not hold the
+  DEBUGGER domain, in the call and in a thread that it starts, the information that such a call still answers as the
+  host, no record for a borrower that holds the domain, the borrower of a nested call (B, H1, H2) in a thread, a call
+  reference and a Program created in a thread, a borrower that is only locked or only sandboxed in a process with no
+  restricting option (child processes), the threads of a module that trusted code loaded and of one that restricted
+  or only locked code started, a chain carried past an information record (D, H1, R, H2), a tenant host, the record
+  of the entry of a module-created Program under a debugger-only record, the `ProgramControl` getters of
+  defines, source files, source labels, statement information and script paths in a lent call, and a Program created
+  in a debugger-only call: neither `PO_ALLOW_DEBUGGER` nor `PO_NO_CHILD_PO_RESTRICTIONS`, for it and for the Programs
+  that it creates, and only those locked (qore#8782)
+- `examples/test/module-cpp-api/sandbox-capture/capture-lent-debugger.qtest`: the work of a `QoreSandboxCapture` of a
+  locked Program in a foreign thread is refused a host's debugger (`ThreadData::thread_lent_lacks_debugger`; qore#8782)
 - `examples/test/qore/security/module-created-program-lent.qtest`: the code of a module-created Program for a restricted
   caller (qore#8703), the refusals of a lent call there (the DEBUGGER domain, and its allowance for a caller that allows
   the debugger, the `ProgramControl` and `DebugProgram` operations of module code that it calls, a child, an import, an

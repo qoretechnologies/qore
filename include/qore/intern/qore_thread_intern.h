@@ -1766,7 +1766,17 @@ DLLLOCAL bool qore_lent_program_refuses_debugger_builtin();
 //! setting \a positive to the intersection of QoreParseOptions::POSITIVE_OPTIONS across every borrower in the active
 //! lent-call chain, or to empty if any borrower is unknown or a lent record could not be pushed (fails closed;
 //! qore#9559)
-DLLLOCAL bool qore_lent_call_positive_options(QoreParseOptions& positive);
+/** A debugger-only record (QoreLentProgramRecord::debugger_only) applies too; where the chain lacks the DEBUGGER domain
+    (a debugger-only record, or a record of a borrower restricted from external information, whose borrower does not
+    hold it or that was carried from such a chain, or a thread carried from one), \c PO_ALLOW_DEBUGGER and
+    \c PO_NO_CHILD_PO_RESTRICTIONS are removed, and \a lacks_debugger is set; \a info is set to true if a record of a
+    borrower restricted from external information (or one that could not be pushed) applies, false if only
+    debugger-only records do, so that the Program created takes PO_NO_EXTERNAL_INFO only then; \a full_lock is set to
+    false if every record is a debugger-only record: the Program created is then not locked, but cannot get the
+    options that make it hold the DEBUGGER domain (qore_program_private_base::po_debugger_locked; qore#8782)
+*/
+DLLLOCAL bool qore_lent_call_positive_options(QoreParseOptions& positive, bool& info, bool& full_lock,
+        bool& lacks_debugger);
 
 //! returns true if the code of the current Program runs for an object or a call reference of sandboxed code restricted
 //! from external information (a provenance frame applied since the thread's latest switch between Programs; module
@@ -1789,6 +1799,15 @@ class ThreadData;
 */
 //! true once any Program had a restriction (see SyncParseOptions.h)
 DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
+//! true once any Program may not hold the DEBUGGER domain (see SyncParseOptions.h; qore#8782)
+DLLLOCAL extern std::atomic<bool> qore_program_debugger_lack_seen;
+
+//! returns true if a lent Program call may need a record: once a Program ever had a restriction of a functional domain
+//! or may not hold the DEBUGGER domain (qore#8782)
+DLLLOCAL inline bool qore_lent_records_possible() {
+    return qore_program_restrictions_seen.load(std::memory_order_relaxed)
+        || qore_program_debugger_lack_seen.load(std::memory_order_relaxed);
+}
 
 //! returns true if a call of a method of a lent object that enters the Program of the method's code from the given
 //! Program on the current thread can make the context that it enters a grant (qore#7052, qore#5719)
@@ -1800,12 +1819,29 @@ DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
 DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_pgm);
 
 //! the record of a call into a host Program that a Program object lent to code restricted from external information
-//! names (qore#7678; ThreadData::lent_program_info)
+//! names (qore#7678; ThreadData::lent_program_info), or to code that does not hold the DEBUGGER domain (a
+//! debugger-only record, qore#8782)
 struct QoreLentProgramRecord {
     //! the host Program called
     const QoreProgram* target;
-    //! the Program of the restricted code that called it (see qore_get_information_calling_program())
+    //! the Program of the code that called it (see qore_get_information_calling_program())
     const QoreProgram* borrower;
+    //! true for a debugger-only record: the borrower may read external information, but does not hold the DEBUGGER
+    //! domain, and the host Program allows the debugger (qore#8782)
+    /** Only the DEBUGGER checks of a lent call read it (qore_lent_program_refuses_debugger_builtin(),
+        qore_lent_call_check_debugger_class(), qore_lent_call_positive_options()); the code of the call answers the
+        requests of information, the imports, the grants and the ProgramControl operations as the host Program, as
+        without a record
+    */
+    bool debugger_only = false;
+    //! true for a record carried from a chain of lent calls with a borrower that does not hold the DEBUGGER domain
+    //! (or none is known), which the record's own borrower need not show (qore#8782)
+    /** Set where the record is carried to other work (a thread, a call reference, an asynchronous step; see
+        qore_lent_capture_lacks_debugger()), as only the innermost record is carried: the DEBUGGER checks of the call
+        count the record as one of a borrower that does not hold the domain (qore_lent_record_lacks_debugger()); the
+        other readers ignore it
+    */
+    bool lacks_debugger = false;
 };
 
 //! hides the lent Program calls of the thread from the code that runs while it exists (qore#8782)
@@ -1815,7 +1851,10 @@ struct QoreLentProgramRecord {
     qore_lent_call_check_debugger_class()); without it, the operations of the debugger that a
     lent call refuses (qore_lent_call_check_program_control()) would fail in its callbacks, as would the DEBUGGER domain
     of the code of the Program of the call.  The records are restored when it is destroyed; the lent calls that the
-    code makes meanwhile have their own records.  Nothing is allocated: it cannot fail
+    code makes meanwhile have their own records.  Nothing is allocated: it cannot fail.  In the debugger callbacks it is
+    declared after the reference to the debugger (qore_debug_program_private::CallbackRef), so the records are restored
+    before that reference is released: if the release is the last one, the destructor of the debugger's class runs in
+    the context of the lent call, which refuses no destructor
 */
 class QoreLentCallMaskHelper {
 public:
@@ -1831,9 +1870,11 @@ private:
     std::vector<QoreLentProgramRecord> saved;
     unsigned saved_failed = 0;
     const void* saved_applied_ref = nullptr;
+    bool saved_lacks_debugger = false;
 };
 
-//! Records a call into the host Program \a target for a caller restricted from external information (qore#7678)
+//! Records a call into the host Program \a target for a caller restricted from external information (qore#7678), or
+//! a debugger-only record for a caller that does not hold the DEBUGGER domain (qore#8782)
 /** Decided in the context of the calling code, before the call switches to \a target; see QoreLentProgramInfoHelper.
     The record is removed with ThreadData::lent_program_info.pop_back() when the call ends
 
@@ -1845,8 +1886,9 @@ DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, E
 class QoreLentProgramInfoHelper {
 public:
     DLLLOCAL QoreLentProgramInfoHelper(QoreProgram* target, ExceptionSink* xsink) {
-        // in a process where no Program ever had a restriction, nothing can be lent to restricted code
-        if (target && qore_program_restrictions_seen.load(std::memory_order_relaxed)) {
+        // in a process where no Program ever had a restriction or may lack the DEBUGGER domain, no call needs a record
+        // (qore_lent_records_possible(); qore#8782)
+        if (target && qore_lent_records_possible()) {
             init(target, xsink);
         }
     }
@@ -1905,13 +1947,13 @@ DLLLOCAL int qore_lent_call_check_child_program(const QoreProgram* parent, Excep
 //! raises a \c PROGRAM-ERROR exception and returns -1 if the calling code runs in a lent Program call, or in one whose
 //! record could not be pushed, for the method or function \a method (a method with its class:
 //! \c "ProgramControl::getGlobalVars"), which gives the code, the data or the control of a Program (any Program, not
-//! only the Program of the call); returns 0 otherwise (qore#8782)
+//! only the Program of the call); returns 0 otherwise, also in a call with a debugger-only record only (qore#8782)
 DLLLOCAL int qore_lent_call_check_program_control(const char* method, ExceptionSink* xsink);
 
 //! raises an \c INVALID-FUNCTION-ACCESS exception and returns -1 if an object of \a cls, a class of the DEBUGGER
 //! domain (also by a base class), is created by code that runs in a lent Program call (also module code), or in one
-//! whose record could not be pushed, unless every borrower of the lent calls on the thread's stack allows the debugger;
-//! returns 0 otherwise (qore#8782)
+//! whose record could not be pushed, unless every borrower of the lent calls on the thread's stack holds the DEBUGGER
+//! domain; also in a call with a debugger-only record; returns 0 otherwise (qore#8782)
 /** The object outlives the call: a debugger made in the call, such as a subclass of DebugProgram of a module, whose
     builtin base constructor runs as module code, would give the borrower the debugger of the Program of the call.
 
@@ -1956,9 +1998,21 @@ public:
         return borrower;
     }
 
-    //! returns true if the record is one of a lent Program call for the borrower \a pgm
+    //! returns true if the record is one of a lent Program call for the borrower \a pgm restricted from external
+    //! information (not a debugger-only record, which does not change what the call answers)
     DLLLOCAL bool isForBorrower(const QoreProgram* pgm) const {
-        return set && target && borrower == pgm;
+        return set && target && !debugger_only && borrower == pgm;
+    }
+
+    //! returns true if the record is a debugger-only record (see QoreLentProgramRecord::debugger_only; qore#8782)
+    DLLLOCAL bool isDebuggerOnly() const {
+        return debugger_only;
+    }
+
+    //! returns true if the record is carried from a chain with a borrower that does not hold the DEBUGGER domain (see
+    //! QoreLentProgramRecord::lacks_debugger; qore#8782)
+    DLLLOCAL bool lacksDebugger() const {
+        return lacks_debugger;
     }
 
     //! takes the record of the lent Program call that the code that calls the library runs in, if any
@@ -1986,9 +2040,14 @@ private:
     const QoreProgram* borrower = nullptr;
     //! true if a record is carried
     bool set = false;
+    //! true for a debugger-only record (see QoreLentProgramRecord::debugger_only; qore#8782)
+    bool debugger_only = false;
+    //! true for a record carried from a chain with a borrower that does not hold the DEBUGGER domain (see
+    //! QoreLentProgramRecord::lacks_debugger; qore#8782)
+    bool lacks_debugger = false;
 
     //! sets the record, with dependency references to its Programs
-    DLLLOCAL void setRecord(const QoreProgram* t, const QoreProgram* b);
+    DLLLOCAL void setRecord(const QoreProgram* t, const QoreProgram* b, bool dbg_only, bool lacks_dbg);
 
     friend class QoreCarriedLentCallHelper;
 };
@@ -2371,6 +2430,14 @@ public:
     const QoreProgram* lent_target = nullptr;
     //! with \a lent, the borrower's Program (with a dependency reference), or nullptr
     const QoreProgram* lent_borrower = nullptr;
+    //! with \a lent, true if the record is a debugger-only record (see QoreLentProgramRecord::debugger_only;
+    //! qore#8782)
+    bool lent_debugger_only = false;
+    //! true if the capturing code acts for a borrower that does not hold the DEBUGGER domain: a lent call of the chain
+    //! that it runs in has one (also without \a lent), or its own Program does not hold the domain (see
+    //! qore_lent_capture_lacks_debugger(); qore#8782); carried with the record of the call (with \a lent), and for
+    //! an asynchronous step to the thread (ThreadData::thread_lent_lacks_debugger)
+    bool lent_lacks_debugger = false;
     //! True for a continuation that the module cleanup hands over (qore_module_cleanup_delegation() in the capturing
     //! thread): it can enter the Programs of the modules while the cleanup has closed them, applied with
     //! QoreModuleCleanupDelegateHelper (see qore_close_module_programs())
@@ -3657,6 +3724,20 @@ struct QoreThreadRuntimeParseOptions {
     const QoreProgram* lent_target = nullptr;
     //! with \a lent, the Program of the borrower, or nullptr if none was identified (see QoreLentProgramInfoHelper)
     const QoreProgram* lent_borrower = nullptr;
+    //! with \a lent, true if the record is a debugger-only record (see QoreLentProgramRecord::debugger_only;
+    //! qore#8782)
+    bool lent_debugger_only = false;
+    //! true if the capturing code acts for a borrower that does not hold the DEBUGGER domain, also without \a lent
+    //! (see QoreSandboxContext::lent_lacks_debugger; qore#8782): set on the record of the call, if any, and on the
+    //! thread while the options are installed (ThreadData::thread_lent_lacks_debugger)
+    bool lent_lacks_debugger = false;
+    //! true if \a lent_lacks_debugger was decided for work that runs as part of the capturing code's call (the
+    //! options of captureWithLentCall(), captureForThreadWithLentCall() or of an asynchronous step of an operation):
+    //! it then replaces ThreadData::thread_lent_lacks_debugger while the options are installed, as the restrictions
+    //! do, so that the work of a long-lived worker thread does not keep the decision for an earlier borrower;
+    //! otherwise (options captured for callbacks of later events, which carry no lent call) it is added to it, so
+    //! that such options never clear the decision of the work that installs them (qore#8782)
+    bool lent_decided = false;
 
     DLLLOCAL QoreThreadRuntimeParseOptions() = default;
 
@@ -3664,7 +3745,8 @@ struct QoreThreadRuntimeParseOptions {
             override(old.override), caller_domain_restrictions(old.caller_domain_restrictions),
             lent_to_domain_restrictions(old.lent_to_domain_restrictions), program_creation(old.program_creation),
             work_gen(old.work_gen), new_work(old.new_work), lent(old.lent), lent_target(old.lent_target),
-            lent_borrower(old.lent_borrower) {
+            lent_borrower(old.lent_borrower), lent_debugger_only(old.lent_debugger_only),
+            lent_lacks_debugger(old.lent_lacks_debugger), lent_decided(old.lent_decided) {
         refPrograms();
     }
 
@@ -3682,6 +3764,9 @@ struct QoreThreadRuntimeParseOptions {
             std::swap(lent, copy.lent);
             std::swap(lent_target, copy.lent_target);
             std::swap(lent_borrower, copy.lent_borrower);
+            std::swap(lent_debugger_only, copy.lent_debugger_only);
+            std::swap(lent_lacks_debugger, copy.lent_lacks_debugger);
+            std::swap(lent_decided, copy.lent_decided);
         }
         return *this;
     }
@@ -3715,13 +3800,19 @@ struct QoreThreadRuntimeParseOptions {
     DLLLOCAL static QoreThreadRuntimeParseOptions captureForThread();
 
     //! sets the record of a lent Program call that the work runs as part of, with references to its Programs; \a target
-    //! nullptr for a record that could not be pushed (qore#7693)
-    DLLLOCAL void setLentCall(const QoreProgram* target, const QoreProgram* borrower);
+    //! nullptr for a record that could not be pushed (qore#7693); \a debugger_only for a debugger-only record
+    //! (qore#8782)
+    DLLLOCAL void setLentCall(const QoreProgram* target, const QoreProgram* borrower, bool debugger_only);
 
     //! returns capture() with the record of the lent Program call that the capturing code runs in, if any: for work
     //! that runs as part of that call (a task that it submits, a step of an operation that it starts), not for
     //! callbacks that it registers for later events (qore#7693)
     DLLLOCAL static QoreThreadRuntimeParseOptions captureWithLentCall();
+
+    //! returns captureWithLentCall(), with whether the capturing code acts for a borrower that does not hold the
+    //! DEBUGGER domain taken from \a sandbox_ctx, which the same code captured just before with its budgets
+    //! (QoreSandboxContext::lent_lacks_debugger), so that it is decided once for the work (qore#8782)
+    DLLLOCAL static QoreThreadRuntimeParseOptions captureWithLentCall(const QoreSandboxContext& sandbox_ctx);
 
     //! returns captureForThread() with the record of the lent Program call that the capturing code runs in, if any:
     //! a thread that the code starts runs as part of that call (qore#7693)
@@ -3729,8 +3820,9 @@ struct QoreThreadRuntimeParseOptions {
 
 private:
     //! sets the record of the lent Program call that the current code runs in, if any, with references to its
-    //! Programs
-    DLLLOCAL void addLentCall();
+    //! Programs; \a lacks_debugger, if given, is whether the code acts for a borrower that does not hold the DEBUGGER
+    //! domain, decided already by the caller (see qore_lent_capture_lacks_debugger())
+    DLLLOCAL void addLentCall(const bool* lacks_debugger = nullptr);
 
     DLLLOCAL void refPrograms();
     DLLLOCAL void derefPrograms();
@@ -3865,6 +3957,8 @@ private:
     const QoreProgram* lent_target = nullptr;
     //! true if the helper could not push it, and counted it as a failed record instead (fails closed)
     bool lent_failed = false;
+    //! the value of ThreadData::thread_lent_lacks_debugger before (qore#8782)
+    bool old_lacks_debugger = false;
     //! the generation of the work in effect before (see runtime_get_thread_generation())
     uint64_t old_work_gen = 0;
 

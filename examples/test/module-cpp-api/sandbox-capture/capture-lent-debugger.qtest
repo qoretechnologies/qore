@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+# the test's own code holds the DEBUGGER domain: it may lift the restrictions of its children
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree by examples/test/module-cpp-api/CMakeLists.txt and is not
+# installed, so QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class CaptureLentDebuggerTest
+
+#! Tests the work continued for a QoreSandboxCapture made by code that does not hold the DEBUGGER domain (qore#8782)
+/** The work runs for the code that made the capture: a host Program that allows the debugger, called by code with no
+    Program on the stack (a foreign thread) in that work, refuses its debugger as it does for that code, also when the
+    capture has no lent call record (the code was not called in one)
+*/
+class CaptureLentDebuggerTest inherits QUnit::Test {
+    public {
+        #! the code of the host, which allows the debugger
+        const HostCode = "%modern
+string sub own_thread_vars() {
+    try {
+        return get_thread_vars().type();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s%s\", ex.err, ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
+    }
+}
+";
+
+        #! the code of the Programs that make a capture
+        const CapturerCode = "%modern
+int sub capture() {
+    return sb_capture();
+}
+";
+
+        #! the result of a refused DEBUGGER operation
+        const DebuggerRefused = "INVALID-FUNCTION-ACCESS (DEBUGGER)";
+    }
+
+    constructor() : QUnit::Test("CaptureLentDebuggerTest", "1.0", \ARGV) {
+        addTestCase("work of code that holds the DEBUGGER domain keeps the host's debugger", \holdsDomain());
+        addTestCase("work of a locked Program is refused the host's debugger in a foreign thread", \lockedCapturer());
+        set_return_value(main());
+    }
+
+    #! returns the host, a child that allows the debugger
+    private Program makeHost() {
+        Program h(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        h.parse(HostCode, "host");
+        assertTrue(h.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "the host allows the debugger");
+        return h;
+    }
+
+    #! a capture of the test's own code, which holds the domain
+    holdsDomain() {
+        Program h = makeHost();
+        code ref = h.getCallReference("own_thread_vars");
+        assertEq("hash", ref(), "the host's debugger for trusted code");
+        int handle = sb_capture();
+        on_exit sb_capture_free(handle);
+        assertEq("hash", sb_capture_foreign_call(handle, ref),
+            "the host's debugger in a foreign thread in the work of trusted code");
+        assertEq("hash", sb_capture_applied_call(handle, ref),
+            "the host's debugger in the work of trusted code on its own thread");
+    }
+
+    #! a capture of a locked Program without restrictions, which does not hold the domain and is not in a lent call:
+    #! the capture has no lent record and no restrictions, only the decision that its code lacks the domain
+    lockedCapturer() {
+        Program h = makeHost();
+        code ref = h.getCallReference("own_thread_vars");
+        Program b(PO_NEW_STYLE);
+        b.disableParseOptions(ParseOptions::positiveOptions());
+        b.lockOptions();
+        b.parse(CapturerCode, "locked_capturer");
+        int handle = b.callFunction("capture");
+        on_exit sb_capture_free(handle);
+        assertEq(DebuggerRefused, sb_capture_foreign_call(handle, ref),
+            "the host's debugger in a foreign thread in the work of a locked Program");
+        # the code of the test, which holds the domain, calls the host itself on its own thread
+        assertEq("hash", sb_capture_applied_call(handle, ref),
+            "the host's debugger for trusted code that applies the capture on its own thread");
+        # nothing is left on the thread
+        assertEq("hash", ref(), "the host's debugger for trusted code after the capture");
+    }
+}

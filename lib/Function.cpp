@@ -2202,8 +2202,8 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
     if ((functionality & QDOM_DEBUGGER) && qore_lent_program_refuses_debugger_builtin()
             && !dynamic_cast<const DestructorMethodFunction*>(func)) {
         std::string class_path = func->classPath();
-        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
-            "external information cannot access builtin %s '%s%s%s(%s)' for code that does not allow the debugger; "
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code that does not allow "
+            "the debugger (see Program::callFunction()) cannot access builtin %s '%s%s%s(%s)'; "
             "functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)",
             !class_path.empty() ? "method" : "function", !class_path.empty() ? class_path.c_str() : "",
             !class_path.empty() ? "::" : "", func->getName(), variant->getSignature()->getSignatureText());
@@ -2403,9 +2403,9 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
     }
     if ((domain & QDOM_DEBUGGER) && qore_lent_program_refuses_debugger_builtin()) {
         std::string class_path = cls.getNamespacePath(true);
-        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
-            "external information cannot access %s%s%s of builtin class '%s' for code that does not allow the "
-            "debugger; functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)", member ? "member '"
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code that does not allow "
+            "the debugger (see Program::callFunction()) cannot access %s%s%s of builtin class '%s'; "
+            "functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)", member ? "member '"
             : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
         return -1;
     }

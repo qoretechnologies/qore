@@ -96,7 +96,7 @@ debugging borrower, Program::getThreadVars() of another host in the debug host's
 debugging borrower, Program::setThreadVarValue() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, Breakpoint::assignProgram() of another host in the debug host's call: PROGRAM-ERROR
 debugging borrower, getStatementIdInfo() with the breakpoints of another host's statement in the debug host's call: PROGRAM-ERROR
-debugging borrower, getStatementIdInfo() without breakpoints of another host's statement in the debug host's call: False
+debugging borrower, getStatementIdInfo() without breakpoints of another host's statement in the debug host's call: PROGRAM-ERROR
 debugging borrower, DebugProgram::addProgram() of another debug host in the debug host's call: PROGRAM-ERROR
 debugging borrower, DebugProgram::addDataBreakpoint() of another debug host in the debug host's call: PROGRAM-ERROR
 debugging borrower, DebugProgram::checkDataBreakpoint() of another debug host in the debug host's call: PROGRAM-ERROR

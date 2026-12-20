@@ -4510,6 +4510,12 @@ int qore_call_reference_carry_lent_call(QoreValue v, const QoreCarriedLentCall& 
         static_cast<StaticMethodCallReferenceNode*>(n)->carryLentCall(rec);
         return 0;
     }
+    // a debugger-only record (qore#8782) changes nothing that the call answers, and a reference to a method of an
+    // object is made without it, as before: the methods of the object run as its class's code, as they do when the
+    // borrower calls them on the object itself, which no record follows either
+    if (rec.isDebuggerOnly()) {
+        return 0;
+    }
     // a reference to a user method of the borrower's own code, on an object whose class hierarchy has no class of a
     // Program that answers for the host in the call, needs no record: a call of it runs (in the Program of its class)
     // as the borrower's code.  Every class of the method's class hierarchy must be a user class whose code is the

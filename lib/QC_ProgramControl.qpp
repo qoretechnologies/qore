@@ -123,6 +123,38 @@ hashdecl StepInTargetInfo {
     @ref Qore::Breakpoint::getProgram() "Breakpoint::getProgram()"; the breakpoints of a Program are unassigned when
     its last reference is released.
 
+    @anchor programcontrol_lent_calls
+    In a call of a %Program for code restricted from external information (see
+    @ref sandbox_lent_program_information), the methods that give the code, the data or the control of a %Program
+    (such as @ref Qore::ProgramControl::getGlobalVars() "getGlobalVars()",
+    @ref Qore::ProgramControl::getDefine() "getDefine()",
+    @ref Qore::ProgramControl::getAllDefines() "getAllDefines()",
+    @ref Qore::ProgramControl::getSourceFileNames() "getSourceFileNames()",
+    @ref Qore::ProgramControl::getScriptDir() "getScriptDir()",
+    @ref Qore::ProgramControl::getScriptName() "getScriptName()",
+    @ref Qore::ProgramControl::getScriptPath() "getScriptPath()",
+    @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" and
+    @ref Qore::ProgramControl::getSourceLabels() "getSourceLabels()": every method that returns a source label or a
+    path) raise \c PROGRAM-ERROR.  The other getters give information only, as they give no value, code, label, path
+    or control of the %Program:
+    @ref Qore::ProgramControl::getProgramId() "getProgramId()" (the ID that the caller's object has already),
+    @ref Qore::ProgramControl::getParseOptions() "getParseOptions()" and
+    @ref Qore::ProgramControl::getTimeZone() "getTimeZone()" (its settings),
+    @ref Qore::ProgramControl::isDefined() "isDefined()" and
+    @ref Qore::ProgramControl::existsFunction() "existsFunction()" (whether a name exists, without its value or its
+    code),
+    @ref Qore::ProgramControl::getThreadList() "getThreadList()" (the IDs of its threads),
+    @ref Qore::ProgramControl::getStatementIds() "getStatementIds()",
+    @ref Qore::ProgramControl::findStatementId() "findStatementId()",
+    @ref Qore::ProgramControl::findStatementIds() "findStatementIds()" and
+    @ref Qore::ProgramControl::findFunctionStatementId() "findFunctionStatementId()" (statement IDs only: the find
+    methods take a label and only confirm a label that the caller already knows, they do not return one),
+    @ref Qore::ProgramControl::getStepInTargets() "getStepInTargets()" and
+    @ref Qore::ProgramControl::findFunctionVariants() "findFunctionVariants()" (they return the names of calls and
+    their signatures, for a debugger, but no label or path).  In a lent call, the code of the lent %Program
+    cannot use this class, which is of the \c DEBUGGER domain, unless every borrower holds that domain, so a borrower
+    that does not hold it reaches their information only through module code
+
     @see
         @ref Qore::Program "Program"
 
@@ -286,10 +318,18 @@ int ProgramControl::getParseOptions() {
 
 //! Returns the current script directory as a string or @ref nothing if not set
 /** see Qore::Program::getScriptDir "Program::getScriptDir()"
+
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 *string ProgramControl::getScriptDir() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the script directory of a Program, a file-system path of
+    // the host (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getScriptDir", xsink)) {
         return QoreValue();
     }
    return p->getScriptDir();
@@ -297,10 +337,18 @@ int ProgramControl::getParseOptions() {
 
 //! Returns the current script name as a string or @ref nothing if not set
 /** see Qore::Program::getScriptPath "Program::getScriptPath()"
+
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 *string ProgramControl::getScriptName() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the script name of a Program, a file-system path of
+    // the host (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getScriptName", xsink)) {
         return QoreValue();
     }
    return p->getScriptName();
@@ -308,10 +356,18 @@ int ProgramControl::getParseOptions() {
 
 //! Returns the current script directory and filename if known, otherwise returns @ref nothing
 /** see Qore::Program::getScriptPath "Program::getScriptPath()"
+
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 *string ProgramControl::getScriptPath() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the script path of a Program, a file-system path of
+    // the host (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getScriptPath", xsink)) {
         return QoreValue();
     }
    return p->getScriptPath();
@@ -360,10 +416,16 @@ bool ProgramControl::isDefined(string parse_define) [flags=NAMED_ARGS] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 auto ProgramControl::getDefine(string parse_define) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getDefine", xsink)) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name something else
@@ -388,10 +450,16 @@ auto ProgramControl::getDefine(string parse_define) [flags=NAMED_ARGS] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the value holds code of
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
  */
 *hash<auto> ProgramControl::getAllDefines() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the data of a Program (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getAllDefines", xsink)) {
         return QoreValue();
     }
     ValueHolder rv(qore_program_private::runTimeGetAllDefines(p), xsink);
@@ -753,20 +821,22 @@ hash<auto> ProgramControl::getTopLevelLocalVars() [dom=DEBUGGER] {
 
    @return a hash of statement info
 
-   @throw PROGRAM-ERROR \a list_breakpoints is @ref True in a call of a Program for code restricted from external
-   information (see @ref sandbox_lent_program_information; since %Qore 3.0)
+   @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information, also without
+   \a list_breakpoints, as the result has the source label (the file) of the statement (see
+   @ref sandbox_lent_program_information; since %Qore 3.0)
 
    @see
       @ref Qore::ProgramControl::findStatementId "ProgramControl::findStatementId()"
       @ref Qore::ProgramControl::findFunctionStatementId "ProgramControl::findFunctionStatementId()"
 */
 hash<StatementInfo> ProgramControl::getStatementIdInfo(int statement_id, bool list_breakpoints = False) [flags=NAMED_ARGS] {
-    // the breakpoints of a Program are not listed in a lent call (qore#8782): see getBreakpoints()
-    if (list_breakpoints && qore_lent_call_check_program_control("ProgramControl::getStatementIdInfo", xsink)) {
-        return QoreValue();
-    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the source label (often a file-system path of the host) of
+    // a statement, and its breakpoints (see getBreakpoints()) (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getStatementIdInfo", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -1024,11 +1094,19 @@ list<hash<auto>> ProgramControl::findFunctionVariants(string function_name) [fla
     @return a hash where keys are file names and the value is hash of labels, in this hash, the keys are label names
     and values are the label's section offset in the file.
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 0.8.13.3
 */
 hash<string, hash<string, int>> ProgramControl::getSourceLabels() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the source labels of a Program, as with
+    // getSourceFileNames() (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getSourceLabels", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))
@@ -1044,11 +1122,18 @@ hash<string, hash<string, int>> ProgramControl::getSourceLabels() {
     @return a hash where keys are file names and the value is hash of labels, in this hash, the keys are label names
    and values are the label's section offset in the file.
 
+    @throw PROGRAM-ERROR called in a call of a Program for code restricted from external information (see
+    @ref sandbox_lent_program_information; since %Qore 3.0)
+
     @since %Qore 0.8.13.3
 */
 hash<string, hash<string, int>> ProgramControl::getSourceFileNames() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // not in a lent call: the code of the call would get the source files of a Program, with their paths (qore#8782)
+    if (qore_lent_call_check_program_control("ProgramControl::getSourceFileNames", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))

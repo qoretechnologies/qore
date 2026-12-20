@@ -1369,7 +1369,20 @@ public:
     std::atomic<bool> code_pending{false};
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
+    /** Never cleared once the Program is constructed: qore_program_holds_debugger_domain() reads it without po_mutex
+        after the options (see createsUnrestrictedPrograms())
+    */
     std::atomic<bool> po_locked{false};
+
+    //! true if the Program may never get the options that would make it hold the DEBUGGER domain
+    //! (debuggerDomainOptions(): \c PO_ALLOW_DEBUGGER and \c PO_NO_CHILD_PO_RESTRICTIONS), and does not hold it
+    /** Set when the Program is created in a lent Program call whose records are all debugger-only records, for a
+        chain with a borrower that does not hold the DEBUGGER domain (qore#8782): instead of the lock of all positive
+        options (po_locked), which a record of a borrower restricted from external information sets, only these two
+        options cannot be set, and createsUnrestrictedPrograms() is false for the Program, so that neither it nor the
+        Programs that it creates regain the domain.  Set before the Program is published and never cleared
+    */
+    std::atomic<bool> po_debugger_locked{false};
 
     //! true if the lock of the parse options (po_locked) is only the lock of the restrictions of the code that loads
     //! the Program's module (qore#7860), which allows the module's own code the positive options that change only
@@ -1963,6 +1976,8 @@ public:
 #endif
         qore_sandboxed_code_present.store(true, std::memory_order_release);
         qore_owner_rules_present.store(true, std::memory_order_release);
+        // a sandboxed Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+        qore_note_program_debugger_lack();
         sandboxed.store(true, std::memory_order_release);
     }
 
@@ -2528,7 +2543,15 @@ public:
     DLLLOCAL bool checkSetParseOptions(const QoreParseOptions& po) {
         // only return an error if parse options are locked and the option is not a "free option"
         // also check if options may be made more restrictive and the option also does so
-        if (((po & QoreParseOptions::FREE_OPTIONS) == po) || !po_locked) {
+        if ((po & QoreParseOptions::FREE_OPTIONS) == po) {
+            return false;
+        }
+        // a Program created in a lent call for a borrower that does not hold the DEBUGGER domain cannot get it
+        // (qore#8782)
+        if (po_debugger_locked.load(std::memory_order_relaxed) && !!(po & debuggerDomainOptions())) {
+            return true;
+        }
+        if (!po_locked) {
             return false;
         }
         if (!po_allow_restrict) {
@@ -2541,6 +2564,12 @@ public:
             positive &= ~moduleLockMaySet();
         }
         return !!positive;
+    }
+
+    //! the options that make a Program hold the DEBUGGER domain (qore_program_holds_debugger_domain()): a Program with
+    //! po_debugger_locked cannot set them (qore#8782)
+    DLLLOCAL static QoreParseOptions debuggerDomainOptions() {
+        return QoreParseOptions(PO_ALLOW_DEBUGGER | PO_NO_CHILD_PO_RESTRICTIONS);
     }
 
     //! the positive options that the code of a module may set when the lock of its Program is only that of the
@@ -2650,9 +2679,10 @@ public:
         @param restricted set to true if the options were restricted, in which case the new Program must be locked
         with lockCreatorRestrictions() and \a restrictions once it is created
     */
-    //! returns true if \a creator can create an independent Program free of its restrictions (not sandboxed, and
-    //! either has PO_NO_CHILD_PO_RESTRICTIONS or has neither creator restrictions nor locked parse options)
-    //! (shared by restrictForCreator() and qore_program_holds_debugger_domain(); qore#9559, qore#8782)
+    //! returns true if \a creator can create an independent Program free of its restrictions (not sandboxed, not
+    //! locked for the DEBUGGER domain (po_debugger_locked), and either has PO_NO_CHILD_PO_RESTRICTIONS or has neither
+    //! creator restrictions nor locked parse options) (shared by restrictForCreator() and
+    //! qore_program_holds_debugger_domain(); qore#9559, qore#8782); takes no lock (see its definition)
     DLLLOCAL static bool createsUnrestrictedPrograms(const QoreProgram* creator, bool sandboxed);
 
     DLLLOCAL static QoreParseOptions restrictForCreator(const QoreProgram* creator, const QoreParseOptions& po,
@@ -3333,6 +3363,10 @@ public:
         QoreParseOptions positive = QoreParseOptions::POSITIVE_OPTIONS;
         //! true if the Program locks its restrictions and does not get PO_NO_CHILD_PO_RESTRICTIONS
         bool lock = false;
+        //! true if the Program cannot get the options that make it hold the DEBUGGER domain (po_debugger_locked): it
+        //! is created in a lent call whose records are all debugger-only records, for a chain with a borrower that
+        //! does not hold the domain; without \a lock, its other options stay as they would be (qore#8782)
+        bool debugger_lock = false;
         //! true if positive options are narrowed by an active lent call or a resolution failure (qore#9559)
         bool restrict_positive = false;
         //! true if the calling code could not be resolved: the Program has every functional-domain restriction, and
@@ -6846,8 +6880,9 @@ public:
                 return -1;
             }
             std::lock_guard<std::mutex> po_guard(po_mutex);
-            refused = po_locked && (checkDisableParseOptions(current & ~po)
-                || checkSetParseOptions(po & ~current));
+            // (also the options that a Program locked for the DEBUGGER domain cannot set, qore#8782)
+            refused = (po_locked || po_debugger_locked.load(std::memory_order_relaxed))
+                && (checkDisableParseOptions(current & ~po) || checkSetParseOptions(po & ~current));
             if (!refused) {
                 //printd(5, "qore_program_private::replaceParseOptions() this: %p pgm: %p replacing po: %lld with po: %lld\n", this, pgm, pwo.parse_options, po);
                 // a change of the Program's own options, also during a parse with scoped options (see
@@ -8946,9 +8981,14 @@ public:
                 keep = pgm.priv->locked_restrictions & ~lockedMayDisable();
             }
         }
+        // nor does a Program locked for the DEBUGGER domain get the options that make it hold it (qore#8782)
+        QoreParseOptions drop;
+        if (pgm.priv->po_debugger_locked.load(std::memory_order_acquire)) {
+            drop = debuggerDomainOptions();
+        }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
-        pgm.priv->storeOwnParseOptions(withImplications(po | keep));
+        pgm.priv->storeOwnParseOptions(withImplications(po | keep) & ~drop);
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
         return rv;
@@ -10687,7 +10727,9 @@ DLLLOCAL int qore_dbg_system_threads_starting();
 
 //! Returns true if \a pgm holds the DEBUGGER domain (shared by lent-call checks and ProgramControl gating; qore#9559, qore#8782)
 /** Holds when \a pgm is non-null and either has \c PO_ALLOW_DEBUGGER or can create unrestricted Programs
-    (qore_program_private_base::createsUnrestrictedPrograms()).
+    (qore_program_private_base::createsUnrestrictedPrograms()).  Takes no lock: the options are read before the locks
+    of the Program, which are never cleared after its construction, so a true answer was true when the options were
+    read (qore#8782).
 */
 DLLLOCAL bool qore_program_holds_debugger_domain(const QoreProgram* pgm, bool sandboxed);
 

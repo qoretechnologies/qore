@@ -3332,29 +3332,50 @@ pgm.setTempDir(tmp);
     however, no import and no such child is made in any code of the thread, as the %Program that the call was lent
     from is not known (fails closed).
 
-    The debugger of a lent %Program that allows it (@ref PO_ALLOW_DEBUGGER) is decided for the borrower in such a call:
-    a function or a class of the \c DEBUGGER domain (such as @ref Qore::get_thread_vars() "get_thread_vars()",
+    The debugger of a lent %Program that allows it (@ref PO_ALLOW_DEBUGGER) is decided for the borrower in every call by
+    code that does not hold the \c DEBUGGER domain, not only in a call by code restricted from external information:
+    code holds the domain if its %Program allows the debugger or could create a %Program that allows it (a %Program that
+    is not restricted, not locked and not sandboxed, or that has @ref PO_NO_CHILD_PO_RESTRICTIONS).  A function or a
+    class of the \c DEBUGGER domain (such as @ref Qore::get_thread_vars() "get_thread_vars()",
     @ref Qore::ProgramControl "ProgramControl", @ref Qore::Breakpoint "Breakpoint" and
     @ref Qore::DebugProgram "DebugProgram") that the lent %Program's own code uses in the call raises
-    \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was made in)
-    allows the debugger too, as it would otherwise give the borrower the control of any %Program of the process; no
-    object of such a class, also of a subclass that a module declares (such as \c LineCoverage::Recorder), is created
-    in the call then, also by module code (also in a thread that it starts in the call), as the object would give the
-    borrower the debugger after the call.  The callbacks of a debugger that a call of a %Program that it debugs
-    triggers are not a part of the call: they act for the debugger.  A
-    closure or a call reference that the lent %Program's own code makes and gives to the borrower is the %Program's own
-    grant, which uses its debugger also after the call: a %Program that allows the debugger must not give such code to
+    \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was made in) holds
+    the domain too (a call made in such a call, also of another %Program, is decided for the first borrower, also in a
+    thread, a call reference or a %Program that it makes; code with no %Program of its own on the stack, such as the
+    thread of a module, counts as a borrower that does not hold it only while its thread carries restrictions, a sandbox
+    or such a call), as it would otherwise give the borrower the control of any %Program of the process; no object of
+    such a class, also of a subclass that a module declares (such as \c LineCoverage::Recorder), is created in the call
+    then, also by module code (also in a thread that it starts in the call), as the object would give the borrower the
+    debugger after the call, and a %Program created in the call gets neither @ref PO_ALLOW_DEBUGGER nor
+    @ref PO_NO_CHILD_PO_RESTRICTIONS, can never be given either of them, and the %Programs that it creates are locked
+    as those of a %Program with restrictions are (in a call whose borrowers may all read external information, the
+    call locks none of its other options, which only the restrictions of the calling code lock then; otherwise all of
+    them are locked).  For a borrower that may read external information (such as a %Program restricted only with
+    @ref PO_NO_PROCESS_CONTROL), the call decides only the debugger: the lent %Program answers the requests of
+    information as itself, and the imports, the children and the methods that give the code, the data or the control of
+    a %Program described here are not refused in its call (qore#8782).  The callbacks of a debugger that a call of a
+    %Program that it debugs triggers are not a part of the call: they act for the debugger.  A closure or a call
+    reference that the lent %Program's own code makes and gives to the borrower is the %Program's own grant, which uses
+    its debugger also after the call: a %Program that allows the debugger must not give such code to
     code that may not use it.  And no method or function that gives the code, the data or the control of a %Program
     (@ref Qore::ProgramControl::createEvalProgram() "ProgramControl::createEvalProgram()",
     @ref Qore::ProgramControl::getGlobalVariable() "getGlobalVariable()",
     @ref Qore::ProgramControl::getGlobalVars() "getGlobalVars()",
+    @ref Qore::ProgramControl::getDefine() "getDefine()",
+    @ref Qore::ProgramControl::getAllDefines() "getAllDefines()",
+    @ref Qore::ProgramControl::getSourceFileNames() "getSourceFileNames()",
+    @ref Qore::ProgramControl::getScriptDir() "getScriptDir()",
+    @ref Qore::ProgramControl::getScriptName() "getScriptName()",
+    @ref Qore::ProgramControl::getScriptPath() "getScriptPath()",
     @ref Qore::ProgramControl::setGlobalVarValue() "setGlobalVarValue()",
     @ref Qore::ProgramControl::getTopLevelLocalVars() "getTopLevelLocalVars()",
     @ref Qore::ProgramControl::cancelThread() "cancelThread()",
     @ref Qore::ProgramControl::assignBreakpoint() "assignBreakpoint()",
     @ref Qore::ProgramControl::deleteAllBreakpoints() "deleteAllBreakpoints()",
     @ref Qore::ProgramControl::getBreakpoints() "getBreakpoints()",
-    @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" with breakpoints,
+    @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" (also without breakpoints, as its result has
+    the statement's source label),
+    @ref Qore::ProgramControl::getSourceLabels() "getSourceLabels()",
     @ref Qore::Breakpoint::assignProgram() "Breakpoint::assignProgram()", the methods of a
     @ref Qore::DebugProgram "DebugProgram" that act on a %Program given to them
     (@ref Qore::DebugProgram::addProgram() "addProgram()", @ref Qore::DebugProgram::removeProgram() "removeProgram()",
@@ -3370,7 +3391,12 @@ pgm.setTempDir(tmp);
     @ref Qore::Program::getThreadVars() "Program::getThreadVars()" and
     @ref Qore::Program::setThreadVarValue() "Program::setThreadVarValue()") can be called in such a call, on any
     %Program, also for a borrower that allows the debugger and also by module code: it raises \c PROGRAM-ERROR
-    (qore#8782).
+    (qore#8782).  Every getter of @ref Qore::ProgramControl "ProgramControl" that returns a source label or a path is
+    refused so; the others, which give no value, code, label, path or control of a %Program, are not: the methods that
+    find statements take a label and only confirm a label that the caller already knows, and
+    @ref Qore::ProgramControl::getStepInTargets() "getStepInTargets()" and
+    @ref Qore::ProgramControl::findFunctionVariants() "findFunctionVariants()" return the names of calls and their
+    signatures (see @ref programcontrol_lent_calls "the lent calls of ProgramControl").
 
     @anchor sandbox_lent_program_callables
     A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference

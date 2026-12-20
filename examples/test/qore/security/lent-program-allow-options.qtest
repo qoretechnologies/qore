@@ -13,12 +13,17 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../LoaderWarnings.qm
 
 %exec-class LentProgramAllowOptionsTest
 
 #! Independent (and other) Programs created during a lent Program call must not take positive/allow
 #! parse options (PO_ALLOW_DEBUGGER, PO_ALLOW_INJECTION, ALLOW_OPAQUE_REFERENCES, etc.) from the lent
-#! host unless every borrower in the lent-call chain allows them (qore#9559)
+#! host unless every borrower in the lent-call chain allows them (qore#9559); a borrower that may read external
+#! information but does not hold the DEBUGGER domain gets a debugger-only record in a call of a host that allows the
+#! debugger, which decides only the host's debugger, also in the threads that the call starts and in nested calls,
+#! and the ProgramControl getters that return a source label or a path are refused in a lent call (qore#8782)
 class LentProgramAllowOptionsTest inherits QUnit::Test {
     private {
         const BaseOpts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
@@ -177,6 +182,432 @@ string sub has_dbg_define() { return 'no'; }
     };
 }
 ";
+
+        #! the module of the host Program of the debugger-only record cases (qore#8782): its code is not decided by the
+        #! DEBUGGER domain of a lent call, but its DEBUGGER objects are, and it gives the ProgramControl operations
+        const DbgOnlyModuleCode = "%modern
+%allow-debugger
+
+module LentDbgOnly8782 {
+    version = \"1.0\";
+    desc = \"test helper for qore#8782 debugger-only lent records\";
+    author = \"Qore\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace LentDbgOnly8782 {
+class ModDebug inherits DebugProgram {
+    nothing onAttach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    nothing onDetach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    nothing onStep(ProgramControl program, int block_statement_id, *int statement_id, *int breakpoint_id,
+        reference flow, reference run_state, reference run_to_statement_id) {}
+    nothing onFunctionEnter(ProgramControl program, int statement_id, reference run_state,
+        reference run_to_statement_id) {}
+    nothing onFunctionExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+        reference run_to_statement_id) {}
+    nothing onException(ProgramControl program, int statement_id, hash exception, reference dismiss,
+        reference run_state, reference run_to_statement_id) {}
+    nothing onExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+        reference run_to_statement_id) {}
+}
+
+string sub err(hash<ExceptionInfo> ex) {
+    return sprintf(\"%s%s\", ex.err, ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
+}
+
+#! makes a debugger of the module in the calling code's call
+public string sub makeDebugger() {
+    try {
+        ModDebug d();
+        return d.className();
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+#! makes a debugger of the module in a thread that the module code starts
+public string sub bgMakeDebugger() {
+    Queue q();
+    background q.push(makeDebugger());
+    return q.get();
+}
+
+#! calls a ProgramControl getter of the Program with the given ID
+public auto sub pcCall(int id, string method) {
+    try {
+        ProgramControl pc = ProgramControl::resolveProgramId(id);
+        switch (method) {
+            case \"getGlobalVars\": return pc.getGlobalVars();
+            case \"getDefine\": return pc.getDefine(\"LENT_DBG_8782\");
+            case \"getAllDefines\": return pc.getAllDefines();
+            case \"getSourceFileNames\": return pc.getSourceFileNames();
+            case \"getScriptDir\": return pc.getScriptDir();
+            case \"getScriptName\": return pc.getScriptName();
+            case \"getScriptPath\": return pc.getScriptPath();
+            case \"getSourceLabels\": return pc.getSourceLabels();
+            case \"getStatementIdInfo\": return pc.getStatementIdInfo(pc.getStatementIds()[0]);
+        }
+        throw \"UNKNOWN-METHOD\", method;
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+#! makes a Program that allows the debugger: a Program that module code created (qore#8703)
+public Program sub makeModProgram(string code) {
+    Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+    p.parse(code, \"mod_created\");
+    return p;
+}
+}
+";
+
+        #! a module that the test's own (trusted) Program loads: its code starts threads of its own (qore#8782)
+        const ModThreadModuleCode = "%modern
+
+module LentModThread8782 {
+    version = \"1.0\";
+    desc = \"test helper for qore#8782 module threads in lent calls\";
+    author = \"Qore\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace LentModThread8782 {
+#! calls the given function of the given Program in a thread that the module code starts
+public auto sub bgCallHost(Program h, string f) {
+    Queue q();
+    background (sub () {
+        try {
+            q.push(h.callFunction(f));
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    })();
+    return q.get();
+}
+
+#! calls the given function of the given Program from module code
+public auto sub fgCallHost(Program h, string f) {
+    return h.callFunction(f);
+}
+
+#! calls the given code with the given arguments in a thread that the module code starts
+public auto sub bgCallRef(code c, Program h, string f) {
+    Queue q();
+    background (sub () {
+        try {
+            q.push(c(h, f));
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    })();
+    return q.get();
+}
+}
+";
+
+        #! the code of a host restricted from external information that allows the debugger and calls another host
+        const NestedOnlyCode = "%modern
+auto sub nested(Program h2, string f, *softlist<auto> args) {
+    return h2.callFunctionArgs(f, args);
+}
+
+#! gives another host a closure of its own code, which that host runs in a thread that it starts
+auto sub via_thread_host(Program t2, Program t, string f) {
+    return t2.callFunction(\"run_in_thread\", auto sub () { return t.callFunction(f); });
+}
+";
+
+        #! the code of a host that runs code that it is given in a thread that it starts
+        const RunInThreadCode = "%modern
+auto sub run_in_thread(code c) {
+    Queue q();
+    background q.push(c());
+    return q.get();
+}
+";
+
+        #! the code of a tenant host: restricted from external information, with a temporary directory of its own
+        const TenantHostCode = "%modern
+string sub err(hash<ExceptionInfo> ex) {
+    return sprintf(\"%s%s\", ex.err, ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
+}
+
+string sub own_thread_vars() {
+    try {
+        return get_thread_vars().type();
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+string sub bg_thread_vars() {
+    Queue q();
+    background q.push(own_thread_vars());
+    return q.get();
+}
+";
+
+        #! the code of a Program that module code creates (see makeModProgram()), which allows the debugger
+        const ModCreatedCode = "%modern
+class ModObj {
+    bool mayRead() {
+        return SandboxManager::callerMayReadExternalInfo();
+    }
+}
+
+ModObj sub make_obj() {
+    return new ModObj();
+}
+
+auto sub run_closure(code c, auto arg) {
+    return c(arg);
+}
+";
+
+        #! the script of the child processes that check a borrower that is only locked or only sandboxed, in a
+        #! process where no Program has a restricting option (qore#8782); its argument is the kind of borrower
+        const DebuggerLackChildScript = "%modern
+%no-child-restrictions
+%allow-debugger
+
+const HostCode = '%modern
+string sub own_thread_vars() {
+    try {
+        return get_thread_vars().type();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+';
+
+const BorrowerCode = '%modern
+auto sub call_host(Program h, string f) {
+    return h.callFunction(f);
+}
+';
+
+# independent, so that it is not locked: only the borrower of each kind may set the process's mark
+Program h(PO_NEW_STYLE | PO_ALLOW_DEBUGGER, True);
+h.parse(HostCode, 'host');
+# a borrower that holds the DEBUGGER domain: the host's debugger works in the process
+Program u(PO_NEW_STYLE, True);
+u.parse(BorrowerCode, 'unrestricted');
+printf(\"unrestricted: %s\\n\", u.callFunction('call_host', h, 'own_thread_vars'));
+# a child that is not independent: the root has %no-child-restrictions, so the child is locked with its own options,
+# and does not allow the debugger
+Program b(PO_NEW_STYLE, ARGV[0] != 'child');
+if (ARGV[0] == 'locked') {
+    b.lockOptions();
+} else if (ARGV[0] == 'sandboxed') {
+    b.setSandboxManager(new SandboxManager());
+}
+b.parse(BorrowerCode, ARGV[0]);
+printf(\"%s: %s\\n\", ARGV[0], b.callFunction('call_host', h, 'own_thread_vars'));
+";
+
+        #! the code of the host Program of the debugger-only record cases (after its module path and %requires)
+        const DbgHostBody = "
+class HostDebug inherits DebugProgram {
+    nothing onAttach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    nothing onDetach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+    nothing onStep(ProgramControl program, int block_statement_id, *int statement_id, *int breakpoint_id,
+        reference flow, reference run_state, reference run_to_statement_id) {}
+    nothing onFunctionEnter(ProgramControl program, int statement_id, reference run_state,
+        reference run_to_statement_id) {}
+    nothing onFunctionExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+        reference run_to_statement_id) {}
+    nothing onException(ProgramControl program, int statement_id, hash exception, reference dismiss,
+        reference run_state, reference run_to_statement_id) {}
+    nothing onExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+        reference run_to_statement_id) {}
+}
+
+string sub err(hash<ExceptionInfo> ex) {
+    return sprintf(\"%s%s\", ex.err, ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");
+}
+
+string sub own_thread_vars() {
+    try {
+        return get_thread_vars().type();
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+string sub own_debug_program() {
+    try {
+        HostDebug d();
+        return d.className();
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+string sub bg_thread_vars() {
+    Queue q();
+    background q.push(own_thread_vars());
+    return q.get();
+}
+
+string sub bg_debug_program() {
+    Queue q();
+    background q.push(own_debug_program());
+    return q.get();
+}
+
+string sub mod_debugger() {
+    return LentDbgOnly8782::makeDebugger();
+}
+
+string sub mod_bg_debugger() {
+    return LentDbgOnly8782::bgMakeDebugger();
+}
+
+auto sub pc_call(int id, string method) {
+    return LentDbgOnly8782::pcCall(id, method);
+}
+
+Program sub make_prog(int opts) {
+    return new Program(opts, True);
+}
+
+hash<auto> sub ext_info() {
+    return {
+        \"may_read\": SandboxManager::callerMayReadExternalInfo(),
+        \"hostname\": gethostname(),
+    };
+}
+
+auto sub nested(Program h2, string f, *softlist<auto> args) {
+    return h2.callFunctionArgs(f, args);
+}
+
+#! gives another host a closure of its own code that calls a host, which that host runs in a thread that it starts
+auto sub via_thread_host(Program t2, Program t, string f) {
+    return t2.callFunction(\"run_in_thread\", auto sub () { return t.callFunction(f); });
+}
+
+#! gives another host a closure of its own code that calls a debugger builtin, which that host runs in a thread
+auto sub via_thread_own(Program t2) {
+    return t2.callFunction(\"run_in_thread\", auto sub () { return own_thread_vars(); });
+}
+
+#! returns a call reference to its own debugger builtin that a closure of its own code makes in another host's thread
+code sub via_thread_ref(Program t2) {
+    return t2.callFunction(\"run_in_thread\", auto sub () { return get_call_reference(\"own_thread_vars\"); });
+}
+
+#! returns a call reference to its function that creates Programs, which a closure of its own code makes in another
+#! host's thread
+code sub via_thread_make_ref(Program t2) {
+    return t2.callFunction(\"run_in_thread\", auto sub () { return get_call_reference(\"make_prog\"); });
+}
+
+#! returns a Program that a closure of its own code creates in another host's thread
+Program sub via_thread_make(Program t2, int opts) {
+    return t2.callFunction(\"run_in_thread\", auto sub () { return make_prog(opts); });
+}
+
+code sub nested_ref(Program h2, string f) {
+    return h2.getCallReference(f);
+}
+
+Program sub bg_make_prog(int opts) {
+    Queue q();
+    background q.push(make_prog(opts));
+    return q.get();
+}
+
+Program sub mod_make_prog(string code) {
+    return LentDbgOnly8782::makeModProgram(code);
+}
+
+#! a poll operation whose step runs on a worker of the async I/O controller
+class DbgOp inherits AbstractPollOperation {
+    public {
+        *string seen;
+        bool done = False;
+    }
+    string getGoal() { return \"done\"; }
+    string getState() { return done ? \"done\" : \"started\"; }
+    bool goalReached() { return done; }
+    *hash<SocketPollInfo> continuePoll() {
+        seen = own_thread_vars();
+        done = True;
+    }
+}
+
+string sub async_thread_vars() {
+    Socket s();
+    DbgOp o();
+    *Queue q = AsyncIoController::submit(<SocketPollOperationInfo>{\"sock\": s, \"spop\": o,
+        \"owner\": \"lent-dbg-8782\"});
+    if (q) {
+        q.get(30s);
+    }
+    return o.seen ?? \"not run\";
+}
+
+bool sub bg_may_read() {
+    Queue q();
+    background q.push(SandboxManager::callerMayReadExternalInfo());
+    return q.get();
+}
+";
+
+        #! the code of the borrowers of the debugger-only record cases
+        const DbgBorrowerCode = "%modern
+auto sub call_host(Program h, string f, *softlist<auto> args) {
+    return h.callFunctionArgs(f, args);
+}
+
+code sub get_ref(Program h, string f) {
+    return h.getCallReference(f);
+}
+
+auto sub call_ref(code c, *softlist<auto> args) {
+    return call_function_args(c, args);
+}
+
+code sub obj_closure() {
+    return auto sub (auto o) {
+        return o.mayRead();
+    };
+}
+";
+
+        #! the code that a Program created in a debugger-only call runs, after DbgBorrowerCode: it creates Programs
+        const CreatedProgramCode = "
+ParseOptions sub grandchild(int opts, bool independent) {
+    Program p(opts, independent);
+    return p.getFullParseOptions();
+}
+";
+
+        #! the error that a refused DEBUGGER operation gives
+        const DebuggerRefused = "INVALID-FUNCTION-ACCESS (DEBUGGER)";
+
+        #! the value of the define of the target of the ProgramControl getters
+        const DbgDefineValue = "dbg-8782";
+
+        #! the script path of the target of the ProgramControl getters
+        const DbgScriptPath = "/lent-dbg-8782/target.q";
+    }
+
+    private {
+        #! the directory of the module of the debugger-only record cases
+        *TmpDir dbg_mod_dir;
+        #! the host Program of the debugger-only record cases, which allows the debugger
+        *Program dbg_host;
+        #! a second such host Program, for nested lent calls
+        *Program dbg_host2;
+        #! the Program whose ProgramControl getters are called in the debugger-only record cases
+        *Program dbg_target;
+        #! true once the module whose code starts threads has been loaded by the test's own Program
+        bool dbg_mod_thread_loaded;
     }
 
     constructor() : QUnit::Test("LentProgramAllowOptionsTest", "1.0", \ARGV) {
@@ -202,6 +633,32 @@ string sub has_dbg_define() { return 'no'; }
             \testFailClosedRecord());
         addTestCase("non-lent Program creation and Option C handouts keep normal behavior",
             \testNonLentAndHandouts());
+        addTestCase("a borrower that may read external information but lacks the DEBUGGER domain is refused the "
+            "host's debugger in a lent call (debugger-only record, qore#8782 S1)", \testDebuggerOnlyRecord());
+        addTestCase("a lent call with a debugger-only record answers information as the host (qore#8782)",
+            \testDebuggerOnlyInformation());
+        addTestCase("a borrower that holds the DEBUGGER domain keeps the host's debugger (no record, qore#8782)",
+            \testDebuggerDomainBorrowerNoRecord());
+        addTestCase("threads started in a lent call carry the debugger-only record (qore#8782)",
+            \testDebuggerOnlyThreads());
+        addTestCase("ProgramControl::getDefine(), getAllDefines() and the getters of source labels and paths are "
+            "refused in a lent call (qore#8782 S2)", \testProgramControlGettersInLentCall());
+        addTestCase("a nested lent call is decided for the first borrower, also in what it carries (qore#8782)",
+            \testDebuggerOnlyNested());
+        addTestCase("a sandboxed borrower is refused the host's debugger in a lent call (qore#8782)",
+            \testDebuggerOnlySandboxed());
+        addTestCase("a borrower that is only locked or only sandboxed is refused the host's debugger in a process "
+            "with no restricting option (qore#8782)", \testDebuggerLackWithoutRestrictions());
+        addTestCase("module threads: trusted ones keep the host's debugger, ones started by restricted code do not "
+            "(qore#8782)", \testDebuggerModuleThreads());
+        addTestCase("the entry of a module-created Program makes its record under a debugger-only record (qore#8782)",
+            \testModuleCreatedEntryUnderDebuggerOnly());
+        addTestCase("a chain with a borrower that lacks the DEBUGGER domain is carried past an information record "
+            "(qore#8782)", \testDebuggerOnlyMixedChain());
+        addTestCase("a Program created in a debugger-only call cannot regain the DEBUGGER domain, and only that is "
+            "locked (qore#8782)", \testDebuggerOnlyCreatedProgram());
+        addTestCase("a tenant host that allows the debugger is decided for a restricted borrower (qore#8782)",
+            \testDebuggerTenantHost());
         set_return_value(main());
     }
 
@@ -585,5 +1042,524 @@ hash<auto> sub make_own(int req) {
         # Option C: host's own handout closure works in a lent call
         Program p = makeBorrower(new ParseOptions(), True);
         assertEq("handout-ok", p.callFunction("test_handout", h), "Option C handout closure works");
+    }
+
+    #! returns a host Program of the debugger-only record cases: it allows the debugger and injection, and loads a
+    #! module of its own
+    private Program makeDbgHost(string label) {
+        if (!dbg_mod_dir) {
+            dbg_mod_dir = new TmpDir("lent-dbg-only-8782-");
+            File f();
+            f.open2(dbg_mod_dir.path + "/LentDbgOnly8782.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(DbgOnlyModuleCode);
+        }
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        ParseOptions po = (new ParseOptions(BaseOpts)).merge(dbg_inj);
+        Program h(po);
+        h.disableParseOptions(ParseOptions::positiveOptions().mask(dbg_inj.invert()));
+        h.parse(sprintf("%%modern\n%%append-module-path %s\n%%requires LentDbgOnly8782\n", dbg_mod_dir.path)
+            + DbgHostBody, label);
+        return h;
+    }
+
+    #! returns the host Program of the debugger-only record cases
+    private Program getDbgHost() {
+        if (!dbg_host) {
+            dbg_host = makeDbgHost("dbg_host");
+        }
+        return dbg_host;
+    }
+
+    #! returns the second host Program of the debugger-only record cases, which the first one calls
+    private Program getDbgHost2() {
+        if (!dbg_host2) {
+            dbg_host2 = makeDbgHost("dbg_host2");
+        }
+        return dbg_host2;
+    }
+
+    #! returns the ID of the Program whose ProgramControl getters the debugger-only record cases call
+    private int getDbgTargetId() {
+        if (!dbg_target) {
+            Program t(BaseOpts);
+            t.disableParseOptions(ParseOptions::positiveOptions());
+            t.define("LENT_DBG_8782", DbgDefineValue);
+            t.setScriptPath(DbgScriptPath);
+            t.parse(TargetCode, "target");
+            t.run();
+            dbg_target = t;
+        }
+        return dbg_target.getProgramId();
+    }
+
+    #! returns a borrower Program with the given options, without positive options
+    private Program makeDbgBorrower(int opts, bool lock, string label, *bool sandboxed) {
+        Program b(opts, True);
+        b.disableParseOptions(ParseOptions::positiveOptions());
+        if (lock) {
+            b.lockOptions();
+        }
+        if (sandboxed) {
+            b.setSandboxManager(new SandboxManager());
+        }
+        b.parse(DbgBorrowerCode, label);
+        return b;
+    }
+
+    #! returns the borrowers that may read external information but do not hold the DEBUGGER domain
+    /** Neither has PO_ALLOW_DEBUGGER, and createsUnrestrictedPrograms() is false for both: one is restricted from
+        process control only, the other is locked
+    */
+    private hash<string, Program> makeDebuggerlessBorrowers() {
+        hash<string, Program> rv;
+        rv."no-process-control" = makeDbgBorrower(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL, False, "no_process_control");
+        rv.locked = makeDbgBorrower(BaseOpts, True, "locked");
+        return rv;
+    }
+
+    testDebuggerOnlyRecord() {
+        Program h = getDbgHost();
+        foreach hash<auto> i in (makeDebuggerlessBorrowers().pairIterator()) {
+            string label = sprintf("debugger-only %s", i.key);
+            Program b = i.value;
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "own_thread_vars"),
+                label + ": a debugger builtin of the host's own code is refused");
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "own_debug_program"),
+                label + ": a DebugProgram made by the host's own code is refused");
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "mod_debugger"),
+                label + ": a DebugProgram made by module code in the call is refused");
+            # a reference that the host's Program object gives the borrower carries the record, also when trusted code
+            # calls it after the call
+            code ref = b.callFunction("get_ref", h, "own_thread_vars");
+            assertEq(DebuggerRefused, ref(),
+                label + ": a debugger builtin through a reference from Program::getCallReference() is refused");
+            # the host's code calls another host that allows the debugger: the nested call is a part of the call
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "nested", (getDbgHost2(), "own_thread_vars")),
+                label + ": a debugger builtin of another host's code in a nested lent call is refused");
+            Program x = b.callFunction("call_host", h, "make_prog", PO_NEW_STYLE | PO_ALLOW_DEBUGGER
+                | PO_ALLOW_INJECTION);
+            ParseOptions got = x.getFullParseOptions();
+            assertFalse(got.hasAny(PO_ALLOW_DEBUGGER),
+                label + ": a Program created in the call does not get PO_ALLOW_DEBUGGER");
+            assertTrue(got.hasAny(PO_ALLOW_INJECTION),
+                label + ": a debugger-only record decides only PO_ALLOW_DEBUGGER");
+            assertFalse(got.hasAny(PO_NO_EXTERNAL_INFO),
+                label + ": a debugger-only record does not restrict external information");
+            assertThrows("OPTIONS-LOCKED", sub () {
+                x.setParseOptions(PO_ALLOW_DEBUGGER);
+            }, NOTHING, label + ": a Program created in the call cannot be given PO_ALLOW_DEBUGGER");
+        }
+    }
+
+    #! also a regression guard: what it checks holds on the code before qore#8782's debugger-only records (1a7e3fdb3d)
+    testDebuggerOnlyInformation() {
+        Program h = getDbgHost();
+        int id = getDbgTargetId();
+        string hostname = gethostname();
+        foreach hash<auto> i in (makeDebuggerlessBorrowers().pairIterator()) {
+            string label = sprintf("debugger-only %s", i.key);
+            Program b = i.value;
+            hash<auto> info = b.callFunction("call_host", h, "ext_info");
+            assertTrue(info.may_read, label + ": the host's code may read external information in the call");
+            assertEq(hostname, info.hostname, label + ": gethostname() answers for the host in the call");
+            # the ProgramControl operations that a call for a borrower restricted from external information refuses
+            # are not refused in a call with a debugger-only record (module code, which the DEBUGGER domain of the
+            # call does not decide, makes them)
+            auto gv = b.callFunction("call_host", h, "pc_call", (id, "getGlobalVars"));
+            assertEq("hash", gv.type(), sprintf("%s: getGlobalVars() works in the call: %y", label, gv));
+            assertEq(DbgDefineValue, b.callFunction("call_host", h, "pc_call", (id, "getDefine")),
+                label + ": getDefine() works in the call");
+            auto defs = b.callFunction("call_host", h, "pc_call", (id, "getAllDefines"));
+            assertEq("hash", defs.type(), sprintf("%s: getAllDefines() works in the call: %y", label, defs));
+            assertEq(DbgDefineValue, defs.typeCode() == NT_HASH ? defs.LENT_DBG_8782 : NOTHING,
+                label + ": getAllDefines() gives the define");
+            auto files = b.callFunction("call_host", h, "pc_call", (id, "getSourceFileNames"));
+            assertEq("hash", files.type(), sprintf("%s: getSourceFileNames() works in the call: %y", label, files));
+            assertEq(DbgScriptPath, b.callFunction("call_host", h, "pc_call", (id, "getScriptPath")),
+                label + ": getScriptPath() works in the call");
+        }
+    }
+
+    testDebuggerDomainBorrowerNoRecord() {
+        Program h = getDbgHost();
+        # a trusted Program that is not restricted, not locked and not sandboxed: without PO_ALLOW_DEBUGGER, it holds
+        # the DEBUGGER domain, as it could create a Program that allows the debugger
+        Program u = makeDbgBorrower(BaseOpts, False, "unrestricted");
+        assertFalse(u.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "the borrower has no PO_ALLOW_DEBUGGER");
+        assertEq("hash", u.callFunction("call_host", h, "own_thread_vars"),
+            "a debugger builtin of the host's own code is not refused");
+        assertEq("HostDebug", u.callFunction("call_host", h, "own_debug_program"),
+            "a DebugProgram made by the host's own code is not refused");
+        assertEq("ModDebug", u.callFunction("call_host", h, "mod_debugger"),
+            "a DebugProgram made by module code in the call is not refused");
+        assertEq("hash", u.callFunction("call_host", h, "nested", (getDbgHost2(), "own_thread_vars")),
+            "a debugger builtin of another host's code in a nested lent call is not refused");
+        code ref = u.callFunction("get_ref", h, "own_thread_vars");
+        assertEq("hash", ref(), "a reference from Program::getCallReference() carries no record");
+        assertEq("hash", u.callFunction("call_host", h, "bg_thread_vars"),
+            "a debugger builtin in a thread started in the call is not refused");
+        assertEq("hash", u.callFunction("call_host", h, "async_thread_vars"),
+            "a debugger builtin in an async I/O step started in the call is not refused");
+        assertEq("hash", u.callFunction("call_host", h, "nested", (getDbgHost2(), "bg_thread_vars")),
+            "a debugger builtin in a thread started in a nested lent call is not refused");
+        Program x = u.callFunction("call_host", h, "make_prog", PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        assertTrue(x.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+            "a Program created in the call keeps PO_ALLOW_DEBUGGER");
+    }
+
+    testDebuggerOnlyThreads() {
+        Program h = getDbgHost();
+        foreach hash<auto> i in (makeDebuggerlessBorrowers().pairIterator()) {
+            string label = sprintf("debugger-only %s", i.key);
+            Program b = i.value;
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "bg_thread_vars"),
+                label + ": a debugger builtin in a thread that the host's code starts in the call is refused");
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "bg_debug_program"),
+                label + ": a DebugProgram made in a thread that the host's code starts in the call is refused");
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "mod_bg_debugger"),
+                label + ": a DebugProgram made in a thread that module code starts in the call is refused");
+            assertTrue(b.callFunction("call_host", h, "bg_may_read"),
+                label + ": a thread started in the call may read external information");
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "async_thread_vars"),
+                label + ": a debugger builtin in an async I/O step started in the call is refused");
+        }
+    }
+
+    testProgramControlGettersInLentCall() {
+        Program h = getDbgHost();
+        int id = getDbgTargetId();
+        # outside of a lent call, the getters work
+        assertEq(DbgDefineValue, h.callFunction("pc_call", id, "getDefine"), "getDefine() outside of a lent call");
+        hash<auto> defs = h.callFunction("pc_call", id, "getAllDefines");
+        assertEq(DbgDefineValue, defs.LENT_DBG_8782, "getAllDefines() outside of a lent call");
+        assertEq("hash", h.callFunction("pc_call", id, "getSourceFileNames").type(),
+            "getSourceFileNames() outside of a lent call");
+        assertEq("/lent-dbg-8782/", h.callFunction("pc_call", id, "getScriptDir"),
+            "getScriptDir() outside of a lent call");
+        assertEq("target.q", h.callFunction("pc_call", id, "getScriptName"),
+            "getScriptName() outside of a lent call");
+        assertEq(DbgScriptPath, h.callFunction("pc_call", id, "getScriptPath"),
+            "getScriptPath() outside of a lent call");
+        assertEq("hash", h.callFunction("pc_call", id, "getSourceLabels").type(),
+            "getSourceLabels() outside of a lent call");
+        auto info = h.callFunction("pc_call", id, "getStatementIdInfo");
+        assertEq("target", info.typeCode() == NT_HASH ? info.file : info,
+            "getStatementIdInfo() outside of a lent call gives the statement's label");
+        # in a call for a borrower restricted from external information, they are refused as getGlobalVars() is
+        Program r = makeDbgBorrower(BaseOpts | PO_NO_EXTERNAL_INFO, False, "restricted");
+        foreach string m in (("getGlobalVars", "getDefine", "getAllDefines", "getSourceFileNames", "getScriptDir",
+                "getScriptName", "getScriptPath", "getSourceLabels", "getStatementIdInfo")) {
+            assertEq("PROGRAM-ERROR", r.callFunction("call_host", h, "pc_call", (id, m)),
+                sprintf("ProgramControl::%s() is refused in the lent call", m));
+        }
+    }
+
+    testDebuggerOnlyNested() {
+        Program h = getDbgHost();
+        Program h2 = getDbgHost2();
+        foreach hash<auto> i in (makeDebuggerlessBorrowers().pairIterator()) {
+            string label = sprintf("nested debugger-only %s", i.key);
+            Program b = i.value;
+            # the borrower calls h, whose code calls h2, which holds the domain: what the inner call carries names
+            # the first borrower, not h
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "nested", (h2, "bg_thread_vars")),
+                label + ": a debugger builtin in a thread started in the nested call is refused");
+            assertEq(DebuggerRefused, b.callFunction("call_host", h, "nested", (h2, "bg_debug_program")),
+                label + ": a DebugProgram made in a thread started in the nested call is refused");
+            code ref = b.callFunction("call_host", h, "nested_ref", (h2, "own_thread_vars"));
+            assertEq(DebuggerRefused, ref(),
+                label + ": a reference that the nested call makes, called later by trusted code, is refused");
+            Program x = b.callFunction("call_host", h, "nested", (h2, "bg_make_prog", PO_NEW_STYLE
+                | PO_ALLOW_DEBUGGER));
+            assertFalse(x.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+                label + ": a Program created in a thread started in the nested call does not get PO_ALLOW_DEBUGGER");
+        }
+    }
+
+    testDebuggerOnlySandboxed() {
+        Program h = getDbgHost();
+        Program b = makeDbgBorrower(BaseOpts, False, "sandboxed", True);
+        assertEq(DebuggerRefused, b.callFunction("call_host", h, "own_thread_vars"),
+            "sandboxed: a debugger builtin of the host's own code is refused");
+        assertEq(DebuggerRefused, b.callFunction("call_host", h, "own_debug_program"),
+            "sandboxed: a DebugProgram made by the host's own code is refused");
+        assertEq(DebuggerRefused, b.callFunction("call_host", h, "mod_debugger"),
+            "sandboxed: a DebugProgram made by module code in the call is refused");
+        assertEq(DebuggerRefused, b.callFunction("call_host", h, "bg_thread_vars"),
+            "sandboxed: a debugger builtin in a thread started in the call is refused");
+        Program x = b.callFunction("call_host", h, "make_prog", PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        assertFalse(x.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+            "sandboxed: a Program created in the call does not get PO_ALLOW_DEBUGGER");
+    }
+
+    testDebuggerLackWithoutRestrictions() {
+        TmpDir dir("lent-dbg-lack-8782-");
+        string script = dir.path + "/debugger-lack-child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(DebuggerLackChildScript);
+        f.close();
+        string cmd = sprintf("%s %s %s", quote(TestInterpreter::qore_interpreter()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), quote(script));
+        foreach string kind in (("locked", "sandboxed", "child")) {
+            # stderr apart from stdout: only an error line that is not a warning of the module loader fails the run
+            string err_path = sprintf("%s/%s.err", dir.path, kind);
+            int rc;
+            string out = backquote(sprintf("%s %s 2>%s", cmd, kind, quote(err_path)), \rc);
+            string err = LoaderWarnings::split_loader_warnings(ReadOnlyFile::readTextFile(err_path) ?? "").text;
+            assertEq(0, rc, sprintf("%s: the child process succeeds: %s%s", kind, out, err));
+            assertEq("", err, kind + ": the child process reports no error");
+            assertEq(sprintf("unrestricted: hash\n%s: INVALID-FUNCTION-ACCESS\n", kind), out,
+                kind + ": the borrower is refused the host's debugger with no restricting option in the process");
+        }
+    }
+
+    testDebuggerModuleThreads() {
+        Program h = getDbgHost();
+        # the test's own Program, which holds the DEBUGGER domain, loads the module after restricted Programs exist
+        if (!dbg_mod_thread_loaded) {
+            File f();
+            f.open2(dbg_mod_dir.path + "/LentModThread8782.qm", O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(ModThreadModuleCode);
+            f.close();
+            load_module(dbg_mod_dir.path + "/LentModThread8782.qm");
+            dbg_mod_thread_loaded = True;
+        }
+        Program r = makeDbgBorrower(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL, False, "mod_thread_restricted");
+        code bg = get_call_reference("LentModThread8782::bgCallHost");
+        # a thread of the module that trusted code calls runs for trusted code
+        assertEq("hash", bg(h, "own_thread_vars"),
+            "a debugger builtin in a call of the host from a thread of trusted module code is not refused");
+        # a reference that trusted code made runs for trusted code, whoever calls it: the thread that the module
+        # starts in it keeps the host's debugger (the trusted code gave the borrower what the reference does)
+        assertEq("hash", r.callFunction("call_ref", bg, (h, "own_thread_vars")),
+            "a reference made by trusted code to the module function runs for trusted code");
+        # a thread that the module code starts for restricted code carries its restrictions: the borrower loads the
+        # module and makes the reference in its own Program
+        r.loadModule("LentModThread8782");
+        code rbg = r.callFunction("get_call_reference", "LentModThread8782::bgCallHost");
+        assertEq(DebuggerRefused, r.callFunction("call_ref", rbg, (h, "own_thread_vars")),
+            "a debugger builtin in a call of the host from a module thread started by restricted code is refused");
+        # a borrower that is only locked carries no restriction to the module's thread: the thread carries that it
+        # acts for a borrower that does not hold the DEBUGGER domain
+        Program l = makeDebuggerlessBorrowers().locked;
+        l.loadModule("LentModThread8782");
+        code lbg = l.callFunction("get_call_reference", "LentModThread8782::bgCallHost");
+        assertEq(DebuggerRefused, l.callFunction("call_ref", lbg, (h, "own_thread_vars")),
+            "a debugger builtin in a call of the host from a module thread started by a locked borrower is refused");
+        # a call reference that trusted code made runs for trusted code, also in such a thread: its code calls the host
+        # through module code, from a thread that carries that it acts for the locked borrower
+        code tref = auto sub (Program th, string f) {
+            code fg = get_call_reference("LentModThread8782::fgCallHost");
+            return fg(th, f);
+        };
+        code lbr = l.callFunction("get_call_reference", "LentModThread8782::bgCallRef");
+        assertEq("hash", l.callFunction("call_ref", lbr, (tref, h, "own_thread_vars")),
+            "a reference made by trusted code keeps the host's debugger in a module thread started by a locked "
+            "borrower");
+        # a reference that the borrower made does not
+        code lref = l.callFunction("get_call_reference", "LentModThread8782::fgCallHost");
+        assertEq(DebuggerRefused, l.callFunction("call_ref", lbr, (lref, h, "own_thread_vars")),
+            "a reference made by the locked borrower in a module thread that it started is refused");
+    }
+
+    testDebuggerOnlyMixedChain() {
+        Program h = getDbgHost();
+        Program h2 = getDbgHost2();
+        # a host restricted from external information that allows the debugger: the borrower of the call that it
+        # makes (an information record) holds the DEBUGGER domain, but the chain that it was called in does not
+        Program rh(BaseOpts | PO_NO_EXTERNAL_INFO | PO_ALLOW_DEBUGGER);
+        rh.disableParseOptions(ParseOptions::positiveOptions().mask((new ParseOptions(PO_ALLOW_DEBUGGER)).invert()));
+        rh.parse(NestedOnlyCode, "restricted_debug_host");
+        assertTrue(rh.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "the restricted host allows the debugger");
+        # a tenant host (restricted from external information, with a temporary directory of its own) that allows
+        # the debugger, called by the restricted host's code in a debugger-only call of the restricted host
+        TmpDir tmp("lent-dbg-mixed-tenant-8782-");
+        Program t(BaseOpts | PO_NO_EXTERNAL_INFO | PO_ALLOW_DEBUGGER);
+        t.disableParseOptions(ParseOptions::positiveOptions().mask((new ParseOptions(PO_ALLOW_DEBUGGER)).invert()));
+        t.setTempDir(tmp.path);
+        t.parse(TenantHostCode, "mixed_tenant_host");
+        Program t2(BaseOpts);
+        t2.parse(RunInThreadCode, "run_in_thread_host");
+        assertEq("hash", rh.callFunction("via_thread_host", t2, t, "own_thread_vars"),
+            "the restricted host's closure in another host's thread gets the tenant host's debugger for trusted code");
+        assertEq("hash", h.callFunction("via_thread_own", t2),
+            "a debug host's own debugger builtin in its closure in another host's thread works for trusted code");
+        assertEq("hash", h.callFunction("via_thread_host", t2, h2, "own_thread_vars"),
+            "a debug host's closure in another host's thread gets another host's debugger for trusted code");
+        assertEq("hash", h.callFunction("via_thread_host", t2, h, "bg_thread_vars"),
+            "a thread that a debug host's closure starts in another host's thread keeps the debugger for trusted code");
+        code tref = h.callFunction("via_thread_ref", t2);
+        assertEq("hash", tref(), "a call reference made by a debug host's closure in another host's thread keeps the "
+            "debugger for trusted code");
+        Program tx = h.callFunction("via_thread_make", t2, PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        assertTrue(tx.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "a Program created by a debug host's closure "
+            "in another host's thread gets PO_ALLOW_DEBUGGER for trusted code");
+        code tmref = h.callFunction("via_thread_make_ref", t2);
+        Program trx = tmref(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        assertTrue(trx.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "a Program created through such a call "
+            "reference gets PO_ALLOW_DEBUGGER for trusted code");
+        assertEq("hash", rh.callFunction("nested", t, "own_thread_vars"),
+            "the restricted host's own code gets the tenant host's debugger for trusted code");
+        foreach hash<auto> i in (makeDebuggerlessBorrowers().pairIterator()) {
+            string label = sprintf("mixed chain %s", i.key);
+            Program d = i.value;
+            # d -> h (debugger-only record) -> rh (debugger-only record for d) -> h2 (information record for rh)
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "nested", (rh, "nested", (h2, "own_thread_vars"))),
+                label + ": a debugger builtin in the innermost call is refused");
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "nested", (rh, "nested", (h2, "bg_thread_vars"))),
+                label + ": a debugger builtin in a thread started in the innermost call is refused");
+            # d -> rh (debugger-only record for d) -> t (tenant host, decided for d, the borrower of the outer call)
+            assertEq(DebuggerRefused, d.callFunction("call_host", rh, "nested", (t, "own_thread_vars")),
+                label + ": a debugger builtin of a tenant host called in a debugger-only call is refused");
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "nested", (rh, "nested", (t, "own_thread_vars"))),
+                label + ": a debugger builtin of a tenant host deep in a chain without the domain is refused");
+            # d -> rh (debugger-only record for d) -> t2 (information record for rh), whose thread runs rh's closure,
+            # which calls the tenant host and h: rh's code runs for d's chain there
+            assertEq(DebuggerRefused, d.callFunction("call_host", rh, "via_thread_host", (t2, t, "own_thread_vars")),
+                label + ": a tenant host called by a host's closure in a thread of the chain is refused");
+            assertEq(DebuggerRefused, d.callFunction("call_host", rh, "via_thread_host", (t2, h, "own_thread_vars")),
+                label + ": a host called by a host's closure in a thread of the chain is refused");
+            # d -> h (debugger-only record for d) -> t2 (debugger-only record for d), whose thread runs h's closure:
+            # h was a target of the chain, which the thread does not know (it carries the innermost record only)
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "via_thread_host", (t2, h2, "own_thread_vars")),
+                label + ": a host called by a debug host's closure in a thread of the chain is refused");
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "via_thread_own", t2),
+                label + ": a debug host's own debugger builtin in its closure in a thread of the chain is refused");
+            # work that the host's own code hands on again from that thread runs for the chain as well
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "via_thread_host", (t2, h, "bg_thread_vars")),
+                label + ": a thread that a debug host's closure starts in a thread of the chain is refused");
+            assertEq(DebuggerRefused, d.callFunction("call_host", h, "via_thread_host", (t2, h, "bg_debug_program")),
+                label + ": a DebugProgram made in such a thread is refused");
+            # a call reference that the host's closure makes in a thread of the chain runs for the chain wherever it is
+            # called, also on a thread that carries nothing
+            code ref = d.callFunction("call_host", h, "via_thread_ref", t2);
+            assertEq(DebuggerRefused, ref(), label + ": a call reference made by a debug host's closure in a thread "
+                "of the chain is refused when called by trusted code");
+            # a Program that the host's closure creates in a thread of the chain does not get the debugger
+            Program cx = d.callFunction("call_host", h, "via_thread_make", (t2, PO_NEW_STYLE | PO_ALLOW_DEBUGGER));
+            assertFalse(cx.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), label + ": a Program created by a debug "
+                "host's closure in a thread of the chain does not get PO_ALLOW_DEBUGGER");
+            # nor one that a call reference that the closure made creates when trusted code calls it
+            code mref = d.callFunction("call_host", h, "via_thread_make_ref", t2);
+            Program rx = mref(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+            assertFalse(rx.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), label + ": a Program created through a "
+                "call reference made by a debug host's closure in a thread of the chain lacks PO_ALLOW_DEBUGGER");
+            Program x = d.callFunction("call_host", h, "nested", (rh, "nested", (h2, "bg_make_prog", PO_NEW_STYLE
+                | PO_ALLOW_DEBUGGER)));
+            assertFalse(x.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+                label + ": a Program created in a thread started in the innermost call does not get PO_ALLOW_DEBUGGER");
+            # nor PO_NO_CHILD_PO_RESTRICTIONS, with which the Programs that it creates would get PO_ALLOW_DEBUGGER
+            x = d.callFunction("call_host", h, "nested", (rh, "nested", (h2, "make_prog", PO_NEW_STYLE
+                | PO_ALLOW_DEBUGGER | PO_NO_CHILD_PO_RESTRICTIONS)));
+            assertFalse(x.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER | PO_NO_CHILD_PO_RESTRICTIONS),
+                label + ": a Program created in the innermost call gets neither PO_ALLOW_DEBUGGER nor "
+                "PO_NO_CHILD_PO_RESTRICTIONS");
+        }
+    }
+
+    #! a Program created in a call with a debugger-only record: it gets neither of the options that make a Program
+    #! hold the DEBUGGER domain, can never be given them, does not hold the domain, and its other options are not
+    #! locked when the call does not lock them otherwise
+    testDebuggerOnlyCreatedProgram() {
+        Program h = getDbgHost();
+        foreach hash<auto> i in (makeDebuggerlessBorrowers().pairIterator()) {
+            string label = sprintf("debugger-only %s", i.key);
+            Program b = i.value;
+            Program x = b.callFunction("call_host", h, "make_prog", PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS
+                | PO_ALLOW_DEBUGGER);
+            ParseOptions got = x.getFullParseOptions();
+            assertFalse(got.hasAny(PO_ALLOW_DEBUGGER), label + ": the Program does not get PO_ALLOW_DEBUGGER");
+            assertFalse(got.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+                label + ": the Program does not get PO_NO_CHILD_PO_RESTRICTIONS");
+            assertThrows("OPTIONS-LOCKED", sub () {
+                x.setParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+            }, NOTHING, label + ": PO_NO_CHILD_PO_RESTRICTIONS cannot be set later");
+            assertThrows("OPTIONS-LOCKED", sub () {
+                x.setParseOptions(PO_ALLOW_DEBUGGER);
+            }, NOTHING, label + ": PO_ALLOW_DEBUGGER cannot be set later");
+            x.parse(DbgBorrowerCode + CreatedProgramCode, "created_" + i.key);
+            # the Programs that it creates, independent or children, do not get the options either
+            foreach bool independent in ((True, False)) {
+                ParseOptions gc = x.callFunction("grandchild", PO_NEW_STYLE | PO_ALLOW_DEBUGGER
+                    | PO_NO_CHILD_PO_RESTRICTIONS, independent);
+                string gl = sprintf("%s: a%s Program that it creates", label, independent ? "n independent" : " child");
+                assertFalse(gc.hasAny(PO_ALLOW_DEBUGGER), gl + " does not get PO_ALLOW_DEBUGGER");
+                assertFalse(gc.hasAny(PO_NO_CHILD_PO_RESTRICTIONS), gl + " does not get PO_NO_CHILD_PO_RESTRICTIONS");
+            }
+            # it does not hold the domain: the host's debugger is refused to it
+            assertEq(DebuggerRefused, x.callFunction("call_host", h, "own_thread_vars"),
+                label + ": the host's debugger is refused to the Program");
+        }
+        # the borrower that is only locked has no restriction of its own: the call locks only the options of the
+        # DEBUGGER domain of the Program that it creates; shown with a host that is not a child of another Program, as
+        # the Programs that a child creates take its restrictions and are locked whatever the call
+        Program ih(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_DEBUGGER, True);
+        ih.parse("%new-style\nProgram sub make_prog(int opts) { return new Program(opts, True); }\n",
+            "independent_dbg_host");
+        # trusted code gets a Program that can be given the debugger
+        Program tx = ih.callFunction("make_prog", PO_NEW_STYLE);
+        tx.setParseOptions(PO_ALLOW_DEBUGGER);
+        assertTrue(tx.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+            "a Program that the host creates for trusted code can be given the debugger");
+        Program b = makeDebuggerlessBorrowers().locked;
+        Program x = b.callFunction("call_host", ih, "make_prog", PO_NEW_STYLE);
+        assertFalse(x.getFullParseOptions().hasAny(PO_ALLOW_WEAK_REFERENCES), "no PO_ALLOW_WEAK_REFERENCES at first");
+        x.setParseOptions(PO_ALLOW_WEAK_REFERENCES);
+        assertTrue(x.getFullParseOptions().hasAny(PO_ALLOW_WEAK_REFERENCES),
+            "another positive option can be set later on a Program created in a debugger-only call");
+        x.disableParseOptions(PO_ALLOW_WEAK_REFERENCES);
+        x.setParseOptions(PO_NO_PROCESS_CONTROL);
+        x.disableParseOptions(PO_NO_PROCESS_CONTROL);
+        assertFalse(x.getFullParseOptions().hasAny(PO_NO_PROCESS_CONTROL),
+            "a restriction that it set itself can be lifted again (its options are not locked)");
+        assertThrows("OPTIONS-LOCKED", sub () {
+            x.setParseOptions(PO_ALLOW_DEBUGGER);
+        }, NOTHING, "PO_ALLOW_DEBUGGER still cannot be set");
+    }
+
+    testDebuggerTenantHost() {
+        # a tenant host: restricted from external information with a temporary directory of its own, which answers
+        # for itself as restricted, but allows the debugger
+        TmpDir tmp("lent-dbg-tenant-8782-");
+        Program t(BaseOpts | PO_NO_EXTERNAL_INFO | PO_ALLOW_DEBUGGER);
+        t.disableParseOptions(ParseOptions::positiveOptions().mask((new ParseOptions(PO_ALLOW_DEBUGGER)).invert()));
+        t.setTempDir(tmp.path);
+        t.parse(TenantHostCode, "tenant_host");
+        assertTrue(t.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER), "the tenant host allows the debugger");
+        # trusted code holds the domain
+        assertEq("hash", t.callFunction("own_thread_vars"), "the tenant host's debugger for trusted code");
+        # a borrower restricted from external information that does not hold the domain
+        Program r = makeDbgBorrower(BaseOpts | PO_NO_EXTERNAL_INFO, False, "tenant_borrower");
+        assertEq(DebuggerRefused, r.callFunction("call_host", t, "own_thread_vars"),
+            "a debugger builtin of the tenant host's own code is refused to a restricted borrower");
+        assertEq(DebuggerRefused, r.callFunction("call_host", t, "bg_thread_vars"),
+            "a debugger builtin in a thread started in the tenant host's call is refused");
+        # a borrower that holds the domain keeps it
+        Program u = makeDbgBorrower(BaseOpts, False, "tenant_unrestricted");
+        assertEq("hash", u.callFunction("call_host", t, "own_thread_vars"),
+            "a debugger builtin of the tenant host's own code is not refused to a borrower that holds the domain");
+    }
+
+    #! also a regression guard: it passes on the code before qore#8782's debugger-only records (1a7e3fdb3d), where no
+    #! such record hid the entry's record
+    testModuleCreatedEntryUnderDebuggerOnly() {
+        Program h = getDbgHost();
+        Program m = h.callFunction("mod_make_prog", ModCreatedCode);
+        assertTrue(m.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+            "the module-created Program allows the debugger (precondition)");
+        object o = m.callFunction("make_obj");
+        Program r = makeDbgBorrower(BaseOpts | PO_NO_EXTERNAL_INFO, False, "info_restricted");
+        code c = r.callFunction("obj_closure");
+        assertFalse(c(o), "the method of the module-created Program's object answers for the restricted borrower");
+        Program b = makeDebuggerlessBorrowers()."no-process-control";
+        # b's call of the module-created Program has a debugger-only record; the restricted code that it calls in
+        # the call enters the Program again through its object, which must be recorded for that code
+        assertFalse(b.callFunction("call_host", m, "run_closure", (c, o)),
+            "external information is refused to the restricted borrower under a debugger-only record");
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 }
