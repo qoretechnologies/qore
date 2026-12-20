@@ -32,7 +32,7 @@
 
 %requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.3
 
 module RedisDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

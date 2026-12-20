@@ -25,8 +25,8 @@
 %modern
 
 %requires qore >= 2.3
-%requires(reexport) DataProvider
-%requires(reexport) ConnectionProvider
+%requires(reexport) DataProvider >= 3.8
+%requires(reexport) ConnectionProvider >= 3.1
 %requires Connect
 %requires Mime >= 1.7
 

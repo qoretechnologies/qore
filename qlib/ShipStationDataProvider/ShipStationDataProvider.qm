@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.15
 %requires(reexport) ShipStationRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6

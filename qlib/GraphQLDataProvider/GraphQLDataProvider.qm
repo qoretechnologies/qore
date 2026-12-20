@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) GraphQL >= 1.0
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.11
 
 module GraphQLDataProvider {
     version = "1.0";

@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.5
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires FileLocationHandler

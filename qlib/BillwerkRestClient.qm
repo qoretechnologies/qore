@@ -28,7 +28,7 @@
 
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
-%requires(reexport) ConnectionProvider >= 2.0
+%requires(reexport) ConnectionProvider >= 3.1
 
 module BillwerkRestClient {
     version = "1.3";

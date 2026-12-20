@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 
 %requires Util
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.13
 %requires(reexport) FileLocationHandler
 
 %try-module xml >= 1.3
