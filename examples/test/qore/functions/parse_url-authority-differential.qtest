@@ -223,8 +223,8 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             parse_url("https://u%5Cx:p%5Cy@good.example/p", QURL_DECODE));
         assertEq({"protocol": "https", "host": "münchen.example", "path": "/"},
             parse_url("https://m%C3%BCnchen.example/", QURL_DECODE));
-        assertEq({"protocol": "http", "host": "/tmp/foo.sock", "path": "/p"},
-            parse_url("http://socket=%2Ftmp%2Ffoo.sock/p", QURL_DECODE));
+        assertEq({"protocol": "http", "host": "/run/foo.sock", "path": "/p"},
+            parse_url("http://socket=%2Frun%2Ffoo.sock/p", QURL_DECODE));
         assertEq({"protocol": "file", "host": "myhost\\share", "path": "/p"},
             parse_url("file://myhost%5Cshare/p", QURL_DECODE));
     }
@@ -299,8 +299,8 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
         assertEq(<UrlInfo>{"path": "c:\\C#\\f"}, parse_url("c:\\C#\\f"));
 
         # UNIX socket host preserved
-        assertEq({"protocol": "http", "host": "/tmp/foo.sock", "path": "/path"},
-            parse_url("http://socket=%2Ftmp%2Ffoo.sock/path"));
+        assertEq({"protocol": "http", "host": "/run/foo.sock", "path": "/path"},
+            parse_url("http://socket=%2Frun%2Ffoo.sock/path"));
 
         # IPv6 with userinfo and zone preserved
         assertEq({"protocol": "http", "username": "u", "password": "p", "host": "::1", "port": 8080, "path": "/x"},
