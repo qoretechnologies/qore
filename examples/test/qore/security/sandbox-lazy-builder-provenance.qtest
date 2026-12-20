@@ -60,6 +60,22 @@ code sub host_builder(auto v) {
 class SandboxLazyBuilderProvenanceTest inherits QUnit::Test {
     public {
         #! the code of the tenant: each function returns a builder for the host
+        #! the code of a Program that a parse option restricts and that no sandbox governs
+        const RestrictedSource = "
+#! a closure of the restricted code
+code sub restricted_closure() {
+    return sub () {};
+}
+
+#! a class of the restricted code
+class RestrictedObj {}
+
+#! an object of a class of the restricted code
+object sub restricted_object() {
+    return new RestrictedObj();
+}
+";
+
         const TenantSource = "
 #! a builder of the tenant that puts a closure of the tenant into the host's object
 code sub own_builder() {
@@ -118,6 +134,8 @@ code sub own_passthrough_value_builder() {
         addTestCase("a governed builder's value is checked in depth", \governedBuilderTest());
         addTestCase("a provenance refusal names the origin of the refused object or closure", \provenanceMessageTest());
         addTestCase("a non-provenance refusal omits the sandbox origin clause", \nonProvenanceRefusalMessageTest());
+        addTestCase("a refusal for the restrictions of the creating code names the origin",
+            \restrictionsOnlyMessageTest());
         addTestCase("a governed builder's data is published", \governedDataTest());
         addTestCase("a host builder's value is checked as before", \hostBuilderTest());
         addTestCase("a host builder's value that is too large to be checked", \hostLimitTest());
@@ -200,6 +218,43 @@ code sub own_passthrough_value_builder() {
             assertEq("SHARED-INIT-ERROR", ex.err, "map object");
             assertEq("the builder of the lazy shared value of key 'k' returned an object of class 'TenantObj'"
                 + OriginClause, ex.desc, "map object");
+        }
+    }
+
+    #! a governed builder returns a closure or an object that restricting code which no sandbox governs created: its
+    #! provenance records only the restrictions of that code, and its refusal names the origin as a sandbox's does
+    #! (qore#8245)
+    restrictionsOnlyMessageTest() {
+        const string OriginClause = " that code that is sandboxed or restricted created, or that runs the code of a "
+            "sandboxed Program; it is not published";
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+        # restricted by a parse option alone: no sandbox manager
+        Program rp(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        rp.parse(RestrictedSource, "restricted");
+        on_exit remove host_val;
+
+        # closure refusal for the restrictions alone
+        host_val = rp.callFunction("restricted_closure");
+        LazySharedValue cv(p.callFunction("own_passthrough_value_builder"), True);
+        try {
+            cv.get();
+            fail("closure: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "closure");
+            assertEq("the builder of a lazy shared value returned a closure" + OriginClause, ex.desc, "closure");
+        }
+
+        # object refusal for the restrictions alone
+        host_val = rp.callFunction("restricted_object");
+        LazySharedValue ov(p.callFunction("own_passthrough_value_builder"), True);
+        try {
+            ov.get();
+            fail("object: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "object");
+            assertEq("the builder of a lazy shared value returned an object of class 'RestrictedObj'" + OriginClause,
+                ex.desc, "object");
         }
     }
 
