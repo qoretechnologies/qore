@@ -2080,10 +2080,15 @@ unsigned qore_render_diagnostic_frames(const std::vector<QoreDiagnostic>& diags,
             ++errors;
         }
         const char* sev = d.error ? "error" : "warning";
-        // header: file:line:col: severity[semantic-id]: message
-        fprintf(os, "%s:%d", d.file.empty() ? "<input>" : d.file.c_str(), d.start_line);
-        if (d.start_column >= 0) {
-            fprintf(os, ":%d", d.start_column);
+        // header: file[:line[:column]]: severity[semantic-id]: message; the line and column are 1-based, as in the text
+        // form of the diagnostic (file:line:column, see ExceptionSink.cpp), and an unknown line or column is left
+        // out; the caret below stands at the 0-based offset of the column, which the JSON form gives (qore#9444)
+        fprintf(os, "%s", d.file.empty() ? "<input>" : d.file.c_str());
+        if (d.start_line >= 0) {
+            fprintf(os, ":%d", d.start_line);
+            if (d.start_column >= 0) {
+                fprintf(os, ":%d", d.start_column + 1);
+            }
         }
         fprintf(os, ": %s[%s]: %s\n", sev, d.metadata.id.c_str(), d.message.c_str());
 
