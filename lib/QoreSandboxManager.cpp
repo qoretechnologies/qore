@@ -6032,8 +6032,19 @@ private:
         // a registration of that code does (ruling (b) of qore#6948: the host registers the types that a trusted
         // sandbox built); an object that restricted code created, or that records only the restrictions of the code
         // that created it, is refused as for every publication (qore#8245)
-        bool host_trusted_made = publication && pub_host && prov && !prov->restricted && !prov->policy_restricted
-            && !prov->isolation && !qore_provenance_records_restrictions_only(*prov);
+        // an object that the code created in SandboxManager::callDetached() records no provenance: the sandboxes
+        // that governed its creation are judged instead, by the same rule (the types of ruling (b) that a trusted
+        // sandbox builds detached; one whose creator is not known is refused as before)
+        const QoreSandboxContext* made_by = prov;
+        if (!made_by && publication && pub_host) {
+            const qore_object_private* opriv = qore_object_private::get(*obj);
+            if (opriv->createdDetached()) {
+                made_by = opriv->getDetachedCreator();
+            }
+        }
+        bool host_trusted_made = publication && pub_host && made_by && !made_by->restricted
+            && !made_by->policy_restricted && !made_by->isolation
+            && !qore_provenance_records_restrictions_only(*made_by);
         if (host_trusted_made
                 ? qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)
                 : (strict_governed

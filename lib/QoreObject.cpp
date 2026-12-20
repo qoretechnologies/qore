@@ -1653,6 +1653,13 @@ int qore_object_private::registeredCallerDecision(bool submit) const {
     if (inOwnUpdateScope(true)) {
         return 2;
     }
+    // a submission of work in an update scope of the object's own Program that no code that a sandbox governs or
+    // restricted code was entered in (qore#8245): only the Program's own code runs, as in its own update scope above;
+    // its task runs under the sandbox that it captures.  Without this, the checks of the values of the submission
+    // (qore_registered_object_store_args(), qore#6948) refused the task of the Program's own code there
+    if (submit && inProgramUpdateScope()) {
+        return 2;
+    }
     // the shared-object rule (qore#6843) refuses restricted code any change of a shared object; fails closed
     if (isShared()) {
         bool restricted;
@@ -1661,10 +1668,9 @@ int qore_object_private::registeredCallerDecision(bool submit) const {
         } catch (...) {
             restricted = true;
         }
-        // a submission of work in an update scope of the object's own Program that no restricted code was entered in
-        // is allowed by the shared-object rule (checkSharedSubmitChange(), qore#8245); the registration rule below
-        // still applies
-        if (restricted && (!submit || !inProgramUpdateScope())) {
+        // (a submission of work in an update scope of the object's own Program was allowed above, as by the
+        // shared-object rule: checkSharedSubmitChange(), qore#8245)
+        if (restricted) {
             return -1;
         }
     }
@@ -2551,13 +2557,16 @@ QoreValue* qore_object_private::registeredSlotRebind(const char* key, const Qore
     }
 }
 
-int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue value, ExceptionSink* xsink) {
+// \a submit: a submission of work, which the exemption of an update scope of the object's own Program applies to
+// (see qore_object_private::registeredCallerDecision())
+static int registered_object_mark_store(const QoreObject* parent, const QoreValue value, ExceptionSink* xsink,
+        bool submit) {
     assert(xsink);
     if (!parent || !qore_object_private::get(*parent)->isRegistered()) [[likely]] {
         return 0;
     }
     const qore_object_private* ppriv = qore_object_private::get(*parent);
-    int decision = ppriv->registeredCallerDecision();
+    int decision = ppriv->registeredCallerDecision(submit);
     if (!decision || decision == 2) {
         // code that no sandbox governs, or the object's own class code in an update scope for it: the whole graph of
         // the value is marked before the caller stores it, each object before what it holds is read (qore#7882)
@@ -2596,6 +2605,10 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
     return 0;
 }
 
+int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue value, ExceptionSink* xsink) {
+    return registered_object_mark_store(parent, value, xsink, false);
+}
+
 int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKind kind, const QoreValue* values,
         size_t count, const char* what, ExceptionSink* xsink, bool submit) {
     assert(xsink);
@@ -2624,7 +2637,7 @@ int qore_registered_object_store(const QoreObject* self, QoreRegisteredChangeKin
         return -1;
     }
     for (size_t i = 0; i < count; ++i) {
-        if (values[i].hasNode() && qore_registered_object_mark_store(self, values[i], xsink)) {
+        if (values[i].hasNode() && registered_object_mark_store(self, values[i], xsink, submit)) {
             return -1;
         }
     }
