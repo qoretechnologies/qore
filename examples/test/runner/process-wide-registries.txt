@@ -370,6 +370,10 @@ unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderA
 gate - qlib/DataProvider/DataProvider.qc DataProviderIndexDiagnostics::reporters
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerAction
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActionHash
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readerActions
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::readsActingCallbacks
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAppFileApi app-file-apis
@@ -396,6 +400,7 @@ getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setDeliveryTestHook delivery-test-hook
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setGenericApiCallActionBuilder generic-api-call-builder
 entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setMaxLazyWorkers lazy-action-workers
+entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setOutputTypeRetryClock output-type-retry-clock
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setSchemeLookupCallback scheme-lookup-callback
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait

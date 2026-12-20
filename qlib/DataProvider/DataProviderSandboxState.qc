@@ -221,6 +221,12 @@ class DataProviderSandboxState {
 
         Its callbacks run on a thread that it does not govern instead, as the catalog worker
         (see @ref dataprovider_deferred_output_types)
+
+        This is a rule for the reader, which decides which thread calls a callback that code registered; it does not
+        change whose value the callback builds: a callback that code restricted only with
+        @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" registered, which checkRegistrationOf() allows as
+        for any code that no sandbox governs, is a closure of that code's %Program and builds a value that records
+        its restrictions on whichever thread calls it (qore#8853)
     */
     static bool mayPublishShared() {
         return !SandboxManager::isSandboxed() && DataProviderSandboxState::mayRegisterShared()
