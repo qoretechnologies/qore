@@ -231,7 +231,7 @@ abstract LoggerAppender::processEventImpl(int type, auto params);
 /**
 */
 private *object LoggerAppender::ensureAtomicOperations(int[doc] type) {
-    // empty body
+    return QoreValue();
 }
 
 //! Serializes the given event to put in the queue or write to the target device

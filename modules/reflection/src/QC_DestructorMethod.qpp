@@ -145,4 +145,5 @@ auto DestructorMethod::call(object obj) {
         return QoreValue();
     }
     obj->doDelete(xsink);
+    return QoreValue();
 }

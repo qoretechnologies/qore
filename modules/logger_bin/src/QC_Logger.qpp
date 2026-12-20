@@ -838,5 +838,5 @@ bool Logger::isFatalEnabled() {
 /**
 */
 private static hash<CallStackInfo> Logger::getLocation() {
-    QoreLogger::getLocation();
+    return QoreLogger::getLocation();
 }
