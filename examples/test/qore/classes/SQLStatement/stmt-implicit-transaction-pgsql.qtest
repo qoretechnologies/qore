@@ -1,0 +1,264 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../../qlib/SqlUtil/PgsqlTestIsolation.qm
+%requires ../../../qlib/SqlUtil/TestRunIsolation.qm
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class StmtImplicitTransactionPgsqlTest
+
+#! An SQLStatement executed outside a transaction starts one with the driver (qore#9562)
+/** The execution of a statement puts its datasource in a transaction (the transaction lock or the dedicated
+    connection is kept until a commit or a rollback), so the statement starts the transaction with the driver's begin
+    method, as Datasource::exec() does.  PostgreSQL needs an explicit \c BEGIN: without it the server ran the
+    statement, and every later operation of the "transaction", with autocommit, so a rollback undid nothing and a
+    savepoint was refused.
+*/
+public class StmtImplicitTransactionPgsqlTest inherits QUnit::Test {
+    public {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        const TableName = "qore_stmt_implicit_tx_test";
+    }
+
+    private {
+        *string connstr;
+    }
+
+    constructor() : Test("StmtImplicitTransactionPgsqlTest", "1.0", \ARGV, MyOpts) {
+        connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL;
+
+        addTestCase("a rollback undoes an insert made through a statement", \insertRollbackTest());
+        addTestCase("a commit keeps an insert made through a statement", \insertCommitTest());
+        addTestCase("a rollback undoes an exec() after a select made through a statement", \selectExecRollbackTest());
+        addTestCase("a savepoint after a select made through a statement", \savepointTest());
+        addTestCase("a describe-only execution starts the transaction", \describeTest());
+        addTestCase("SQLStatement::rollback() and SQLStatement::commit()", \statementCommitRollbackTest());
+        addTestCase("an explicit transaction is unchanged", \explicitTransactionTest());
+        addTestCase("an autocommit datasource is unchanged", \autocommitTest());
+        addTestCase("a statement of a DatasourcePool", \poolTest());
+
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "set the PostgreSQL connection string (ex: \"pgsql:user/pass@db\")",
+            OptionColumn);
+    }
+
+    private string getConnStr() {
+%ifdef NoPgsql
+        testSkip("pgsql module not available");
+%endif
+        if (!connstr.val()) {
+            testSkip("no PostgreSQL connection; set QORE_DB_CONNSTR_PGSQL");
+        }
+        try {
+            # the run's own schema, before the first connection: tests that run at the same time do not share the
+            # test table; the connections opened afterwards, those of a pool too, use it
+            PgsqlRunSchema::setup(connstr, "StmtImplicitTransaction");
+        } catch (hash<ExceptionInfo> ex) {
+            # a database that cannot be connected to fails the test case (qore#6934)
+            TestRun::rethrowPrecondition(ex);
+            testSkip("no PostgreSQL connection: " + ex.err + ": " + ex.desc);
+        }
+        return connstr;
+    }
+
+    #! returns an open datasource with an empty test table and no transaction
+    private Datasource getDs(bool autocommit = False) {
+        Datasource ds;
+        try {
+            ds = new Datasource(getConnStr());
+            if (ds.getDriverName() != "pgsql") {
+                testSkip(sprintf("connection is for the %y driver, not pgsql", ds.getDriverName()));
+            }
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
+            TestRun::rethrowPrecondition(ex);
+            testSkip("no PostgreSQL connection: " + ex.err + ": " + ex.desc);
+        }
+        ds.execRaw(sprintf("drop table if exists %s", TableName));
+        ds.execRaw(sprintf("create table %s (id integer)", TableName));
+        ds.commit();
+        if (autocommit) {
+            ds.setAutoCommit(True);
+        }
+        return ds;
+    }
+
+    #! returns the number of rows of the test table, read on another connection: only committed rows are counted
+    private int committedRows() {
+        Datasource ds(getConnStr());
+        on_exit ds.rollback();
+        return ds.selectRow(sprintf("select count(*) as c from %s", TableName)).c;
+    }
+
+    private dropTable() {
+        Datasource ds(getConnStr());
+        ds.execRaw(sprintf("drop table if exists %s", TableName));
+        ds.commit();
+    }
+
+    insertRollbackTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (1)", TableName));
+            stmt.exec();
+            assertTrue(ds.inTransaction(), "the datasource is in a transaction after the statement");
+            # the row is not committed: another connection does not see it
+            assertEq(0, committedRows(), "the insert is not committed before the rollback");
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert");
+    }
+
+    insertCommitTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (1)", TableName));
+            stmt.exec();
+            ds.commit();
+        }
+        assertEq(1, committedRows(), "the commit kept the insert");
+    }
+
+    selectExecRollbackTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare("select 1 as a");
+            stmt.exec();
+            assertTrue(stmt.next(), "the select gives a row");
+            stmt.close();
+            ds.exec(sprintf("insert into %s values (2)", TableName));
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert of exec()");
+    }
+
+    savepointTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        SQLStatement stmt(ds);
+        stmt.prepare("select 1 as a");
+        stmt.exec();
+        stmt.close();
+        # a savepoint exists only in a transaction block
+        ds.exec("savepoint qore_stmt_sp");
+        ds.exec(sprintf("insert into %s values (3)", TableName));
+        ds.exec("rollback to savepoint qore_stmt_sp");
+        ds.exec(sprintf("insert into %s values (4)", TableName));
+        ds.commit();
+        assertEq(1, committedRows(), "only the insert after the savepoint was committed");
+    }
+
+    describeTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("select id from %s", TableName));
+            # describe() executes the statement without fetching its rows
+            hash<auto> desc = stmt.describe();
+            assertEq(("id",), keys desc, "the statement is described");
+            assertTrue(ds.inTransaction(), "the datasource is in a transaction after the description");
+            ds.exec(sprintf("insert into %s values (5)", TableName));
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert after the description");
+    }
+
+    statementCommitRollbackTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (6)", TableName));
+            stmt.exec();
+            stmt.rollback();
+        }
+        assertEq(0, committedRows(), "SQLStatement::rollback() undid the insert");
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (7)", TableName));
+            stmt.exec();
+            stmt.commit();
+        }
+        assertEq(1, committedRows(), "SQLStatement::commit() kept the insert");
+    }
+
+    explicitTransactionTest() {
+        Datasource ds = getDs();
+        on_exit dropTable();
+        ds.beginTransaction();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (8)", TableName));
+            stmt.exec();
+            # the statement does not start another transaction in the explicit one: the savepoint is in it
+            ds.exec("savepoint qore_stmt_explicit_sp");
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert of the explicit transaction");
+    }
+
+    autocommitTest() {
+        Datasource ds = getDs(True);
+        on_exit dropTable();
+        SQLStatement stmt(ds);
+        stmt.prepare(sprintf("insert into %s values (9)", TableName));
+        # no transaction is started for an autocommit datasource (no AUTOCOMMIT-ERROR): the server commits the insert
+        stmt.exec();
+        assertEq(1, committedRows(), "the insert of an autocommit datasource is committed at once");
+        # the statement keeps the transaction lock until it is released (see SQLStatement)
+        stmt.commit();
+        assertEq(1, committedRows(), "the insert stays committed");
+    }
+
+    poolTest() {
+        # creates the empty table
+        getDs();
+        on_exit dropTable();
+        DatasourcePool pool(getConnStr());
+        {
+            SQLStatement stmt(pool);
+            stmt.prepare(sprintf("insert into %s values (10)", TableName));
+            stmt.exec();
+            assertTrue(pool.inTransaction(), "the pool's connection is in a transaction after the statement");
+            assertEq(0, committedRows(), "the insert is not committed before the rollback");
+            stmt.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert made through the pool");
+        {
+            SQLStatement stmt(pool);
+            stmt.prepare(sprintf("insert into %s values (11)", TableName));
+            stmt.exec();
+            stmt.commit();
+        }
+        assertEq(1, committedRows(), "the commit kept the insert made through the pool");
+    }
+}
