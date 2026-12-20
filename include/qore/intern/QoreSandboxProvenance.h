@@ -309,6 +309,10 @@ private:
 };
 //! Returns the receiver of the current QoreReceiverCallerCreationScope, or nullptr (qore#9040)
 DLLLOCAL const QoreObject* qore_creation_receiver();
+//! Returns true in a QoreReceiverCallerCreationScope whose receiver's frames cannot be told from the others, as a
+//! record of an elided frame is missing: the object that is created there records the provenance of every frame and
+//! takes qore_sandbox_unrecorded_owner() as its owner, which matches no sandboxed caller (qore#9040)
+DLLLOCAL bool qore_creation_receiver_lost();
 //! qore_sandbox_current_code_created() for an object that is owned (\a owned true), for the code that calls a method
 //! of \a receiver (qore#9040)
 /** The managers of the current code are looked up as qore_capture_receiver_caller_sandbox() does: without the frames

@@ -21,6 +21,22 @@
 
     The "dbitest" mock driver needs no server.
 */
+#! trusted class code that the tenants are given (imported into their Programs): it calls the factories for the code
+#! that calls its methods
+class FactoryWrapper {
+    AbstractDatasource newDatasource(AbstractDatasource d) {
+        return d.newDatasource();
+    }
+
+    AbstractDatasource newPool(AbstractDatasource d) {
+        return d.newPool(1, 1);
+    }
+
+    AbstractDatasource callObjectMethod(AbstractDatasource d) {
+        return call_object_method(d, "newDatasource");
+    }
+}
+
 class NewObjectCallerOwnerTest inherits QUnit::Test {
     public {
         const DsConnStr = "dbitest:u/p@db";
@@ -90,9 +106,28 @@ AbstractDatasource sub proof_new_snapshot_hash(hash<auto> o) {
     return o.proof.newSnapshot(parse_datasource(\"dbitest:u/p@db\")).newDatasource();
 }
 
+FactoryWrapper sub new_wrapper() {
+    return new FactoryWrapper();
+}
+
+#! calls a method of a wrapper
+AbstractDatasource sub wrapper_make(FactoryWrapper w, string m, AbstractDatasource d) {
+    return call_object_method(w, m, d);
+}
+
 #! calls a factory by name
 AbstractDatasource sub make(string f, hash<auto> o) {
     return call_function(f, o);
+}
+
+#! calls a factory by name in SandboxManager::callDetached() (for a trusting sandbox)
+AbstractDatasource sub detached_make(string f, hash<auto> o) {
+    return SandboxManager::callDetached(AbstractDatasource sub () { return call_function(f, o); });
+}
+
+#! newDatasource() of a datasource of any code in SandboxManager::callDetached()
+AbstractDatasource sub detached_new_ds(AbstractDatasource d) {
+    return SandboxManager::callDetached(AbstractDatasource sub () { return d.newDatasource(); });
 }
 
 string sub set_observer(AbstractDatasource d) {
@@ -153,6 +188,12 @@ bool sub cancel(int tid) {
         addTestCase("a receiver frame that is not recorded: the new object is no tenant's", \testLostRecordCreation());
         addTestCase("a receiver frame that is not recorded: the declaration describes no other code",
             \testLostRecordDeclaration());
+        addTestCase("a receiver frame that is not recorded: every sandbox of the thread still governs the new object",
+            \testLostRecordGovernance());
+        addTestCase("in SandboxManager::callDetached(), the new object of a factory leaves out the trusting sandbox",
+            \testDetachedFactory());
+        addTestCase("a factory that trusted class code calls in a method of a tenant's object: that tenant owns the new "
+            "object", \testWrapperOwner());
         set_return_value(main());
     }
 
@@ -318,6 +359,188 @@ bool sub cancel(int tid) {
 
     #! creates a tenant Program at the enforcement level of tenant isolation, whose sandbox does not restrict the
     #! network and the file system, so that it can make pools of the mock driver
+    #! the record of the frame of the receiver cannot be made: the new object of each factory stays governed by the
+    #! sandboxes of the thread, though neither tenant owns it (qore#9040 fu3 B1: its provenance was left with no
+    #! sandbox, which no sandbox then governed)
+    testLostRecordGovernance() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_fail_next_receiver_records())");
+        }
+        # the operations of trusted code on the datasource are governed by the sandboxes of its provenance: an object
+        # that the observer that the datasource inherits from the host's creates is governed then
+        *bool inner_governed;
+        Datasource host_ds(DsConnStr);
+        host_ds.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+            if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                inner_governed = SandboxManager::isGovernedObject(new Mutex());
+            }
+        }, SQL_MUTATION_MASK_DEFAULT, "host-probe");
+        Program a = tenant();
+        Program b = tenant();
+        hash<auto> o = a.callFunction("own_objects", host_ds);
+        hash<string, hash<auto>> results;
+        hash<string, hash<auto>> expected;
+        foreach hash<auto> i in (Factories.pairIterator()) {
+            hash<auto> r;
+            foreach bool lost in ((False, True)) {
+                AbstractDatasource n;
+                try {
+                    on_exit call_function("dbg_fail_next_receiver_records", 0);
+                    if (lost) {
+                        call_function("dbg_fail_next_receiver_records", 100);
+                    }
+                    n = b.callFunction("make", i.value, o);
+                } catch (hash<ExceptionInfo> ex) {
+                    r{lost ? "lost" : "recorded"} = {"made": ex.err};
+                    continue;
+                }
+                hash<auto> h = {
+                    "governed": SandboxManager::isGovernedObject(n),
+                    "creator_sets": a.callFunction("set_observer", n),
+                };
+                if (lost) {
+                    h.maker_sets = b.callFunction("set_observer", n);
+                }
+                r{lost ? "lost" : "recorded"} = h;
+            }
+            results{i.key} = r;
+            expected{i.key} = i.key == "DatasourceCreatorProof::newPool()"
+                ? {"recorded": {"made": ProofPoolErr}, "lost": {"made": ProofPoolErr}}
+                : {
+                    "recorded": {"governed": True, "creator_sets": Err},
+                    "lost": {"governed": True, "creator_sets": Err, "maker_sets": Err},
+                };
+        }
+        assertEq(expected, results);
+
+        # the datasource that inherits the host's observer: trusted code that operates on it is governed by the
+        # sandbox of the tenant that made it, also when its creation lost the record of the receiver's frame
+        hash<auto> governed;
+        foreach bool lost in ((False, True)) {
+            AbstractDatasource n;
+            {
+                on_exit call_function("dbg_fail_next_receiver_records", 0);
+                if (lost) {
+                    call_function("dbg_fail_next_receiver_records", 100);
+                }
+                n = b.callFunction("make", "ds_new_ds", o);
+            }
+            remove inner_governed;
+            n.exec("insert into t values (1)");
+            n.rollback();
+            governed{lost ? "lost" : "recorded"} = inner_governed;
+        }
+        assertEq({"recorded": True, "lost": True}, governed, "host operations on the new datasource are governed");
+    }
+
+    #! a factory called in SandboxManager::callDetached() of a trusting sandbox: the new object leaves the trusting
+    #! sandbox out of its provenance, as an object that the detached call creates itself does (qore#7745), so that
+    #! sandbox does not govern the operations of trusted code on it; the creator of the receiver does not own it
+    #! (qore#9040 fu3 B2: the trusting sandbox was kept)
+    testDetachedFactory() {
+        *bool inner_governed;
+        Datasource host_ds(DsConnStr);
+        Program a = tenant();
+        Program t = trustingTenant();
+        hash<auto> o = a.callFunction("own_objects", host_ds);
+        # the host's observer on the new datasource: an object that it creates is governed by the sandboxes of the
+        # provenance of the datasource (the observers that it inherits run as their own datasource's)
+        code probe = hash<auto> sub (AbstractDatasource n) {
+            n.setMutationObserver(*hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {
+                if (ev.event == SQL_MUTATION_EVENT_PRE_EXEC) {
+                    inner_governed = SandboxManager::isGovernedObject(new Mutex());
+                }
+            }, SQL_MUTATION_MASK_DEFAULT, "host-probe");
+            remove inner_governed;
+            n.exec("insert into t values (1)");
+            n.rollback();
+            return {
+                "inner_governed": inner_governed,
+                "creator_sets": a.callFunction("set_observer", n),
+            };
+        };
+        hash<string, hash<auto>> results;
+        hash<string, hash<auto>> expected;
+        foreach string f in ("Datasource::newDatasource()", "Datasource::newPool()", "DatasourcePool::newDatasource()",
+                "DatasourcePool::newPool()") {
+            foreach bool detached in ((False, True)) {
+                string key = sprintf("%s %s", f, detached ? "detached" : "not detached");
+                results{key} = probe(t.callFunction(detached ? "detached_make" : "make", Factories{f}, o));
+                expected{key} = {"inner_governed": !detached, "creator_sets": Err};
+            }
+        }
+        # newDatasource() of the host's datasource, which records no provenance
+        foreach bool detached in ((False, True)) {
+            string key = sprintf("host's Datasource::newDatasource() %s", detached ? "detached" : "not detached");
+            results{key} = probe(detached
+                ? t.callFunction("detached_new_ds", host_ds)
+                : t.callFunction("make", "ds_new_ds", {"ds": host_ds}));
+            expected{key} = {"inner_governed": !detached, "creator_sets": Err};
+        }
+        assertEq(expected, results);
+    }
+
+    #! calls a method of a wrapper directly from trusted code
+    private static AbstractDatasource hostCall(FactoryWrapper w, string m, AbstractDatasource d) {
+        switch (m) {
+            case "newDatasource": return w.newDatasource(d);
+            case "newPool": return w.newPool(d);
+            case "callObjectMethod": return w.callObjectMethod(d);
+        }
+        throw "UNKNOWN-METHOD", m;
+    }
+
+    #! trusted class code calls a factory on an object of tenant A in a method of an object of tenant B, also when
+    #! trusted code calls the method: the new object is owned as the object of the method is (qore#6842), as one that
+    #! the method creates itself, not by A, whose object's Program the call of the factory runs in (qore#9040 fu3 S1:
+    #! that Program was counted for the calling code, so neither tenant owned the object)
+    testWrapperOwner() {
+        Program a = tenant();
+        Program b = tenant();
+        hash<auto> o = a.callFunction("own_objects", new Datasource(DsConnStr));
+        FactoryWrapper w = b.callFunction("new_wrapper");
+        hash<string, hash<auto>> results;
+        hash<string, hash<auto>> expected;
+        foreach string m in ("newDatasource", "newPool", "callObjectMethod") {
+            foreach string recv in ("ds", "pool") {
+                if (m == "callObjectMethod" && recv == "pool") {
+                    continue;
+                }
+                foreach string caller in ("host", "B") {
+                    string key = sprintf("%s %s() of A's %s", caller, m, recv);
+                    AbstractDatasource n = caller == "host"
+                        ? hostCall(w, m, o{recv})
+                        : b.callFunction("wrapper_make", w, m, o{recv});
+                    results{key} = {
+                        "B sets": b.callFunction("set_observer", n),
+                        "A sets": a.callFunction("set_observer", n),
+                    };
+                    # a builtin function between the method and the factory (call_object_method()) has no object: the
+                    # rule of qore#6842 does not apply, as for an object that the method creates with
+                    # create_object(), and the new object is owned by no tenant (fails closed)
+                    expected{key} = m == "callObjectMethod"
+                        ? {"B sets": Err, "A sets": Err}
+                        : {"B sets": "ok", "A sets": Err};
+                }
+            }
+        }
+        assertEq(expected, results);
+    }
+
+    #! a tenant whose sandbox trusts it (allows uncontrolled APIs), which may call SandboxManager::callDetached()
+    private static Program trustingTenant() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.importClass("FactoryWrapper");
+        p.parse(TenantSource, "trusting-tenant");
+        p.run();
+        return p;
+    }
+
     private static Program tenant() {
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
@@ -325,6 +548,7 @@ bool sub cancel(int tid) {
         sm.setFilesystemDefaultPolicy(True);
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
         p.setSandboxManager(sm);
+        p.importClass("FactoryWrapper");
         p.parse(TenantSource, "tenant");
         p.run();
         return p;

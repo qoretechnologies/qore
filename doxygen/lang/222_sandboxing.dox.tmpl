@@ -1632,7 +1632,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" or
     @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof", records the sandbox of the calling code only, not
     that of the code that created the object that it was made from: a tenant that made a datasource has no right over
-    one that another tenant or the host makes from it.  A mutation declaration (\c pushMutationDeclaration(),
+    one that another tenant or the host makes from it.  The calling code is that of the frames and the
+    %Program context of the call itself, without those that the call of the method applied for the object it was
+    made from: the restrictions of the code that created that object do not count for it either, so a datasource that
+    trusted code makes in @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" leaves the
+    trusting sandboxes out as any object that it creates there does, and one that trusted class code makes in a method
+    of an object that a sandbox owns is owned as an object that the method creates itself is (see
+    @ref sandbox_object_ownership; not through a builtin function such as \c call_object_method(), which has no
+    object: no sandbox owns such an object).  If the frames of the call cannot be told from the others (the record of
+    a frame cannot be made), the new object is governed by every sandbox of the thread and owned by none (fails
+    closed).  A mutation declaration (\c pushMutationDeclaration(),
     @ref Qore::SQL::SqlMutationDeclaration "SqlMutationDeclaration") is not restricted: it only describes the operations
     that the calling thread issues on the object, and the observer of the owner decides what it admits; a declaration
     that such code pushes on an object that it does not own describes only the operations of the code of its sandbox

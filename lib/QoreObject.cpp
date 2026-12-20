@@ -253,6 +253,16 @@ void qore_object_private::setCreatorOwnership(QoreSandboxContext* undetached) {
             }
         }
     } detached_owner{undetached};
+    // a builtin method that creates the object for its caller, while the frames of its receiver cannot be told from
+    // the others (a record of an elided frame is missing): the provenance names every sandbox of the thread, also that
+    // of the receiver's creator, so it cannot be the owner; the object is given the owner that matches no sandboxed
+    // caller (fails closed, qore#7921, qore#9040), and every sandbox of the thread still governs it
+    if (qore_creation_receiver_lost()) {
+        QoreSandboxContext* unrecorded = qore_sandbox_unrecorded_owner();
+        unrecorded->ref();
+        sandbox_owner.store(unrecorded, std::memory_order_relaxed);
+        return;
+    }
     const QoreSandboxContext* owner_provenance = nullptr;
     if (!qore_creator_is_sandbox_owner(owner_provenance)) {
         return;
