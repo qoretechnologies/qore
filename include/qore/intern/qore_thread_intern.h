@@ -5584,7 +5584,7 @@ public:
 
 #ifdef DEBUG
 DLLLOCAL void qore_dbg_call_stack_filter_hold_arm();
-DLLLOCAL bool qore_dbg_call_stack_filter_wait_held();
+DLLLOCAL bool qore_dbg_call_stack_filter_wait_held(int64 timeout_ms = 10000);
 DLLLOCAL void qore_dbg_call_stack_filter_release();
 #endif
 

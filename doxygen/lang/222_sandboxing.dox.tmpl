@@ -2425,16 +2425,32 @@ authenticate();
       frame's compiled code owner belong to the tenant (otherwise redacted to \c <builtin>:-1); a thread that serves
       every caller, such as a worker of a
       @ref Qore::Thread::ThreadPool "ThreadPool" or of the async I/O controller, belongs to no tenant;
-    - a thread that runs code compiled by its own %Program at the time (a thread of the host that calls into the
-      tenant's code, for example), whose call stack it gets with the frames compiled by that %Program only (with
-      call-site locations redacted to \c <builtin>:-1 unless both the recorded call-site %Program and the next outer
-      frame's compiled code owner are that %Program), without those of the code that called it or that it calls.
+    - a thread that has a call frame of code compiled by its own %Program at the time (a thread of the host that calls
+      into the tenant's code, for example), whose call stack it gets with the frames compiled by that %Program only
+      (with call-site locations redacted to \c <builtin>:-1 unless both the recorded call-site %Program and the next
+      outer frame's compiled code owner are that %Program), without those of the code that called it or that it calls.
+
+    The visibility of a thread through code of the caller's own %Program (the third case above) is decided per call
+    frame, by the %Program that compiled the code of the frame, and the same rule serves
+    @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()",
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()",
+    @ref Qore::get_thread_name() "get_thread_name()", @ref Qore::thread_join() "thread_join()" and
+    @ref Qore::cancel_thread() "cancel_thread()", so that they always agree.  The top-level code of a %Program has no
+    call frame of its own: a host thread that runs a tenant's top-level code
+    (@ref Qore::Program::run() "Program::run()") and is parked in an imported host function has no frame of code
+    compiled by the tenant, so it is not visible to the tenant: it is left out of the lists, \c get_thread_name()
+    returns @ref nothing "NOTHING" for it, and \c thread_join() returns @ref True "True" at once, although the thread
+    is still running.
 
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" (including through a lent host %Program)
     receives this same restricted call-stack view in
     @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" (without altering
     @ref Qore::thread_list() "thread_list()", @ref Qore::num_threads() "num_threads()", or
-    @ref Qore::thread_join() "thread_join()").
+    @ref Qore::thread_join() "thread_join()").  The view is that of the nearest %Program, other than a module's, that
+    runs the call: host %Program code (not a module) that a non-sandboxed \c PO_NO_EXTERNAL_INFO %Program calls, such
+    as an imported function or a host closure, keeps the full, unrestricted view, as it always had, while library module
+    code that acts for such a %Program takes its caller's restricted view.  Code reached through a sandbox, or through
+    a lent host %Program, is restricted as described above.
 
     Such code gets its own call stack with the same rule wherever it reads it:
     @ref Qore::get_thread_call_stack() "get_thread_call_stack()",

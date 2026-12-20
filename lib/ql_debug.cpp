@@ -1671,10 +1671,14 @@ static QoreValue f_dbg_call_stack_filter_hold(const QoreListNode* params, Runtim
 }
 
 //! Waits until a thread is held at the getAllCallStacks() post-filter hold point (qore#9219)
+/** Waits at most the optional timeout argument in milliseconds; returns False on timeout, which disarms the hold point.
+    A timeout of zero or less means the default of 10 seconds, and one over 10 minutes is limited to 10 minutes
+*/
 static QoreValue f_dbg_call_stack_filter_wait_held(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
 #ifdef DEBUG
-    return qore_dbg_call_stack_filter_wait_held();
+    int64 timeout_ms = get_param_value(params, 0).getAsBigInt();
+    return qore_dbg_call_stack_filter_wait_held(timeout_ms > 0 ? std::min<int64>(timeout_ms, 600000) : 10000);
 #else
     return false;
 #endif
@@ -62069,6 +62073,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo);
     qns.addBuiltinVariant("dbg_call_stack_filter_wait_held", f_dbg_call_stack_filter_wait_held, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_call_stack_filter_wait_held", f_dbg_call_stack_filter_wait_held, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_call_stack_filter_release", f_dbg_call_stack_filter_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_type_unsafe_frames", f_dbg_type_unsafe_frames, QCF_NO_FLAGS,
