@@ -1157,88 +1157,170 @@ QoreListNode* qore_list_private::eval(ExceptionSink* xsink) {
     return nl.release();
 }
 
-// mergesort for controlled and interruptible sorts (stable)
-int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink,
-        bool copy_weak) {
-    //printd(5, "List::mergesort() ENTER this: %p, pgm: %p, f: %p length: %d\n", this, pgm, f, length);
-
-    if (length <= 1) {
-        return 0;
+namespace {
+//! the comparison of two entries for the merge sort of a list (qore#9332)
+class QoreListSortCompare {
+public:
+    QoreListSortCompare(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink)
+            : fr(fr), ascending(ascending), xsink(xsink) {
     }
 
-    // separate list into two equal-sized lists
-    ReferenceHolder<QoreListNode> left(new QoreListNode(autoTypeInfo), xsink);
-    ReferenceHolder<QoreListNode> right(new QoreListNode(autoTypeInfo), xsink);
-    qore_list_private* l = left->priv;
-    qore_list_private* r = right->priv;
-    size_t mid = length / 2;
-    // the storage of the halves and the copies that a move stores are made before the entries are moved to them:
-    // the halves do not own the entries until the length of this list is set to 0 below, so a std::bad_alloc while
-    // they were filled released entries that this list still held, and its caller released them again (qore#8468)
-    l->reserve(mid);
-    r->reserve(length - mid);
-    if (copy_weak) {
-        copyWeakSharedEntries(0, length);
-    }
-    {
-        size_t i = 0;
-        for (; i < mid; ++i) {
-            l->pushInternShared(entry[i]);
-        }
-        for (; i < length; ++i) {
-            r->pushInternShared(entry[i]);
-        }
-    }
-
-    // set length to 0 - the temporary lists own the entry references now
-    length = 0;
-
-    obj_count = 0;
-
-    // mergesort the two lists
-    if (l->mergesort(fr, ascending, xsink, false) || r->mergesort(fr, ascending, xsink, false)) {
-        return -1;
-    }
-
-    // merge the resulting lists
-    // use offsets and getAndClear() to avoid moving a lot of memory around
-    size_t li = 0, ri = 0;
-    while ((li < l->length) && (ri < r->length)) {
-        QoreValue lv = l->entry[li];
-        QoreValue rv = r->entry[ri];
+    //! sets \a rv to true if \a r must be placed before \a l, which comes first in the input; returns -1 if an
+    //! exception was raised
+    int before(const QoreValue& r, const QoreValue& l, bool& rv) const {
         int rc;
         if (fr) {
-            safe_qorelist_t args(do_args(lv, rv), xsink);
+            safe_qorelist_t args(do_args(l, r), xsink);
             ValueHolder result(fr->invoke(*args, xsink), xsink);
             if (*xsink) {
                 return -1;
             }
             rc = (int)result->getAsBigInt();
         } else {
-            rc = QoreLogicalComparisonOperatorNode::doComparison(lv, rv, xsink);
+            rc = QoreLogicalComparisonOperatorNode::doComparison(l, r, xsink);
             if (*xsink) {
                 return -1;
             }
         }
-        if ((ascending && rc <= 0)
-            || (!ascending && rc >= 0)) {
-            pushInternShared(l->getAndClear(li++));
-        } else {
-            pushInternShared(r->getAndClear(ri++));
+        // equal entries keep their order: the sort is stable
+        rv = ascending ? rc > 0 : rc < 0;
+        return 0;
+    }
+
+private:
+    const ResolvedCallReferenceNode* fr;
+    bool ascending;
+    ExceptionSink* xsink;
+};
+
+//! runs up to this length are sorted with an insertion sort (qore#9332)
+static constexpr size_t QORE_SORT_INSERTION_RUN = 16;
+
+//! stable binary insertion sort of a[lo, hi): at most ceil(log2(k)) comparisons for the k-th entry; the entries
+//! are moved only after the comparisons for an entry, so a comparison that fails leaves each entry in the array once
+static int qore_sort_insertion(const QoreListSortCompare& cmp, QoreValue* a, size_t lo, size_t hi) {
+    for (size_t i = lo + 1; i < hi; ++i) {
+        // the first position in [lo, i) whose entry a[i] must be placed before; equal entries keep their order
+        size_t l = lo, r = i;
+        while (l < r) {
+            size_t m = l + (r - l) / 2;
+            bool b;
+            if (cmp.before(a[i], a[m], b)) {
+                return -1;
+            }
+            if (b) {
+                r = m;
+            } else {
+                l = m + 1;
+            }
+        }
+        if (l < i) {
+            QoreValue v = a[i];
+            std::move_backward(a + l, a + i, a + i + 1);
+            a[l] = v;
         }
     }
-
-    // only one list will have entries left...
-    while (li < l->length) {
-        pushInternShared(l->getAndClear(li++));
-    }
-    while (ri < r->length) {
-        pushInternShared(r->getAndClear(ri++));
-    }
-
-    //printd(5, "List::mergesort() EXIT this: %p, length: %d\n", this, length);
-
     return 0;
+}
+
+//! the merge of a[lo, mid) and a[mid, hi): the left run is copied to the scratch buffer and merged back into the
+//! array; the destructor puts the rest of the left run in the gap that is left, also when a comparison fails
+class QoreSortMerge {
+public:
+    QoreSortMerge(QoreValue* a, QoreValue* buf, size_t lo, size_t mid)
+            : a(a), buf(buf), out(lo), li(0), ln(mid - lo), ri(mid) {
+        std::copy(a + lo, a + mid, buf);
+    }
+
+    ~QoreSortMerge() {
+        // the gap [out, ri) is exactly as large as the rest of the left run
+        assert(ri - out == ln - li);
+        std::copy(buf + li, buf + ln, a + out);
+    }
+
+    int run(const QoreListSortCompare& cmp, size_t hi) {
+        while (li < ln && ri < hi) {
+            bool b;
+            if (cmp.before(a[ri], buf[li], b)) {
+                return -1;
+            }
+            if (b) {
+                a[out++] = a[ri++];
+            } else {
+                a[out++] = buf[li++];
+            }
+        }
+        // the rest of the right run is in place; the destructor moves the rest of the left run
+        return 0;
+    }
+
+private:
+    QoreValue* a;
+    QoreValue* buf;
+    size_t out, li, ln, ri;
+};
+
+//! stable merge sort of a[lo, hi) with \a buf holding at least (hi - lo) / 2 entries; O(n log n) comparisons for any
+//! input (qore#9332)
+static int qore_sort_merge(const QoreListSortCompare& cmp, QoreValue* a, QoreValue* buf, size_t lo, size_t hi) {
+    if (hi - lo <= QORE_SORT_INSERTION_RUN) {
+        return qore_sort_insertion(cmp, a, lo, hi);
+    }
+    size_t mid = lo + (hi - lo) / 2;
+    if (qore_sort_merge(cmp, a, buf, lo, mid) || qore_sort_merge(cmp, a, buf, mid, hi)) {
+        return -1;
+    }
+    // runs that are already in order are not merged
+    bool b;
+    if (cmp.before(a[mid], a[mid - 1], b)) {
+        return -1;
+    }
+    if (!b) {
+        return 0;
+    }
+    QoreSortMerge merge(a, buf, lo, mid);
+    return merge.run(cmp, hi);
+}
+
+//! hides the entries of a list while they are sorted, so that no code that a comparison runs sees an entry twice
+//! (while it is moved), and restores the list on every exit
+class QoreListSortGuard {
+public:
+    QoreListSortGuard(size_t& length, unsigned& obj_count)
+            : length(length), obj_count(obj_count), saved_length(length), saved_obj_count(obj_count) {
+        length = 0;
+        obj_count = 0;
+    }
+
+    ~QoreListSortGuard() {
+        // the entries are a permutation of those of the list: their scan count is unchanged
+        length = saved_length;
+        obj_count = saved_obj_count;
+    }
+
+private:
+    size_t& length;
+    unsigned& obj_count;
+    size_t saved_length;
+    unsigned saved_obj_count;
+};
+}
+
+// stable merge sort, with an insertion sort for short runs and one scratch buffer for the whole sort (qore#9332)
+int qore_list_private::mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink) {
+    if (length <= 1) {
+        return 0;
+    }
+
+    // the scratch buffer is made before any entry is changed: a std::bad_alloc leaves the list unchanged
+    std::vector<QoreValue> buf(length > QORE_SORT_INSERTION_RUN ? length / 2 : 0);
+
+    copyWeakSharedEntries(0, length);
+
+    size_t n = length;
+    QoreListSortGuard guard(length, obj_count);
+    QoreListSortCompare cmp(fr, ascending, xsink);
+    return qore_sort_merge(cmp, entry, buf.data(), 0, n);
 }
 
 QoreListNode* QoreListNode::sort(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const {

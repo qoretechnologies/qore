@@ -34,6 +34,8 @@ class SortTest inherits QUnit::Test {
         addTestCase("comparison count bound (qore#9332)", \comparisonCountTest());
         addTestCase("order of every input shape (qore#9332)", \shapeOrderTest());
         addTestCase("comparator that throws (qore#9332)", \throwingComparatorTest());
+        addTestCase("stability of every size (qore#9332)", \stabilityBySizeTest());
+        addTestCase("comparator that throws at every comparison (qore#9332)", \throwEveryComparisonTest());
 
         set_return_value(main());
     }
@@ -237,11 +239,8 @@ class SortTest inherits QUnit::Test {
         list unstableSorted = sort(unsorted, sortFunc);
 
         assertEq(correctlySorted, stableSorted);
-        # sort() does not guarantee the order of equal elements: its result is ordered by value and has the same
-        # elements (qore#9332)
-        assertEq((map $1.value, correctlySorted), (map $1.value, unstableSorted));
-        assertEq(sort_stable(unstableSorted, int sub (hash l, hash r) { return l.id <=> r.id; }),
-            sort_stable(correctlySorted, int sub (hash l, hash r) { return l.id <=> r.id; }));
+        # sort() is stable as well: equal elements keep their order (qore#9332)
+        assertEq(correctlySorted, unstableSorted);
     }
 
     descendingStableTest() {
@@ -283,11 +282,8 @@ class SortTest inherits QUnit::Test {
         list unstableSorted = sort_descending(unsorted, sortFunc);
 
         assertEq(correctlySorted, stableSorted);
-        # sort() does not guarantee the order of equal elements: its result is ordered by value and has the same
-        # elements (qore#9332)
-        assertEq((map $1.value, correctlySorted), (map $1.value, unstableSorted));
-        assertEq(sort_stable(unstableSorted, int sub (hash l, hash r) { return l.id <=> r.id; }),
-            sort_stable(correctlySorted, int sub (hash l, hash r) { return l.id <=> r.id; }));
+        # sort() is stable as well: equal elements keep their order (qore#9332)
+        assertEq(correctlySorted, unstableSorted);
     }
 
     #! sort() of no value returns no value with strict arguments (%modern), as its noop variant did before
@@ -452,6 +448,67 @@ class SortTest inherits QUnit::Test {
                 count = 0;
                 assertThrows("CMP-ERROR", \sort_stable(), (l, cmp));
                 assertEq(orig, l);
+            }
+        }
+    }
+
+    #! sort() and sort_descending() keep the order of equal elements for every size, below, at and above the length
+    #! of the runs that are sorted by insertion, and with in-order and reverse runs (qore#9332)
+    stabilityBySizeTest() {
+        for (int n = 0; n <= 70; ++n) {
+            foreach string shape in (SHAPES) {
+                # keys with many duplicates; the position is the second key
+                list<hash<auto>> l = map ("k": $1 % 5, "p": $#), SortTest::makeShape(shape, n);
+                code byk = int sub (hash<auto> a, hash<auto> b) { return a.k <=> b.k; };
+                code bykp = int sub (hash<auto> a, hash<auto> b) {
+                    return a.k <=> b.k ?: a.p <=> b.p;
+                };
+                code bykpd = int sub (hash<auto> a, hash<auto> b) {
+                    return a.k <=> b.k ?: b.p <=> a.p;
+                };
+                string msg = sprintf("%s %d", shape, n);
+                assertEq(sort(l, bykp), sort(l, byk), "sort() " + msg);
+                assertEq(sort_descending(l, bykpd), sort_descending(l, byk), "sort_descending() " + msg);
+                assertEq(sort_stable(l, byk), sort(l, byk), "sort_stable() " + msg);
+                # without a comparator: hashes with equal keys compare as equal
+                list<auto> v = map $1.k, l;
+                assertEq(sort(v, int sub (auto a, auto b) { return a <=> b; }), sort(v), "sort() values " + msg);
+            }
+        }
+    }
+
+    #! a comparator that throws at each comparison in turn leaves the input unchanged, for runs sorted by insertion,
+    #! merged runs and runs that are already in order (qore#9332)
+    throwEveryComparisonTest() {
+        foreach int n in (2, 5, 16, 17, 33, 70) {
+            foreach string shape in (SHAPES) {
+                list<auto> l = map ("k": $1, "o": new Mutex()), SortTest::makeShape(shape, n);
+                list<auto> orig = l;
+                int total = 0;
+                code counter = int sub (hash<auto> a, hash<auto> b) { ++total; return a.k <=> b.k; };
+                list<auto> expected = sort(l, counter);
+                int asc_total = total;
+                total = 0;
+                list<auto> expected_desc = sort_descending(l, counter);
+                int desc_total = total;
+                assertGt(0, asc_total);
+                assertGt(0, desc_total);
+                foreach list<auto> call in ((\sort(), asc_total), (\sort_descending(), desc_total)) {
+                    for (int limit = 0; limit < call[1]; ++limit) {
+                        int count = 0;
+                        code cmp = int sub (hash<auto> a, hash<auto> b) {
+                            if (count++ == limit) {
+                                throw "CMP-ERROR", sprintf("%d", limit);
+                            }
+                            return a.k <=> b.k;
+                        };
+                        assertThrows("CMP-ERROR", call[0], (l, cmp), sprintf("%s %d %d", shape, n, limit));
+                        assertEq(orig, l);
+                    }
+                }
+                assertEq(expected_desc, sort_descending(l, counter));
+                # the list sorts again after the exceptions
+                assertEq(expected, sort(l, counter));
             }
         }
     }
