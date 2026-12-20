@@ -58,6 +58,61 @@ class PgsqlDeparseReadFailsDatasource inherits Datasource {
     }
 }
 
+#! Pause normalization before its transaction so another thread can use the shared connection (qore#9218).
+class PgsqlSharedWhenDatasource inherits Datasource {
+    public {
+        Counter ready(1);
+        Counter written(1);
+    }
+
+    constructor(hash<auto> config) : Datasource(config) {
+    }
+
+    private pauseForWriter() {
+        ready.dec();
+        if (written.waitForZero(10s)) {
+            throw "TEST-ERROR", "writer did not finish";
+        }
+    }
+
+    nothing setAutoCommit(bool enabled = True) {
+        Datasource::setAutoCommit(enabled);
+        if (!enabled) {
+            # The old implementation exposed this window before beginTransaction().
+            pauseForWriter();
+        }
+    }
+
+    AbstractDatasource newDatasource() {
+        AbstractDatasource other = Datasource::newDatasource();
+        pauseForWriter();
+        return other;
+    }
+}
+
+#! Simulate a datasource factory returning an unsuitable connection without requiring role administration.
+class PgsqlWhenFactoryDatasource inherits Datasource {
+    public {
+        *AbstractDatasource candidate;
+    }
+
+    constructor(hash<auto> config) : Datasource(config) {
+    }
+
+    AbstractDatasource newDatasource() {
+        return candidate ?? self;
+    }
+
+    auto selectRow(string sql, ...) {
+        auto row = Datasource::vselectRow(sql, argv);
+        if (sql =~ /current_user/ && row.hasKey("path")) {
+            # A different effective role on the original connection, as after SET ROLE.
+            row.usr += "_changed";
+        }
+        return row;
+    }
+}
+
 #! Aligning partitioned PostgreSQL tables whose partitions have catalog rows derived from the partitioned table
 /** PostgreSQL records a foreign constraint that references a partitioned table once more for each partition of the
     referenced table (qore#8773), and clones the triggers of a partitioned table to its partitions with the same
@@ -105,6 +160,10 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             "and alignment (qore#8824)", \constraintTriggers());
         addTestCase("ordinary SQL WHEN templates align cleanly without re-creating on second alignment (qore#8824)",
             \whenServerNormalization());
+        addTestCase("trigger normalization refuses a shared connection or a different role (qore#9218)",
+            \whenUnsuitableConnection());
+        addTestCase("a concurrent writer keeps autocommit during trigger normalization (qore#9218)",
+            \whenSharedAutocommit());
         addTestCase("server-side WHEN normalization handles autocommit, outside-tx, pool, read-only, and no-TEMP "
             "(qore#8824)", \whenServerNormalizationModesAndErrors());
         addTestCase("a template WHEN that the current table cannot parse is a different trigger, in every session "
@@ -1184,6 +1243,26 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
         assertEq(0, ds.selectRow("select count(*) as c from pg_catalog.pg_class where relpersistence = 't' "
             "and pg_catalog.pg_table_is_visible(oid)").c, "autocommit leaves 0 temp tables after #1");
         assertEq((), preview(ds, "pa_wn_modes", desc), "autocommit alignment #2 produces no SQL (no temp collision)");
+        # An unqualified function of the test schema must not resolve if the caller excludes that schema.
+        {
+            PgsqlWhenProbeTable table(ds, "pa_wn_modes");
+            ds.execRaw("create function pa_wn_pred(integer) returns boolean language sql as $$ select true $$");
+            on_exit ds.execRaw("drop function pa_wn_pred(integer)");
+            string src = "before update on pa_wn_modes for each row when (pa_wn_pred(new.a)) "
+                "execute function pa_wn_tf()";
+            assertTrue(exists table.canonicalize("t_neq", src));
+            ds.execRaw("set search_path to pg_catalog");
+            on_exit ds.execRaw("reset search_path");
+            assertNothing(table.canonicalize("t_neq", src), "the caller's search path is used");
+        }
+        # The private deparse connection must honor the caller's read-only session.
+        {
+            ds.execRaw("set default_transaction_read_only = on");
+            on_exit ds.execRaw("reset default_transaction_read_only");
+            assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "pa_wn_modes.*t_neq.*session is read-only",
+                sub () { preview(ds, "pa_wn_modes", desc); }, NOTHING, "read-only autocommit session");
+        }
+        assertTrue(ds.getAutoCommit());
         ds.setAutoCommit(False);
 
         # 3. DatasourcePool: aligns with no SQL
@@ -1197,6 +1276,81 @@ class PgsqlPartitionAlignmentTest inherits QUnit::Test {
             sub () { preview(ds, "pa_wn_modes", desc); },
             NOTHING, "read-only session raises TRIGGER-WHEN-NORMALIZATION-ERROR naming the cause");
         ds.rollback();
+    }
+
+    #! Refusal leaves the caller in autocommit and rolls back any transaction on the second connection.
+    whenUnsuitableConnection() {
+        Datasource owner = datasource(110000);
+        PgsqlWhenFactoryDatasource shared(owner.getConfigHash());
+        shared.setAutoCommit(True);
+        PgsqlWhenProbeTable table(shared, "pa_wn_refusal");
+        code normalize = sub () {
+            table.canonicalize("t_w", "before update on pa_wn_refusal for each row "
+                "when (old.a != new.a) execute function pa_wn_tf()");
+        };
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "expected a separate connection", normalize,
+            NOTHING, "newDatasource returned the caller");
+        assertTrue(shared.getAutoCommit());
+        shared.candidate = new DatasourcePool(owner.getConfigHash());
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "expected a separate connection", normalize,
+            NOTHING, "newDatasource returned a pool");
+        Datasource other(owner.getConfigHash());
+        shared.candidate = other;
+        assertThrows("TRIGGER-WHEN-NORMALIZATION-ERROR", "same effective role", normalize);
+        assertFalse(other.inTransaction());
+        assertTrue(shared.getAutoCommit());
+        assertFalse(shared.inTransaction());
+    }
+
+    #! A concurrent statement on the original connection must still commit on return.
+    whenSharedAutocommit() {
+        Datasource observer = datasource(110000);
+        observer.execRaw("create table pa_wn_shared (a integer)");
+        observer.commit();
+        on_exit {
+            observer.execRaw("drop table pa_wn_shared");
+            observer.commit();
+        }
+        PgsqlSharedWhenDatasource shared(observer.getConfigHash());
+        shared.setAutoCommit(True);
+        shared.setTransactionLockTimeout(5s);
+        PgsqlWhenProbeTable table(shared, "pa_wn_shared");
+        Counter done(1);
+        bool auto_commit = False;
+        bool retained = False;
+        *string failure;
+        background sub () {
+            on_exit {
+                shared.written.dec();
+                done.dec();
+            }
+            try {
+                if (shared.ready.waitForZero(10s)) {
+                    throw "TEST-TIMEOUT", "normalization did not reach the writer";
+                }
+                auto_commit = shared.getAutoCommit();
+                shared.execRaw("insert into pa_wn_shared values (42)");
+                retained = shared.currentThreadInTransaction();
+                if (retained) {
+                    # Release the lock even on the broken implementation.
+                    shared.rollback();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                failure = ex.err;
+            }
+        }();
+        on_exit {
+            done.waitForZero(15s);
+        }
+        *string result = table.canonicalize("t_w", "before update on pa_wn_shared for each row "
+            "when (old.a != new.a) execute function pa_wn_tf()");
+        assertEq(0, done.waitForZero(10s));
+        assertNothing(failure);
+        assertEq((True, False), (auto_commit, retained), "autocommit writer retains no transaction lock");
+        assertTrue(result =~ /<>/, "the server deparsed the expression");
+        assertTrue(shared.getAutoCommit());
+        assertFalse(shared.inTransaction());
+        assertEq(42, observer.selectRow("select a from pa_wn_shared").a, "another session sees the insert");
     }
 
     #! Returns the template of the table pa_wc(id, a) with the trigger that the cases of this class change
