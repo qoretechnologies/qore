@@ -109,6 +109,7 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         addTestCase("a tenant's parse after its import does not make the Program acceptable as a handle",
             \launderTest());
         addTestCase("a tenant's expression in the Program attaches nothing by name", \expressionTest());
+        addTestCase("two attaches of tenants: the registration names the first", \twoChangesTest());
         addTestCase("a tenant cannot give the Program to a module that it loads", \loadApplyTest());
         set_return_value(main());
     }
@@ -400,6 +401,17 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
         assertEq(hp, get_app_registry(register("expression", hp)));
         assertEq(("Qore::ARGV", "Qore::QORE_ARGV", "Qore::ENV", "g").sort(), hp.getGlobalVars().keys().sort());
         assertFalse(hp.existsFunction("g"));
+    }
+
+    #! the Program keeps the first change that governed code made, also when another tenant makes another one later
+    #! (seat 1 N4 of the review of qore#9569)
+    twoChangesTest() {
+        Program t1 = tenant();
+        Program t2 = tenant();
+        Program hp = hostProgram();
+        assertEq("\"done\"", t1.callFunction("import_class"));
+        assertEq("\"done\"", t2.callFunction("import_fn"));
+        assertGovernedAttach(registerEx("two-changes", hp), "import a class into", t1);
     }
 
     #! the tenant cannot hand the Program to a module that it loads into it (which deletes the Program object): the
