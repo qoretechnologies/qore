@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires DataProvider
+%requires CsvUtil
+%requires GoogleRestClient
+%requires GmailDataProvider
+%requires AppActionsDocShippingModule
+
+%exec-class AppActionsDocExamplesTest
+
+#! Runs the examples of the DataProvider module's "Applications and Actions" page (dataprovider_apps)
+class AppActionsDocExamplesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AppActionsDocExamples", "1.0") {
+        addTestCase("finding apps and actions", \findingTest());
+        addTestCase("action options", \optionsTest());
+        addTestCase("reference data of options", \referenceDataTest());
+        addTestCase("running an action without a connection", \runLocalTest());
+        addTestCase("running an action with a connection", \runConnectionTest());
+        addTestCase("who checks option values", \optionChecksTest());
+        addTestCase("unknown apps and actions", \negativeTest());
+        set_return_value(main());
+    }
+
+    findingTest() {
+        hash<DataProviderAppInfo> app = DataProviderActionCatalog::getAppEx("Shipping");
+        assertEq("Shipping", app.display_name);
+        assertEq(("Shipping & Logistics",), (map string($1), app.groups));
+        assertTrue(app.supports_apis, "registering an API action sets the app's flag");
+        # an app is found by its name or its description
+        assertEq("Shipping", (map $1.name, DataProviderActionCatalog::searchAppSubstr("carriers of the account"))[0]);
+        # an action is found by its descriptions, not by its name
+        assertEq(("create-shipment",),
+            (map $1.action, DataProviderActionCatalog::searchActionSubstr("its tracking number")));
+        assertEq((), (map $1.action, DataProviderActionCatalog::searchActionSubstr("create-shipment")) ?? ());
+        assertEq(("create-shipment",), (map $1.action, DataProviderActionCatalog::getActions("Shipping")));
+        # the page's search: Gmail's send-message action mentions email in its description
+        assertTrue((map $1.app + "/" + $1.action, DataProviderActionCatalog::searchActionSubstr("email"))
+            .contains("Gmail/send-message"));
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Shipping", "create-shipment");
+        assertEq(DPAT_API, action.action_code);
+        assertEq("API", ActionNameMap{action.action_code});
+        # an API action without a read-only declaration may change data
+        assertTrue(DataProviderActionCatalog::actionMutatesState(action));
+        # a find action only reads
+        assertFalse(DataProviderActionCatalog::actionMutatesState(
+            DataProviderActionCatalog::getAppActionEx("Csv", "read-data")));
+    }
+
+    optionsTest() {
+        hash<string, hash<ActionOptionInfo>> opts = DataProviderActionCatalog::getAppActionEx("Shipping",
+            "create-shipment").options;
+        assertEq(("carrier", "service", "weight", "label_format", "reference"), keys opts);
+        assertEq(("carrier", "service", "weight"), (map $1.key, opts.pairIterator(), $1.value.required));
+        assertEq("carriers", opts.carrier.ref_data);
+        assertTrue(opts.carrier.has_dependents);
+        assertEq(("refetch",), opts.carrier.on_change);
+        assertEq(("carrier",), opts.service.depends_on);
+        assertEq(2.5, opts.weight.example_value);
+        assertEq(("pdf", "zpl"), (map $1.value, opts.label_format.allowed_values));
+        assertEq("ZPL", opts.label_format.allowed_values[1].display_name);
+        assertEq("pdf", opts.label_format.default_value);
+        assertEq("up to 20 capital letters, digits and dashes", opts.reference.validation_regex_desc);
+        assertTrue(regex(opts.reference.example_value, opts.reference.validation_regex),
+            "the example value matches the pattern");
+        assertFalse(regex("po 118", opts.reference.validation_regex));
+    }
+
+    referenceDataTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Shipping", "create-shipment");
+        AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(action);
+        assertEq(("dhl", "ups"), (map $1.value, prov.getReferenceData("carriers", NOTHING)));
+        # the list of services depends on the carrier
+        assertEq(("ground", "next-day"), (map $1.value, prov.getReferenceData("services", {"carrier": "ups"})));
+        assertEq(("DHL Express", "DHL Economy Select"),
+            (map $1.display_name, prov.getReferenceData("services", {"carrier": "dhl"})));
+        # no list until a carrier is chosen
+        assertEq(NOTHING, prov.getReferenceData("services", NOTHING));
+        # a list that the provider does not have: getReferenceData() returns nothing, getReferenceDataEx() throws
+        assertEq(NOTHING, prov.getReferenceData("depots", NOTHING));
+        assertThrows("UNSUPPORTED-REFERENCE-DATA", \prov.getReferenceDataEx(), ("depots", NOTHING));
+        # a supported list that is empty is not an error
+        assertEq(NOTHING, prov.getReferenceDataEx("services", NOTHING));
+        assertEq({"tracking": "UPS-ground-1001", "weight": 2.5},
+            prov.doRequest({"carrier": "ups", "service": "ground", "weight": 2.5}));
+    }
+
+    runLocalTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Csv", "read-data");
+        assertEq(DPAT_FIND, action.action_code);
+        hash<auto> opts = {"data": "sku,qty\nA,1\nB,2\n", "header_names": True};
+        AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(action, \opts);
+        # the constructor options were removed from the options
+        assertEq({}, opts);
+        list<hash<auto>> recs = map $1, prov.searchRecordsWithOptions(opts);
+        assertEq(({"sku": "A", "qty": "1"}, {"sku": "B", "qty": "2"}), recs);
+    }
+
+    # the page's "Who Checks the Values": the option metadata is not enforced by the catalog or by a provider whose
+    # request type has no fields; a provider that checks its options with checkOptions() enforces its own
+    optionChecksTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Shipping", "create-shipment");
+        AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(action);
+        # weight is required, label_format takes only pdf or zpl, reference must match its pattern; none is checked
+        assertTrue(action.options.weight.required);
+        assertEq(("pdf", "zpl"), (map $1.value, action.options.label_format.allowed_values));
+        assertEq({"tracking": "UPS-ground-1001", "weight": NOTHING},
+            prov.doRequest({"carrier": "ups", "service": "ground", "label_format": "gif", "reference": "lower"}));
+
+        # the Csv provider checks the type of each option that it takes when it is created
+        hash<DataProviderActionInfo> csv = DataProviderActionCatalog::getAppActionEx("Csv", "read-data");
+        hash<auto> opts = {"data": "a\n1\n", "header_names": True, "separator": 5};
+        assertThrows("OPTION-VALUE-ERROR", "option \"separator\" of type \"string\"",
+            \DataProviderActionCatalog::getDataProviderForAction(), (csv, \opts));
+        # the catalog takes the constructor options out of the hash and leaves an option that the action does not
+        # have where it is, for the program to report
+        opts = {"data": "a\n1\n", "header_names": True, "no_such_option": 1};
+        DataProviderActionCatalog::getDataProviderForAction(csv, \opts);
+        assertEq({"no_such_option": 1}, opts);
+    }
+
+    runConnectionTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Gmail", "send-message");
+        assertEq("gmail", DataProviderActionCatalog::getAppEx(action.app).scheme);
+        # a connection of the app's scheme; no request is sent
+        GmailRestConnection conn("my-gmail", "", "gmail://gmail.googleapis.com", {}, {"token": "x"});
+        AbstractDataProvider prov = conn.getDataProvider(action.subtype);
+        map prov = prov.getChildProviderEx($1), action.path.split("/"), $1.val();
+        assertEq("send-message", prov.getName());
+        assertTrue(prov.supportsRequest());
+        hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
+        foreach string f in ("to", "subject", "body") {
+            assertTrue(fields.hasKey(f), "the request has field " + f);
+        }
+        # the request of the page's example is accepted by the request type; one address is a list of one
+        hash<auto> req = {"to": "ops@example.com", "subject": "Nightly import", "body": "The import is done"};
+        assertEq(req + {"to": ("ops@example.com",)}, prov.getRequestType().acceptsValue(req){keys req});
+    }
+
+    negativeTest() {
+        assertThrows("APP-ACTION-ERROR", \DataProviderActionCatalog::getAppActionEx(), ("NoSuchApp", "x"));
+        assertEq(NOTHING, DataProviderActionCatalog::getApp("NoSuchApp"));
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::getAppActionEx(), ("Shipping", "no-such-action"));
+        assertEq(NOTHING, DataProviderActionCatalog::getAppAction("Shipping", "no-such-action"));
+    }
+}
