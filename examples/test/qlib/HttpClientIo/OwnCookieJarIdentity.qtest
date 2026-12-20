@@ -8,6 +8,7 @@
 # of the manager's jar from uniqueHash() is used as the borrower's jar, and the manager's own jar is still refused to
 # the borrower
 
+%modern
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"

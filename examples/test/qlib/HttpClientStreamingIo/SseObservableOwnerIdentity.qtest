@@ -8,6 +8,7 @@
 # its own, and its stream does not replace the stream of the other observable (an operation submitted with the key of
 # another one replaces it)
 
+%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider

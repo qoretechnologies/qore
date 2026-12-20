@@ -8,6 +8,7 @@
 # reserves no stop of that listener, releases none of the server's counts, has no connection kept or closed by the
 # server's controller, and none of its methods is called by the server
 
+%modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Logger
@@ -46,6 +47,24 @@ class ForgedListener inherits HttpListener {
     }
 }
 
+#! Keeps the first listener so the test can finish its stop through both server callbacks
+class StopOnceServer inherits HttpServer {
+    public {
+        *HttpListener first;
+    }
+
+    constructor() : HttpServer(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())}) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        HttpListener l = HttpServer::getListener(server, id, info);
+        if (!first) {
+            first = l;
+        }
+        return l;
+    }
+}
+
 #! Answers every request with 200
 class OkHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -58,6 +77,7 @@ public class HttpServerListenerIdentityTest inherits QUnit::Test {
     constructor() : Test("HttpServerListenerIdentityTest", "1.0", \ARGV) {
         addTestCase("a forged listener with the ID of a listener changes nothing", \forgedListenerTest());
         addTestCase("a connection given with a forged listener is not kept", \forgedConnectionTest());
+        addTestCase("two stops of one listener release only its own count", \stopOnceTest());
         set_return_value(main());
     }
 
@@ -72,6 +92,25 @@ public class HttpServerListenerIdentityTest inherits QUnit::Test {
             # a listener that drains answers with "Connection: close"
             "connection": resp.connection,
         };
+    }
+
+    stopOnceTest() {
+        StopOnceServer server();
+        on_exit server.stop();
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        assertEq(2, server.getRunningListenerCount());
+
+        # The deleted listener callback runs after the identity check and before the count is released.
+        # Complete the regular stop there so both paths reach listenerStoppedIntern() in a fixed order.
+        HttpListener l = server.first;
+        bool stopped = False;
+        bool ended = server.endDeletedListenerStop(li.id, get_object_unique_hash(l), l.getAddress(), l.getName(),
+            sub () { server.stopListenerID(li.id); stopped = True; }, True);
+        assertTrue(ended);
+        assertTrue(stopped, "the regular stop completed inside the deleted listener callback");
+        assertEq(1, server.getListenerCount());
+        assertEq(1, server.getRunningListenerCount(), "the second stop leaves the other listener's count intact");
     }
 
     forgedListenerTest() {
