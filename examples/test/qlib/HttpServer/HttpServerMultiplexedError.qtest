@@ -16,6 +16,10 @@ class ErrorHandler inherits AbstractHttpRequestHandler {
     public {
         Queue sent();
         Counter release(1);
+
+        #! a body larger than the client's HTTP/2 stream window (1 MiB) and its HTTP/3 stream and connection windows
+        #! (16 MiB): at least 4 MiB of it is still queued when the handler raises
+        const BigBody = strmul("0123456789abcdef", 20 * 64 * 1024);
     }
     private {
         HttpServer server;
@@ -29,6 +33,27 @@ class ErrorHandler inherits AbstractHttpRequestHandler {
             *data body) {
         if (cx.raw_path == "/ok") {
             return <HttpResponseInfo>{"code": 200, "body": "ok", "hdr": {"Content-Type": "text/plain"}};
+        }
+        # a complete response that is larger than the client's flow-control windows, and so is still queued when
+        # the handler raises (qore#9253)
+        if (cx.raw_path == "/big-throw" || cx.raw_path == "/big-stream-throw") {
+            bool streamed = cx.raw_path == "/big-stream-throw";
+            server.sendHttpError(listener, cx, s, 503, streamed ? NOTHING : BigBody,
+                streamed ? new BinaryInputStream(binary(BigBody)) : NOTHING, {"Content-Type": "text/plain"}, NOTHING,
+                False);
+            throw "TEST-HANDLER-ERROR", "the complete response was already queued";
+        }
+        # a response that the handler started and did not end (qore#9253)
+        if (cx.raw_path == "/started-throw") {
+            hash<auto> hi = cx."header-info";
+            if (hi.http3) {
+                s.submitQuicResponseStreaming(hi.session_id, hi.stream_id, 200, {"Content-Type": "text/plain"});
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, binary("partial"), False);
+            } else {
+                s.submitHttp2StreamingResponseHeaders(hi.stream_id, 200, {"Content-Type": "text/plain"});
+                s.sendHttp2StreamData(hi.stream_id, binary("partial"), False);
+            }
+            throw "TEST-HANDLER-ERROR", "the response was started and not ended";
         }
         *InputStream stream;
         if (cx.raw_path == "/stream") {
@@ -63,6 +88,12 @@ class HttpServerMultiplexedErrorTest inherits QUnit::Test {
     constructor() : QUnit::Test("HttpServerMultiplexedError", "1.0", \ARGV) {
         addTestCase("sendHttpError on HTTP/2", \testProtocol(), "h2");
         addTestCase("sendHttpError on HTTP/3", \testProtocol(), "h3");
+        addTestCase("a complete response is sent whole after its handler raises on HTTP/2", \testCompleteThenRaise(),
+            "h2");
+        addTestCase("a complete response is sent whole after its handler raises on HTTP/3", \testCompleteThenRaise(),
+            "h3");
+        addTestCase("a started response is reset when its handler raises on HTTP/2", \testStartedThenRaise(), "h2");
+        addTestCase("a started response is reset when its handler raises on HTTP/3", \testStartedThenRaise(), "h3");
         set_return_value(main());
     }
 
@@ -117,5 +148,85 @@ class HttpServerMultiplexedErrorTest inherits QUnit::Test {
                 assertEq(False, handler.sent.get(10s), "the handler's later response was discarded");
             }
         }
+    }
+
+    #! a handler that queued a complete response and then raised: the response reaches the client whole, as the
+    #! stream is not reset (qore#9253); on the base of the fix, the reset dropped the part of the body that was still
+    #! queued for flow control
+    testCompleteThenRaise(string protocol) {
+        hash<auto> t = start(protocol);
+        on_exit t.server.stop();
+        on_exit t.mgr.closeAll();
+        string digest = SHA256(ErrorHandler::BigBody);
+        *int connection;
+        foreach string path in (("/big-throw", "/big-stream-throw", "/ok")) {
+            HttpClientStreamHandle sh = t.mgr.acquireStream(t.url);
+            hash<auto> response = sh.request("GET", path);
+            int id = sh.getConnection().getConnectionId();
+            assertEq(connection ?? id, id, path + ": the requests use the same connection");
+            connection = id;
+            if (path == "/ok") {
+                assertEq(200, response.status_code, path);
+                continue;
+            }
+            assertEq(503, response.status_code, path);
+            binary body = binary(response.body);
+            assertEq(ErrorHandler::BigBody.size(), body.size(), path + ": the whole body is received");
+            assertEq(digest, SHA256(body), path + ": the body is intact");
+        }
+    }
+
+    #! a handler that started a response, did not end it and raised: its stream is reset, and the client gets the
+    #! reset of the stream at once, not a timeout; the connection carries the next request (qore#9253)
+    testStartedThenRaise(string protocol) {
+        hash<auto> t = start(protocol);
+        on_exit t.server.stop();
+        on_exit t.mgr.closeAll();
+        HttpClientStreamHandle sh = t.mgr.acquireStream(t.url);
+        int id = sh.getConnection().getConnectionId();
+        string err;
+        string desc;
+        try {
+            sh.request("GET", "/started-throw");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            desc = ex.desc;
+        }
+        # request() raises the error of the reset stream as HTTPCLIENT-REQUEST-ERROR, with the error of the stream
+        # first in the description (HttpClientStreamHandle.qc, request()): not an error of the connection, nor
+        # HTTPCLIENT-TIMEOUT
+        assertEq("HTTPCLIENT-REQUEST-ERROR", err, "the request fails: " + (desc ?? "no exception"));
+        string reset_err = protocol == "h3" ? "QUIC-STREAM-RESET" : "HTTP2-STREAM-RESET";
+        assertEq(reset_err, (desc =~ x/^([A-Z0-9-]+):/)[0], "the stream is reset: " + desc);
+        sh = t.mgr.acquireStream(t.url);
+        hash<auto> response = sh.request("GET", "/ok");
+        assertEq(id, sh.getConnection().getConnectionId(), "the connection is kept");
+        assertEq(200, response.status_code);
+        assertEq("ok", response.body);
+    }
+
+    private hash<auto> start(string protocol) {
+        Logger logger("server", LoggerLevel::getLevelInfo());
+        if (m_options.verbose) {
+            logger.addAppender(new StdoutAppender());
+        }
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
+        on_error server.stop();
+        server.setDefaultHandler("error", new ErrorHandler(server));
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        };
+        int port = protocol == "h3" ? server.addQuicListener(opts).port : server.addListener(opts).port;
+        server.waitForAsyncIo();
+        # a request timeout that no case reaches: the case that waits for a reset gets it at once
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "request_timeout": 60s,
+        });
+        return {"server": server, "mgr": mgr, "url": sprintf("https://127.0.0.1:%d", port)};
     }
 }
