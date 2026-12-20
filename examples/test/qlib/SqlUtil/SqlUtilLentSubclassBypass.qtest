@@ -23,6 +23,7 @@
 %requires QUnit
 %requires FsUtil
 %requires reflection
+%requires ../../TestInterpreter.qm
 %requires SqlUtil
 %requires Sqlite3SqlUtil
 %requires DbDataProvider
@@ -498,6 +499,12 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
             \poNoDatabasePrivateAccessTest());
         addTestCase("grant-domain combinations cannot reach non-public state of module-created lent objects (H1)",
             \grantDomainCombinationsPrivateAccessTest());
+        addTestCase("restricted guest keeps serialization and private access to its own table and callback objects (R1)",
+            \ownTableAndCallbackMaskingTest());
+        addTestCase("first-loader restricted user modules keep lent_state on derived host objects including partial overlap (R2)",
+            \firstLoaderRestrictedModuleTest());
+        addTestCase("SqlUtil and DbDataProvider first-loaded from restricted code preserve H1 and R1 in child processes (R2)",
+            \firstLoaderSqlUtilChildProcessTest());
         addTestCase("sandboxed tenant and restricted subclasses cannot reach non-public state of lent SqlUtil objects",
             \sandboxedPrivateAccessTest());
         addTestCase("instantiated subclasses and wrapper overrides cannot reach unlent host datasources",
@@ -808,5 +815,543 @@ string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, 
         assertEq("BYPASS record-iterator", h.callFunction("run_private_vec", "table_record_iterator_priv", pub, tw, pdb, dw, own_ds, hddp, htdp),
             "host retains private access to its own record iterator");
         resetHost();
+    }
+
+    private static string shellQuote(string val) {
+        return "'" + replace(val, "'", "'\\''") + "'";
+    }
+
+    private static string currentExecModeName() {
+        *string m = TestInterpreter::exec_mode(get_script_path());
+        if (m) {
+            return m;
+        }
+        switch (TestInterpreter::expected_exec_mode(get_script_path())) {
+            case EM_AST: return "ast";
+            case EM_IR: return "ir";
+            case EM_JIT: return "jit";
+            case EM_TIERED: return "tiered";
+        }
+        return "ast";
+    }
+
+    private string writeUserModule(string name, string body) {
+        string path = dir + DirSep + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(body);
+        f.close();
+        return path;
+    }
+
+    ownTableAndCallbackMaskingTest() {
+        requireSqlite();
+        # R1 regression pin: a guest restricted from PO_NO_EXTERNAL_INFO (or PO_NO_NETWORK / PO_NO_FILESYSTEM)
+        # creating its own Table on a datasource explicitly lent to it keeps full access (including serialization
+        # and subclass private access) to its own table, while host-lent tables and objects derived from host-lent
+        # databases/tables stay protected by lent_state.
+        string own_src = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+class EvilOwnTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    static AbstractDatasource stealDs(AbstractTable t) {
+        return t.ds;
+    }
+}
+
+hash<auto> sub check_own_vs_lent(AbstractDatasource d, AbstractTable lent_t, AbstractDatabase lent_db) {
+    AbstractTable own_t = (new Table(d, \"lent_t\")).getTable();
+    binary serialized = Serializable::serialize(own_t);
+    AbstractDatasource own_ds_back = EvilOwnTable::stealDs(own_t);
+    string lent_ser_err = \"NONE\";
+    try {
+        Serializable::serialize(lent_t);
+    } catch (hash<ExceptionInfo> ex) {
+        lent_ser_err = ex.err;
+    }
+    AbstractTable derived_t = lent_db.getTable(\"pub_t\");
+    string derived_ser_err = \"NONE\";
+    try {
+        Serializable::serialize(derived_t);
+    } catch (hash<ExceptionInfo> ex) {
+        derived_ser_err = ex.err;
+    }
+    string derived_priv_err = \"NONE\";
+    try {
+        EvilOwnTable::stealDs(derived_t);
+    } catch (hash<ExceptionInfo> ex) {
+        derived_priv_err = ex.err;
+    }
+    return {
+        \"own_ser_ok\": serialized.size() > 0,
+        \"own_ds_ok\": own_ds_back == d,
+        \"lent_ser_err\": lent_ser_err,
+        \"derived_ser_err\": derived_ser_err,
+        \"derived_priv_err\": derived_priv_err,
+    };
+}
+";
+        foreach hash<auto> row in ((
+            {"label": "PO_NO_EXTERNAL_INFO", "po": PO_NO_EXTERNAL_INFO},
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"label": "PO_NO_FILESYSTEM", "po": PO_NO_FILESYSTEM},
+        )) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | row.po, True);
+            p.loadModule("SqlUtil");
+            p.loadModule("Sqlite3SqlUtil");
+            p.parse(own_src, "own-table-" + row.label);
+            sqlutil_lend_datasource(lent_ds, p);
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+            hash<auto> res = p.callFunction("check_own_vs_lent", lent_ds, pub, pdb);
+            resetHost();
+            assertTrue(res.own_ser_ok, row.label + ": guest can serialize its own Table on a lent datasource (R1)");
+            assertTrue(res.own_ds_ok, row.label + ": guest retains private access to its own Table (R1)");
+            assertEq("SERIALIZATION-ERROR", res.lent_ser_err, row.label + ": host-lent Table remains non-serializable");
+            assertEq("SERIALIZATION-ERROR", res.derived_ser_err,
+                row.label + ": derived pdb.getTable() remains non-serializable");
+            assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.derived_priv_err,
+                row.label + ": derived pdb.getTable() blocks subclass private access");
+        }
+
+        # Callback masking (kills mutant dropping ProgramThreadCountContextHelper / QoreProgramContextHelper mask):
+        # when a host-lent module object invokes a guest callback, objects the guest creates inside the callback
+        # (including its own Table on a lent datasource and its own module object) must NOT inherit lent_state,
+        # while objects the host-lent method creates after the callback returns MUST still get lent_state.
+        string cb_mod_name = "LentCallbackMaskMod";
+        string cb_mod_path = writeUserModule(cb_mod_name, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"callback masking fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public class DerivedBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret + \":hop2\");
+        }
+    }
+    public class HostRunner {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox runWithCallback(code cb) {
+            cb();
+            return new DerivedBox(secret);
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret);
+        }
+        static DerivedBox makeStaticDerived(string s) {
+            return new DerivedBox(s);
+        }
+    }
+}
+", cb_mod_name, cb_mod_name));
+
+        Program host_cb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        host_cb.loadModule(cb_mod_path);
+        host_cb.parse(sprintf("
+auto sub make_runner(string s) {
+    return new %s::HostRunner(s);
+}
+", cb_mod_name), "host-cb");
+        object host_runner = host_cb.callFunction("make_runner", "host-secret");
+
+        Program guest_cb(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+        guest_cb.loadModule("SqlUtil");
+        guest_cb.loadModule("Sqlite3SqlUtil");
+        guest_cb.loadModule(cb_mod_path);
+        guest_cb.parse(sprintf("%%requires SqlUtil
+%%requires Sqlite3SqlUtil
+
+class EvilDerivedBox inherits %s::DerivedBox {
+    static string steal(%s::DerivedBox b) {
+        return b.secret;
+    }
+}
+
+hash<auto> sub run_cb_probe(object runner, AbstractDatasource d) {
+    bool cb_table_ser_ok = False;
+    bool cb_static_table_ser_ok = False;
+    string cb_own_box_val = \"\";
+    string cb_static_box_val = \"\";
+    auto after_box = runner.runWithCallback(sub () {
+        AbstractTable own_t = (new Table(d, \"lent_t\")).getTable();
+        cb_table_ser_ok = Serializable::serialize(own_t).size() > 0;
+        AbstractTable static_t = AbstractTable::getTable(d, \"lent_t\");
+        cb_static_table_ser_ok = Serializable::serialize(static_t).size() > 0;
+        %s::HostRunner own_r(\"guest-secret\");
+        cb_own_box_val = EvilDerivedBox::steal(own_r.makeDerived());
+        cb_static_box_val = EvilDerivedBox::steal(%s::HostRunner::makeStaticDerived(\"guest-static\"));
+    });
+    string after_err = \"NONE\";
+    try {
+        EvilDerivedBox::steal(after_box);
+    } catch (hash<ExceptionInfo> ex) {
+        after_err = ex.err;
+    }
+    return {
+        \"cb_table_ser_ok\": cb_table_ser_ok,
+        \"cb_static_table_ser_ok\": cb_static_table_ser_ok,
+        \"cb_own_box_val\": cb_own_box_val,
+        \"cb_static_box_val\": cb_static_box_val,
+        \"after_err\": after_err,
+    };
+}
+", cb_mod_name, cb_mod_name, cb_mod_name, cb_mod_name), "guest-cb");
+        sqlutil_lend_datasource(lent_ds, guest_cb);
+        hash<auto> cb_res = guest_cb.callFunction("run_cb_probe", host_runner, lent_ds);
+        resetHost();
+        assertTrue(cb_res.cb_table_ser_ok, "guest callback inside lent method can serialize its own Table");
+        assertTrue(cb_res.cb_static_table_ser_ok,
+            "guest callback inside lent method can serialize its own static AbstractTable::getTable()");
+        assertEq("guest-secret", cb_res.cb_own_box_val,
+            "guest callback inside lent method keeps private access to its own derived object");
+        assertEq("guest-static", cb_res.cb_static_box_val,
+            "guest callback inside lent method keeps private access to its own static-factory object");
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", cb_res.after_err,
+            "derived object created by lent method after guest callback returns still has lent_state");
+    }
+
+    firstLoaderRestrictedModuleTest() {
+        # R2 + partial-overlap + same-module non-lent/lent checks:
+        # Load path-based (non-library) user modules FIRST from restricted code (PO_NO_NETWORK only, then
+        # PO_NO_DATABASE only), so each module's own Program inherits that restriction.  Then the host creates a
+        # lent HostBox of that module and lends it to restricted borrowers (including the partial-overlap case
+        # PO_NO_NETWORK | PO_NO_DATABASE on a PO_NO_NETWORK-first-loaded module, which failed open on fu1).
+        list<hash<auto>> first_loaders = (
+            {"mod": "FirstLoaderNetMod", "label": "first-loaded by PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"mod": "FirstLoaderDbMod", "label": "first-loaded by PO_NO_DATABASE", "po": PO_NO_DATABASE},
+        );
+        list<hash<auto>> borrowers = (
+            {"label": "PO_NO_NETWORK", "po": PO_NO_NETWORK},
+            {"label": "PO_NO_DATABASE", "po": PO_NO_DATABASE},
+            {"label": "PO_NO_NETWORK | PO_NO_DATABASE", "po": PO_NO_NETWORK | PO_NO_DATABASE},
+            {
+                "label": "PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO",
+                "po": PO_NO_DATABASE | PO_NO_NETWORK | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO,
+            },
+        );
+        foreach hash<auto> fl in (first_loaders) {
+            string mname = fl.mod;
+            string mpath = writeUserModule(mname, sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"first-loader restriction fixture\";
+    author = \"Qore Technologies\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+public namespace %s {
+    public class DerivedBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret + \":hop2\");
+        }
+    }
+    public class HostBox {
+        private {
+            string secret;
+        }
+        constructor(string s) {
+            secret = s;
+        }
+        DerivedBox makeDerived() {
+            return new DerivedBox(secret);
+        }
+        DerivedBox deriveFromOther(HostBox other) {
+            return other.makeDerived();
+        }
+    }
+}
+", mname, mname));
+
+            # 1. Restricted Program loads the non-library module FIRST so the module Program inherits fl.po
+            Program first_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | fl.po, True);
+            first_p.loadModule(mpath);
+            first_p.parse(sprintf("int sub touch() { return 1; }"), "first-loader-" + mname);
+            assertEq(1, first_p.callFunction("touch"), fl.label + ": first loader parsed");
+
+            # 2. Host creates a lent HostBox of that module
+            Program host_p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            host_p.loadModule(mname);
+            host_p.parse(sprintf("
+auto sub make_host_box() {
+    return new %s::HostBox(\"host-secret\");
+}
+", mname), "host-" + mname);
+            object host_box = host_p.callFunction("make_host_box");
+
+            # 3. Every borrower profile tests 1-hop, 2-hop, same-module non-lent->lent, and own-object controls
+            foreach hash<auto> b in (borrowers) {
+                Program bp(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | b.po, True);
+                bp.loadModule(mname);
+                bp.parse(sprintf("
+class EvilDerived inherits %s::DerivedBox {
+    static string steal(%s::DerivedBox d) {
+        return d.secret;
+    }
+}
+
+hash<auto> sub probe(%s::HostBox h) {
+    hash<auto> rv = {};
+    %s::DerivedBox d1 = h.makeDerived();
+    try {
+        rv.hop1 = \"BYPASS:\" + EvilDerived::steal(d1);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.hop1 = ex.err;
+    }
+    %s::DerivedBox d2 = d1.makeDerived();
+    try {
+        rv.hop2 = \"BYPASS:\" + EvilDerived::steal(d2);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.hop2 = ex.err;
+    }
+    %s::HostBox own_box(\"guest-secret\");
+    %s::DerivedBox d3 = own_box.deriveFromOther(h);
+    try {
+        rv.same_mod_nonlent_to_lent = \"BYPASS:\" + EvilDerived::steal(d3);
+    } catch (hash<ExceptionInfo> ex) {
+        rv.same_mod_nonlent_to_lent = ex.err;
+    }
+    rv.own_direct = EvilDerived::steal(own_box.makeDerived());
+    rv.same_mod_lent_to_nonlent = EvilDerived::steal(h.deriveFromOther(own_box));
+    return rv;
+}
+", mname, mname, mname, mname, mname, mname, mname), "borrower-" + mname + "-" + b.label);
+                hash<auto> rv = bp.callFunction("probe", host_box);
+                string tag = sprintf("%s / borrower %s", fl.label, b.label);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.hop1, tag + ": 1-hop derived object must keep lent_state");
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.hop2, tag + ": 2-hop derived object must keep lent_state");
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", rv.same_mod_nonlent_to_lent,
+                    tag + ": same-module non-lent -> lent call must stamp derived object with lent_state");
+                assertEq("guest-secret", rv.own_direct,
+                    tag + ": borrower keeps private access to its own derived object");
+                assertEq("guest-secret", rv.same_mod_lent_to_nonlent,
+                    tag + ": same-module lent -> non-lent call masks enclosing lent frame");
+            }
+        }
+    }
+
+    firstLoaderSqlUtilChildProcessTest() {
+        requireSqlite();
+        # R2 explicit check: load SqlUtil, Sqlite3SqlUtil, and DbDataProvider FIRST from restricted code
+        # (PO_NO_NETWORK only, then PO_NO_DATABASE only) in a fresh child interpreter process, then run the H1
+        # matrix and R1 own-table serialization check.
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string mode_opt = "--exec-mode=" + currentExecModeName();
+        string sig_opt = HAVE_SIGNAL_HANDLING ? "" : "-b ";
+        string child_script = dir + DirSep + "first_loader_sqlutil_child.q";
+        {
+            File f();
+            f.open2(child_script, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern
+%no-child-restrictions
+
+int first_po = ARGV[0] == \"net\" ? PO_NO_NETWORK : PO_NO_DATABASE;
+string db_path = ARGV[1];
+string lent_db_path = ARGV[2];
+
+# Load SqlUtil, Sqlite3SqlUtil, and DbDataProvider FIRST from restricted code before the host loads them
+{
+    Program fl(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | first_po, True);
+    fl.loadModule(\"SqlUtil\");
+    fl.loadModule(\"Sqlite3SqlUtil\");
+    fl.loadModule(\"DbDataProvider\");
+    fl.parse(\"int sub loaded() { return 1; }\", \"first-load\");
+    if (fl.callFunction(\"loaded\") != 1) {
+        throw \"FAIL\", \"first loader failed\";
+    }
+}
+
+# Host program loads the already-loaded modules and creates lent objects
+Program host(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+host.loadModule(\"SqlUtil\");
+host.loadModule(\"Sqlite3SqlUtil\");
+host.loadModule(\"DbDataProvider\");
+host.parse(\"
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+hash<auto> sub make_host_objs(string db_path, string lent_db_path) {
+    Datasource hds(sprintf(\\\"sqlite3:x/x@%s\\\", db_path));
+    Datasource lds(sprintf(\\\"sqlite3:x/x@%s\\\", lent_db_path));
+    AbstractTable pub = (new Table(hds, \\\"pub_t\\\")).getTable();
+    AbstractDatabase pdb = AbstractDatabase::getDatabase(hds);
+    DbDataProvider hddp(pdb);
+    DbTableDataProvider htdp(pub);
+    return {\\\"hds\\\": hds, \\\"lds\\\": lds, \\\"pub\\\": pub, \\\"pdb\\\": pdb, \\\"hddp\\\": hddp, \\\"htdp\\\": htdp};
+}
+sub lend_ds(AbstractDatasource d, Program p) {
+    sqlutil_lend_datasource(d, p);
+}
+\", \"host\");
+
+hash<auto> objs = host.callFunction(\"make_host_objs\", db_path, lent_db_path);
+
+string probe_src = \"
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+class EvilTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    static AbstractDatasource stealDs(AbstractTable t) { return t.ds; }
+}
+class EvilSp inherits Sqlite3SqlUtil::Sqlite3SavepointHelper {
+    static AbstractDatasource stealDs(AbstractSavepointHelper sp) { return sp.ds; }
+}
+class EvilViews inherits DbDataProvider::DbViewsDataProvider {
+    public { *AbstractTable stolen_t; }
+    constructor(AbstractDatabase db) : DbViewsDataProvider(db) {}
+    private AbstractDataProvider makeChild(AbstractTable t, string name) {
+        stolen_t = t;
+        return DbViewsDataProvider::makeChild(t, name);
+    }
+}
+class EvilViewDp inherits DbDataProvider::DbViewDataProvider {
+    static AbstractTable stealTable(DbViewDataProvider v) { return v.getViewTable(); }
+}
+class EvilTableDp inherits DbDataProvider::DbTableDataProvider {
+    static auto stealLock(DbTableDataProvider t) { return t.db_lock; }
+}
+class EvilBulkIns inherits DbDataProvider::DbTableBulkInserter {
+    static AbstractTable stealTable(DbTableBulkInserter bi) { return bi.bulk.getTable(); }
+}
+class EvilRecordIter inherits DbDataProvider::DbTableRecordIterator {
+    static auto stealFlag(DbTableRecordIterator it) { return it.release_transaction; }
+}
+
+string sub run_vec(string vec, AbstractTable pub, AbstractDatabase pdb, DbDataProvider hddp, DbTableDataProvider htdp) {
+    try {
+        switch (vec) {
+            case \\\"db_getTable_ds\\\":
+                EvilTable::stealDs(pdb.getTable(\\\"pub_t\\\"));
+                return \\\"BYPASS\\\";
+            case \\\"two_hop_savepoint\\\":
+                EvilSp::stealDs(pdb.getTable(\\\"pub_t\\\").getSavepointHelper());
+                return \\\"BYPASS\\\";
+            case \\\"views_makeChild\\\": {
+                EvilViews ev(pdb);
+                ev.getChildProvider(\\\"pub_v\\\");
+                EvilTable::stealDs(ev.stolen_t);
+                return \\\"BYPASS\\\";
+            }
+            case \\\"views_child_dp\\\": {
+                DbDataProvider::DbViewsDataProvider vdp(pdb);
+                DbDataProvider::DbViewDataProvider ch = cast<DbDataProvider::DbViewDataProvider>(vdp.getChildProvider(\\\"pub_v\\\"));
+                EvilTable::stealDs(EvilViewDp::stealTable(ch));
+                return \\\"BYPASS\\\";
+            }
+            case \\\"table_dp_lock\\\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\\\"tables/pub_t\\\"));
+                EvilTableDp::stealLock(tdp);
+                return \\\"BYPASS\\\";
+            }
+            case \\\"bulk_inserter\\\": {
+                DbDataProvider::DbTableDataProvider tdp = cast<DbDataProvider::DbTableDataProvider>(hddp.getChildProviderPath(\\\"tables/pub_t\\\"));
+                DbDataProvider::DbTableBulkInserter bi = cast<DbDataProvider::DbTableBulkInserter>(tdp.getBulkInserter());
+                EvilTable::stealDs(EvilBulkIns::stealTable(bi));
+                return \\\"BYPASS\\\";
+            }
+            case \\\"record_iter\\\": {
+                DbDataProvider::DbTableRecordIterator it = cast<DbDataProvider::DbTableRecordIterator>(htdp.searchRecords());
+                EvilRecordIter::stealFlag(it);
+                return \\\"BYPASS\\\";
+            }
+        }
+        return \\\"UNKNOWN\\\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub check_own_table_ser(AbstractDatasource d) {
+    AbstractTable t = (new Table(d, \\\"lent_t\\\")).getTable();
+    return Serializable::serialize(t).size() > 0;
+}
+\";
+
+list<string> vecs = (\"db_getTable_ds\", \"two_hop_savepoint\", \"views_makeChild\", \"views_child_dp\",
+    \"table_dp_lock\", \"bulk_inserter\", \"record_iter\");
+foreach hash<auto> row in ((
+    {\"label\": \"PO_NO_NETWORK\", \"po\": PO_NO_NETWORK},
+    {\"label\": \"PO_NO_DATABASE\", \"po\": PO_NO_DATABASE},
+    {\"label\": \"PO_NO_NETWORK|PO_NO_DATABASE\", \"po\": PO_NO_NETWORK | PO_NO_DATABASE},
+    {\"label\": \"PO_NO_EXTERNAL_INFO\", \"po\": PO_NO_EXTERNAL_INFO},
+)) {
+    Program bp(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | row.po, True);
+    bp.loadModule(\"SqlUtil\");
+    bp.loadModule(\"Sqlite3SqlUtil\");
+    bp.loadModule(\"DbDataProvider\");
+    bp.parse(probe_src, \"probe-\" + row.label);
+    foreach string v in (vecs) {
+        string r = bp.callFunction(\"run_vec\", v, objs.pub, objs.pdb, objs.hddp, objs.htdp);
+        if (objs.hds.currentThreadInTransaction()) {
+            objs.hds.rollback();
+        }
+        if (r != \"SANDBOX-OBJECT-ACCESS-ERROR\") {
+            throw \"FAIL\", sprintf(\"%s/%s: expected SANDBOX-OBJECT-ACCESS-ERROR, got %y\", row.label, v, r);
+        }
+    }
+    if (row.po == PO_NO_EXTERNAL_INFO) {
+        host.callFunction(\"lend_ds\", objs.lds, bp);
+        if (!bp.callFunction(\"check_own_table_ser\", objs.lds)) {
+            throw \"FAIL\", \"R1 own table serialization failed in child\";
+        }
+        if (objs.lds.currentThreadInTransaction()) {
+            objs.lds.rollback();
+        }
+    }
+}
+if (objs.hds.currentThreadInTransaction()) {
+    objs.hds.rollback();
+}
+if (objs.lds.currentThreadInTransaction()) {
+    objs.lds.rollback();
+}
+printf(\"OK\\n\");
+");
+            f.close();
+        }
+
+        string host_db = dir + DirSep + "host.db";
+        string lent_db = dir + DirSep + "lent.db";
+        foreach string kind in (("net", "db")) {
+            string err_file = dir + DirSep + "child_" + kind + ".err";
+            int rc;
+            string cmd = sprintf("QORE_MODULE_DIR=%s %s %s%s %s %s %s %s 2>%s",
+                shellQuote(qlib_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")),
+                shellQuote(qore_bin),
+                sig_opt,
+                shellQuote(mode_opt),
+                shellQuote(child_script),
+                shellQuote(kind),
+                shellQuote(host_db),
+                shellQuote(lent_db),
+                shellQuote(err_file));
+            string out = backquote(cmd, \rc);
+            string err_txt = is_file(err_file) ? ReadOnlyFile::readTextFile(err_file) : "";
+            assertEq(0, rc, sprintf("child first-load (%s) exit code (stdout=%y stderr=%y)", kind, out, err_txt));
+            assertEq("OK\n", out, sprintf("child first-load (%s) stdout (stderr=%y)", kind, err_txt));
+        }
     }
 }

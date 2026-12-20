@@ -410,16 +410,31 @@ code did not declare with `lentStateDenied()`: the object has `lent_state`, a Pr
 code's own object), and the parse options of the class's source Program restrict a lent domain
 (`qore_program_restricts_lent_domain()`, which covers `QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE` so that `PO_NO_DATABASE`
 subclasses cannot reach the private state of lent `SqlUtil` / driver objects whose modules declare `DOM_DATABASE`, while
-host grants themselves still lend only `QORE_GRANT_LENT_DOMAINS`; objects of module classes created inside a module
-without the caller's `QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS` restrictions — such as `AbstractDatabase::getTable()`,
-`AbstractTable::getSavepointHelper()`, or `DbDataProvider` child providers, bulk helpers, and iterators — keep
-`lent_state` regardless of which subset of `QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE` the caller restricts, whereas
-objects directly instantiated by restricted code itself do not; a builtin class is trusted; a
+host grants themselves still lend only `QORE_GRANT_LENT_DOMAINS`; objects of module classes created by module code while
+executing inside a module method of an existing `lent_state` object — tracked on `ThreadData::lent_state_method_frames`
+across `CalleeContextHelper`, `ObjectSubstitutionHelper`, and `CodeContextHelperBase` (pushed only when
+`td->current_pgm` is a module Program, so host classes inheriting module classes such as `QUnit::Test` do not leak a
+lent-state frame into plain functions of restricted modules), masked on entry to a non-builtin non-lent object or
+non-module Program (`ProgramThreadCountContextHelper`, `QoreProgramContextHelper`), so builtin helpers such as
+`Reflection::Class::newObject()` called inside a lent method preserve derivation, and cleared across module
+initialization (`td->module_init_seq`) — keep `lent_state` regardless of which subset of
+`QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS` the caller restricts and regardless of any restrictions that a non-library
+module inherited from its first loader, closing the partial-overlap fail-open case where a module loaded first by
+`PO_NO_NETWORK` code is later used by a `PO_NO_NETWORK | PO_NO_DATABASE` borrower; `AbstractTable::getTable()` with the
+internal `datasource_of` option constructs the table inside `owner_src.createTableOnDatasource()` so tables derived from
+a lent database or table keep `lent_state` from construction time; objects directly instantiated by restricted code
+itself, created on behalf of a non-lent object such as a guest's own `Table` on a lent datasource, or created inside a
+guest callback invoked from a lent method do not receive `lent_state`; a builtin class is trusted; a
 released class is judged by the options that its Program had then, `released_lent_restricted`). It is a rule of the
 class, as the sandboxed one, not of the caller walk:
-the host's subclass that restricted code calls keeps its access. A library module that restricted code loads first takes
-that code's restrictions as its own options (`QoreModuleDependencyRestrictionHelper`), so its classes are restricted
-code too for this rule. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
+the host's subclass that restricted code calls keeps its access. A non-library module (loaded by path or from a
+Program-added module directory) that restricted code loads first takes that code's restrictions as its own options
+(`get_inherited_module_parse_options()` / `QoreModuleDependencyRestrictionHelper`), so its classes are restricted code
+too for `lentStateDenied()`, while library modules found on the process-wide module path keep their own options
+(`qore_module_load_has_own_options()`, qore#6874); in either case, `lent_state` propagation follows active lent-state
+receiver derivation (`qore_in_lent_state_method()`), not the module Program's inherited parse options, so host-lent
+objects of a restricted-first-loaded module still protect their derived objects and a restricted borrower's own objects
+of that module still do not get `lent_state`. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
 calls of every execution mode refuse it, through the paths that already check sandboxed classes;
 `QoreSerializationCaller::restricts()` does not exempt such a class's private access for an object with lent state
 either, so formatting in its method withholds the state. The gate of these hooks, `qore_sandboxed_code_active()`, reads
