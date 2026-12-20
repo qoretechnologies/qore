@@ -1380,9 +1380,11 @@ authenticate();
       and @ref DataProvider::DataProvider::loadTypesFromEnvironment() "DataProvider::loadTypesFromEnvironment()") are
       refused to all sandbox-governed callers (\c DATA-PROVIDER-REGISTRATION-DENIED, including uncontrolled-API and
       code-safety sandboxes and policy barriers);
-      @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()" and
+      @ref DataProvider::DataProvider::getFactory() "DataProvider::getFactory()",
+      @ref DataProvider::DataProvider::getFactoryEx() "getFactoryEx()" and
       @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "DataProviderActionCatalog::getDataProviderForAction()"
-      refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c PROVIDER-ERROR),
+      refuse to load unloaded factory or action modules on demand for a sandbox-governed caller (\c getFactory()
+      returns no value, the others raise \c PROVIDER-ERROR),
       @ref ProviderIndexUtil::ProviderIndexUtil::checkFactoryModule() "ProviderIndexUtil::checkFactoryModule()",
       @ref ProviderIndexUtil::ProviderIndexUtil::checkAppModule() "checkAppModule()" and
       @ref ProviderIndexUtil::ProviderIndexUtil::checkSchemeModule() "checkSchemeModule()" return @ref False, and
@@ -1404,7 +1406,8 @@ authenticate();
       loads no module of \c QORE_DATA_PROVIDERS for a sandbox-governed caller, and looks the name up with the modules
       that are loaded already, and @ref DataProvider::DataProvider::getType() "DataProvider::getType()" and
       @ref DataProvider::DataProvider::getTypeEx() "getTypeEx()" refuse such a caller a type of a type module of
-      @ref DataProvider::DataProvider::TypeMap "TypeMap" that is not loaded (\c PROVIDER-ERROR) and load no type
+      @ref DataProvider::DataProvider::TypeMap "TypeMap" that is not loaded (\c getType() returns no value,
+      \c getTypeEx() raises \c PROVIDER-ERROR) and load no type
       module of the environment; the provider registries of \c QoreLlmTypes and \c QoreRagTypes
       (\c LlmProviderRegistry::getFactory() and the \c RagProviderRegistry factory getters) load no provider module
       for such a caller either (\c LLM-CONFIG-ERROR, \c RAG-CONFIG-ERROR), and neither does the connection scheme
@@ -1429,7 +1432,7 @@ authenticate();
       @ref ConnectionProvider::ConnectionSchemeCache::getLoadAll() "ConnectionSchemeCache::getLoadAll()" from the
       host's own code loads all of their modules that can be loaded (one that fails to load is left out).  The one
       exception is a scheme that the host registered as pending with
-      @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "ConnectionSchemeCache::registerPendingScheme()":
+      @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()":
       a sandboxed lookup of it (\c getScheme(), \c getSchemeEx() and the methods that use it, and \c getLoadAll())
       runs the host's initialization, and it may load the module that the host wrote into it, as far as the policies
       of the sandbox allow; the lookups made in that initialization still load nothing, as they are made for the
@@ -1448,9 +1451,32 @@ authenticate();
       that a module made while it ran removes nothing, also when the rollback runs after the initialization has
       returned.  An initialization that fails, or returns without registering its scheme,
       for a sandboxed caller stays pending for the host and the other callers, unless the scheme was changed while
-      it ran, and leaves the revision of the registry unchanged; so each lookup of the sandbox runs it again.  Code
-      that is restricted only by its parse options, with no sandbox manager, is not a sandbox: the initializations
-      that fail for it are not kept, as for any trusted code
+      it ran, and leaves the revision of the registry unchanged; so each lookup of the sandbox runs it again.  What
+      the initialization registers (schemes, and the factories, types and apps of the modules that it loads) in a
+      lookup of sandboxed code, of code restricted from process control, or of any code outside a module load (no
+      savepoint is open on the thread, see
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()"; this covers a lookup
+      that restricted code makes through a function of the host on a thread that it started) leaves no rollback
+      closure on the caller's thread (see
+      @ref DataProvider::ImplicitModuleTransaction::keepRegistrations() "keepRegistrations()"), so code that ends
+      the thread with an exception does not remove it.  Code that is restricted only by its parse options, with no
+      sandbox manager, is not a sandbox: the initializations that fail for it are not kept, as for any trusted
+      code
+    - the rollback closures of process-wide registrations (scheme, factory, type and app registrations, which a module
+      whose load fails rolls back) are the host's, also on a thread that the host lets sandboxed code use:
+      @ref DataProvider::ImplicitModuleTransaction::savepoint() "ImplicitModuleTransaction::savepoint()",
+      \c commit() and \c rollback() raise \c DATA-PROVIDER-REGISTRATION-DENIED for code that a sandbox governs,
+      which loads no module and so needs no savepoint, and a closure that such code (or code restricted from process
+      control by its parse options) adds itself with \c add(), or that module code adds while it serves code
+      restricted from process control, is not recorded; only the \c ConnectionProvider module
+      (wherever it was loaded from) opens the scopes of
+      @ref DataProvider::ImplicitModuleTransaction::keepRegistrations() "keepRegistrations()", with a token that
+      its %Program is given when the module is loaded and that only the module's own class reaches, so sandboxed code
+      (other than a sandbox that allows uncontrolled APIs, which is trusted and may use the reflection API) cannot
+      open a scope, also through a function of the module that calls code that it gives, for the run of a
+      pending scheme's initialization, in which the host's initialization reaches only the closures of its run (on a
+      thread that sandboxed code started, the host's code is restricted too, and its own \c savepoint() is refused)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a

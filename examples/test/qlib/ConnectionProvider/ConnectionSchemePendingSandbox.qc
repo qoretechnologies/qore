@@ -7,6 +7,27 @@
 # the whole process, after which every trusted getLoadAll() parses the modules of SchemeMap again for over a minute,
 # so the rows of trusted getLoadAll() calls run in part 2, in a process that has no such row.
 
+#! a function of the host that looks up a scheme, which the rows import into the Programs of restricted code
+bool sub pending_sandbox_host_lookup(string scheme) {
+    return exists ConnectionSchemeCache::getScheme(scheme);
+}
+
+#! a function of the host that ends a savepoint of its own on the thread, as a module load does, and then looks up a
+#! scheme outside a module load (qore#9062)
+/** @param scheme the scheme
+    @param how \c commit: the savepoint is committed after a module load; \c rollback: it is rolled back
+*/
+bool sub pending_sandbox_host_ended_savepoint_lookup(string scheme, string how) {
+    int sp = ImplicitModuleTransaction::savepoint();
+    if (how == "commit") {
+        load_module("ConnectionProvider");
+        ImplicitModuleTransaction::commit(sp);
+    } else {
+        ImplicitModuleTransaction::rollback(sp);
+    }
+    return exists ConnectionSchemeCache::getScheme(scheme);
+}
+
 #! the pending schemes that the host registers survive the calls of sandboxed code (qore#9062)
 /** ConnectionSchemeCache::getLoadAll() took every pending initialization off the registry and ran it directly, not as
     a lookup does: for a restricted caller, the registration of the initialization was refused, and the scheme was gone
@@ -47,6 +68,10 @@ public class ConnectionSchemePendingSandboxBase inherits QUnit::Test {
         #! the bound of a row's wait for a change of the registry that another thread makes (see getBounded())
         const ChangeTimeout = 30s;
 
+        #! the bound of a row's join of a thread of the caller's own (a bound, not a wait: the join returns when the
+        #! thread ends); a getLoadAll() of restricted code with the modules loaded from source takes more than a minute
+        const JoinTimeout = 300s;
+
         #! the changes that the host makes to a scheme while its initialization runs for a sandbox, before it fails
         const ChangesInInit = ("deregistered", "registered", "registered as pending again");
 
@@ -81,7 +106,84 @@ auto sub run_bg(string what, string scheme) {
     }
     return h.val;
 }
+int sub lookup_tid(string scheme) {
+    return background sub () {
+        call(\"getScheme\", scheme);
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}
+int sub die_bg(string what, list<string> schemes) {
+    return background sub () {
+        if (what == \"getLoadAll\") {
+            ConnectionSchemeCache::getLoadAll();
+        } else {
+            map call(what, $1), schemes;
+        }
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}
 ";
+
+        #! the sandboxed code that calls the savepoints of ImplicitModuleTransaction; not for the kinds restricted from
+        #! process control, which cannot parse it
+        const TxSource = "
+auto sub tx(string what) {
+    switch (what) {
+        case \"rollback\":
+            ImplicitModuleTransaction::rollback(0);
+            return \"rolled back\";
+        case \"commit\":
+            ImplicitModuleTransaction::commit(0);
+            return \"committed\";
+        case \"savepoint\":
+            return ImplicitModuleTransaction::savepoint();
+        case \"keepRegistrations\":
+            return ImplicitModuleTransaction::keepRegistrations();
+    }
+    throw \"TEST-ERROR\", what;
+}
+string sub try_tx(string what) {
+    try {
+        return sprintf(\"%y\", tx(what));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub try_rollback(int sp) {
+    try {
+        ImplicitModuleTransaction::rollback(sp);
+        return \"rolled back\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the restricted code that adds rollback closures of its own (see sandboxAddTest()); every kind can parse it
+        const AddSource = "
+sub add_closure(Queue ran) {
+    # a closure of restricted code that would run in the host's rollback, and make it fail
+    ImplicitModuleTransaction::add(sub () {
+        ran.push(True);
+        throw \"TEST-SANDBOX-CLOSURE\", \"the sandbox's closure ran\";
+    });
+}
+sub add_through(code host_add, Queue ran) {
+    # the same closure, which a function of the host adds
+    host_add(sub () {
+        ran.push(True);
+        throw \"TEST-SANDBOX-CLOSURE\", \"the sandbox's closure ran\";
+    });
+}
+";
+
+        #! the kinds of the rows of a sandbox's own thread and of the savepoint calls: the sandbox managers, and the
+        #! parse options that restrict a sandbox further
+        const ThreadKinds = ("default", "sandbox+po-no-modules", "sandbox+po-no-proc", "isolation-domain",
+            "uncontrolled", "code-safety", "po-no-proc-only");
+
+        #! the calls of the savepoint rows
+        const TxCalls = ("rollback", "commit", "savepoint", "keepRegistrations");
     }
 
     private {
@@ -134,6 +236,71 @@ auto sub run_bg(string what, string scheme) {
         }
         addPartCase(1, "a failed initialization run by trusted code does not drop the pending initialization that "
             "replaced it while it ran", \trustedReplacedInInitTest());
+        foreach string kind in (ThreadKinds) {
+            foreach string what in (("getScheme", "getLoadAll")) {
+                addPartCase(1, kind + ": the host's schemes that a sandbox's " + what + "() on a thread of its own "
+                    "initialized stay registered when the thread ends with an exception",
+                    bindCase(\threadDeathTest(), kind, what));
+            }
+        }
+        foreach string kind in (ThreadKinds) {
+            # code restricted from process control cannot parse the calls
+            if (kind == "sandbox+po-no-proc" || kind == "po-no-proc-only") {
+                continue;
+            }
+            foreach string what in (TxCalls) {
+                addPartCase(1, kind + ": sandboxed code that calls " + what + " does not reach the rollback of the "
+                    "host's registrations on the thread", bindCase(\sandboxTransactionTest(), kind, what));
+            }
+            # the code of a sandbox that trusts its code is not restricted (see sandboxAddTest())
+            if (kind != "uncontrolled" && kind != "code-safety") {
+                addPartCase(1, kind + ": a rollback closure of sandboxed code that a function of the host adds on the "
+                    "host's thread is not recorded", bindCase(\sandboxAddTest(), kind, "through"));
+            }
+            foreach string mode in (("later registrations", "host rollback")) {
+                addPartCase(1, kind + ": sandboxed code leaves no scope of rollback closures open on the host's "
+                    "thread (" + mode + ")", bindCase(\staleScopeTest(), kind, mode));
+            }
+            addPartCase(1, kind + ": the host's initialization run for a sandboxed lookup reaches only the rollback "
+                "closures of its own run, and sandboxed code that it calls reaches none",
+                bindCase(\initScopeTest(), kind));
+        }
+        foreach string kind in (ThreadKinds) {
+            # also the code restricted from process control, without a sandbox too (it calls no savepoint)
+            addPartCase(1, kind + ": a rollback closure that restricted code adds on the host's thread is not "
+                "recorded", bindCase(\sandboxAddTest(), kind, "direct"));
+        }
+        foreach string kind in (ThreadKinds) {
+            addPartCase(1, kind + ": the host's initialization run for a lookup on a thread of the caller's own "
+                "opens a savepoint of its own only if no sandbox governs the caller (a documented limit)",
+                bindCase(\initSavepointOwnThreadTest(), kind));
+        }
+        foreach string kind in (("po-no-proc-only", "default")) {
+            addPartCase(1, kind + ": the host's scheme that a lookup through a function of the host on a thread of "
+                "the caller's own initialized stays registered when the thread ends with an exception",
+                bindCase(\hostFunctionThreadDeathTest(), kind));
+        }
+        foreach string kind in (("trusted", "po-no-proc-only")) {
+            foreach string how in (("commit", "rollback")) {
+                addPartCase(1, kind + ": the host's scheme that a lookup outside a module load initialized, on a "
+                    "thread that opened and ended (" + how + ") a savepoint before, stays registered when the thread "
+                    "ends with an exception", bindCase(\endedSavepointThreadDeathTest(), kind, how));
+            }
+        }
+        foreach string kind in (ThreadKinds) {
+            foreach string how in (("cancel", "interrupt")) {
+                # code restricted only by its parse options has no sandbox to interrupt
+                if (how == "interrupt" && kind == "po-no-proc-only") {
+                    continue;
+                }
+                foreach string thread in (("own thread", "host thread")) {
+                    addPartCase(1, sprintf("%s: a %s that arrives after the host's pending initialization registered "
+                        "its scheme leaves no closure of the registration on the caller's thread (%s)", kind,
+                        how == "cancel" ? "cancellation" : "sandbox interrupt", thread),
+                        bindCase(\signalAfterRegistrationTest(), kind, how, thread));
+                }
+            }
+        }
         addPartCase(2, "a lookup whose initialization is cancelled takes the lock of the registry again",
             \cancelledInitTest());
         addPartCase(2, "a lookup of a scheme from its own initialization does not run it again",
@@ -209,6 +376,8 @@ auto sub run_bg(string what, string scheme) {
             "registration that the host made while the initialization ran", sub () { lateRollbackTest(True); });
         addPartCase(2, "a rollback of the initialization's registration that runs after the run has ended removes the "
             "registration when the scheme was not changed meanwhile", sub () { lateRollbackTest(False); });
+        addPartCase(2, "a rollback of a registration that the host deregistered leaves the run of the pending "
+            "initialization that the host registered afterwards", \staleRollbackTest());
         set_return_value(main());
     }
 
@@ -1554,6 +1723,580 @@ auto sub run_bg(string what, string scheme) {
         checkRegistered(label, scheme);
     }
 
+    #! every kind of sandbox: sandboxed code looks up the host's pending schemes on a thread of its own, whose
+    #! lookups run their initializations, and the thread ends with an exception: the schemes stay registered, with
+    #! their initializations run once (qore#9062)
+    /** The initializations, which register the schemes for the host, ran on the sandbox's thread; a rollback of their
+        registrations left on that thread would run when the thread ends with an exception, and remove the schemes
+        for the whole process, after the registrations consumed the pending initializations
+
+        @param kind the kind of sandbox
+        @param what \c getScheme (one scheme) or \c getLoadAll (three schemes)
+    */
+    threadDeathTest(string kind, string what) {
+        string label = kind + " " + what + " thread death";
+        list<string> schemes = map registerPending(label + "-" + $1), xrange(what == "getLoadAll" ? 3 : 1);
+        Program sp = makeProgram(kind);
+        try {
+            # the thread's data, with its rollback closures, is released before the join returns
+            assertTrue(thread_join(sp.callFunction("die_bg", what, schemes), JoinTimeout),
+                label + ": the caller's thread ends");
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s: %s", label, ex.err, ex.desc));
+        }
+        hash<string, bool> registered = map {$1: True}, ConnectionSchemeCache::listSchemes();
+        foreach string scheme in (schemes) {
+            assertEq(1, init_runs{scheme}, label + ": the sandbox's lookup ran the initialization");
+            assertTrue(registered{scheme} ?? False, label + ": the scheme stays registered after the thread ended");
+            checkRegistered(label, scheme);
+            assertEq(1, init_runs{scheme}, label + ": the host does not run the initialization again");
+        }
+    }
+
+    #! every kind of sandbox that can parse the calls: the host registers a scheme and a data provider type on a thread
+    #! in a savepoint, and sandboxed code called on the thread calls the savepoints of ImplicitModuleTransaction: the
+    #! calls that reach the host's closures are refused, so the registrations stay, and a rollback of the host's
+    #! savepoint still removes them (qore#9062)
+    /** @param kind the kind of sandbox
+        @param what the call (see @ref TxCalls)
+    */
+    sandboxTransactionTest(string kind, string what) {
+        string label = kind + " " + what;
+        string scheme = prefix + (++seq) + "-tx-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        string type_path = "/" + scheme;
+        Program sp = makeProgram(kind, NOTHING, TxSource);
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                int host_sp = ImplicitModuleTransaction::savepoint();
+                ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+                DataProvider::registerType(type_path, new HashDataType());
+                try {
+                    r.res = sprintf("%y", sp.callFunction("tx", what));
+                } catch (hash<ExceptionInfo> ex) {
+                    r.res = ex.err;
+                }
+                r.scheme = inlist(scheme, ConnectionSchemeCache::listSchemes());
+                r.type = exists DataProvider::getType(type_path);
+                # the host's rollback, as of a failed module load
+                ImplicitModuleTransaction::rollback(host_sp);
+                r.scheme_after = inlist(scheme, ConnectionSchemeCache::listSchemes());
+                r.type_after = exists DataProvider::getType(type_path);
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            q.push(r);
+        }();
+        *hash<auto> r = getBounded(q, label, ChangeTimeout);
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the host's calls raise no error");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", r.res, label + ": the result of the sandbox's call");
+        assertTrue(r.scheme, label + ": the host's scheme stays registered");
+        assertTrue(r.type, label + ": the host's type stays registered");
+        assertFalse(r.scheme_after, label + ": the host's rollback removes its scheme");
+        assertFalse(r.type_after, label + ": the host's rollback removes its type");
+    }
+
+    #! every kind of restricted code: the code called on the host's thread, in a savepoint of the host, adds a
+    #! rollback closure of its own: it is not recorded, so the host's rollback does not run it and removes the host's
+    #! registration (qore#9062)
+    /** With \a how \c through, the sandboxed code gives its closure to a function of the host, which adds it: the
+        immediate caller of the addition is the host's code, and the closure is refused by its code, which a sandbox
+        that does not trust its code governs (a closure of a sandbox that trusts its code that the host adds itself is
+        the host's choice, and is recorded)
+
+        @param kind the kind of sandbox
+        @param how \c through if a function of the host adds the closure, else \c direct
+    */
+    sandboxAddTest(string kind, string how) {
+        bool through = how == "through";
+        string label = kind + " sandbox add" + (through ? " through the host" : "");
+        string scheme = prefix + (++seq) + "-add-" + (through ? "host-" : "") + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
+        Program sp = makeProgram(kind, NOTHING, AddSource);
+        Queue ran();
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                int host_sp = ImplicitModuleTransaction::savepoint();
+                ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+                int before = ImplicitModuleTransaction::savepoint();
+                ImplicitModuleTransaction::commit(before);
+                try {
+                    if (through) {
+                        sp.callFunction("add_through", sub (code c) { ImplicitModuleTransaction::add(c); }, ran);
+                    } else {
+                        sp.callFunction("add_closure", ran);
+                    }
+                    r.add = "returned";
+                } catch (hash<ExceptionInfo> ex) {
+                    r.add = ex.err;
+                }
+                int after = ImplicitModuleTransaction::savepoint();
+                ImplicitModuleTransaction::commit(after);
+                r.added = after - before;
+                ImplicitModuleTransaction::rollback(host_sp);
+                r.scheme_after = inlist(scheme, ConnectionSchemeCache::listSchemes());
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            q.push(r);
+        }();
+        *hash<auto> r = getBounded(q, label, ChangeTimeout);
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the host's rollback raises no error");
+        assertEq("returned", r.add, label + ": the sandbox's call returns");
+        assertEq(0, r.added, label + ": the sandbox's closure is not recorded");
+        assertEq(0, ran.size(), label + ": the sandbox's closure does not run");
+        assertFalse(r.scheme_after, label + ": the host's rollback removes its scheme");
+    }
+
+    #! every kind of sandbox that can parse the calls: sandboxed code called on a host thread cannot open a scope of
+    #! ImplicitModuleTransaction that stays open after the call (qore#9062)
+    /** With \a mode \c "later registrations", the host then registers a scheme, a data provider type and a factory on
+        the thread outside any savepoint, and the sandbox, called again, rolls back the thread's closures: they stay
+        registered.  With \a mode \c "host rollback", the host opens a savepoint and registers them before the
+        sandbox's call, and rolls its savepoint back after it: the rollback is not refused, and removes them
+
+        @param kind the kind of sandbox
+        @param mode \c "later registrations" or \c "host rollback"
+    */
+    staleScopeTest(string kind, string mode) {
+        string label = kind + " stale scope " + mode;
+        string scheme = prefix + (++seq) + "-scope-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        string type_path = "/" + scheme;
+        Program sp = makeProgram(kind, NOTHING, TxSource);
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                *int host_sp;
+                if (mode == "host rollback") {
+                    host_sp = ImplicitModuleTransaction::savepoint();
+                    ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+                    DataProvider::registerType(type_path, new HashDataType());
+                    DataProvider::registerFactory(new PendingSandboxTestFactory(scheme));
+                }
+                r.open = sp.callFunction("try_tx", "keepRegistrations");
+                if (mode == "host rollback") {
+                    try {
+                        ImplicitModuleTransaction::rollback(host_sp);
+                        r.host_rollback = "rolled back";
+                    } catch (hash<ExceptionInfo> ex) {
+                        r.host_rollback = sprintf("%s: %s", ex.err, ex.desc);
+                    }
+                } else {
+                    ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+                    DataProvider::registerType(type_path, new HashDataType());
+                    DataProvider::registerFactory(new PendingSandboxTestFactory(scheme));
+                    r.rollback = sp.callFunction("try_tx", "rollback");
+                }
+                r.scheme = inlist(scheme, ConnectionSchemeCache::listSchemes());
+                r.type = exists DataProvider::getType(type_path);
+                r.factory = exists DataProvider::getFactory(scheme);
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            q.push(r);
+        }();
+        *hash<auto> r = getBounded(q, label, ChangeTimeout);
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the host's calls raise no error");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", r.open, label + ": the sandbox cannot open a scope");
+        if (mode == "host rollback") {
+            assertEq("rolled back", r.host_rollback, label + ": the host's rollback of its savepoint is not refused");
+            assertFalse(r.scheme, label + ": the host's rollback removes its scheme");
+            assertFalse(r.type, label + ": the host's rollback removes its type");
+            assertFalse(r.factory, label + ": the host's rollback removes its factory");
+        } else {
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", r.rollback, label + ": the sandbox's rollback is refused");
+            assertTrue(r.scheme, label + ": the host's scheme stays registered");
+            assertTrue(r.type, label + ": the host's type stays registered");
+            assertTrue(r.factory, label + ": the host's factory stays registered");
+        }
+    }
+
+    #! every kind of sandbox that can parse the calls: the host's thread opens a savepoint and registers a scheme, and
+    #! sandboxed code called on the thread looks up a pending scheme of the host; the initialization opens a savepoint
+    #! of its own and rolls it back, which is allowed, cannot roll back the host's savepoint opened before the lookup,
+    #! and the sandboxed code that it calls cannot roll back the closures of its run (qore#9062)
+    /** @param kind the kind of sandbox
+    */
+    initScopeTest(string kind) {
+        string label = kind + " init scope";
+        string host_scheme = prefix + (++seq) + "-init-scope-host-" + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
+        string inner_scheme = prefix + (++seq) + "-init-scope-inner-" + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
+        string scheme = prefix + (++seq) + "-init-scope-" + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        Program sp = makeProgram(kind, NOTHING, TxSource);
+        # what the initialization's calls give
+        hash<auto> init_res = {};
+        *int host_sp;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            int own = ImplicitModuleTransaction::savepoint();
+            ConnectionSchemeCache::registerScheme(inner_scheme, info);
+            # the savepoint of the run's own scope, which the clamp to the scope does not refuse
+            init_res.sandbox_rollback = sp.callFunction("try_rollback", own);
+            init_res.inner_after_sandbox = inlist(inner_scheme, ConnectionSchemeCache::listSchemes());
+            try {
+                ImplicitModuleTransaction::rollback(host_sp);
+                init_res.host_sp_rollback = "rolled back";
+            } catch (hash<ExceptionInfo> ex) {
+                init_res.host_sp_rollback = ex.err;
+            }
+            try {
+                ImplicitModuleTransaction::rollback(own);
+                init_res.own_rollback = "rolled back";
+            } catch (hash<ExceptionInfo> ex) {
+                init_res.own_rollback = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            init_res.inner_after_own = inlist(inner_scheme, ConnectionSchemeCache::listSchemes());
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                host_sp = ImplicitModuleTransaction::savepoint();
+                ConnectionSchemeCache::registerScheme(host_scheme, info);
+                r.lookup = sp.callFunction("call", "getScheme", scheme);
+                r.host_scheme = inlist(host_scheme, ConnectionSchemeCache::listSchemes());
+                ImplicitModuleTransaction::rollback(host_sp);
+                r.host_scheme_after = inlist(host_scheme, ConnectionSchemeCache::listSchemes());
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            q.push(r);
+        }();
+        *hash<auto> r = getBounded(q, label, ChangeTimeout);
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the host's calls raise no error");
+        assertTrue(r.lookup, label + ": the sandbox's lookup resolves the scheme");
+        assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", init_res.sandbox_rollback,
+            label + ": the sandboxed code that the initialization calls cannot roll back");
+        assertTrue(init_res.inner_after_sandbox, label + ": the initialization's registration stays after it");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", init_res.host_sp_rollback,
+            label + ": the initialization cannot roll back the savepoint opened before the lookup");
+        assertEq("rolled back", init_res.own_rollback, label + ": the initialization rolls back its own savepoint");
+        assertFalse(init_res.inner_after_own, label + ": the rollback of its own savepoint removes its registration");
+        assertTrue(r.host_scheme, label + ": the host's registration made before the lookup stays");
+        assertFalse(r.host_scheme_after, label + ": the host's rollback of its savepoint removes it");
+        checkRegistered(label, scheme);
+    }
+
+    #! every kind of caller: the caller looks up the host's pending scheme on a thread that its code started, and the
+    #! initialization opens a savepoint of its own (qore#9062)
+    /** On a thread that sandboxed code started, the host's code is restricted (see
+        Qore::SandboxManager::getImmediateCaller()), so the initialization's savepoint() is refused there, as for the
+        sandboxed code itself (a documented limit: initializations rarely open savepoints, and the module loads that
+        they make use their own); it is not refused for a caller that no sandbox governs, nor on the host's thread
+        (see initScopeTest()).  The initialization registers its scheme in either case
+
+        @param kind the kind of caller
+    */
+    initSavepointOwnThreadTest(string kind) {
+        string label = kind + " init savepoint on the caller's thread";
+        string scheme = prefix + (++seq) + "-init-sp-" + (kind =~ s/[^a-z0-9]+/-/gi).lwr();
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        Program sp = makeProgram(kind);
+        *string res;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            try {
+                int own = ImplicitModuleTransaction::savepoint();
+                ImplicitModuleTransaction::commit(own);
+                res = "opened";
+            } catch (hash<ExceptionInfo> ex) {
+                res = ex.err;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        try {
+            assertTrue(sp.callFunction("run_bg", "getScheme", scheme), label + ": the lookup resolves the scheme");
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s: %s", label, ex.err, ex.desc));
+            return;
+        }
+        assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
+        assertEq(kind == "po-no-proc-only" ? "opened" : "DATA-PROVIDER-REGISTRATION-DENIED", res,
+            label + ": the initialization's own savepoint");
+        checkRegistered(label, scheme);
+    }
+
+    #! code restricted from process control, or sandboxed, calls a function of the host that looks up the host's
+    #! pending scheme on a thread that the restricted code started, and the thread ends with an exception: the scheme
+    #! stays registered (qore#9062)
+    /** For the function's lookup the nearest %Program that is not a module's is the host's, which is not restricted:
+        the scope of the run is opened as no savepoint is open on the thread
+
+        @param kind \c po-no-proc-only or \c default
+    */
+    hostFunctionThreadDeathTest(string kind) {
+        string label = kind + " host function thread death";
+        string scheme = registerPending(label);
+        int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS;
+        if (kind == "po-no-proc-only") {
+            po |= PO_NO_PROCESS_CONTROL;
+        }
+        Program sp(po);
+        if (kind != "po-no-proc-only") {
+            sp.setSandboxManager(new SandboxManager());
+        }
+        sp.importFunction("pending_sandbox_host_lookup");
+        sp.parse("%modern
+int sub die_host(string scheme) {
+    return background sub () {
+        pending_sandbox_host_lookup(scheme);
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}", "host-fn-" + kind);
+        int tid;
+        try {
+            tid = sp.callFunction("die_host", scheme);
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s: %s", label, ex.err, ex.desc));
+            return;
+        }
+        assertTrue(thread_join(tid, JoinTimeout), label + ": the caller's thread ends");
+        assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+            label + ": the scheme stays registered after the thread ended");
+        checkRegistered(label, scheme);
+        assertEq(1, init_runs{scheme}, label + ": the host does not run the initialization again");
+    }
+
+    #! a thread that opened and ended a savepoint, as a module load does, looks up the host's pending scheme outside a
+    #! module load and ends with an exception: the scheme stays registered (qore#9062)
+    /** The scope of the run is opened only because no savepoint is open on the thread: an ended savepoint must not
+        count as open (see ImplicitModuleTransaction::hasOpenSavepoint()), or the registration leaves a closure on the
+        thread, and the thread's death removes the scheme.  With \c trusted, the host's own thread makes the lookup;
+        with \c po-no-proc-only, code restricted from process control calls a function of the host that makes it on a
+        thread that the restricted code started, for which the nearest %Program that is not a module's is the host's
+
+        @param kind \c trusted or \c po-no-proc-only
+        @param how \c commit or \c rollback: how the savepoint is ended
+    */
+    endedSavepointThreadDeathTest(string kind, string how) {
+        string label = sprintf("%s ended savepoint (%s) thread death", kind, how);
+        string scheme = registerPending(label);
+        int tid;
+        if (kind == "trusted") {
+            tid = background sub () {
+                pending_sandbox_host_ended_savepoint_lookup(scheme, how);
+                throw "TEST-THREAD-DEATH", "the thread ends with an exception";
+            }();
+        } else {
+            Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS
+                | PO_NO_PROCESS_CONTROL);
+            sp.importFunction("pending_sandbox_host_ended_savepoint_lookup");
+            sp.parse("%modern
+int sub die_host(string scheme, string how) {
+    return background sub () {
+        pending_sandbox_host_ended_savepoint_lookup(scheme, how);
+        throw \"TEST-THREAD-DEATH\", \"the thread ends with an exception\";
+    }();
+}", "host-ended-sp-" + how);
+            try {
+                tid = sp.callFunction("die_host", scheme, how);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s: %s: %s", label, ex.err, ex.desc));
+                return;
+            }
+        }
+        assertTrue(thread_join(tid, JoinTimeout), label + ": the caller's thread ends");
+        assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+            label + ": the scheme stays registered after the thread ended");
+        checkRegistered(label, scheme);
+        assertEq(1, init_runs{scheme}, label + ": the host does not run the initialization again");
+    }
+
+    #! every kind of caller: a cancellation or an interrupt of the thread of a lookup arrives after the host's pending
+    #! initialization registered its scheme; the scope of the run ends all the same, so the registration leaves no
+    #! closure on the thread (qore#9062)
+    /** With \a thread \c "own thread", the lookup is made on a thread that the caller's code started, which ends with
+        the exception: the scheme stays registered.  With \a thread \c "host thread", the host's thread opened a
+        savepoint and registered a scheme of its own before the call: after it, the host's rollback of its savepoint
+        is not refused, removes its scheme only, and leaves no closure on the thread.
+
+        The request is made by the initialization, after its registration: a cancellation by a thread of the host,
+        which the initialization waits for with cancellation deferred, or an interrupt of the caller's sandbox
+
+        @param kind the kind of caller
+        @param how \c cancel or \c interrupt
+        @param thread \c "own thread" or \c "host thread"
+    */
+    signalAfterRegistrationTest(string kind, string how, string thread) {
+        string label = sprintf("%s %s after the registration (%s)", kind, how, thread);
+        string scheme = prefix + (++seq) + "-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        string host_scheme = scheme + "-host";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        *SandboxManager sm = kind == "po-no-proc-only" ? NOTHING : new SandboxManager();
+        Program sp = makeProgram(kind, sm);
+        on_exit if (sm) {
+            sm.clearInterrupt();
+        }
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            ConnectionSchemeCache::registerScheme(scheme, info);
+            if (how == "cancel") {
+                # a request of another thread that arrives after the registration; the wait for it is no check point
+                int tid = gettid();
+                Counter requested(1);
+                background sub () {
+                    on_exit requested.dec();
+                    cancel_thread(tid, "a cancellation after the registration");
+                }();
+                defer_thread_cancel(sub () { requested.waitForZero(); });
+            } else {
+                sm.requestInterrupt();
+            }
+        });
+        if (thread == "own thread") {
+            int tid;
+            try {
+                tid = sp.callFunction("lookup_tid", scheme);
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("%s: %s: %s", label, ex.err, ex.desc));
+                return;
+            }
+            # the thread's data, with its rollback closures, is released before the join returns
+            assertTrue(thread_join(tid, JoinTimeout), label + ": the caller's thread ends");
+            assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
+            assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+                label + ": the scheme stays registered after the thread ended");
+            checkRegistered(label, scheme);
+            assertEq(1, init_runs{scheme}, label + ": the host does not run the initialization again");
+            return;
+        }
+        Queue q();
+        background sub () {
+            hash<auto> r = {};
+            try {
+                int host_sp = ImplicitModuleTransaction::savepoint();
+                ConnectionSchemeCache::registerScheme(host_scheme, info);
+                try {
+                    sp.callFunction("call", "getScheme", scheme);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
+                        r.err = sprintf("%s: %s", ex.err, ex.desc);
+                    }
+                }
+                clear_thread_cancel();
+                r.registered = inlist(scheme, ConnectionSchemeCache::listSchemes());
+                try {
+                    ImplicitModuleTransaction::rollback(host_sp);
+                    r.rollback = "rolled back";
+                } catch (hash<ExceptionInfo> ex) {
+                    r.rollback = sprintf("%s: %s", ex.err, ex.desc);
+                }
+                r.host_scheme = inlist(host_scheme, ConnectionSchemeCache::listSchemes());
+                r.registered_after = inlist(scheme, ConnectionSchemeCache::listSchemes());
+                r.left = ImplicitModuleTransaction::savepoint() - host_sp;
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            q.push(r);
+        }();
+        *hash<auto> r = getBounded(q, label, ChangeTimeout);
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the host's calls raise no other error");
+        assertEq(1, init_runs{scheme}, label + ": the lookup ran the initialization");
+        assertTrue(r.registered, label + ": the scheme is registered after the call");
+        assertEq("rolled back", r.rollback, label + ": the host's rollback of its savepoint is not refused");
+        assertFalse(r.host_scheme, label + ": the host's rollback removes its own scheme");
+        assertTrue(r.registered_after, label + ": the host's rollback does not remove the initialization's scheme");
+        assertEq(0, r.left, label + ": no closure is left on the thread after the rollback");
+        checkRegistered(label, scheme);
+    }
+
+    #! a thread registers a scheme in a savepoint; the host deregisters the scheme and registers it as pending, and a
+    #! lookup on another thread runs the new initialization, which waits on a gate; the first thread rolls back its
+    #! savepoint while the initialization waits: the rollback of the deregistered registration changes nothing, so
+    #! the run goes on, registers the scheme, and the initialization runs once (qore#9062)
+    staleRollbackTest() {
+        string label = "stale rollback";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-stale-rollback";
+        # the commands to the first thread, and its results
+        Queue tq();
+        Queue tr();
+        Counter tdone(1);
+        int ttid = background sub () {
+            on_exit tdone.dec();
+            try {
+                int sp = ImplicitModuleTransaction::savepoint();
+                tr.push(ConnectionSchemeCache::registerScheme(scheme, info) ? "registered" : "not registered");
+                tq.get(ChangeTimeout);
+                ImplicitModuleTransaction::rollback(sp);
+                tr.push("rolled back");
+            } catch (hash<ExceptionInfo> ex) {
+                tr.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        on_exit endUnread(label + ": the first thread", ttid, tdone);
+        if (getBounded(tr, label + ": the first thread's registration", ChangeTimeout) != "registered") {
+            fail(label + ": the first thread does not register the scheme");
+            return;
+        }
+        assertEq(info.cls, ConnectionSchemeCache::deregisterScheme(scheme).cls,
+            label + ": the host deregisters the first thread's registration");
+        Counter started(1);
+        Counter gate(1);
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            if (started.getCount()) {
+                started.dec();
+            }
+            gate.waitForZero(LookupTimeout);
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        Queue lq();
+        Counter ldone(1);
+        int ltid = background sub () {
+            on_exit ldone.dec();
+            lq.push(lookup("trusted", "getScheme", scheme));
+        }();
+        # the initialization is released, and a lookup that has not ended is ended, also when an assertion fails
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            endUnread(label + ": the lookup", ltid, ldone);
+        }
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+            return;
+        }
+        # the stale rollback runs while the initialization waits
+        tq.push(True);
+        assertEq("rolled back", getBounded(tr, label + ": the first thread's rollback", ChangeTimeout),
+            label + ": the first thread rolls back its savepoint");
+        gate.dec();
+        *hash<auto> r = getBounded(lq, label + ": the lookup");
+        if (!exists r) {
+            return;
+        }
+        assertEq({"ok": True, "val": True}, r, label + ": the lookup resolves the scheme");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is registered");
+        checkRegistered(label, scheme);
+        assertEq(1, init_runs{scheme}, label + ": the initialization is not run again");
+    }
+
     #! ends a background thread of a row that has not ended, and waits a bounded time for it to end
     /** The thread decrements \a done when it ends (in an \c on_exit block); one that has ended is not cancelled, so
         that a thread ID that another thread was given since is never cancelled.  A thread that was not started
@@ -1805,8 +2548,9 @@ auto sub run_bg(string what, string scheme) {
         }
     }
 
-    #! returns a Program with the sandboxed code of a kind, governed by the given sandbox manager, if any
-    private Program makeProgram(string kind, *SandboxManager given) {
+    #! returns a Program with the sandboxed code of a kind, governed by the given sandbox manager, if any, and the given
+    #! code
+    private Program makeProgram(string kind, *SandboxManager given, *string extra) {
         int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS;
         if (kind == "sandbox+po-no-proc" || kind == "po-no-proc-only") {
             po |= PO_NO_PROCESS_CONTROL;
@@ -1837,7 +2581,24 @@ auto sub run_bg(string what, string scheme) {
         if (kind == "sandbox+po-no-modules") {
             sp.setParseOptions(PO_NO_MODULES);
         }
-        sp.parse(hdr + SandboxSource, "sbx-" + kind);
+        sp.parse(hdr + SandboxSource + extra, "sbx-" + kind);
         return sp;
+    }
+}
+
+#! a null data provider factory with a name of its own, which the rows of the rollback closures register
+class PendingSandboxTestFactory inherits DataProvider::NullDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        hash<DataProviderFactoryInfo> info = NullDataProviderFactory::getInfoImpl();
+        info.name = name;
+        return info;
     }
 }

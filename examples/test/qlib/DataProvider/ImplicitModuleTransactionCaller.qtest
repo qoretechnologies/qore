@@ -1,0 +1,131 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ./RollbackCallerFixture.qm
+
+%exec-class ImplicitModuleTransactionCallerTest
+
+#! the rollback closures that module code adds while it serves code restricted from process control are not recorded
+#! (qore#9062)
+/** Outside a scope of ImplicitModuleTransaction::keepRegistrations(), ImplicitModuleTransaction::add() checks the
+    code that calls it through the call chain (SandboxManager::isCallerRestricted()), as well as the %Program of its
+    caller: a closure that a module adds while it serves code restricted from process control is not recorded, so
+    the rollback of the host's savepoint does not run it.  The closures that a module adds for the host's code, and
+    for code of a %Program without the restriction, are recorded and run in the rollback.
+*/
+class ImplicitModuleTransactionCallerTest inherits QUnit::Test {
+    public {
+        #! the source of the Programs of the callers
+        const CallerSource = "sub add_for_caller(string key) { RollbackCallerFixture::add(key); }";
+
+        #! the source of the Program of the restricted code that registers and reads a lazy value
+        const LazySource = "int sub reg_lazy() { return DataProviderActionCatalog::registerLazyValue(sub () { "
+            "return \"restricted value\"; }); }\n"
+            "auto sub read_lazy(int id) { return DataProviderActionCatalog::getLazyValue(id); }";
+    }
+
+    private {
+        int seq = 0;
+    }
+
+    constructor() : QUnit::Test("ImplicitModuleTransactionCaller", "1.0") {
+        addTestCase("a closure that a module adds for the host's code is recorded", \hostTest());
+        addTestCase("a closure that a module adds for unrestricted code is recorded", \unrestrictedTest());
+        addTestCase("a closure that a module adds for code restricted from process control is not recorded",
+            \restrictedTest());
+        addTestCase("a closure that a module adds for sandboxed code is not recorded", \sandboxedTest());
+        addTestCase("a lazy value that restricted code registers in a failed load is kept for that code only",
+            \lazyValueTest());
+        set_return_value(main());
+    }
+
+    #! code restricted from process control registers a lazy value in a module load of the host that fails
+    /** The catalog adds the closure that would remove the value for that code, which is not recorded: the value is
+        kept after the host's rollback, and it stays owner-scoped (only the code of its Program reads it).
+    */
+    lazyValueTest() {
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(LazySource, "caller-lazy");
+        RollbackCallerFixture::setHook(int sub () { return p.callFunction("reg_lazy"); });
+        on_exit RollbackCallerFixture::setHook();
+        int sp = ImplicitModuleTransaction::savepoint();
+        *string err;
+        *string desc;
+        try {
+            load_module(normalize_dir(get_script_dir()) + DirSep + "RollbackCallerFailFixture.qm");
+            ImplicitModuleTransaction::commit(sp);
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            err = ex.err;
+            desc = ex.desc;
+        }
+        assertEq("ROLLBACK-CALLER-FIXTURE-FAIL", err, sprintf("the load of the host failed: %s", desc));
+        *int id = RollbackCallerFixture::getHookResult();
+        if (!id) {
+            fail("the restricted code registered no lazy value");
+            return;
+        }
+        assertEq("restricted value", p.callFunction("read_lazy", id),
+            "the value is kept after the host's rollback for the code that registered it");
+        assertThrows("DATA-PROVIDER-LAZY-VALUE-ERROR", \DataProviderActionCatalog::getLazyValue(), id);
+    }
+
+    #! the host's code calls the module in its savepoint, whose rollback runs the module's closure
+    hostTest() {
+        string key = newKey("host");
+        int sp = ImplicitModuleTransaction::savepoint();
+        RollbackCallerFixture::add(key);
+        ImplicitModuleTransaction::rollback(sp);
+        assertTrue(RollbackCallerFixture::ran(key), "the host's rollback ran the module's closure");
+    }
+
+    #! code of a Program without restrictions calls the module in the host's savepoint
+    unrestrictedTest() {
+        assertTrue(runCaller("unrestricted", PO_NEW_STYLE), "the host's rollback ran the module's closure");
+    }
+
+    #! code restricted from process control calls the module in the host's savepoint
+    restrictedTest() {
+        assertFalse(runCaller("po-no-proc", PO_NEW_STYLE | PO_NO_PROCESS_CONTROL),
+            "the host's rollback did not run the module's closure");
+    }
+
+    #! sandboxed code calls the module in the host's savepoint
+    sandboxedTest() {
+        assertFalse(runCaller("sandboxed", PO_NEW_STYLE, True), "the host's rollback did not run the module's closure");
+    }
+
+    #! a Program with the given parse options calls the module in a savepoint of the host on the host's thread; returns
+    #! @ref True if the rollback of the savepoint ran the closure that the module added
+    private bool runCaller(string kind, int po, *bool sandboxed) {
+        string key = newKey(kind);
+        Program p(po | PO_NO_CHILD_PO_RESTRICTIONS);
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(CallerSource, "caller-" + kind);
+        int sp = ImplicitModuleTransaction::savepoint();
+        try {
+            p.callFunction("add_for_caller", key);
+        } catch (hash<ExceptionInfo> ex) {
+            ImplicitModuleTransaction::rollback(sp);
+            fail(sprintf("%s: the call failed: %s: %s", kind, ex.err, ex.desc));
+            return False;
+        }
+        ImplicitModuleTransaction::rollback(sp);
+        return RollbackCallerFixture::ran(key);
+    }
+
+    #! returns a key of its own for a row
+    private string newKey(string kind) {
+        return sprintf("imt-caller-%s-%d-%d", kind, getpid(), ++seq);
+    }
+}

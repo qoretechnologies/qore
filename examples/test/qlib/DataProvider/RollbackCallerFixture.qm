@@ -1,0 +1,72 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# RollbackCallerFixture.qm adds rollback closures of its own code for its callers, for
+# ImplicitModuleTransactionCaller.qtest
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module RollbackCallerFixture {
+    version = "1.0";
+    desc = "adds rollback closures of module code for the code that calls it";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Adds rollback closures of this module's code, as a module does for the registrations that it makes for its caller
+public class RollbackCallerFixture {
+    private:internal {
+        static Mutex lck();
+        static hash<string, bool> ran = {};
+        # the code that RollbackCallerFailFixture runs in its initialization, and what it returned
+        static *code hook;
+        static auto hook_result;
+    }
+
+    #! Sets the code that RollbackCallerFailFixture runs in its initialization, before the initialization fails
+    static setHook(*code c) {
+        AutoLock al(lck);
+        hook = c;
+        remove hook_result;
+    }
+
+    #! Runs the code that setHook() set, if any, and keeps what it returns (for RollbackCallerFailFixture)
+    static runHook() {
+        *code c;
+        {
+            AutoLock al(lck);
+            c = hook;
+        }
+        if (c) {
+            auto v = c();
+            AutoLock al(lck);
+            hook_result = v;
+        }
+    }
+
+    #! Returns what the code that setHook() set returned when RollbackCallerFailFixture ran it
+    static auto getHookResult() {
+        AutoLock al(lck);
+        return hook_result;
+    }
+
+    #! Adds a rollback closure of this module's code that records that it ran under \a key
+    static add(string key) {
+        ImplicitModuleTransaction::add(sub () { RollbackCallerFixture::setRan(key); });
+    }
+
+    #! Returns @ref True if the closure added under \a key ran
+    static bool ran(string key) {
+        AutoLock al(lck);
+        return ran{key} ?? False;
+    }
+
+    #! Records that the closure added under \a key ran
+    private static setRan(string key) {
+        AutoLock al(lck);
+        ran{key} = True;
+    }
+}

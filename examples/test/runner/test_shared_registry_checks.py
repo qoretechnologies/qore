@@ -19,6 +19,8 @@ list, and for each entry of the list that no longer exists.  The list gives each
     delegates     every change is made through a method that makes the check (ex: a wrapper that registers the
                   module's codecs with RestSchemaActionCodecs::registerCodec())
     module-load   the registration is made only while a module is being loaded, and returns its entry only to it
+    caller-check  the mutator refuses restricted callers with a check of its own (of the immediate caller), and adds at
+                  most one entry for each Program (ex: ImplicitModuleTransaction::registerScopeOwner())
     callbacks     a registry of callbacks that qore#6743 covers
     factories     a registry of factories that qore#6744 covers
     tokens        a cache of credential tokens that qore#6745 covers
@@ -34,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 LIST = Path(__file__).resolve().parent / "shared-registry-checks.txt"
 
-CATEGORIES = {"delegates", "module-load", "callbacks", "factories", "tokens"}
+CATEGORIES = {"delegates", "module-load", "caller-check", "callbacks", "factories", "tokens"}
 
 #! the classes whose process-wide instance a module gives to its callers: all of their mutators are checked
 SharedInstanceClasses = {"DataProviderTypeCache", "YamlTagHandlerRegistry"}
