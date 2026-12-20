@@ -7863,16 +7863,8 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     *AbstractUniqueConstraint matchAnyUnique(softlist<auto> cols) {
-        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
-        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so code restricted from database access gets them only from a table that it created, as it gets
-        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
-        # calls it
-        *int owner = getCallerConnectionOwner();
-        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
-            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
-                SandboxManager::getCallerProgramId());
-        }
+        # Option C (qore#9562): borrowers of a lent Table may read its description; callers whose sandbox refuses SQL
+        # text get a deep copy (qore#9135)
         return getDescriptionForCaller(matchAnyUniqueIntern(cols));
     }
 

@@ -179,8 +179,9 @@ Table table("pgsql:user/pass@db%host", "table");
             the contained object nor run arbitrary raw SQL that the caller gives on it (see
             @ref sqlutil_sandbox_connection_sql_text).  Under Option C (qore#9562), table-owned statement/iterator
             methods (\c getStatement*(), \c getRowIterator*()) and description getters (\c describe(),
-            \c getPrimaryKey(), \c findUniqueConstraint(), \c getIndexes(), \c getForeignConstraints(),
-            \c getConstraints(), \c getTriggers(), \c getUniqueConstraintIterator()) are forwarded for borrowers of a
+            \c getPrimaryKey(), \c findUniqueConstraint(), \c matchAnyUnique(), \c getIndexes(),
+            \c getForeignConstraints(), \c getConstraints(), \c getTriggers(), \c getUniqueConstraintIterator()) are
+            forwarded for borrowers of a
             lent Table.  methodGate() forwards any other method (such as
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()", the \c tryExec*() methods,
             @ref SqlUtil::AbstractTable::setDatasource() "setDatasource()", and the public methods of a driver's
@@ -239,7 +240,7 @@ Table table("pgsql:user/pass@db%host", "table");
             "insertFromSelectWithInfo": True, "insertNoCommit": True, "insertWithInfo": True,
             "isDuplicateRowError": True, "isLockNotAvailable": True, "isOwnTableName": True,
             "isPreCreatedTempTable": True, "isTempTable": True, "listPartitionCatalogPage": True,
-            "listPartitions": True, "lockNotAvailableReleasesLocks": True, "parseDpqlFieldExpression": True,
+            "listPartitions": True, "lockNotAvailableReleasesLocks": True, "matchAnyUnique": True, "parseDpqlFieldExpression": True,
             "parseDpqlSearchExpression": True, "parseDpqlSelectColumns": True, "parseDpqlUpdateSet": True,
             "prepareDpqlSelectHash": True, "rename": True,
             "requireUniqueOrderByWithOffsetLimit": True, "rollback": True, "rowCount": True, "select": True,

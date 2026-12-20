@@ -927,7 +927,7 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
-    @section sqlutilv3_14_0 SqlUtil v3.14.0
+    @section sqlutilv3_18_0 SqlUtil v3.18.0
     - removed \c AbstractSqlUtilBase::setDatasourceOwner(): code that is lent a table or database object now gets its
       datasource, statements, description objects and SQL text methods instead of \c PERMISSION-DENIED unless it is
       restricted from database access (\c PO_NO_DATABASE); the sandbox's SQL policy
@@ -938,9 +938,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
     - borrowers of a lent @ref SqlUtil::AbstractTable "AbstractTable" or @ref SqlUtil::Table "Table" (including code
       restricted from database access with \c PO_NO_DATABASE) can now call \c getRowIterator*(), \c getStatement*(),
       @ref SqlUtil::AbstractTable::describe() "describe()", and the sibling description getters (\c getPrimaryKey(),
-      \c findUniqueConstraint(), \c getIndexes(), \c getForeignConstraints(), \c getConstraints(), \c getTriggers(),
-      \c getUniqueConstraintIterator()); direct datasource extraction (\c getDatasource()) and raw SQL execution
-      (\c tryExec*()) remain restricted for \c PO_NO_DATABASE callers
+      \c findUniqueConstraint(), \c matchAnyUnique(), \c getIndexes(), \c getForeignConstraints(), \c getConstraints(),
+      \c getTriggers(), \c getUniqueConstraintIterator()); direct datasource extraction (\c getDatasource()) and raw SQL
+      execution (\c tryExec*()) remain restricted for \c PO_NO_DATABASE callers
       (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>)
 
     @section sqlutilv3_17_0 SqlUtil v3.17.0

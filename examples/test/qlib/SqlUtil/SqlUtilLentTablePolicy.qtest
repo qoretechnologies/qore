@@ -241,11 +241,12 @@ hash<auto> sub other_table(AbstractTable t) {
         p.parse(Source, "no-database");
         string label = "PO_NO_DATABASE";
 
-        # the functional domain refuses the connection and the description objects of a table that it did not create
+        # the functional domain refuses direct datasource extraction and raw SQL on a table that it did not create,
+        # while Option C (qore#9562) allows borrowers of a lent Table to read its description (describe())
         assertError("PERMISSION-DENIED", p.callFunction("datasource", pub()), label + ": getDatasource()");
         assertError("PERMISSION-DENIED", p.callFunction("wrapper_datasource", new Table(ds, "pub_t")),
             label + ": Table::getDatasource()");
-        assertError("PERMISSION-DENIED", p.callFunction("columns", pub()), label + ": describe()");
+        assertValue(("id", "name"), p.callFunction("columns", pub()), label + ": describe()");
         # and SQL text on its connection
         assertError("PERMISSION-DENIED", p.callFunction("sql_text", pub()), label + ": tryExecRaw()");
         assertError("PERMISSION-DENIED", p.callFunction("exec_sql", execSql()), label + ": exec-sql");
