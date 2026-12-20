@@ -573,8 +573,10 @@ public class DebugCollectorTest inherits QUnit::Test {
                 sprintf("maskInfoDefault() must not leak query token (%s)", label));
             assertRegex("<masked>", masked.url, sprintf("expected <masked> (%s)", label));
             # the user information is masked whole, the user name too, and the host and path are kept; a URL whose
-            # password has a "#" after which no host can be found is masked whole by get_masked_url()
-            assertEq(label == "hash" ? "<masked>" : "https://<masked>@example.invalid/v1?api_key=<masked>",
+            # password has a "#" after which no host can be found, or a control character, which the URL parser
+            # refuses in the user information (qore#9545), is masked whole by get_masked_url()
+            assertEq((label == "hash" || label == "tab" || label == "newline") ? "<masked>"
+                : "https://<masked>@example.invalid/v1?api_key=<masked>",
                 masked.url, sprintf("user info collapsed (%s)", label));
         }
     }
