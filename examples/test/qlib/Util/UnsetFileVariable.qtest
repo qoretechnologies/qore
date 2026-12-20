@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - file input and encoding conversion
+
+%modern
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires Swagger
+%requires OpenApi3
+
+%exec-class UnsetFileVariable
+
+class UnsetFileVariable inherits QUnit::Test {
+    constructor() : Test("UnsetFileVariable", "1.0", \ARGV) {
+        addTestCase("fileUrl", \fileUrl());
+        addTestCase("OpenApi3Ref", \OpenApi3Ref());
+        addTestCase("SwaggerRef", \SwaggerRef());
+        set_return_value(main());
+    }
+
+    private {
+        TmpDir tmp();
+    }
+
+    private string writeFile(binary data) {
+        string path = tmp.path + DirSep + "input.json";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(data);
+        f.close();
+        return path;
+    }
+
+    fileUrl() {
+        string path = writeFile(<6162>);
+        assertEq("ab", string(Util::get_file_from_url("file://" + path + "$QORE_9160_MISSING")));
+    }
+
+    OpenApi3Ref() {
+        string path = writeFile(binary(make_json({"S": {"type": "string"}})));
+        string spec = make_json({
+            "openapi": "3.0.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok", "content": {"application/json": {
+                "schema": {"$ref": path + "$QORE_9160_MISSING#/S"},
+            }}}}}}},
+        });
+        assertTrue(exists OpenApi3::OpenApi3Loader::fromString(spec, True));
+    }
+
+    SwaggerRef() {
+        string path = writeFile(binary(make_json({"S": {"type": "string"}})));
+        string spec = make_json({
+            "swagger": "2.0",
+            "info": {"title": "t", "version": "1"},
+            "paths": {"/x": {"get": {"responses": {"200": {"description": "ok",
+                "schema": {"$ref": path + "$QORE_9160_MISSING#/S"},
+            }}}}},
+        });
+        assertTrue(exists Swagger::SwaggerLoader::fromString(spec, True));
+    }
+}

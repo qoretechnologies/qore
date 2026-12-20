@@ -215,7 +215,7 @@ public:
                 "line read", line, xsink);
         }
 
-        return checkText(checkByteOrderAfter(eol ? readLineEolIntern(eol, trim, xsink) : readLineIntern(trim, xsink),
+        return checkText(checkLineStart(eol ? readLineEolIntern(eol, trim, xsink) : readLineIntern(trim, xsink),
             xsink), decoded, cls, meth, "line read", line, xsink);
     }
 
@@ -227,7 +227,7 @@ public:
         TextStartHelper tsh(*this);
         line_ctx = {getName(), "readLine", "line read", 0};
         bool decoded = useDecoder(false);
-        return checkText(checkByteOrderAfter(readLineEolIntern(eol, trim, xsink), xsink), decoded, nullptr,
+        return checkText(checkLineStart(readLineEolIntern(eol, trim, xsink), xsink), decoded, nullptr,
             "readLine", "line read", 0, xsink);
     }
 
@@ -248,7 +248,7 @@ public:
         TextStartHelper tsh(*this);
         line_ctx = {getName(), "readLine", "line read", 0};
         bool decoded = useDecoder(false);
-        return checkText(checkByteOrderAfter(readLineIntern(trim, xsink), xsink), decoded, nullptr, "readLine",
+        return checkText(checkLineStart(readLineIntern(trim, xsink), xsink), decoded, nullptr, "readLine",
             "line read", 0, xsink);
     }
 
@@ -970,6 +970,19 @@ protected:
             return rc < 0 ? -1 : 0;
         }
         return checkSample(p, len, code, xsink);
+    }
+
+    //! A UTF-8 signature belongs to the stream start, never to the start of each line
+    DLLLOCAL QoreStringNode* checkLineStart(QoreStringNode* str, ExceptionSink* xsink) {
+        if (str && !text_started && enc == QCS_UTF8) {
+            q_remove_utf8_line_bom(*str);
+            // A signature alone does not make a line. A trimmed blank line still has a terminator.
+            if (str->empty() && line_terminator.empty()) {
+                str->deref();
+                return nullptr;
+            }
+        }
+        return checkByteOrderAfter(str, xsink);
     }
 
     //! Checks text in a UTF-16 or UTF-32 encoding that was read before it is returned

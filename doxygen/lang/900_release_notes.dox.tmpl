@@ -3403,6 +3403,10 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
+      file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
+    - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
+      (see @ref csvutil_bom)
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -4721,6 +4725,9 @@
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
       (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - @ref Qore::StreamReader::readLine() "Line readers" and @ref Qore::ReadOnlyFile::readLine() "file reads"
+      skip a leading UTF-8 byte order mark so that it does not count towards the first fixed-length record
+      (<a href="https://github.com/qoretechnologies/qore/issues/9163">issue 9163</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

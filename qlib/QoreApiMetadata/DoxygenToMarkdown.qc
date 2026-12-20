@@ -206,6 +206,7 @@ public class DoxygenToMarkdown {
         }
 
         list<string> md_rows = ();
+        list<string> first_cells = ();
         bool has_header = False;
         foreach string row in (rows) {
             # check if row has th cells
@@ -239,6 +240,9 @@ public class DoxygenToMarkdown {
             }
 
             if (cells.size()) {
+                if (!md_rows.size()) {
+                    first_cells = cells;
+                }
                 md_rows += "| " + (foldl $1 + " | " + $2, cells) + " |";
                 if (is_header && !has_header) {
                     # add separator row
@@ -251,19 +255,8 @@ public class DoxygenToMarkdown {
 
         if (!has_header && md_rows.size() > 0) {
             # no header row detected — add separator after first row
-            # count columns from first row
-            *list<string> first_cells = (md_rows[0] =~ x/\|/g);
-            if (exists first_cells) {
-                int col_count = first_cells.size() - 1;
-                if (col_count > 0) {
-                    list<string> seps = ();
-                    for (int i = 0; i < col_count; ++i) {
-                        seps += "---";
-                    }
-                    string sep_row = "| " + (foldl $1 + " | " + $2, seps) + " |";
-                    splice md_rows, 1, 0, sep_row;
-                }
-            }
+            list<string> seps = map "---", first_cells;
+            splice md_rows, 1, 0, "| " + (foldl $1 + " | " + $2, seps) + " |";
         }
 
         return md_rows.size() ? (foldl $1 + "\n" + $2, md_rows) : "";
