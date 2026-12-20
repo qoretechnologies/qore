@@ -1,0 +1,1281 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class TypeCacheAtomicRegistrationTest
+
+#! A registration in the type cache is atomic (qore#8950)
+/** A registration that fails (refused by the publication of the process-wide cache, or any other failure in
+    DataProviderTypeEntry::setType() or DataProviderTypeEntry::setOrReplaceType()) leaves the cache as it was: it
+    creates no entries of its path, and changes no entry that exists.  The host's code plays the library.
+*/
+
+#! a hash type whose fields can fail
+class FailingType inherits HashDataType {
+    public {
+        bool fail = True;
+    }
+
+    constructor(string name) : HashDataType(name) {
+        addField(new QoreDataField("f", "a field", AbstractDataProviderTypeMap."string"));
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        if (fail) {
+            throw "Q8950-FIELDS-ERROR", "the fields cannot be returned";
+        }
+        return HashDataType::getFields();
+    }
+}
+
+#! a hash type whose getFields() runs code once, as one that loads a module that registers types in the cache
+/** The code runs while the cache's write lock is held, on the thread of the registration (qore#8950)
+*/
+class ReentrantType inherits HashDataType {
+    public {
+        #! the code to run in the next call of getFields()
+        *code on_fields;
+
+        #! the number of calls of getFields()
+        int calls = 0;
+
+        #! the number of calls of getName()
+        int name_calls = 0;
+    }
+
+    string getName() {
+        ++name_calls;
+        return HashDataType::getName();
+    }
+
+    constructor(string name) : HashDataType(name) {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        ++calls;
+        if (on_fields) {
+            code c = on_fields;
+            remove on_fields;
+            c();
+        }
+        return HashDataType::getFields();
+    }
+}
+
+#! a hash type whose freeze runs code once; the process-wide cache freezes the types that it gets
+class ReentrantFreezeType inherits HashDataType {
+    public {
+        #! the code to run in the next freeze
+        *code on_freeze;
+    }
+
+    constructor(string name) : HashDataType(name) {
+    }
+
+    private freezeImpl() {
+        if (on_freeze) {
+            code c = on_freeze;
+            remove on_freeze;
+            c();
+        }
+        HashDataType::freezeImpl();
+    }
+}
+
+#! Runs code on a thread of its own, one step at a time, so that its thread-local rollbacks are its own
+class StepThread {
+    private {
+        #! the steps to run; a hash without \c code ends the thread
+        Queue steps();
+
+        #! the result of each step: NOTHING, or the exception that it raised
+        Queue results();
+
+        #! True once the thread was ended
+        bool stopped;
+    }
+
+    constructor() {
+        background run();
+    }
+
+    #! runs the given code on the thread and waits for it; an exception of the code is raised here
+    step(code c) {
+        steps.push({"code": c});
+        *hash<ExceptionInfo> ex = results.get();
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+
+    #! ends the thread and waits for its end
+    stop() {
+        if (stopped) {
+            return;
+        }
+        stopped = True;
+        steps.push({});
+        results.get();
+    }
+
+    private run() {
+        while (True) {
+            hash<auto> h = steps.get();
+            if (!h.code) {
+                results.push(NOTHING);
+                return;
+            }
+            try {
+                h.code();
+                results.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(ex);
+            }
+        }
+    }
+}
+
+#! the names of the cases
+our int seq;
+
+string sub new_name(string prefix) {
+    return sprintf("%s-%d-%d", prefix, getpid(), ++seq);
+}
+
+class TypeCacheAtomicRegistrationTest inherits QUnit::Test {
+    public {
+        #! the code of a Program that a parse option restricts (no sandbox): the types it creates record its
+        #! restrictions, so the process-wide cache refuses to publish them
+        const RestrictedSource = "
+string sub register_type(string path) {
+    try {
+        DataProvider::DataProvider::registerType(path, new DataProvider::HashDataType('q8950-restricted'));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub register_or_replace(string path) {
+    try {
+        DataProvider::DataProviderTypeCache cache = DataProvider::DataProvider::getTypeCache();
+        cache.registerOrReplaceType(path, new DataProvider::HashDataType('q8950-restricted'));
+        return 'registered';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("TypeCacheAtomicRegistrationTest", "1.0") {
+        addTestCase("a refused registration creates no entries of its path", \refusedNewPathTest());
+        addTestCase("a refused registration does not change existing entries", \refusedExistingTest());
+        addTestCase("a refused replacement creates no entries of its path", \refusedReplaceTest());
+        addTestCase("a failure in setType() leaves the cache unchanged", \failingTypeTest());
+        addTestCase("a failure in setOrReplaceType() leaves the cache unchanged", \failingReplaceTest());
+        addTestCase("a successful registration creates the entries of its path", \successTest());
+        addTestCase("a refused and an accepted registration under the same new parent", \concurrentTest());
+        addTestCase("a registration under the new parent of a registration that runs it", \reentrantSiblingTest());
+        addTestCase("a registration below the new path of a registration that runs it", \reentrantChildTest());
+        addTestCase("a registration at the new path of a registration that runs it", \reentrantSamePathTest());
+        addTestCase("a registration at the existing entry of a registration that runs it",
+            \reentrantExistingTest());
+        addTestCase("a registration in the process-wide cache that a registration there runs",
+            \reentrantSharedTest());
+        addTestCase("a type set on an entry by the code of the type that is set on it", \reentrantEntryTest());
+        addTestCase("a type whose fields fail is not published", \unpublishedTest());
+        addTestCase("registrations that the code of a type makes are rolled back with the outer one",
+            \reentrantRollbackTest());
+        addTestCase("a registration that the code of a type rolls back leaves no entry for the outer one",
+            \reentrantRolledBackTest());
+        addTestCase("entries that the code of a type leaves by a rollback are taken over by the outer registration",
+            \reentrantAdoptTest());
+        addTestCase("the code of a type removes a typed ancestor of the existing entry", \removedAncestorTest());
+        addTestCase("the code of a type removes the last child of the existing entry that a rollback left",
+            \removedOrphanTest());
+        addTestCase("the code of a type rolls back the registration that holds the existing entry",
+            \rolledBackOrphanTest());
+        addTestCase("the code of a type runs once when it creates the entry at the new path", \createdEntryOnceTest());
+        addTestCase("a type stored on an existing entry has its lock, ID, fields and information",
+            \existingEntryStoreTest());
+        addTestCase("a type stored on an existing entry has its fields with fields of their own",
+            \existingEntryRecChildrenTest());
+        addTestCase("a type registered at the root path", \rootPathTest());
+        addTestCase("a refusal after the code of the type ran runs no code of a type", \refusalRunsNoCodeTest());
+        addTestCase("a refusal before the code of the type runs calls no method of a type",
+            \preRefusalNoCodeTest());
+        addTestCase("a failed registration keeps the path that the type had", \failedKeepsPathTest());
+        addTestCase("the same type keeps its ID in a replacement", \sameTypeIdTest());
+        addTestCase("the ID of a replaced type no longer finds the entry", \replacedIdTest());
+        addTestCase("the types below a removed entry go with it", \removedDescendantsTest());
+        set_return_value(main());
+    }
+
+    private static Program restricted() {
+        # code that a sandbox governs and that is not trusted: it is restricted from changing the process-wide caches
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(RestrictedSource, "q8950-restricted");
+        return p;
+    }
+
+    #! checks that the process-wide cache has no entry for the path and that a lazy loader for it still runs
+    private checkUnknown(string path, string top) {
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        assertEq(NOTHING, DataProvider::getTypeRoot().getChild(top), "no entry for " + top);
+        assertEq(NOTHING, DataProvider::getType(path), "no type at " + path);
+        assertThrows("PROVIDER-ERROR", "is unknown in", \DataProvider::getTypeEx(), path);
+        assertEq(NOTHING, cache.getTypeInfoImpl(path, False), "no information for " + path);
+        # a lazy loader for the path is called, as the path has no entry
+        list<list<string>> calls = ();
+        assertThrows("PROVIDER-ERROR", "is unknown in", \cache.getTypeImpl(), (path, True,
+            *DataProviderTypeEntry sub (list<string> type_path) {
+                calls += (type_path,);
+            }));
+        assertEq((DataProvider::getPathList(path),), calls, "the loader runs");
+    }
+
+    #! returns the entry of the process-wide cache at the given path, which can be an entry without a type
+    private static DataProviderTypeEntry entryAt(string path) {
+        DataProviderTypeEntry e = DataProvider::getTypeRoot();
+        map e = e.getChildEx($1), DataProvider::getPathList(path);
+        return e;
+    }
+
+    #! returns a new top-level path element, which the process-wide cache does not have
+    private static string newTop() {
+        return new_name("q8950");
+    }
+
+    refusedNewPathTest() {
+        Program p = restricted();
+        string top = newTop();
+        string path = "/" + top + "/sub/leaf";
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_type", path));
+        checkUnknown(path, top);
+
+        # a lazy loader can register the type at the path
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        AbstractDataProviderType t = new HashDataType("q8950-lazy");
+        AbstractDataProviderType loaded = cache.getTypeImpl(path, True,
+            *DataProviderTypeEntry sub (list<string> type_path) {
+                cache.registerType(path, t);
+                DataProviderTypeEntry e = cache.getRoot();
+                map e = e.getChild($1), type_path;
+                return e;
+            });
+        assertEq(t, loaded, "loaded lazily");
+        assertEq(t, DataProvider::getTypeEx(path));
+
+        # a later registration of trusted code at a refused path works
+        top = newTop();
+        path = "/" + top + "/sub/leaf";
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_type", path));
+        t = new HashDataType("q8950-trusted");
+        DataProvider::registerType(path, t);
+        assertEq(t, DataProvider::getTypeEx(path));
+    }
+
+    refusedExistingTest() {
+        Program p = restricted();
+        string top = newTop();
+        string parent = "/" + top + "/parent";
+        string sibling = parent + "/a";
+        AbstractDataProviderType t = new HashDataType("q8950-sibling");
+        DataProvider::registerType(sibling, t);
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        DataProviderTypeEntry parent_entry = entryAt(parent);
+        DataProviderTypeEntry sibling_entry = parent_entry.getChildEx("a");
+        hash<DataProviderTypeEntryInfo> parent_info = parent_entry.getInfo();
+        hash<DataProviderTypeEntryInfo> sibling_info = sibling_entry.getInfo();
+        *list<string> types = cache.listTypes();
+        int size = cache.size();
+
+        # a new leaf beside the sibling, a new path under the parent, and the parent itself (an entry without a type)
+        foreach string path in ((parent + "/b", parent + "/c/d", parent)) {
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_type", path), path);
+            assertEq(parent_info, parent_entry.getInfo(), path + ": parent");
+            assertEq(sibling_info, sibling_entry.getInfo(), path + ": sibling");
+            assertEq(("a",), parent_entry.getChildNames(), path + ": children");
+            assertEq(parent_entry, entryAt(parent), path + ": the same parent entry");
+            assertEq(t, DataProvider::getTypeEx(sibling), path + ": sibling type");
+            assertEq(types, cache.listTypes(), path + ": types");
+            assertEq(size, cache.size(), path + ": size");
+        }
+        assertThrows("PROVIDER-ERROR", "is unknown in", \DataProvider::getTypeEx(), parent + "/c/d");
+        assertThrows("PROVIDER-ERROR", "intermediate node", \DataProvider::getTypeEx(), parent);
+    }
+
+    refusedReplaceTest() {
+        Program p = restricted();
+        string top = newTop();
+        string path = "/" + top + "/sub/leaf";
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_or_replace", path));
+        checkUnknown(path, top);
+    }
+
+    #! a cache of the test's own, which publishes nothing: setType() fails in the fields of the type
+    failingTypeTest() {
+        DataProviderTypeCache cache();
+        FailingType ft("q8950-failing");
+        assertThrows("Q8950-FIELDS-ERROR", \cache.registerType(), ("/a/b/c", ft));
+        assertEq(NOTHING, cache.getRoot().getChildNames(), "no entries");
+        assertEq(0, cache.size());
+        assertEq(NOTHING, ft.getPath(), "the path of the type is cleared");
+        list<list<string>> calls = ();
+        assertEq(NOTHING, cache.getTypeImpl("/a/b/c", False, *DataProviderTypeEntry sub (list<string> type_path) {
+            calls += (type_path,);
+        }));
+        assertEq((("a", "b", "c"),), calls, "the loader runs");
+
+        # an entry that exists, without a type
+        AbstractDataProviderType t = new HashDataType("q8950-ok");
+        cache.registerType("/x/y", t);
+        DataProviderTypeEntry x = cache.getRoot().getChildEx("x");
+        hash<DataProviderTypeEntryInfo> info = x.getInfo();
+        assertThrows("Q8950-FIELDS-ERROR", \cache.registerType(), ("/x", ft));
+        assertEq(info, x.getInfo(), "the entry is unchanged");
+        assertFalse(x.hasType());
+        assertEq(NOTHING, x.getEpheremalTypeId());
+        assertEq(("/x/y",), cache.listTypes(), "types");
+        assertEq(1, cache.size());
+
+        # the type can be registered once it does not fail
+        ft.fail = False;
+        cache.registerType("/a/b/c", ft);
+        assertEq(ft, cache.getTypeImpl("/a/b/c", True));
+        assertEq(("f",), cache.lookupTypeEntryFromPathEx("/a/b/c").getChildNames());
+    }
+
+    #! setOrReplaceType() fails in the fields of the type: a new path and a replacement leave the cache unchanged
+    failingReplaceTest() {
+        DataProviderTypeCache cache();
+        FailingType ft("q8950-failing");
+        assertThrows("Q8950-FIELDS-ERROR", \cache.registerOrReplaceType(), ("/a/b/c", ft));
+        assertEq(NOTHING, cache.getRoot().getChildNames(), "no entries");
+        assertEq(0, cache.size());
+
+        HashDataType t("q8950-old");
+        t.addField(new QoreDataField("old", "the old field", AbstractDataProviderTypeMap."string"));
+        assertTrue(cache.registerOrReplaceType("/x/y", t, NOTHING, {"old": True}));
+        DataProviderTypeEntry y = cache.lookupTypeEntryFromPathEx("/x/y");
+        hash<DataProviderTypeEntryInfo> info = y.getInfo();
+        assertThrows("Q8950-FIELDS-ERROR", \cache.registerOrReplaceType(), ("/x/y", ft, NOTHING, {"new": True}));
+        assertEq(info, y.getInfo(), "the entry is unchanged");
+        assertEq(t, y.getType());
+        assertEq({"old": True}, y.getFreeFormInfo());
+        assertEq(y, cache.lookupTypeEntryFromId(info.epheremal_type_id), "the ID still finds the entry");
+        assertEq(1, cache.size());
+    }
+
+    successTest() {
+        string top = newTop();
+        string path = "/" + top + "/sub/leaf";
+        AbstractDataProviderType t = new HashDataType("q8950-success");
+        DataProvider::registerType(path, t);
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        DataProviderTypeEntry top_entry = DataProvider::getTypeRoot().getChildEx(top);
+        DataProviderTypeEntry sub_entry = top_entry.getChildEx("sub");
+        DataProviderTypeEntry leaf = sub_entry.getChildEx("leaf");
+        assertEq("/" + top + "/sub", sub_entry.getPath());
+        assertEq(path, leaf.getPath());
+        assertEq(t, leaf.getType());
+        assertEq(t, DataProvider::getTypeEx(path));
+        assertEq(path, t.getPath());
+        assertEq(leaf, cache.lookupTypeEntryFromId(leaf.getEpheremalTypeId()));
+        assertEq(leaf, cache.lookupTypeEntryFromPathEx(path));
+        assertThrows("PROVIDER-ERROR", "intermediate node", \DataProvider::getTypeEx(), "/" + top + "/sub");
+
+        # registerOrReplaceType() at a new path
+        string other = "/" + top + "/other/leaf";
+        AbstractDataProviderType ot = new HashDataType("q8950-success-other");
+        assertTrue(cache.registerOrReplaceType(other, ot, NOTHING, {"k": "v"}));
+        DataProviderTypeEntry oleaf = cache.lookupTypeEntryFromPathEx(other);
+        assertEq(ot, oleaf.getType());
+        assertEq({"k": "v"}, oleaf.getFreeFormInfo());
+        assertEq(("sub", "other"), top_entry.getChildNames());
+
+        # a cache of the test's own
+        DataProviderTypeCache own();
+        AbstractDataProviderType t2 = new HashDataType("q8950-own");
+        own.registerType("/a/b/c", t2);
+        assertEq(t2, own.getTypeImpl("/a/b/c", True));
+        assertEq(("b",), own.getRoot().getChildEx("a").getChildNames());
+        assertFalse(SandboxManager::isSharedObject(own.getRoot().getChildEx("a")), "not shared");
+    }
+
+    #! a refused and an accepted registration under the same new parent: the parent has only the accepted child
+    concurrentTest() {
+        Program p = restricted();
+        for (int i = 0; i < 20; ++i) {
+            string top = newTop();
+            string parent = "/" + top + "/parent";
+            AbstractDataProviderType t = new HashDataType("q8950-accepted");
+            # the threads wait for the cache's lock, which they then take in either order
+            RWLock lock = DataProvider::getTypeCache().getLock();
+            Counter done(2);
+            *string refused;
+            lock.writeLock();
+            {
+                on_exit lock.writeUnlock();
+                background sub () {
+                    on_exit done.dec();
+                    refused = p.callFunction("register_type", parent + "/refused/leaf");
+                }();
+                background sub () {
+                    on_exit done.dec();
+                    DataProvider::registerType(parent + "/accepted", t);
+                }();
+            }
+            done.waitForZero();
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", refused, "refused");
+            DataProviderTypeEntry pe = entryAt(parent);
+            assertEq(("accepted",), pe.getChildNames(), "children");
+            assertEq(t, DataProvider::getTypeEx(parent + "/accepted"));
+            assertThrows("PROVIDER-ERROR", "is unknown in", \DataProvider::getTypeEx(), parent + "/refused/leaf");
+        }
+
+        # each order, one after the other
+        string top = newTop();
+        string parent = "/" + top + "/parent";
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_type", parent + "/refused/leaf"));
+        AbstractDataProviderType t = new HashDataType("q8950-accepted");
+        DataProvider::registerType(parent + "/accepted", t);
+        assertEq(("accepted",), entryAt(parent).getChildNames());
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("register_type", parent + "/refused2/leaf"));
+        assertEq(("accepted",), entryAt(parent).getChildNames());
+    }
+
+    #! the code of the outer type registers a type at a sibling path under the outer's new parent (qore#8950)
+    reentrantSiblingTest() {
+        # registerType() and registerOrReplaceType() as the outer registration
+        foreach bool replace in ((False, True)) {
+            DataProviderTypeCache cache();
+            ReentrantType outer("q8950-outer");
+            AbstractDataProviderType inner = new HashDataType("q8950-inner");
+            outer.on_fields = sub () {
+                cache.registerType("/p/inner", inner);
+            };
+            if (replace) {
+                assertTrue(cache.registerOrReplaceType("/p/outer", outer));
+            } else {
+                cache.registerType("/p/outer", outer);
+            }
+            string label = replace ? "replace" : "register";
+            assertEq(NOTHING, outer.on_fields, label + ": the inner registration ran");
+            assertEq(outer, cache.getTypeImpl("/p/outer", True), label + ": outer");
+            assertEq(inner, cache.getTypeImpl("/p/inner", True), label + ": inner");
+            assertEq(("p",), cache.getRoot().getChildNames(), label + ": one parent");
+            assertEq(("inner", "outer"), cache.getRoot().getChildEx("p").getChildNames(), label + ": children");
+            assertEq(2, cache.size(), label + ": size");
+            assertEq(("/p/inner", "/p/outer"), sort(cache.listTypes()), label + ": types");
+            foreach string path in (("/p/inner", "/p/outer")) {
+                DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx(path);
+                assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()), label + ": ID of " + path);
+            }
+        }
+    }
+
+    #! the code of the outer type registers a type below the outer's new path (qore#8950)
+    reentrantChildTest() {
+        DataProviderTypeCache cache();
+        ReentrantType outer("q8950-outer");
+        AbstractDataProviderType inner = new HashDataType("q8950-inner");
+        outer.on_fields = sub () {
+            cache.registerType("/p/outer/child", inner);
+        };
+        cache.registerType("/p/outer", outer);
+        assertEq(NOTHING, outer.on_fields, "the inner registration ran");
+        assertEq(outer, cache.getTypeImpl("/p/outer", True));
+        assertEq(inner, cache.getTypeImpl("/p/outer/child", True));
+        DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/p/outer");
+        assertEq(("child",), e.getChildNames());
+        assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()));
+        assertEq(2, cache.size());
+    }
+
+    #! the code of the outer type registers another type at the outer's new path: the outer is refused (qore#8950)
+    reentrantSamePathTest() {
+        DataProviderTypeCache cache();
+        ReentrantType outer("q8950-outer");
+        AbstractDataProviderType inner = new HashDataType("q8950-inner");
+        outer.on_fields = sub () {
+            cache.registerType("/q/x", inner);
+        };
+        assertThrows("TYPE-ERROR", "already contains a type of class", \cache.registerType(), ("/q/x", outer));
+        assertEq(NOTHING, outer.on_fields, "the inner registration ran");
+        assertEq(NOTHING, outer.getPath(), "the path of the refused type is cleared");
+        DataProviderTypeEntry x = cache.lookupTypeEntryFromPathEx("/q/x");
+        assertEq(inner, x.getType());
+        assertEq(x, cache.lookupTypeEntryFromId(x.getEpheremalTypeId()));
+        assertEq(("q",), cache.getRoot().getChildNames());
+        assertEq(("x",), cache.getRoot().getChildEx("q").getChildNames());
+        assertEq(1, cache.size());
+        assertEq(("/q/x",), cache.listTypes());
+
+        # registerOrReplaceType() replaces the type that the inner registration set
+        cache = new DataProviderTypeCache();
+        outer.on_fields = sub () {
+            cache.registerType("/q/x", inner);
+        };
+        assertTrue(cache.registerOrReplaceType("/q/x", outer));
+        assertEq(NOTHING, outer.on_fields, "replace: the inner registration ran");
+        x = cache.lookupTypeEntryFromPathEx("/q/x");
+        assertEq(outer, x.getType());
+        assertEq(x, cache.lookupTypeEntryFromId(x.getEpheremalTypeId()));
+        assertEq(("x",), cache.getRoot().getChildEx("q").getChildNames());
+        assertEq(1, cache.size(), "replace: one type");
+    }
+
+    #! the code of the outer type registers another type at the outer's entry, which exists (qore#8950)
+    reentrantExistingTest() {
+        AbstractDataProviderType z = new HashDataType("q8950-z");
+        AbstractDataProviderType inner = new HashDataType("q8950-inner");
+
+        # registerType(): the outer is refused, and the inner registration is kept
+        DataProviderTypeCache cache();
+        cache.registerType("/r/x/z", z);
+        DataProviderTypeEntry x = cache.getRoot().getChildEx("r").getChildEx("x");
+        ReentrantType outer("q8950-outer");
+        outer.on_fields = sub () {
+            cache.registerType("/r/x", inner);
+        };
+        assertThrows("TYPE-ERROR", "already contains a type of class", \cache.registerType(), ("/r/x", outer));
+        assertEq(NOTHING, outer.on_fields, "the inner registration ran");
+        assertEq(inner, x.getType());
+        assertEq(x, cache.lookupTypeEntryFromPathEx("/r/x"));
+        assertEq(x, cache.lookupTypeEntryFromId(x.getEpheremalTypeId()));
+        assertEq(2, cache.size());
+        assertEq(("/r/x", "/r/x/z"), sort(cache.listTypes()));
+
+        # registerOrReplaceType(): the outer replaces the inner, which is counted once
+        cache = new DataProviderTypeCache();
+        cache.registerType("/r/x/z", z);
+        x = cache.getRoot().getChildEx("r").getChildEx("x");
+        outer = new ReentrantType("q8950-outer");
+        outer.on_fields = sub () {
+            cache.registerType("/r/x", inner);
+        };
+        assertTrue(cache.registerOrReplaceType("/r/x", outer, NOTHING, {"outer": True}));
+        assertEq(NOTHING, outer.on_fields, "replace: the inner registration ran");
+        assertEq(outer, x.getType());
+        assertEq({"outer": True}, x.getFreeFormInfo());
+        assertEq(x, cache.lookupTypeEntryFromId(x.getEpheremalTypeId()));
+        assertEq(2, cache.size(), "replace: two types");
+
+        # registerOrReplaceType(): the inner registration locks the entry, and the outer is refused
+        cache = new DataProviderTypeCache();
+        cache.registerType("/r/x/z", z);
+        x = cache.getRoot().getChildEx("r").getChildEx("x");
+        outer = new ReentrantType("q8950-outer");
+        outer.on_fields = sub () {
+            cache.registerType("/r/x", inner, True);
+        };
+        assertThrows("TYPE-LOCK-ERROR", "because it is locked", \cache.registerOrReplaceType(), ("/r/x", outer,
+            NOTHING, {"outer": True}));
+        assertEq(NOTHING, outer.on_fields, "locked: the inner registration ran");
+        assertEq(inner, x.getType());
+        assertTrue(x.isLocked());
+        assertEq(NOTHING, x.getFreeFormInfo());
+        assertEq(x, cache.lookupTypeEntryFromId(x.getEpheremalTypeId()));
+        assertEq(2, cache.size(), "locked: two types");
+    }
+
+    #! the process-wide cache: the code of the outer type (its fields, its freeze) registers a sibling (qore#8950)
+    reentrantSharedTest() {
+        string top = newTop();
+        ReentrantType outer("q8950-outer");
+        AbstractDataProviderType inner = new HashDataType("q8950-inner");
+        outer.on_fields = sub () {
+            DataProvider::registerType("/" + top + "/inner", inner);
+        };
+        DataProvider::registerType("/" + top + "/outer", outer);
+        assertEq(NOTHING, outer.on_fields, "the inner registration ran");
+        assertEq(outer, DataProvider::getTypeEx("/" + top + "/outer"));
+        assertEq(inner, DataProvider::getTypeEx("/" + top + "/inner"));
+        DataProviderTypeEntry top_entry = DataProvider::getTypeRoot().getChildEx(top);
+        assertEq(("inner", "outer"), top_entry.getChildNames());
+        assertTrue(SandboxManager::isSharedObject(outer), "outer published");
+
+        # the freeze of the type that the process-wide cache publishes
+        top = newTop();
+        ReentrantFreezeType fouter("q8950-freeze-outer");
+        AbstractDataProviderType finner = new HashDataType("q8950-freeze-inner");
+        fouter.on_freeze = sub () {
+            DataProvider::registerType("/" + top + "/inner", finner);
+        };
+        DataProvider::registerType("/" + top + "/outer", fouter);
+        assertEq(NOTHING, fouter.on_freeze, "freeze: the inner registration ran");
+        assertEq(fouter, DataProvider::getTypeEx("/" + top + "/outer"));
+        assertEq(finner, DataProvider::getTypeEx("/" + top + "/inner"));
+        assertEq(("inner", "outer"), DataProvider::getTypeRoot().getChildEx(top).getChildNames());
+    }
+
+    #! DataProviderTypeEntry::setType() and setOrReplaceType() check the entry again after the code of the type
+    reentrantEntryTest() {
+        AbstractDataProviderType inner = new HashDataType("q8950-inner");
+
+        DataProviderTypeEntry root();
+        DataProviderTypeEntry e = root.getCreateChild("e");
+        ReentrantType outer("q8950-outer");
+        outer.on_fields = sub () {
+            e.setType(inner);
+        };
+        assertThrows("TYPE-ERROR", "already contains a type of class", \e.setType(), outer);
+        assertEq(NOTHING, outer.on_fields, "the inner setType() ran");
+        assertEq(inner, e.getType());
+        int id = e.getEpheremalTypeId();
+
+        # the same type: nothing changes
+        outer.on_fields = sub () {
+            e.setType(inner);
+        };
+        assertFalse(e.setType(inner));
+        assertEq(id, e.getEpheremalTypeId());
+
+        # setOrReplaceType(): the inner setType() locks the entry
+        DataProviderTypeEntry l = root.getCreateChild("l");
+        outer = new ReentrantType("q8950-outer");
+        outer.on_fields = sub () {
+            l.setType(inner, True);
+        };
+        assertThrows("TYPE-LOCK-ERROR", "because it is locked", \l.setOrReplaceType(), (outer, NOTHING, {"a": 1}));
+        assertEq(NOTHING, outer.on_fields, "locked: the inner setType() ran");
+        assertEq(inner, l.getType());
+        assertEq(NOTHING, l.getFreeFormInfo());
+
+        # setOrReplaceType(): the inner setType() sets a type, which the outer replaces and returns
+        DataProviderTypeEntry r = root.getCreateChild("r");
+        outer = new ReentrantType("q8950-outer");
+        outer.on_fields = sub () {
+            r.setType(inner);
+        };
+        assertEq(inner, r.setOrReplaceType(outer, NOTHING, {"a": 1}));
+        assertEq(outer, r.getType());
+        assertEq({"a": 1}, r.getFreeFormInfo());
+    }
+
+    #! a type whose fields fail is neither frozen as a shared object nor published by the process-wide cache
+    unpublishedTest() {
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        string top = newTop();
+        string path = "/" + top + "/leaf";
+        FailingType ft("q8950-unpublished");
+        assertThrows("Q8950-FIELDS-ERROR", \DataProvider::registerType(), (path, ft));
+        assertFalse(SandboxManager::isSharedObject(ft), "register: not shared");
+        assertFalse(SandboxManager::isRegisteredObject(ft), "register: not published");
+        checkUnknown(path, top);
+
+        assertThrows("Q8950-FIELDS-ERROR", \cache.registerOrReplaceType(), (path, ft, NOTHING, {"k": "v"}));
+        assertFalse(SandboxManager::isSharedObject(ft), "replace: not shared");
+        assertFalse(SandboxManager::isRegisteredObject(ft), "replace: not published");
+        checkUnknown(path, top);
+
+        # at an entry that exists
+        string sibling = "/" + top + "/sibling";
+        DataProvider::registerType(sibling + "/x", new HashDataType("q8950-sibling"));
+        assertThrows("Q8950-FIELDS-ERROR", \DataProvider::registerType(), (sibling, ft));
+        assertFalse(SandboxManager::isSharedObject(ft), "existing: not shared");
+        assertFalse(SandboxManager::isRegisteredObject(ft), "existing: not published");
+        assertThrows("PROVIDER-ERROR", "intermediate node", \DataProvider::getTypeEx(), sibling);
+
+        # once its fields do not fail, it is published with its registration
+        ft.fail = False;
+        DataProvider::registerType(path, ft);
+        assertTrue(SandboxManager::isSharedObject(ft), "shared");
+        assertTrue(SandboxManager::isRegisteredObject(ft), "published");
+        assertEq(ft, DataProvider::getTypeEx(path));
+    }
+
+    #! the outer and the inner registration are rolled back together, in reverse order: no entry is left
+    /** The inner registration creates the parent, or the outer one's path, that the outer one then uses (qore#8950,
+        qore#8961)
+    */
+    reentrantRollbackTest() {
+        foreach string inner_path in (("/p/inner", "/p/outer/child")) {
+            DataProviderTypeCache cache();
+            ReentrantType outer("q8950-outer");
+            AbstractDataProviderType inner = new HashDataType("q8950-inner");
+            outer.on_fields = sub () {
+                cache.registerType(inner_path, inner, False, True);
+            };
+            int sp = ImplicitModuleTransaction::savepoint();
+            {
+                on_error ImplicitModuleTransaction::rollback(sp);
+                cache.registerType("/p/outer", outer, False, True);
+                assertEq(NOTHING, outer.on_fields, inner_path + ": the inner registration ran");
+                assertEq(outer, cache.getTypeImpl("/p/outer", True), inner_path + ": outer");
+                assertEq(inner, cache.getTypeImpl(inner_path, True), inner_path + ": inner");
+                assertEq(2, cache.size(), inner_path + ": size");
+            }
+            ImplicitModuleTransaction::rollback(sp);
+            assertEq(NOTHING, cache.getRoot().getChildNames(), inner_path + ": no entries are left");
+            assertEq(0, cache.size(), inner_path + ": size after the rollback");
+            assertEq(NOTHING, cache.listTypes(), inner_path + ": no types");
+            assertEq(NOTHING, cache.lookupTypeEntryFromPath("/p/outer"), inner_path + ": outer path");
+            assertEq(NOTHING, cache.lookupTypeEntryFromPath(inner_path), inner_path + ": inner path");
+        }
+    }
+
+    #! the code of the outer type rolls back a registration that created the outer's parent (qore#8950, qore#8961)
+    /** The parent that the inner registration created is removed by its rollback; the outer registration creates
+        it again and is reachable in the cache
+    */
+    reentrantRolledBackTest() {
+        DataProviderTypeCache cache();
+        ReentrantType outer("q8950-outer");
+        AbstractDataProviderType inner = new HashDataType("q8950-inner");
+        outer.on_fields = sub () {
+            int sp = ImplicitModuleTransaction::savepoint();
+            on_exit ImplicitModuleTransaction::rollback(sp);
+            cache.registerType("/p/inner", inner, False, True);
+        };
+        cache.registerType("/p/outer", outer);
+        assertEq(NOTHING, outer.on_fields, "the inner registration ran");
+        DataProviderTypeEntry p = cache.getRoot().getChildEx("p");
+        assertEq(("outer",), p.getChildNames());
+        assertEq(outer, p.getChildEx("outer").getType());
+        assertEq(outer, cache.getTypeImpl("/p/outer", True));
+        assertEq(NOTHING, cache.lookupTypeEntryFromPath("/p/inner"));
+        assertEq(1, cache.size());
+        assertEq(("/p/outer",), cache.listTypes());
+
+        # the parent is an entry that a rollback left, which the code of the outer type removes with its last child
+        cache = new DataProviderTypeCache();
+        AbstractDataProviderType keep = new HashDataType("q8950-keep");
+        int sp = ImplicitModuleTransaction::savepoint();
+        {
+            on_exit ImplicitModuleTransaction::rollback(sp);
+            cache.registerType("/r/a", new HashDataType("q8950-rolled-back"), False, True);
+            cache.registerType("/r/keep", keep);
+        }
+        assertEq(("keep",), cache.getRoot().getChildEx("r").getChildNames(), "the entry that the rollback left");
+        outer = new ReentrantType("q8950-outer");
+        outer.on_fields = sub () {
+            cache.removeType("/r/keep");
+        };
+        cache.registerType("/r/outer", outer);
+        assertEq(NOTHING, outer.on_fields, "the removal ran");
+        assertEq(("r",), cache.getRoot().getChildNames());
+        assertEq(("outer",), cache.getRoot().getChildEx("r").getChildNames());
+        assertEq(outer, cache.getTypeImpl("/r/outer", True), "the outer type is in the cache");
+        assertEq(1, cache.size());
+    }
+
+    #! the code of the outer type leaves entries by a rollback, which the outer registration takes over (qore#8961)
+    /** The entries are found after the code of the type ran (qore#8950): without a rollback of its own, the outer
+        registration keeps them as entries of the cache; with one, its rollback leaves them to be removed with their
+        last child
+    */
+    reentrantAdoptTest() {
+        foreach bool rollback in ((False, True)) {
+            string label = rollback ? "rollback" : "no rollback";
+            DataProviderTypeCache cache();
+            ReentrantType outer("q8950-outer");
+            AbstractDataProviderType inner = new HashDataType("q8950-inner");
+            AbstractDataProviderType keep = new HashDataType("q8950-keep");
+            # "/q" and "/q/x" are created by a registration that is rolled back, and stay for "/q/x/keep"
+            outer.on_fields = sub () {
+                int sp = ImplicitModuleTransaction::savepoint();
+                on_exit ImplicitModuleTransaction::rollback(sp);
+                cache.registerType("/q/x/inner", inner, False, True);
+                cache.registerType("/q/x/keep", keep);
+            };
+            int sp = ImplicitModuleTransaction::savepoint();
+            {
+                on_error ImplicitModuleTransaction::rollback(sp);
+                cache.registerType("/q/x/outer", outer, False, rollback);
+                assertEq(NOTHING, outer.on_fields, label + ": the inner registrations ran");
+                DataProviderTypeEntry x = cache.getRoot().getChildEx("q").getChildEx("x");
+                assertEq(("keep", "outer"), x.getChildNames(), label + ": children");
+                assertEq(2, cache.size(), label + ": size");
+            }
+            if (rollback) {
+                # the outer registration is rolled back: its entry goes, "/q/x" stays for its child
+                ImplicitModuleTransaction::rollback(sp);
+                assertEq(("keep",), cache.getRoot().getChildEx("q").getChildEx("x").getChildNames(),
+                    label + ": the child stays");
+                # the rollback marked the entries that it took over again: they go with their last child
+                assertEq(keep, cache.removeType("/q/x/keep"));
+                assertEq(NOTHING, cache.getRoot().getChildNames(), label + ": no entries are left");
+            } else {
+                ImplicitModuleTransaction::commit(sp);
+                # the outer registration took the entries over: they are entries of the cache like any other
+                assertEq(keep, cache.removeType("/q/x/keep"));
+                assertEq(outer, cache.removeType("/q/x/outer"));
+                assertEq(("q",), cache.getRoot().getChildNames(), label + ": the entry stays");
+                assertEq(("x",), cache.getRoot().getChildEx("q").getChildNames(), label + ": the entry stays");
+            }
+            assertEq(0, cache.size(), label + ": size at the end");
+        }
+    }
+
+    #! registers the type with registerType() or registerOrReplaceType()
+    private static register(DataProviderTypeCache cache, string path, AbstractDataProviderType type, bool replace) {
+        if (replace) {
+            cache.registerOrReplaceType(path, type);
+        } else {
+            cache.registerType(path, type);
+        }
+    }
+
+    #! checks that the type is in the cache at the path, in the tree and in the indexes, and that its code ran once
+    private checkStored(DataProviderTypeCache cache, string path, ReentrantType type, string label) {
+        assertEq(NOTHING, type.on_fields, label + ": the code of the type ran");
+        assertEq(1, type.calls, label + ": the code of the type ran once");
+        DataProviderTypeEntry e = cache.getRoot();
+        foreach string node in (DataProvider::getPathList(path)) {
+            *DataProviderTypeEntry next = e.getChild(node);
+            assertTrue(exists next, label + ": the tree has " + node);
+            if (!next) {
+                return;
+            }
+            e = next;
+        }
+        assertEq(type, e.getType(), label + ": the entry in the tree has the type");
+        assertEq(type, cache.getTypeImpl(path, False), label + ": a lookup of the path finds the type");
+        assertEq(e, cache.lookupTypeEntryFromPath(path), label + ": the path index has the entry in the tree");
+        assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()), label + ": the ID index has the entry");
+        assertTrue(inlist(path, cache.listTypes()), label + ": the types list the path");
+    }
+
+    #! returns a cache in which "/o" and "/o/x" are entries that a rollback left, which "/o/x/y" holds (qore#8961)
+    private static DataProviderTypeCache orphanCache(AbstractDataProviderType y) {
+        DataProviderTypeCache cache();
+        int sp = ImplicitModuleTransaction::savepoint();
+        {
+            on_exit ImplicitModuleTransaction::rollback(sp);
+            cache.registerType("/o/x/a", new HashDataType("q8950-rolled-back"), False, True);
+            cache.registerType("/o/x/y", y);
+        }
+        return cache;
+    }
+
+    #! the code of the type removes "/a", a typed ancestor of the existing entry "/a/x" (qore#8950)
+    removedAncestorTest() {
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "replace" : "register";
+            DataProviderTypeCache cache();
+            cache.registerType("/a", new HashDataType("q8950-ancestor"));
+            cache.registerType("/a/x/y", new HashDataType("q8950-y"));
+            ReentrantType t("q8950-outer");
+            t.on_fields = sub () {
+                cache.removeType("/a");
+            };
+            register(cache, "/a/x", t, replace);
+            checkStored(cache, "/a/x", t, label);
+            assertEq(("a",), cache.getRoot().getChildNames(), label + ": root");
+            assertFalse(cache.getRoot().getChildEx("a").hasType(), label + ": the removed ancestor is not back");
+        }
+    }
+
+    #! the code of the type removes "/o/x/y", which prunes the orphaned existing entry "/o/x" and "/o" (qore#8950)
+    removedOrphanTest() {
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "replace" : "register";
+            AbstractDataProviderType y = new HashDataType("q8950-y");
+            DataProviderTypeCache cache = orphanCache(y);
+            assertEq(("y",), cache.getRoot().getChildEx("o").getChildEx("x").getChildNames(), label + ": setup");
+            ReentrantType t("q8950-outer");
+            t.on_fields = sub () {
+                assertEq(y, cache.removeType("/o/x/y"));
+                # the removal pruned the entries that the rollback left
+                assertEq(NOTHING, cache.getRoot().getChildNames(), label + ": pruned");
+            };
+            register(cache, "/o/x", t, replace);
+            checkStored(cache, "/o/x", t, label);
+            assertEq(1, cache.size(), label + ": size");
+            assertEq(("/o/x",), cache.listTypes(), label + ": types");
+        }
+    }
+
+    #! the code of the type rolls back the registration of "/o/x/y", which prunes the existing entry "/o/x"
+    /** "/o" and "/o/x" are left by a rollback on another thread, while "/o/x/y", a registration of this thread that is
+        still pending, holds them (qore#8950, qore#8961)
+    */
+    rolledBackOrphanTest() {
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "replace" : "register";
+            DataProviderTypeCache cache();
+            StepThread other();
+            on_exit other.stop();
+            int other_sp;
+            other.step(sub () {
+                other_sp = ImplicitModuleTransaction::savepoint();
+                cache.registerType("/o/x/a", new HashDataType("q8950-a"), False, True);
+            });
+            int sp = ImplicitModuleTransaction::savepoint();
+            on_error ImplicitModuleTransaction::rollback(sp);
+            cache.registerType("/o/x/y", new HashDataType("q8950-y"), False, True);
+            other.step(sub () {
+                ImplicitModuleTransaction::rollback(other_sp);
+            });
+            assertEq(("y",), cache.getRoot().getChildEx("o").getChildEx("x").getChildNames(), label + ": setup");
+
+            ReentrantType t("q8950-outer");
+            t.on_fields = sub () {
+                ImplicitModuleTransaction::rollback(sp);
+                # the rollback pruned the entries that the other rollback left
+                assertEq(NOTHING, cache.getRoot().getChildNames(), label + ": pruned");
+            };
+            register(cache, "/o/x", t, replace);
+            checkStored(cache, "/o/x", t, label);
+            assertEq(1, cache.size(), label + ": size");
+            assertEq(("/o/x",), cache.listTypes(), label + ": types");
+        }
+    }
+
+    #! the code of the type creates the entry at its new path "/n/x": it runs once, and the type is stored there
+    createdEntryOnceTest() {
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "replace" : "register";
+            DataProviderTypeCache cache();
+            AbstractDataProviderType z = new HashDataType("q8950-z");
+            ReentrantType t("q8950-outer");
+            t.on_fields = sub () {
+                cache.registerType("/n/x/z", z);
+                # a second run of the code would remove the entries
+                t.on_fields = sub () {
+                    cache.removeType("/n");
+                };
+            };
+            register(cache, "/n/x", t, replace);
+            assertEq(1, t.calls, label + ": the code of the type ran once");
+            remove t.on_fields;
+            checkStored(cache, "/n/x", t, label);
+            assertEq(z, cache.getTypeImpl("/n/x/z", False), label + ": the type that its code registered");
+            assertEq(("z",), cache.getRoot().getChildEx("n").getChildEx("x").getChildNames(), label + ": children");
+            assertEq(2, cache.size(), label + ": size");
+        }
+    }
+
+    #! the type, prepared on a new entry, is stored on the entry that the cache has at the path (qore#8950)
+    existingEntryStoreTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/e/c", new HashDataType("q8950-c"));
+        cache.registerType("/r/c", new HashDataType("q8950-c"));
+        DataProviderTypeEntry e = cache.getRoot().getChildEx("e");
+        DataProviderTypeEntry r = cache.getRoot().getChildEx("r");
+
+        HashDataType t("q8950-fields");
+        t.addField(new QoreDataField("f", "a field", AbstractDataProviderTypeMap."string"));
+        cache.registerType("/e", t, True);
+        assertEq(e, cache.lookupTypeEntryFromPathEx("/e"), "the same entry");
+        assertEq(t, e.getType());
+        assertTrue(e.isLocked(), "locked");
+        assertEq(("c", "f"), sort(e.getChildNames()), "the entries of the fields and the children");
+        int id = e.getEpheremalTypeId();
+        assertEq(e, cache.lookupTypeEntryFromIdEx(id));
+        assertEq(3, cache.size(), "size");
+
+        # refused before the code of the type runs: another type, and a replacement of a locked type
+        ReentrantType u("q8950-refused");
+        assertThrows("TYPE-ERROR", "already contains a type of class", \cache.registerType(), ("/e", u));
+        assertEq(0, u.calls, "refused: the code of the type did not run");
+        assertThrows("TYPE-LOCK-ERROR", "because it is locked", \cache.registerOrReplaceType(), ("/e", u));
+        assertEq(0, u.calls, "refused replacement: the code of the type did not run");
+        assertEq(t, e.getType(), "refused: the entry is unchanged");
+        assertEq(id, e.getEpheremalTypeId(), "refused: the ID is unchanged");
+        # the same type again: nothing to do, and its code does not run
+        cache.registerType("/e", t, True);
+        assertEq(id, e.getEpheremalTypeId(), "the same type: the ID is unchanged");
+        assertEq(3, cache.size(), "the same type: size");
+
+        HashDataType t2("q8950-fields-2");
+        t2.addField(new QoreDataField("g", "a field", AbstractDataProviderTypeMap."string"));
+        assertTrue(cache.registerOrReplaceType("/r", t2, NOTHING, {"i": 1}));
+        assertEq(r, cache.lookupTypeEntryFromPathEx("/r"), "replace: the same entry");
+        assertEq(t2, r.getType());
+        assertFalse(r.isLocked(), "replace: not locked");
+        assertEq({"i": 1}, r.getFreeFormInfo());
+        assertEq(("c", "g"), sort(r.getChildNames()), "replace: the entries of the fields and the children");
+        int rid = r.getEpheremalTypeId();
+        assertEq(r, cache.lookupTypeEntryFromIdEx(rid));
+
+        # the same type again: its ID stays, and the information is replaced
+        assertFalse(cache.registerOrReplaceType("/r", t2, NOTHING, {"i": 2}));
+        assertEq(rid, r.getEpheremalTypeId(), "the same type keeps its ID");
+        assertEq({"i": 2}, r.getFreeFormInfo());
+        assertEq(r, cache.lookupTypeEntryFromIdEx(rid));
+        assertEq(4, cache.size());
+
+        # another type gets a new ID
+        HashDataType t3("q8950-fields-3");
+        assertTrue(cache.registerOrReplaceType("/r", t3));
+        assertNeq(rid, r.getEpheremalTypeId(), "another type gets a new ID");
+        assertEq(("c",), r.getChildNames(), "the entries of the fields of the new type");
+        assertEq(NOTHING, r.getFreeFormInfo());
+        assertEq(4, cache.size());
+
+        # the code of the type replaces the type of the entry with the same type: the entry keeps the ID that that
+        # replacement gave it, which the cache's ID index has
+        ReentrantType t4("q8950-same");
+        t4.on_fields = sub () {
+            assertTrue(cache.registerOrReplaceType("/r", t4));
+        };
+        assertFalse(cache.registerOrReplaceType("/r", t4), "the type was set by its code");
+        assertEq(t4, r.getType());
+        int id4 = r.getEpheremalTypeId();
+        assertEq(r, cache.lookupTypeEntryFromId(id4), "the ID index has the entry's ID");
+        assertEq(4, cache.size());
+    }
+
+    #! the entries of the fields that have fields of their own are stored on an existing entry (qore#8950)
+    existingEntryRecChildrenTest() {
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "replace" : "register";
+            DataProviderTypeCache cache();
+            cache.registerType("/e/c", new HashDataType("q8950-c"));
+            DataProviderTypeEntry e = cache.getRoot().getChildEx("e");
+            HashDataType rec("q8950-rec");
+            rec.addField(new QoreDataField("s", "a field", AbstractDataProviderTypeMap."string"));
+            HashDataType t("q8950-with-rec");
+            t.addField(new QoreDataField("rec", "a field with fields", rec));
+            t.addField(new QoreDataField("plain", "a field", AbstractDataProviderTypeMap."string"));
+            register(cache, "/e", t, replace);
+            assertEq(e, cache.lookupTypeEntryFromPathEx("/e"), label + ": the same entry");
+            assertEq(("c", "plain", "rec"), sort(e.getInfo().children), label + ": the entries of the fields");
+            assertEq(("c", "rec"), sort(e.getInfo(True).children), label + ": the fields with fields of their own");
+            assertEq(AbstractDataProviderTypeMap."string", cache.getTypeImpl("/e/rec/s", True), label + ": a field");
+        }
+    }
+
+    #! a type at the root path, which the cache always has (qore#8950)
+    rootPathTest() {
+        DataProviderTypeCache cache();
+        HashDataType t("q8950-root");
+        cache.registerType("/", t);
+        DataProviderTypeEntry root = cache.getRoot();
+        assertEq(t, root.getType());
+        assertEq(root, cache.lookupTypeEntryFromPathEx("/"));
+        assertEq(root, cache.lookupTypeEntryFromIdEx(root.getEpheremalTypeId()));
+        assertEq(1, cache.size());
+        assertEq(NOTHING, root.getChildNames(), "no child entry");
+
+        HashDataType t2("q8950-root-2");
+        assertTrue(cache.registerOrReplaceType("/", t2, NOTHING, {"root": True}));
+        assertEq(t2, root.getType());
+        assertEq({"root": True}, root.getFreeFormInfo());
+        assertEq(root, cache.lookupTypeEntryFromIdEx(root.getEpheremalTypeId()));
+        assertEq(1, cache.size());
+
+        # a cache of its own with only a replacement at the root path
+        DataProviderTypeCache other();
+        assertTrue(other.registerOrReplaceType("/", t2, NOTHING, {"root": 2}));
+        assertEq(t2, other.getRoot().getType());
+        assertEq({"root": 2}, other.getRoot().getFreeFormInfo());
+        assertEq(1, other.size());
+    }
+
+    #! the entry at the path refuses the type after its code set another one: no code of a type runs (qore#8950)
+    refusalRunsNoCodeTest() {
+        DataProviderTypeCache cache();
+        ReentrantType outer("q8950-outer");
+        ReentrantType inner("q8950-inner");
+        int outer_names;
+        int inner_names;
+        outer.on_fields = sub () {
+            cache.registerType("/q/x", inner);
+            outer_names = outer.name_calls;
+            inner_names = inner.name_calls;
+        };
+        *hash<ExceptionInfo> ex;
+        try {
+            cache.registerType("/q/x", outer);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertEq("TYPE-ERROR", ex.err);
+        assertEq(NOTHING, outer.on_fields, "the inner registration ran");
+        assertEq(outer_names, outer.name_calls, "no name of the refused type is read after its code ran");
+        assertEq(inner_names, inner.name_calls, "no name of the type at the path is read");
+        assertRegex("q8950-outer", ex.desc, "the refusal names the refused type");
+        assertRegex("ReentrantType", ex.desc, "the refusal names the class of the type at the path");
+        assertEq(inner, cache.getTypeImpl("/q/x", True));
+        assertEq(1, cache.size());
+    }
+
+    #! a registration that fails or is refused keeps the path that the type had, and clears only the path that it set
+    #! (qore#8950)
+    failedKeepsPathTest() {
+        DataProviderTypeCache cache();
+        HashDataType t("t");
+        cache.registerType("/a", t);
+        assertEq("/a", t.getPath());
+
+        # a registration of the type at its path that fails after the path was checked
+        RWLock lock = cache.getLock();
+        {
+            lock.readLock();
+            on_exit lock.readUnlock();
+            assertThrows("LOCK-ERROR", \cache.registerType(), ("/a", t));
+            assertThrows("LOCK-ERROR", \cache.registerOrReplaceType(), ("/a", t));
+        }
+        assertEq("/a", t.getPath(), "a failed registration at the type's path");
+        assertEq(t, cache.getType("/a"));
+
+        # a registration that another cache refuses
+        DataProviderTypeCache other();
+        other.registerType("/a", new HashDataType("u"));
+        assertThrows("TYPE-ERROR", \other.registerType(), ("/a", t));
+        assertEq("/a", t.getPath(), "a refused registration at the type's path");
+
+        # a failed registration of a type without a path leaves it without one
+        HashDataType v("v");
+        assertThrows("TYPE-ERROR", \other.registerType(), ("/a", v));
+        assertNothing(v.getPath());
+        ReentrantType w("w");
+        w.on_fields = sub () {
+            throw "Q8950-FAIL", "the fields fail";
+        };
+        assertThrows("Q8950-FAIL", \cache.registerOrReplaceType(), ("/w", w));
+        assertNothing(w.getPath());
+    }
+
+    #! an entry that has another type refuses a type before its code runs, calling no method of either type, also
+    #! through an entry of the cache and through an entry that is in no cache (qore#8950)
+    preRefusalNoCodeTest() {
+        DataProviderTypeCache cache();
+        ReentrantType existing("q8950-existing");
+        cache.registerType("/p/x", existing);
+        DataProviderTypeEntry x = cache.lookupTypeEntryFromPathEx("/p/x");
+        DataProviderTypeEntry alone = new DataProviderTypeEntry().getCreateChild("y");
+        alone.setType(existing);
+        int calls = existing.calls;
+        list<hash<auto>> refusals = (
+            {"label": "registerType()", "call": sub (AbstractDataProviderType t) { cache.registerType("/p/x", t); }},
+            {"label": "setType() on an entry of the cache", "call": sub (AbstractDataProviderType t) { x.setType(t); }},
+            {"label": "setType() on an entry in no cache", "call": sub (AbstractDataProviderType t) {
+                alone.setType(t);
+            }},
+        );
+        foreach hash<auto> refusal in (refusals) {
+            ReentrantType refused("q8950-refused");
+            int existing_names = existing.name_calls;
+            int refused_names = refused.name_calls;
+            *hash<ExceptionInfo> ex;
+            try {
+                refusal.call(refused);
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            assertEq("TYPE-ERROR", ex.err, refusal.label);
+            assertEq(0, refused.calls, refusal.label + ": the code of the refused type did not run");
+            assertEq(existing_names, existing.name_calls, refusal.label + ": no name of the type at the path is read");
+            assertEq(refused_names + 1, refused.name_calls, refusal.label + ": the refused type's name is read once");
+            assertRegex("ReentrantType", ex.desc, refusal.label + ": the refusal names the class of the type");
+            assertRegex("q8950-refused", ex.desc, refusal.label + ": the refusal names the refused type");
+        }
+        assertEq(calls, existing.calls, "the code of the type at the path did not run");
+        assertEq(1, cache.size());
+    }
+
+    #! registerOrReplaceType() with the type that the entry has keeps its ID (qore#8950)
+    sameTypeIdTest() {
+        # the code of the type removes the entry: the type is stored on a new entry with its ID
+        DataProviderTypeCache cache();
+        ReentrantType t("q8950-same");
+        cache.registerType("/s", t);
+        int id = cache.lookupTypeEntryFromPathEx("/s").getEpheremalTypeId();
+        t.on_fields = sub () {
+            cache.removeType("/s");
+        };
+        assertTrue(cache.registerOrReplaceType("/s", t));
+        assertEq(NOTHING, t.on_fields, "the removal ran");
+        DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/s");
+        assertEq(e, cache.getRoot().getChildEx("s"), "the entry in the tree");
+        assertEq(id, e.getEpheremalTypeId(), "the same type keeps its ID");
+        assertEq(e, cache.lookupTypeEntryFromIdEx(id));
+        assertEq(1, cache.size());
+
+        # no ID is taken from the sequence for the same type
+        HashDataType a("q8950-a");
+        cache.registerType("/a", a);
+        int a_id = cache.lookupTypeEntryFromPathEx("/a").getEpheremalTypeId();
+        assertFalse(cache.registerOrReplaceType("/a", a));
+        assertEq(a_id, cache.lookupTypeEntryFromPathEx("/a").getEpheremalTypeId());
+        cache.registerType("/b", new HashDataType("q8950-b"));
+        int b_id = cache.lookupTypeEntryFromPathEx("/b").getEpheremalTypeId();
+        assertEq(a_id > 0 ? a_id + 1 : a_id - 1, b_id, "the next ID is the next number of the sequence");
+    }
+
+    #! a replacement removes the ID of the replaced type from the ID index (qore#8950)
+    replacedIdTest() {
+        DataProviderTypeCache cache();
+        HashDataType a("q8950-a");
+        cache.registerType("/x/r", a);
+        DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/x/r");
+        int a_id = e.getEpheremalTypeId();
+        HashDataType b("q8950-b");
+        assertTrue(cache.registerOrReplaceType("/x/r", b));
+        int b_id = e.getEpheremalTypeId();
+        assertNeq(a_id, b_id);
+        assertEq(NOTHING, cache.lookupTypeEntryFromId(a_id), "the replaced type's ID");
+        assertEq(NOTHING, cache.lookupTypeFromId(a_id), "the replaced type's ID");
+        assertEq(e, cache.lookupTypeEntryFromIdEx(b_id));
+        assertEq(b, cache.lookupTypeFromIdEx(b_id));
+        assertEq(1, cache.size());
+
+        # the type that was replaced can be registered again, and gets a new ID
+        assertTrue(cache.registerOrReplaceType("/x/r", a));
+        assertEq(NOTHING, cache.lookupTypeEntryFromId(b_id), "the second replaced type's ID");
+        assertEq(e, cache.lookupTypeEntryFromIdEx(e.getEpheremalTypeId()));
+        assertEq(1, cache.size());
+    }
+
+    #! removing a typed entry removes the types of the entries below it from the size and the indexes (qore#8950)
+    removedDescendantsTest() {
+        DataProviderTypeCache cache();
+        HashDataType a("q8950-a");
+        HashDataType y("q8950-y");
+        HashDataType z("q8950-z");
+        cache.registerType("/a", a);
+        cache.registerType("/a/x/y", y);
+        cache.registerType("/a/z", z);
+        cache.registerType("/k", new HashDataType("q8950-k"));
+        int y_id = cache.lookupTypeEntryFromPathEx("/a/x/y").getEpheremalTypeId();
+        int z_id = cache.lookupTypeEntryFromPathEx("/a/z").getEpheremalTypeId();
+        assertEq(4, cache.size());
+
+        assertEq(a, cache.removeType("/a"));
+        assertEq(1, cache.size());
+        assertEq(("/k",), cache.listTypes());
+        assertEq(("/k",), map $1.path, cache.listRegisteredTypeEntries());
+        assertEq(NOTHING, cache.lookupTypeEntryFromPath("/a/x/y"));
+        assertEq(NOTHING, cache.lookupTypeEntryFromPath("/a/z"));
+        assertEq(NOTHING, cache.lookupTypeEntryFromId(y_id));
+        assertEq(NOTHING, cache.lookupTypeEntryFromId(z_id));
+
+        # the types can be registered again at their paths
+        cache.registerType("/a/x/y", y);
+        assertEq(y, cache.getTypeImpl("/a/x/y", True));
+        assertEq(2, cache.size());
+
+        # the rollback of a registration below a removed entry changes nothing (qore#8961)
+        int sp = ImplicitModuleTransaction::savepoint();
+        {
+            on_error ImplicitModuleTransaction::rollback(sp);
+            cache.registerType("/b/x/y", new HashDataType("q8950-b-y"), False, True);
+            cache.registerType("/b", new HashDataType("q8950-b"));
+            assertEq(4, cache.size());
+            cache.removeType("/b");
+            assertEq(2, cache.size());
+        }
+        ImplicitModuleTransaction::rollback(sp);
+        assertEq(2, cache.size(), "the rollback finds nothing to remove");
+        assertEq(("/a/x/y", "/k"), sort(cache.listTypes()));
+        assertEq(("a", "k"), sort(cache.getRoot().getChildNames()));
+    }
+}

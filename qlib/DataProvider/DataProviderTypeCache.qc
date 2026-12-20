@@ -22,6 +22,42 @@
     DEALINGS IN THE SOFTWARE.
 */
 
+# Private namespace
+namespace Priv {
+#! The entries of a path of the type cache that a registration needs (qore#8950)
+hashdecl TypeCachePathEntries {
+    #! The entry for the path
+    DataProviderTypeEntry entry;
+
+    #! The entry of the cache that the first entry that the cache does not have is attached to, if any
+    *DataProviderTypeEntry parent;
+
+    #! The first entry of the path that the cache does not have, if any; created detached
+    *DataProviderTypeEntry first;
+
+    #! The entries that the registration creates, from \c first to \c entry, if any (qore#8961)
+    *list<DataProviderTypeEntry> created;
+}
+
+#! The result of a change of an entry that its type cache makes for it (qore#8950)
+hashdecl TypeCacheEntryChange {
+    #! True if the cache made the change; False if the entry is not attached to it, and is changed alone
+    bool routed = False;
+
+    #! The result of DataProviderTypeEntry::setType() or DataProviderTypeEntry::clear()
+    bool result = False;
+
+    #! The type that DataProviderTypeEntry::setOrReplaceType() replaced, if any
+    *AbstractDataProviderType old_type;
+
+    #! The entry that DataProviderTypeEntry::removeChild() removed, if any
+    *DataProviderTypeEntry entry;
+
+    #! The value of the change of DataProviderTypeEntry::lock() or DataProviderTypeEntry::getCreateChild()
+    auto value;
+}
+}
+
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
 #! Data provider type cache class
@@ -54,6 +90,8 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     */
     constructor(*bool shared) {
         self.shared = shared ?? False;
+        # the entries of the cache are changed through it, so that it indexes their types (qore#8950)
+        DataProviderTypeEntryPrivate::link(root, self);
         if (self.shared) {
             # the entries, which DataProvider::getTypeRoot() gives to any caller, refuse changes by sandboxed code
             # (qore#6744)
@@ -64,6 +102,56 @@ public class DataProviderTypeCache inherits Qore::Serializable {
                 SandboxManager::shareObject(self);
             }
         }
+    }
+
+    #! Destroys the cache
+    /** Its entries that code still holds are detached from it, and are changed alone since (qore#8950)
+    */
+    destructor() {
+        DataProviderTypeEntryPrivate::unlinkFrom(root, self);
+    }
+
+    #! Makes the copy a cache of its own, with copies of the entries, attached to it, its own indexes and its own lock
+    /** A change made through the copy or its entries does not change the cache, and the reverse (qore#8950); a copy
+        of the process-wide cache is a cache of its own, which is not shared.  The entries are copied under the
+        cache's read lock (see DataProviderTypeEntry::copy()), and the entries that a rolled-back registration left
+        are removed from the copy once they hold nothing, as from the cache
+
+        @throw SHARED-OBJECT-ERROR the cache is the process-wide cache (DataProvider::getTypeCache()), and the calling
+        code is restricted or acts for restricted code, also the code of a %Program that is restricted for good
+        (see DataProviderTypeEntry::copy()); code that a trusted (governed) sandbox governs copies it
+    */
+    copy(DataProviderTypeCache old) {
+        # refused to restricted code, as the library refuses it a copy of a shared object (qore#8245, qore#7667)
+        DataProviderTypeEntryPrivate::checkSharedCopy(old.shared, "DataProviderTypeCache");
+        rwlock = new RWLock();
+        shared = False;
+        # the root, which is attached to the cache, is copied under the cache's read lock
+        root = old.root.copy();
+        size = 0;
+        tmap = new hash<string, DataProviderTypeEntry>();
+        trmap = new hash<string, DataProviderTypeEntry>();
+        indexTree(root);
+        DataProviderTypeEntryPrivate::link(root, self);
+    }
+
+    #! Indexes the types of the given entry and of the entries below it, for a copy of a cache (qore#8950)
+    private:internal indexTree(DataProviderTypeEntry entry) {
+        if (entry.hasType()) {
+            ++size;
+            trmap{entry.getPath()} = entry;
+            if (exists (*int id = entry.getEpheremalTypeId())) {
+                tmap{id} = entry;
+            }
+        }
+        map indexTree($1), DataProviderTypeEntryPrivate::getOwnChildren(entry);
+    }
+
+    #! Restores the deserialized members of the cache, whose entries are attached to it (qore#8950)
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        rwlock = new RWLock();
+        DataProviderTypeEntryPrivate::link(root, self);
     }
 
     #! Refuses a change of the process-wide cache to sandboxed code (qore#6747)
@@ -78,28 +166,33 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     /** @param path a \c "/" separated path for the type; this is the lookup index
         @param type the new data provider type
         @param locked if the data type should be locked, prohibiting updates and deletions
-        @param set_rollback set rollback code; for use in module registration
+        @param set_rollback set rollback code; for use in module registration: if the initialization of the module
+        fails, the registration is undone, also the entries of the path that it created (see
+        @ref DataProvider::ImplicitModuleTransaction "ImplicitModuleTransaction")
 
         @throw PROVIDER-ERROR the given provider has already been registered
         @throw TYPE-ARG-ERROR the type is already registered under a different path
 
-        @note types are stored based on the path provided which may differ from their type names (which may be generic
-        and therefore not suitable for indexing)
+        @note
+        - types are stored based on the path provided which may differ from their type names (which may be generic
+          and therefore not suitable for indexing)
+        - the registration is atomic: one that is refused or fails leaves the cache as it was, with no entries of the
+          path that it created and no entry changed, so that a later lookup of the path, a type loader for it and a
+          later registration at it are not affected (qore#8950)
+        - the code of the type that the registration runs (AbstractDataProviderType::getFields() and, in the
+          process-wide cache, AbstractDataProviderType::freeze()) can register types in the cache on the same thread:
+          the path is resolved after it ran, so such a registration takes effect as if it had run first (qore#8950)
     */
     registerType(string path, AbstractDataProviderType type, bool locked = False, *bool set_rollback) {
         checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
 
-        if ((*string p = type.getPath()).val()) {
-            if (p != path) {
-                throw "TYPE-ARG-ERROR", sprintf("Cannot register type %y with new path %y", p, path);
-            }
-        } else {
-            type.setPath(path);
+        # a failure clears only the path that this call set, not the path of a type that is registered at it
+        # (qore#8950)
+        bool path_set = setTypePath(type, path);
+        on_error if (path_set) {
+            type.clearPath();
         }
-        on_error type.clearPath();
-
-        DataProviderTypeEntry type_entry = root;
 
         bool needs_lock = !rwlock.writeLockOwner();
         if (needs_lock) {
@@ -109,17 +202,53 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        map type_entry = type_entry.getCreateChild($1), type_path;
-
-        if (type_entry.setType(type, locked)) {
-            ++size;
-            tmap{type_entry.getEpheremalTypeId()} = trmap{type_entry.getPath()} = type_entry;
-
+        # the code of the type (getFields(), and freeze() in the process-wide cache) can register, remove or roll back
+        # types in this cache on this thread, as its lock is reentrant: it runs once, in setType() on a new entry that
+        # no other code can reach, and the path is resolved only after it ran, with no code running until the type is
+        # stored (qore#8950)
+        # the name of the type is read first, for a refusal by the entry that the cache has at the path, which calls
+        # no method of a type (qore#8950)
+        string type_name = type.getName();
+        # an entry that has a type refuses another one, and has nothing to do for the same one, before any code runs
+        if ((*DataProviderTypeEntry entry = getPathEntry(type_path))
+            && !DataProviderTypeEntryPrivate::canSetType(entry, type, type_name)) {
+            return;
         }
+        DataProviderTypeEntry leaf = newPathEntry(type_path);
+        leaf.setType(type, locked);
+        hash<Priv::TypeCachePathEntries> attached = attachPathEntry(type_path, leaf);
+        DataProviderTypeEntry type_entry = attached.entry;
+        # the entries that this registration created (qore#8961)
+        *list<DataProviderTypeEntry> created;
+        bool added;
+        if (type_entry == leaf) {
+            added = True;
+            created = attached.created;
+        } else {
+            # the cache has an entry at the path: it gets the type, checked again, as the code of the type can have
+            # set one on it; a refused type stays frozen and published by setType(), which is harmless: only trusted
+            # code stores types in the process-wide cache, the type is not in the cache, and its code can still change
+            # it (see DataProviderTypeEntry::freezeShared())
+            added = DataProviderTypeEntryPrivate::commitType(type_entry, leaf, type_name);
+        }
+        if (added) {
+            # the entries that rolled-back registrations left, which this registration now uses (qore#8961)
+            *list<DataProviderTypeEntry> orphans = indexAdded(type_entry, type_path);
 
-        if (set_rollback) {
-            # deregister the app automatically if module initialization fails
-            ImplicitModuleTransaction::add(sub () { deregisterType(path); });
+            if (set_rollback) {
+                # the registration is undone if module initialization fails: the type and the entries that it
+                # created or took over (qore#8961); a registration of a type that the entry already had added nothing
+                list<DataProviderTypeEntry> owned = ();
+                if (orphans) {
+                    owned += orphans;
+                }
+                if (created) {
+                    owned += created;
+                }
+                ImplicitModuleTransaction::add(sub () {
+                    rollbackRegistration(type_entry, type, owned);
+                });
+            }
         }
     }
 
@@ -134,23 +263,24 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         @throw TYPE-LOCK-ERROR type entry cannot be replaced, because it is locked
         @throw TYPE-ARG-ERROR the type is already registered under a different path
 
-        @note types are stored based on the path provided which may differ from their type names (which may be generic
-        and therefore not suitable for indexing)
+        @note
+        - types are stored based on the path provided which may differ from their type names (which may be generic
+          and therefore not suitable for indexing)
+        - the registration is atomic: one that is refused or fails leaves the cache as it was, with no entries of the
+          path that it created and the type, ID and information of an existing entry unchanged (qore#8950)
+        - the code of the type that the registration runs can register types in the cache on the same thread, as
+          with registerType()
     */
     bool registerOrReplaceType(string path, AbstractDataProviderType type, *int id, *hash<auto> info) {
         checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
 
-        if ((*string p = type.getPath()).val()) {
-            if (p != path) {
-                throw "TYPE-ARG-ERROR", sprintf("Cannot register type %y with new path %y", p, path);
-            }
-        } else {
-            type.setPath(path);
+        # a failure clears only the path that this call set, not the path of a type that is registered at it
+        # (qore#8950)
+        bool path_set = setTypePath(type, path);
+        on_error if (path_set) {
+            type.clearPath();
         }
-        on_error type.clearPath();
-
-        DataProviderTypeEntry type_entry = root;
 
         bool needs_lock = !rwlock.writeLockOwner();
         if (needs_lock) {
@@ -160,16 +290,487 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        map type_entry = type_entry.getCreateChild($1), type_path;
-
-        *AbstractDataProviderType old_type = type_entry.setOrReplaceType(type, id, info);
-        if (!old_type) {
-            ++size;
+        # as in registerType(): the code of the type runs once, in setOrReplaceType() on a new entry, and the path is
+        # resolved only after it ran (qore#8950)
+        *int leaf_id = id;
+        if (*DataProviderTypeEntry entry = getPathEntry(type_path)) {
+            # a locked entry refuses another type before any code runs
+            DataProviderTypeEntryPrivate::checkReplaceType(entry, type);
+            # the same type keeps its ID: none is taken from the sequence for it
+            if (entry.getType() == type) {
+                leaf_id = entry.getEpheremalTypeId();
+            }
         }
-        if (!old_type || old_type != type) {
-            tmap{type_entry.getEpheremalTypeId()} = trmap{type_entry.getPath()} = type_entry;
+        DataProviderTypeEntry leaf = newPathEntry(type_path);
+        leaf.setOrReplaceType(type, leaf_id, info);
+        DataProviderTypeEntry type_entry = attachPathEntry(type_path, leaf).entry;
+        *AbstractDataProviderType old_type;
+        # the ID of the type that is replaced, if any
+        *int old_id;
+        if (type_entry != leaf) {
+            old_id = type_entry.getEpheremalTypeId();
+            # the cache has an entry at the path: it gets the type, checked again, as in registerType()
+            old_type = DataProviderTypeEntryPrivate::commitReplaceType(type_entry, leaf);
         }
+        indexReplaced(type_entry, type, old_type, old_id, type_path);
         return old_type != type;
+    }
+
+    #! Indexes the type that was set on an entry of the cache, which had no type (qore#8950)
+    /** The cache's write lock must be held, with no code running since the entry was resolved
+
+        @return the entries of the path that rolled-back registrations left, which the type's entry now uses
+        (qore#8961)
+    */
+    private:internal *list<DataProviderTypeEntry> indexAdded(DataProviderTypeEntry entry, list<string> type_path) {
+        ++size;
+        tmap{entry.getEpheremalTypeId()} = trmap{entry.getPath()} = entry;
+        # the entries that rolled-back registrations left are used by this registration (qore#8961); resolved only
+        # now, as the code of the type can have rolled back or made registrations (qore#8950)
+        *list<DataProviderTypeEntry> orphans = getPathOrphans(type_path);
+        adoptOrphans(orphans);
+        return orphans;
+    }
+
+    #! Indexes the type that was set on an entry of the cache, or that replaced its type (qore#8950)
+    /** The cache's write lock must be held, with no code running since the entry was resolved
+
+        @param entry the entry of the cache
+        @param type the type that the entry has now
+        @param old_type the type that the entry had, if any
+        @param old_id the ID of the type that the entry had, if any
+        @param type_path the path of the entry
+    */
+    private:internal indexReplaced(DataProviderTypeEntry entry, AbstractDataProviderType type,
+            *AbstractDataProviderType old_type, *int old_id, list<string> type_path) {
+        if (!old_type) {
+            indexAdded(entry, type_path);
+            return;
+        }
+        if (old_type == type) {
+            return;
+        }
+        # the ID of the replaced type no longer finds the entry, which has another type
+        if (exists old_id && old_id != entry.getEpheremalTypeId() && tmap{old_id} == entry) {
+            remove tmap{old_id};
+        }
+        tmap{entry.getEpheremalTypeId()} = trmap{entry.getPath()} = entry;
+        adoptOrphans(getPathOrphans(type_path));
+    }
+
+    #! Sets the path of a type that is set on an entry of the cache, as registerType() does (qore#8950)
+    /** @return @ref True if the path was set, so that a failure clears it
+
+        @throw TYPE-ARG-ERROR the type has another path: it is registered at another path
+    */
+    private:internal bool setTypePath(AbstractDataProviderType type, string path) {
+        if ((*string p = type.getPath()).val()) {
+            if (p != path) {
+                throw "TYPE-ARG-ERROR", sprintf("Cannot register type %y with new path %y", p, path);
+            }
+            return False;
+        }
+        type.setPath(path);
+        return True;
+    }
+
+    #! Returns True if the given entry is an entry of this cache (qore#8950)
+    /** The cache's write lock must be held
+    */
+    private:internal bool isAttached(DataProviderTypeEntry entry) {
+        return DataProviderTypeEntryPrivate::getCache(entry) == self;
+    }
+
+    #! Takes the cache's write lock, if the calling thread does not hold it, and returns True if it took it
+    private:internal bool writeLockIntern() {
+        if (rwlock.writeLockOwner()) {
+            return False;
+        }
+        rwlock.writeLock();
+        return True;
+    }
+
+    #! Sets the type of an entry of the cache for DataProviderTypeEntry::setType() (qore#8950)
+    /** As registerType() does for the path of the entry: the code of the type runs once, on a new entry for its
+        path, and the entry gets the type afterwards, checked again, with no code running until it is indexed; an
+        entry that the code of the type detached from the cache gets the type alone
+
+        @param entered set to @ref True first, so that the caller can tell a call that the cache refused because it
+        is being destroyed
+    */
+    private:internal hash<Priv::TypeCacheEntryChange> setEntryTypeIntern(reference<bool> entered,
+            DataProviderTypeEntry entry, AbstractDataProviderType type, bool locked) {
+        entered = True;
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        # an entry detached since the caller read its cache is changed alone
+        if (!isAttached(entry)) {
+            return <Priv::TypeCacheEntryChange>{};
+        }
+        # the type has the path of its entry, as with registerType()
+        bool path_set = setTypePath(type, entry.getPath());
+        on_error if (path_set) {
+            type.clearPath();
+        }
+        # read first, as in registerType()
+        string type_name = type.getName();
+        if (!DataProviderTypeEntryPrivate::canSetType(entry, type, type_name)) {
+            return <Priv::TypeCacheEntryChange>{"routed": True};
+        }
+        string path = entry.getPath();
+        list<string> type_path = DataProvider::getPathList(\path);
+        DataProviderTypeEntry leaf = newPathEntry(type_path);
+        leaf.setType(type, locked);
+        bool added = DataProviderTypeEntryPrivate::commitType(entry, leaf, type_name);
+        if (added && isAttached(entry)) {
+            indexAdded(entry, type_path);
+        }
+        return <Priv::TypeCacheEntryChange>{
+            "routed": True,
+            "result": added,
+        };
+    }
+
+    #! Sets or replaces the type of an entry of the cache for DataProviderTypeEntry::setOrReplaceType() (qore#8950)
+    /** As registerOrReplaceType() does for the path of the entry; see setEntryTypeIntern()
+    */
+    private:internal hash<Priv::TypeCacheEntryChange> setOrReplaceEntryTypeIntern(reference<bool> entered,
+            DataProviderTypeEntry entry, AbstractDataProviderType type, *int id, *hash<auto> info) {
+        entered = True;
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        if (!isAttached(entry)) {
+            return <Priv::TypeCacheEntryChange>{};
+        }
+        # the type has the path of its entry, as with registerOrReplaceType()
+        bool path_set = setTypePath(type, entry.getPath());
+        on_error if (path_set) {
+            type.clearPath();
+        }
+        # a locked entry refuses another type before any code runs
+        DataProviderTypeEntryPrivate::checkReplaceType(entry, type);
+        # the same type keeps its ID: none is taken from the sequence for it
+        *int leaf_id = id;
+        if (entry.getType() == type) {
+            leaf_id = entry.getEpheremalTypeId();
+        }
+        string path = entry.getPath();
+        list<string> type_path = DataProvider::getPathList(\path);
+        DataProviderTypeEntry leaf = newPathEntry(type_path);
+        leaf.setOrReplaceType(type, leaf_id, info);
+        *int old_id = entry.getEpheremalTypeId();
+        *AbstractDataProviderType old_type = DataProviderTypeEntryPrivate::commitReplaceType(entry, leaf);
+        if (isAttached(entry)) {
+            indexReplaced(entry, type, old_type, old_id, type_path);
+        }
+        return <Priv::TypeCacheEntryChange>{
+            "routed": True,
+            "old_type": old_type,
+        };
+    }
+
+    #! Removes a child of an entry of the cache for DataProviderTypeEntry::removeChild() (qore#8950)
+    /** The types of the child and of the entries below it are removed from the size and the indexes of the cache
+    */
+    private:internal hash<Priv::TypeCacheEntryChange> removeEntryChildIntern(reference<bool> entered,
+            DataProviderTypeEntry entry, string child) {
+        entered = True;
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        if (!isAttached(entry)) {
+            return <Priv::TypeCacheEntryChange>{};
+        }
+        *DataProviderTypeEntry removed = DataProviderTypeEntryPrivate::removeChildChecked(entry, child);
+        if (removed) {
+            unindexEntry(removed);
+            unindexDescendants(removed);
+            DataProviderTypeEntryPrivate::unlink(removed);
+            # the entries above it that registrations that were rolled back left and that now hold nothing (qore#8961)
+            string path = entry.getPath();
+            pruneOrphans(getPathChain(DataProvider::getPathList(\path)));
+        }
+        return <Priv::TypeCacheEntryChange>{
+            "routed": True,
+            "entry": removed,
+        };
+    }
+
+    #! Locks the types of an entry of the cache and of the entries below it for DataProviderTypeEntry::lockAll()
+    /** Under the cache's lock, so that no registration or removal runs at the same time (qore#8950)
+    */
+    private:internal hash<Priv::TypeCacheEntryChange> lockEntryAllIntern(reference<bool> entered,
+            DataProviderTypeEntry entry) {
+        entered = True;
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        if (!isAttached(entry)) {
+            return <Priv::TypeCacheEntryChange>{};
+        }
+        DataProviderTypeEntryPrivate::lockSubtree(entry);
+        return <Priv::TypeCacheEntryChange>{"routed": True};
+    }
+
+    #! Makes a change of an entry of the cache that runs no code of a type, under the cache's lock (qore#8950)
+    /** For DataProviderTypeEntry::lock(), DataProviderTypeEntry::addChild() and
+        DataProviderTypeEntry::getCreateChild(), whose changes do not change the indexes: the children that they create
+        are entries of the cache, which a removal of their parent detaches, as it is made under the same lock
+    */
+    private:internal hash<Priv::TypeCacheEntryChange> changeEntryIntern(reference<bool> entered,
+            DataProviderTypeEntry entry, code change) {
+        entered = True;
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        # the change is made also for an entry that was detached since the caller read its cache, as the entry would
+        # make it alone: its link and those of the entries below it were cleared under this lock when it was
+        # detached, so a child that it creates is in no cache either
+        return <Priv::TypeCacheEntryChange>{
+            "routed": True,
+            "value": change(),
+        };
+    }
+
+    #! Runs a read of an entry of the cache under the cache's read lock, for DataProviderTypeEntry::copy() (qore#8950)
+    private:internal hash<Priv::TypeCacheEntryChange> readEntryIntern(reference<bool> entered, code read) {
+        entered = True;
+        bool needs_lock = !rwlock.lockOwner();
+        if (needs_lock) {
+            rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.readUnlock();
+        }
+        read();
+        return <Priv::TypeCacheEntryChange>{"routed": True};
+    }
+
+    #! Clears an entry of the cache for DataProviderTypeEntry::clear() (qore#8950)
+    private:internal hash<Priv::TypeCacheEntryChange> clearEntryIntern(reference<bool> entered,
+            DataProviderTypeEntry entry) {
+        entered = True;
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        if (!isAttached(entry)) {
+            return <Priv::TypeCacheEntryChange>{};
+        }
+        return <Priv::TypeCacheEntryChange>{
+            "routed": True,
+            "result": clearEntry(entry),
+        };
+    }
+
+    #! Removes the types that are not locked from the entry and the entries below it, and the entries that then hold
+    #! nothing, as DataProviderTypeEntry::clear() does, also from the size and the indexes of the cache (qore#8950)
+    /** The cache's write lock must be held
+
+        @return @ref True if the entry holds nothing afterwards
+    */
+    private:internal bool clearEntry(DataProviderTypeEntry entry) {
+        if (!entry.isLocked() && entry.hasType()) {
+            unindexEntry(entry);
+            DataProviderTypeEntryPrivate::removeType(entry);
+        }
+        foreach DataProviderTypeEntry child in (DataProviderTypeEntryPrivate::getOwnChildren(entry)) {
+            if (clearEntry(child)) {
+                DataProviderTypeEntryPrivate::detachChild(entry, child);
+            }
+        }
+        return !entry.hasType() && !DataProviderTypeEntryPrivate::getOwnChildren(entry);
+    }
+
+    #! Removes the type of the given entry from the size and the indexes of the cache, if they have it (qore#8950)
+    /** The cache's write lock must be held
+    */
+    private:internal unindexEntry(DataProviderTypeEntry entry) {
+        if (!entry.hasType() || trmap{entry.getPath()} != entry) {
+            return;
+        }
+        --size;
+        remove trmap{entry.getPath()};
+        *int id = entry.getEpheremalTypeId();
+        if (exists id && tmap{id} == entry) {
+            remove tmap{id};
+        }
+    }
+
+    #! Returns the entries of the given path in the cache, from the root, as far as the cache has them
+    /** The cache's write lock must be held
+    */
+    private:internal list<DataProviderTypeEntry> getPathChain(list<string> type_path) {
+        list<DataProviderTypeEntry> chain = (root,);
+        foreach string node in (type_path) {
+            *DataProviderTypeEntry next = DataProviderTypeEntryPrivate::getOwnChild(chain.last(), node);
+            if (!next) {
+                break;
+            }
+            chain += next;
+        }
+        return chain;
+    }
+
+    #! Returns the entry that the cache has for the given path, if any; the cache's lock must be held (qore#8950)
+    private:internal *DataProviderTypeEntry getPathEntry(list<string> type_path) {
+        DataProviderTypeEntry entry = root;
+        foreach string name in (type_path) {
+            *DataProviderTypeEntry next = DataProviderTypeEntryPrivate::getOwnChild(entry, name);
+            if (!next) {
+                return;
+            }
+            entry = next;
+        }
+        return entry;
+    }
+
+    #! Returns a new entry for the given path, which is not attached to the cache (qore#8950)
+    /** It is marked shared if the cache is, as the entries of the cache are, so that the type that is set on it is
+        published in the process-wide cache
+    */
+    private:internal DataProviderTypeEntry newPathEntry(list<string> type_path) {
+        if (!type_path) {
+            # the root's path
+            DataProviderTypeEntry rv();
+            if (shared) {
+                rv.markShared();
+            }
+            return rv;
+        }
+        list<string> parent_path = type_path;
+        string name = pop parent_path;
+        DataProviderTypeEntry rv(parent_path ? "/" + parent_path.join("/") : "/", name);
+        if (shared) {
+            rv.markShared();
+        }
+        return rv;
+    }
+
+    #! Attaches a new entry that has its type to the cache, with the entries that its path needs (qore#8950)
+    /** The path is resolved now, after the code of the entry's type ran, and no code runs until the entries are
+        attached.  The cache's write lock must be held.
+
+        @return the entry at the path: the new entry, with the entries that were created for it in \c created (the
+        new entry last, for the rollback of the registration, qore#8961), or the entry that the cache has at the path
+        if the code of the type created one there, which is not changed; the new entry is then not attached
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the cache is the process-wide cache and the calling code is sandboxed
+        or acts for sandboxed code
+    */
+    private:internal hash<Priv::TypeCachePathEntries> attachPathEntry(list<string> type_path,
+            DataProviderTypeEntry leaf) {
+        if (!type_path) {
+            return <Priv::TypeCachePathEntries>{"entry": root};
+        }
+        list<string> parent_path = type_path;
+        pop parent_path;
+        hash<Priv::TypeCachePathEntries> entries = getPathEntries(parent_path);
+        if (!entries.first) {
+            # the parent is an entry of the cache
+            *DataProviderTypeEntry entry = DataProviderTypeEntryPrivate::getOwnChild(entries.entry, leaf.getName());
+            if (entry) {
+                return <Priv::TypeCachePathEntries>{"entry": entry};
+            }
+        }
+        DataProviderTypeEntryPrivate::attachChild(entries.entry, leaf);
+        attachPathEntries(entries);
+        # the new entries are entries of the cache: changes made through them are made through the cache
+        DataProviderTypeEntryPrivate::link(entries.first ?? leaf, self);
+        list<DataProviderTypeEntry> created = entries.created ?? ();
+        created += leaf;
+        return <Priv::TypeCachePathEntries>{
+            "entry": leaf,
+            "created": created,
+        };
+    }
+
+    #! Returns the entries of the path that the cache has and that rolled-back registrations left (qore#8961)
+    /** The cache's write lock must be held; called after the code of the type ran (qore#8950)
+    */
+    private:internal *list<DataProviderTypeEntry> getPathOrphans(list<string> type_path) {
+        *list<DataProviderTypeEntry> rv;
+        DataProviderTypeEntry entry = root;
+        foreach string name in (type_path) {
+            *DataProviderTypeEntry next = DataProviderTypeEntryPrivate::getOwnChild(entry, name);
+            if (!next) {
+                break;
+            }
+            entry = next;
+            if (DataProviderTypeEntryPrivate::isOrphan(entry)) {
+                rv += entry;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the entry for the given path and the entries that the path needs, which are created detached
+    /** The entries of the path that the cache does not have are created as a chain that is not attached to the cache,
+        so that a registration that is refused or that fails leaves the cache as it was; attachPathEntries() attaches
+        them once the type is accepted (qore#8950).  The cache's write lock must be held, and no code that can change
+        the cache (such as code of a type) may run between this call and attachPathEntries(), as the result describes
+        the cache as it is now.
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the cache is the process-wide cache and the calling code is sandboxed
+        or acts for sandboxed code
+    */
+    private:internal hash<Priv::TypeCachePathEntries> getPathEntries(list<string> type_path) {
+        DataProviderTypeEntry entry = root;
+        int i = 0;
+        for (int e = type_path.size(); i < e; ++i) {
+            *DataProviderTypeEntry next = DataProviderTypeEntryPrivate::getOwnChild(entry, type_path[i]);
+            if (!next) {
+                break;
+            }
+            entry = next;
+        }
+        if (i == type_path.size()) {
+            return <Priv::TypeCachePathEntries>{"entry": entry};
+        }
+        # the check of the parent's getCreateChild() and the mark of an entry of the parent's cache, without changing
+        # the parent
+        if (shared) {
+            checkChange(entry.getPath());
+        }
+        DataProviderTypeEntry first(entry.getPath(), type_path[i]);
+        if (shared) {
+            first.markShared();
+        }
+        # the entries below it are created by the detached chain, which marks them as it is marked
+        DataProviderTypeEntry leaf = first;
+        list<DataProviderTypeEntry> created = (first,);
+        while (++i < type_path.size()) {
+            leaf = leaf.getCreateChild(type_path[i]);
+            created += leaf;
+        }
+        return <Priv::TypeCachePathEntries>{
+            "entry": leaf,
+            "parent": entry,
+            "first": first,
+            "created": created,
+        };
+    }
+
+    #! Takes over the entries of the path that registrations that were rolled back left, if any (qore#8961)
+    /** Once a registration that uses them is accepted, they are entries of the cache like any other: the rollback of
+        the registration marks them again.  The cache's write lock must be held.
+    */
+    private:internal adoptOrphans(*list<DataProviderTypeEntry> orphans) {
+        map DataProviderTypeEntryPrivate::setOrphan($1, False), orphans;
+    }
+
+    #! Attaches the entries that getPathEntries() created detached, if any (qore#8950)
+    private:internal attachPathEntries(hash<Priv::TypeCachePathEntries> entries) {
+        if (entries.first) {
+            DataProviderTypeEntryPrivate::attachChild(entries.parent, entries.first);
+        }
     }
 
     #! Removes a type from the type cache and returns the removed entry
@@ -366,11 +967,17 @@ public class DataProviderTypeCache inherits Qore::Serializable {
 
     # process-wide registry getter (qore#8245)
     #! Returns the root type entry
+    /** @note A change made through the root or an entry below it (DataProviderTypeEntry::setType(),
+        DataProviderTypeEntry::setOrReplaceType(), DataProviderTypeEntry::removeChild(), DataProviderTypeEntry::clear(),
+        DataProviderTypeEntry::lockAll()) is made through the cache, which indexes it (qore#8950)
+    */
     DataProviderTypeEntry getRoot() {
         return root;
     }
 
     #! Clears the type hierarchy of all non-locked types
+    /** The types removed are also removed from the size and the ID and path indexes of the cache (qore#8950)
+    */
     clear() {
         checkChange("*", True);
         bool needs_lock = !rwlock.writeLockOwner();
@@ -381,7 +988,8 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        root.clear();
+        # the types removed are also removed from the size and the indexes (qore#8950)
+        clearEntry(root);
     }
 
     # process-wide registry getter (qore#8245)
@@ -438,9 +1046,18 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     }
 
     #! Locks all types
+    /** @throw LOCK-ERROR the calling thread holds the read lock of the cache (see getLock())
+
+        @note The types are locked under the cache's write lock, so the call waits while another thread holds it, such
+        as a registration running the code of its type (qore#8950)
+    */
     lockAll() {
         checkChange("*");
-        root.lockAll();
+        bool needs_lock = writeLockIntern();
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
+        DataProviderTypeEntryPrivate::lockSubtree(root);
     }
 
     # process-wide registry getter (qore#8245)
@@ -672,6 +1289,10 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         serializes the changes and lookups of every caller of the module, also of other tenants and of trusted code
         (qore#6749)
 
+        @note Every change of the cache, also one made through its entries (see getRoot()), takes the write lock: a
+        thread that holds the read lock gets \c LOCK-ERROR from it, and a thread that holds the write lock must not
+        wait for another thread that makes such a change (qore#8950)
+
         @since DataProvider 3.12 the process-wide cache does not give its lock to sandboxed code
     */
     RWLock getLock() {
@@ -734,6 +1355,8 @@ public class DataProviderTypeCache inherits Qore::Serializable {
 
         DataProviderTypeEntry type_entry = root;
         DataProviderTypeEntry prev;
+        # the entries of the path from the root to the parent of the entry
+        list<DataProviderTypeEntry> chain = ();
 
         bool needs_lock = !rwlock.writeLockOwner();
         if (needs_lock) {
@@ -750,6 +1373,7 @@ public class DataProviderTypeCache inherits Qore::Serializable {
                 return;
             }
             prev = type_entry;
+            chain += prev;
             type_entry = next_entry;
             if (type_entry.checkLocked(throw_exception)) {
                 return;
@@ -761,22 +1385,50 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         if (!type || !prev) {
             return;
         }
-        --size;
-        remove tmap{type_entry.getEpheremalTypeId()};
-        remove trmap{type_entry.getPath()};
-        # cannot fail due to above checks
-        prev.removeChild(node);
+        # an attribute of a type (an entry of one of its fields) is not an entry of the cache: refused before the cache
+        # changes (qore#8950)
+        if (DataProviderTypeEntryPrivate::getOwnChild(prev, node) != type_entry) {
+            throw "TYPE-LOCK-ERROR", sprintf("%s/%s is an attribute of the type and cannot be removed", prev.getPath(),
+                node);
+        }
+        unindexEntry(type_entry);
+        DataProviderTypeEntryPrivate::detachChild(prev, type_entry);
+        # the types of the entries below it go with it: the cache no longer has them (qore#8950)
+        unindexDescendants(type_entry);
+        # the entries above it that registrations that were rolled back left and that now hold nothing (qore#8961)
+        pruneOrphans(chain);
         return type_entry;
     }
 
-    #! Deregisters the type at the given path
-    /** @param path a \c "/" separated path for the type; this is the lookup index
+    #! Removes the types of the entries below the given entry from the size and the indexes of the cache (qore#8950)
+    /** Called for an entry that was removed from the cache with its children; the cache's write lock must be held.
+        A type is removed only if the indexes have it at that entry
     */
-    private deregisterType(string path) {
-        list<string> type_path = DataProvider::getPathList(\path);
+    private:internal unindexDescendants(DataProviderTypeEntry entry) {
+        foreach DataProviderTypeEntry child in (DataProviderTypeEntryPrivate::getOwnChildren(entry)) {
+            unindexEntry(child);
+            unindexDescendants(child);
+        }
+    }
 
-        *DataProviderTypeEntry type_entry = root;
+    #! Undoes a registration of a type when the initialization of the module that made it fails (qore#8961)
+    /** Restores the cache as it was before the registration: the type is removed from its entry (and from the
+        indexes of the cache), and the entries that the registration created or took over (see adoptOrphans()) are
+        removed from the entry up, as long as they hold nothing (no type and no children).  Nothing is changed if the
+        type was removed or replaced since.
 
+        An entry that still holds something, such as the entry of another registration, stays, as do the entries
+        above it; they are marked, and are removed once they hold nothing: when the rollback of another registration
+        or a removal of a type (removeTypeEntryIntern()) removes the last of their children, also if the
+        registrations roll back in another order than they were made (on other threads).  A registration that uses
+        such an entry since takes it over.  The entries that the cache had before are never removed.
+
+        @param entry the entry of the type
+        @param type the type that was registered
+        @param owned the entries that the registration created or took over
+    */
+    private:internal rollbackRegistration(DataProviderTypeEntry entry, AbstractDataProviderType type,
+            list<DataProviderTypeEntry> owned) {
         bool needs_lock = !rwlock.writeLockOwner();
         if (needs_lock) {
             rwlock.writeLock();
@@ -785,13 +1437,161 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        for (int i = 0, int e = type_path.size() - 1; i < e; ++i) {
-            if (!(type_entry = type_entry.getChild(type_path[i]))) {
-                return;
+        # the type is still registered in the cache at this entry
+        if (entry.getType() != type || trmap{entry.getPath()} != entry) {
+            return;
+        }
+        --size;
+        remove tmap{entry.getEpheremalTypeId()};
+        remove trmap{entry.getPath()};
+        DataProviderTypeEntryPrivate::clearType(entry);
+
+        if (!owned) {
+            return;
+        }
+        map DataProviderTypeEntryPrivate::setOrphan($1, True), owned;
+        # the entries of the path in the cache, from the root to the entry
+        string path = entry.getPath();
+        pruneOrphans(getPathChain(DataProvider::getPathList(\path)));
+    }
+
+    #! Removes the marked entries that hold nothing, from the end of the given chain up (qore#8961)
+    /** The entries are marked by the rollback of the registration that created them or took them over
+        (rollbackRegistration()); unmarked entries and the entries above them stay.  The cache's write lock must be
+        held.
+
+        @param chain the entries of a path in the cache, from the root
+    */
+    private:internal pruneOrphans(list<DataProviderTypeEntry> chain) {
+        for (int i = chain.size() - 1; i > 0; --i) {
+            DataProviderTypeEntry e = chain[i];
+            if (!DataProviderTypeEntryPrivate::isOrphan(e) || e.hasType() || e.getChildNames()) {
+                break;
+            }
+            if (!DataProviderTypeEntryPrivate::removeOwnChild(chain[i - 1], e)) {
+                break;
             }
         }
+    }
 
-        DataProviderTypeEntryPrivate::forceRemoveChild(type_entry, type_path.last());
+    #! Sets the type of an entry of the given cache; see DataProviderTypeEntry::setType() (qore#8950)
+    /** Called by the entry, for the cache that it holds; the methods of the cache are called from its own class, also
+        for a cache of a class that inherits it
+    */
+    private static hash<Priv::TypeCacheEntryChange> setEntryType(DataProviderTypeCache cache,
+            DataProviderTypeEntry entry, AbstractDataProviderType type, bool locked) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.setEntryTypeIntern(\entered, entry, type, locked);
+        });
+    }
+
+    #! Sets or replaces the type of an entry of the given cache; see DataProviderTypeEntry::setOrReplaceType()
+    private static hash<Priv::TypeCacheEntryChange> setOrReplaceEntryType(DataProviderTypeCache cache,
+            DataProviderTypeEntry entry, AbstractDataProviderType type, *int id, *hash<auto> info) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.setOrReplaceEntryTypeIntern(\entered, entry, type, id, info);
+        });
+    }
+
+    #! Removes a child of an entry of the given cache; see DataProviderTypeEntry::removeChild()
+    private static hash<Priv::TypeCacheEntryChange> removeEntryChild(DataProviderTypeCache cache,
+            DataProviderTypeEntry entry, string child) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.removeEntryChildIntern(\entered, entry, child);
+        });
+    }
+
+    #! Locks the types of an entry of the given cache; see DataProviderTypeEntry::lockAll()
+    private static hash<Priv::TypeCacheEntryChange> lockEntryAll(DataProviderTypeCache cache,
+            DataProviderTypeEntry entry) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.lockEntryAllIntern(\entered, entry);
+        });
+    }
+
+    #! Runs a read of an entry of the given cache under its read lock; see readEntryIntern()
+    private static hash<Priv::TypeCacheEntryChange> readEntry(DataProviderTypeCache cache, code read) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.readEntryIntern(\entered, read);
+        });
+    }
+
+    #! Makes a change of an entry of the given cache under its lock; see changeEntryIntern()
+    private static hash<Priv::TypeCacheEntryChange> changeEntry(DataProviderTypeCache cache,
+            DataProviderTypeEntry entry, code change) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.changeEntryIntern(\entered, entry, change);
+        });
+    }
+
+    #! Clears an entry of the given cache; see DataProviderTypeEntry::clear()
+    private static hash<Priv::TypeCacheEntryChange> clearEntryOf(DataProviderTypeCache cache,
+            DataProviderTypeEntry entry) {
+        return route(hash<Priv::TypeCacheEntryChange> sub (reference<bool> entered) {
+            return cache.clearEntryIntern(\entered, entry);
+        });
+    }
+
+    #! Makes the given call of a cache, for an entry that has it as its cache (qore#8950)
+    /** The entry holds its cache with a weak reference: a call that the cache refuses because another thread is
+        destroying it (\c OBJECT-ALREADY-DELETED before the call entered the cache) is not made, and the entry, which
+        the cache's destructor detaches, is changed alone; an exception that the call raised is raised
+    */
+    private:internal static hash<Priv::TypeCacheEntryChange> route(code call) {
+        bool entered = False;
+        try {
+            return call(\entered);
+        } catch (hash<ExceptionInfo> ex) {
+            if (entered || ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+        }
+        return <Priv::TypeCacheEntryChange>{};
+    }
+}
+}
+
+# Private namespace
+namespace Priv {
+#! Gives the entries of a type cache the changes that the cache makes for them (qore#8950)
+class DataProviderTypeCachePrivate inherits DataProviderTypeCache {
+    #! Sets the type of an entry through its cache; see DataProviderTypeEntry::setType()
+    static hash<TypeCacheEntryChange> setEntryType(DataProviderTypeCache cache, DataProviderTypeEntry entry,
+            AbstractDataProviderType type, bool locked) {
+        return DataProviderTypeCache::setEntryType(cache, entry, type, locked);
+    }
+
+    #! Sets or replaces the type of an entry through its cache; see DataProviderTypeEntry::setOrReplaceType()
+    static hash<TypeCacheEntryChange> setOrReplaceEntryType(DataProviderTypeCache cache, DataProviderTypeEntry entry,
+            AbstractDataProviderType type, *int id, *hash<auto> info) {
+        return DataProviderTypeCache::setOrReplaceEntryType(cache, entry, type, id, info);
+    }
+
+    #! Removes a child of an entry through its cache; see DataProviderTypeEntry::removeChild()
+    static hash<TypeCacheEntryChange> removeEntryChild(DataProviderTypeCache cache, DataProviderTypeEntry entry,
+            string child) {
+        return DataProviderTypeCache::removeEntryChild(cache, entry, child);
+    }
+
+    #! Locks the types of an entry through its cache; see DataProviderTypeEntry::lockAll()
+    static hash<TypeCacheEntryChange> lockEntryAll(DataProviderTypeCache cache, DataProviderTypeEntry entry) {
+        return DataProviderTypeCache::lockEntryAll(cache, entry);
+    }
+
+    #! Reads an entry under the read lock of its cache; see DataProviderTypeEntry::copy()
+    static hash<TypeCacheEntryChange> readEntry(DataProviderTypeCache cache, code read) {
+        return DataProviderTypeCache::readEntry(cache, read);
+    }
+
+    #! Makes a change of an entry through its cache, under its lock; see DataProviderTypeEntry::lock()
+    static hash<TypeCacheEntryChange> changeEntry(DataProviderTypeCache cache, DataProviderTypeEntry entry,
+            code change) {
+        return DataProviderTypeCache::changeEntry(cache, entry, change);
+    }
+
+    #! Clears an entry through its cache; see DataProviderTypeEntry::clear()
+    static hash<TypeCacheEntryChange> clearEntry(DataProviderTypeCache cache, DataProviderTypeEntry entry) {
+        return DataProviderTypeCache::clearEntryOf(cache, entry);
     }
 }
 }

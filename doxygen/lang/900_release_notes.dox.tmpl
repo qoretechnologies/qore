@@ -2177,6 +2177,17 @@
     text that cannot be converted to UTF-8, gets a warning and the \c heartbeat_msg message; in release 2.2.1 it ended
     the connection.  An empty string skips that heartbeat, as in release 2.2.1.
 
+    @par DataProvider Type Cache Entries Are Changed Under the Cache's Lock
+    Changes through the entries of a @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache", its lockAll()
+    and DataProvider::lockAllTypes() wait for its write lock and raise \c LOCK-ERROR in a thread holding its read lock
+    (see @ref DataProvider::DataProviderTypeCache::getLock() "getLock()";
+    <a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>).
+
+    @par Types Set Through DataProvider Type Cache Entries Get Their Path, and copy() Copies the Entries
+    A type set through an entry of a type cache gets the entry's path and raises \c TYPE-ARG-ERROR if it has another
+    one, and copy() of a cache or of a @ref DataProvider::DataProviderTypeEntry "DataProviderTypeEntry" copies the
+    entries below it, which a 2.x copy shared (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>).
+
     @subsection qore_3_0_0_new_features New Features in Qore
 
     @par Editor Syntax Highlighting and LSP Integration
@@ -4827,6 +4838,29 @@
       REST clients) send the percent-decoded user name and password of a URL or proxy URL with Basic and Digest
       authentication, not the encoded text (see @ref httpclient_url_userinfo)
       (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+    - a type registration in the @ref dataproviderintro "DataProvider" type cache that failed left the entries of its
+      path in the cache, so that the path was reported as an intermediate node and its type loader was no longer
+      called (see @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+
+    - a type changed through an entry of a @ref dataproviderintro "DataProvider" type cache or removed by its clear()
+      was not reflected in the cache's size and its ID and path lookups (see
+      @ref DataProvider::DataProviderTypeEntry::setType() "DataProviderTypeEntry::setType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+
+    - the ID of a type replaced in a @ref dataproviderintro "DataProvider" type cache still found its entry, a removed
+      type left the types below it in the cache's size and lookups, and removeTypeEntry() of the path of a field
+      changed the size (see @ref DataProvider::DataProviderTypeCache::removeType() "DataProviderTypeCache::removeType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+    - a failed registration in a @ref dataproviderintro "DataProvider" type cache of a type at the path that it was
+      registered at cleared the type's path (see
+      @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+
+    - the rollback of the @ref dataproviderintro "DataProvider" type registrations of a module whose initialization
+      failed left the entries of their paths and the types' IDs in the type cache (see
+      @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8961">issue 8961</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a

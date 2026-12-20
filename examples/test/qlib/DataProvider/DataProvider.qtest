@@ -4869,11 +4869,16 @@ public class DataProviderTest inherits QUnit::Test {
         type_cache.registerType("/test/one", h1);
         assertEq(2, type_cache.size());
         type_cache.clear();
-        assertEq(2, type_cache.size());
+        # only the locked type stays, and the size and the indexes have only it (qore#8950)
+        assertEq(1, type_cache.size());
         assertEq(("/test/three",), type_cache.listTypes());
+        assertEq(("/test/three",), type_cache.listRegisteredTypes());
+        assertNothing(type_cache.lookupTypeFromPath("/test/one"));
+        assertNothing(type_cache.lookupTypeFromId(-1));
+        assertEq(h3, type_cache.lookupTypeFromId(-3));
 
         DataProviderTypeCache t2 = Serializable::deserialize(type_cache.serialize());
-        assertEq(2, t2.size());
+        assertEq(1, t2.size());
 
         HashDataType h4();
         h4.addField(new QoreDataField("key1", "desc1", StringType));

@@ -1497,6 +1497,11 @@ class MyProvider {
 
     #! Locks all types
     /** @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (qore#7745)
+        @throw LOCK-ERROR the calling thread holds the read lock of the type cache (see
+        DataProviderTypeCache::lockAll())
+
+        @note The types are locked under the type cache's write lock, so the call waits while another thread holds it
+        (qore#8950)
     */
     static lockAllTypes() [dom=PROCESS_CONTROL] {
         # process-wide: it changes what the module does for every caller, of other tenants and of trusted code

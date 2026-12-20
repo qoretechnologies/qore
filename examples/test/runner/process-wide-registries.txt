@@ -419,10 +419,13 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::publish
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::attachPathEntry
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear data-provider-type-cache  # stores no object: a removal
 share - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::constructor data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::copy data-provider-type-cache  # stores no object: a copy for trusted code
 gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getLock
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getPathEntries
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getRoot data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getType data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getTypeEx data-provider-type-cache
@@ -450,6 +453,7 @@ entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProv
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::checkChange
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::clear data-provider-type-cache  # stores no object: a removal
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::constructor data-provider-type-cache
+entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::copy data-provider-type-cache  # stores no object: a copy for trusted code
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::freezeShared data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChild data-provider-type-cache
 getter shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChildEx data-provider-type-cache
@@ -467,6 +471,7 @@ entry data-only qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setOrReplaceType data-provider-type-cache
 entry shared-trusted-mutable qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::setType data-provider-type-cache
 share - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::shareEntry data-provider-type-cache
+helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate::checkSharedCopy
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
