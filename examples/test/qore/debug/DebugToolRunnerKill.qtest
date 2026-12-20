@@ -243,6 +243,11 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         throw "TEST-ERROR", sprintf("run() of %y did not time out", point);
     }
 
+    #! returns the number of processes of which \a desc has native stacks
+    private static int countStackSections(string desc) {
+        return (desc =~ x/(--- native stacks of pid [0-9]+ ---)/g).size();
+    }
+
     #! writes an executable debugger stand-in script to \a path
     private writeDumper(string path, string body) {
         File f();
@@ -264,6 +269,8 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         assertTrue(exists pm && pm[0].toInt() > 0, "timeout error includes child pid");
         assertRegex("#0  0x0000 in fake-stack-of -batch -nx -p " + pm[0] + " -ex thread apply all bt 30", ex.desc);
         assertFalse(Process::checkPid(pm[0].toInt()), "the tool was ended");
+        # the tool has no descendant: the watcher of its kill_on_parent_exit option on macOS is no process of the tool
+        assertEq(1, DebugToolRunnerKillTest::countStackSections(ex.desc), "the tool alone is dumped: " + ex.desc);
 
         # 2. the debugger runs for the tool and for each descendant
         ex = runTimeout(tmp.path, "hang-tree", ok);
@@ -271,6 +278,8 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         *list<*string> gm = (ex.desc =~ x/grandchild-pid ([0-9]+)/);
         assertTrue(exists gm && gm[0].toInt() > 0, sprintf("worker started before timeout; desc: %y", ex.desc));
         assertRegex("fake-stack-of -batch -nx -p " + gm[0] + " ", ex.desc, "the descendant's stacks are dumped");
+        assertEq(2, DebugToolRunnerKillTest::countStackSections(ex.desc), "the tool and its worker are dumped: "
+            + ex.desc);
 
         # 3. ptrace denied (the kernel's ptrace_scope, a container): the debugger fails, and the timeout is raised as
         # without the native stacks
