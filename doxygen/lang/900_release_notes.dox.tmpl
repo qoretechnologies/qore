@@ -4721,6 +4721,9 @@
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
       (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - sandboxed code opens the event streams of lent clients, the host releases streams, sessions and clients that a
+      sandbox created, and a borrower's copy of a lent object closes nothing of its owner (see
+      @ref sandbox_lending_policy; <a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

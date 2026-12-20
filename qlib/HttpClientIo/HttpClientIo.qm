@@ -331,6 +331,11 @@ if (state == HttpClientConnectionState::Draining) {
       a location is read as bytes, so that content that is not valid UTF-8 is checked too (see
       @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()")
       (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    - added @ref HttpClientIo::HttpClientConnectionManager::getCloser() "HttpClientConnectionManager::getCloser()" and
+      @ref HttpClientIo::HttpClientConnectionManager::getSessionCloser() "getSessionCloser()": closures that close the
+      manager or end the persistent session of a leased connection, for the code that may do so when it takes them, so
+      that the destructor of the object that took them works whoever's code releases it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
 
     @subsection httpclientio_v1_5 Version 1.5
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

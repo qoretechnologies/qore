@@ -121,6 +121,27 @@ class SseIoThreadRef {
 public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionProvider::OptionHelper,
         DataProvider::DelayedObservable {
 
+    private:internal {
+        #! The closure that closes the REST client, taken when the client was created (qore#9608)
+        /** The destructor closes the REST client with it: the destructor runs as the code that releases the client,
+            which can be the code of another %Program than the code that created it (the host that releases a client
+            that a sandbox created), for which @ref RestClientIo::RestClientIo::close() "RestClientIo::close()" would
+            be refused.  Not set if the code that created the client may not close the REST client: one that a
+            connection of another %Program created for it, whose connection manager is that %Program's (see
+            @ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"); that manager is closed when the REST
+            client is released
+        */
+        *code<nothing()> rest_closer;
+
+        #! The identity of the object that the constructor created (qore#9608)
+        /** The destructor disconnects the client and closes its REST client only for this object: a copy has the
+            members of the original, also this one, but another identity, whichever class's \c copy() method fails, so
+            the destructor of a copy, also of one that failed, never disconnects the original or closes its REST
+            client
+        */
+        *string holder_id;
+    }
+
     private {
         #! Protects the connection state
         Mutex m();
@@ -273,6 +294,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
     */
     constructor(hash<auto> opts) {
+        holder_id = get_object_unique_hash(self);
         url = getString(opts, "url");
         if (!url.val()) {
             throw "SSE-ERROR", "missing 'url' option";
@@ -367,6 +389,14 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         # certificate (qore#9124); ssl_verify_cert is given above as ssl_verify_mode
         rest_opts += HttpClientIo::http_client_tls_client_options(opts - "ssl_verify_cert", True, "SSE-ERROR");
         rest = new RestClientIo::RestClientIo(rest_opts);
+        # taken by the code that created the REST client, if it may close it (qore#9608)
+        try {
+            rest_closer = rest.getCloser();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+        }
     }
 
 %ifdef QoreDebug
@@ -413,10 +443,30 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
     #! @endcond
 %endif
 
+    #! Clients cannot be copied
+    /** A copy would share the event thread state and the REST client of the original; the destructor of a copy,
+        which also runs for a copy that failed, does nothing (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR clients cannot be copied
+    */
+    private:internal copy() {
+        throw "COPY-ERROR", "ServerSentEventClientIo objects cannot be copied";
+    }
+
     #! Destroys the client
+    /** The event thread is stopped and the REST client is closed, whoever's code releases the client: also the host
+        that releases a client that a sandbox created; the destructor of a copy does nothing
+        (qoretechnologies/qore#9608)
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
+        # the REST client is closed also if disconnecting raises an error
+        on_exit if (rest_closer) {
+            rest_closer();
+        }
         disconnect();
-        rest.close();
     }
 
     #! Sets or clears the logger

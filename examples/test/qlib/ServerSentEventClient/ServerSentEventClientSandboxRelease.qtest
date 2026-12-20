@@ -1,0 +1,279 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ServerSentEventClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires reflection
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class ServerSentEventClientSandboxReleaseTest
+
+# server-sent event clients and data providers across the boundary between the host and sandboxed code (qore#9608):
+# - the host releases a client or a data provider that sandboxed code created without an error: the destructor of
+#   the client closes its REST client, which the host could not close with RestClientIo::close()
+# - a data provider deletes the client that it is given only if the code that creates it may delete the client: a
+#   borrower that wraps a lent client in a data provider and releases it does not delete the host's client
+
+#! answers every request with 404: the clients make no request, and a request of the test shows only whether the
+#! connection manager is shut down
+class NotFoundHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 404, "body": "not found"};
+    }
+}
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires ServerSentEventClient
+
+# returns a client of the borrower
+object sub createClient(string url) {
+    return new ServerSentEventClientIo({'url': url});
+}
+
+# returns a data provider of the borrower, created from options or with a client of the borrower
+object sub createProvider(string url, bool with_client) {
+    if (with_client) {
+        return new ServerSentEventClientDataProvider(new ServerSentEventClientIo({'url': url}));
+    }
+    return new ServerSentEventClientDataProvider({'url': url});
+}
+
+# returns a data provider of the borrower created from a lent synchronous client
+object sub createProviderFromSync(object sync_client) {
+    return new ServerSentEventClientDataProvider({'sseclient': sync_client});
+}
+
+# returns a synchronous client of the borrower
+object sub createSyncClient(string url) {
+    return new ServerSentEventClient({'url': url});
+}
+
+# wraps a client in a data provider and releases it; returns True if the client was deleted with it
+bool sub wrapAndRelease(object client) {
+    {
+        ServerSentEventClientDataProvider p(client);
+    }
+    return !(client instanceof ServerSentEventClientIo);
+}
+
+# wraps a lent client in a data provider and returns the provider
+object sub wrapLent(object client) {
+    return new ServerSentEventClientDataProvider(client);
+}
+
+# wraps a client of its own in a data provider and releases it; returns True if the client was deleted with it
+bool sub wrapOwnAndRelease(string url) {
+    ServerSentEventClientIo client({'url': url});
+    {
+        ServerSentEventClientDataProvider p(client);
+    }
+    return !(client instanceof ServerSentEventClientIo);
+}
+";
+
+class ServerSentEventClientSandboxReleaseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        #! the URL of the clients
+        string Url;
+        #! the URL of the REST clients of the clients
+        string RestUrl;
+        #! the URL that the clients report
+        string SafeUrl;
+    }
+
+    constructor() : QUnit::Test("ServerSentEventClientSandboxRelease", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setDefaultHandler("not-found", new NotFoundHandler());
+        Url = sprintf("sse://127.0.0.1:%d/events", port);
+        RestUrl = sprintf("http://127.0.0.1:%d", port);
+        SafeUrl = RestUrl + "/events";
+        addTestCase("the host releases a client that sandboxed code created", \releaseClientTest());
+        addTestCase("the host releases a data provider that sandboxed code created", \releaseProviderTest());
+        addTestCase("a borrower's data provider does not delete a lent client", \lentClientTest());
+        addTestCase("a data provider deletes a client of its creator", \ownClientTest());
+        addTestCase("the host releases a borrower's data provider of a lent client", \releaseLentProviderTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "code-safety": getBorrower(sub (SandboxManager sm) {
+                sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "sse-release-code-safety"),
+            "sandboxed": getBorrower(sub (SandboxManager sm) {
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "sse-release-sandboxed"),
+            "tenant": getBorrower(sub (SandboxManager sm) {
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("sse-release-tenant");
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "sse-release-tenant"),
+        };
+    }
+
+    #! returns a borrower with the given sandbox settings
+    private Program getBorrower(code setup, string label) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        setup(sm);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! returns the REST client of a client
+    /** The test keeps it, so that its manager is closed only by the client's destructor: when the REST client is
+        released with the client, the owner of its manager closes the manager too
+    */
+    private RestClientIo::RestClientIo getRest(ServerSentEventClientIo client) {
+        return cast<NormalMember>(Class::forName("ServerSentEventClient::ServerSentEventClientIo").getMember("rest"))
+            .getValue(client);
+    }
+
+    #! returns True if the manager is shut down: a request is refused with HTTPCLIENT-SHUTDOWN
+    private bool isShutDown(HttpClientIo::HttpClientConnectionManager mgr) {
+        try {
+            hash<auto> resp = mgr.request(RestUrl, "GET", "/events");
+            assertEq(404, resp.status_code, "an open manager makes the request");
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-SHUTDOWN") {
+                return True;
+            }
+            rethrow;
+        }
+    }
+
+    releaseClientTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            object client = b.value.callFunction("createClient", Url);
+            assertEq(SafeUrl, client.getSafeUrl(), b.key + ": the borrower's client");
+            RestClientIo::RestClientIo rest = getRest(client);
+            HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+            assertFalse(isShutDown(mgr), b.key + ": the REST client of the borrower's client is open");
+            # the host releases it: the destructor closes the REST client of the client (qore#9608)
+            delete client;
+            assertFalse(exists client, b.key + ": the client is deleted");
+            assertTrue(isShutDown(mgr), b.key + ": the REST client is closed when the host deletes the client");
+            # and when the last reference goes
+            client = b.value.callFunction("createClient", Url);
+            rest = getRest(client);
+            mgr = rest.getConnectionManager();
+            remove client;
+            assertFalse(exists client, b.key + ": the client is released");
+            assertTrue(isShutDown(mgr), b.key + ": the REST client is closed when the host releases the client");
+            # the synchronous client
+            client = b.value.callFunction("createSyncClient", Url);
+            delete client;
+            assertFalse(exists client, b.key + ": the synchronous client is deleted");
+        }
+    }
+
+    releaseProviderTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            foreach bool with_client in ((False, True)) {
+                string label = sprintf("%s, %s", b.key, with_client ? "with a client" : "from options");
+                object p = b.value.callFunction("createProvider", Url, with_client);
+                ServerSentEventClientIo client = p.getClient();
+                RestClientIo::RestClientIo rest = getRest(client);
+                HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+                # the host releases the data provider, which deletes its client, whose destructor closes the REST
+                # client (qore#9608)
+                delete p;
+                assertFalse(exists p, label + ": the data provider is deleted");
+                assertFalse(client instanceof ServerSentEventClientIo, label + ": its client is deleted with it");
+                assertTrue(isShutDown(mgr), label + ": the REST client of its client is closed");
+            }
+            # a data provider created from a lent synchronous client has an asynchronous client of its own
+            ServerSentEventClient sync_client({"url": Url});
+            object p = b.value.callFunction("createProviderFromSync", sync_client);
+            ServerSentEventClientIo client = p.getClient();
+            delete p;
+            assertFalse(client instanceof ServerSentEventClientIo, b.key + ": the asynchronous client is deleted");
+            assertEq(SafeUrl, sync_client.getSafeUrl(), b.key + ": the lent client is intact");
+        }
+    }
+
+    #! returns True if the borrower may delete objects of the host
+    /** Code-safety sandboxes may (SandboxManager::isObjectOwnedByCaller() is True for objects of the host), so a data
+        provider that such a borrower creates owns the host's client that it is given, as the delete operator would;
+        isolating sandboxes may not
+    */
+    private bool mayDelete(string borrower) {
+        return borrower == "code-safety";
+    }
+
+    lentClientTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            ServerSentEventClientIo client({"url": Url});
+            # the borrower wraps the lent client in a data provider and releases it (qore#9608)
+            if (mayDelete(b.key)) {
+                assertTrue(b.value.callFunction("wrapAndRelease", client), b.key + ": the borrower deletes it, as "
+                    "it may delete it");
+                continue;
+            }
+            assertFalse(b.value.callFunction("wrapAndRelease", client), b.key + ": the borrower does not delete it");
+            assertTrue(client instanceof ServerSentEventClientIo, b.key + ": the host's client is not deleted");
+            assertEq(SafeUrl, client.getSafeUrl(), b.key + ": the host's client works");
+        }
+    }
+
+    ownClientTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            # the borrower's own client is deleted with the borrower's data provider
+            assertTrue(b.value.callFunction("wrapOwnAndRelease", Url), b.key + ": the borrower's own client is deleted");
+            # the host may delete any client: also one that the borrower created
+            object client = b.value.callFunction("createClient", Url);
+            {
+                ServerSentEventClientDataProvider p(client);
+            }
+            assertFalse(client instanceof ServerSentEventClientIo, b.key + ": the host deletes a client of the "
+                "borrower with its data provider");
+        }
+        # the host's own client
+        ServerSentEventClientIo client({"url": Url});
+        {
+            ServerSentEventClientDataProvider p(client);
+        }
+        assertFalse(client instanceof ServerSentEventClientIo, "the host's client is deleted with its data provider");
+    }
+
+    releaseLentProviderTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            ServerSentEventClientIo client({"url": Url});
+            # the borrower wraps the lent client in a data provider, which the host releases: whoever's code releases
+            # it, the provider does not own the client, as the ownership is decided when it is created (qore#9608)
+            object p = b.value.callFunction("wrapLent", client);
+            remove p;
+            if (mayDelete(b.key)) {
+                assertFalse(client instanceof ServerSentEventClientIo, b.key + ": the host's client is deleted, as the "
+                    "borrower may delete it");
+                continue;
+            }
+            assertTrue(client instanceof ServerSentEventClientIo, b.key + ": the host's client is not deleted");
+            assertFalse(isShutDown(getRest(client).getConnectionManager()), b.key + ": the REST client of the host's client is open");
+        }
+    }
+}

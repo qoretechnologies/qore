@@ -2814,6 +2814,20 @@ authenticate();
       \c HttpServer is not lent to restricted code at all (a host runs the handlers of restricted code in its own
       server); this protects shared pool mechanics, not the mutable state of a lent connection or SqlUtil table itself
       (lend each tenant its own object, as above)
+    - releasing an object of the library classes below never fails because of the code that created it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>).  A destructor runs as the code
+      that releases the object, so the host that releases an object that a sandbox created runs with the sandbox's
+      restrictions.  The library classes that close something in their destructor (the server-sent event streams and
+      persistent sessions of \c RestClientIo, the last client of a connection manager that a client created, and
+      \c ServerSentEventClientIo) therefore take the closure that closes it when the object is created
+      (@ref HttpClientIo::HttpClientConnectionManager::getCloser() "HttpClientConnectionManager::getCloser()",
+      @ref HttpClientIo::HttpClientConnectionManager::getSessionCloser() "getSessionCloser()",
+      @ref RestClientIo::RestClientIo::getCloser() "RestClientIo::getCloser()"), with the caller check of \c close().
+      An object closes or deletes an object that it was given only if the code that gave it may: a stream that a
+      borrower opens with a lent client leaves the client open, and a \c ServerSentEventClientDataProvider deletes a
+      lent client only if the borrower may delete it (a code-safety sandbox may, an isolating sandbox may not).  An
+      explicit \c close() keeps its caller check.  These objects cannot be copied, and only the object that took a
+      closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing
 
     @anchor sandbox_host_wide_objects
     An object that can make changes that reach the whole host (a @ref Qore::Logger::Logger "Logger" or a

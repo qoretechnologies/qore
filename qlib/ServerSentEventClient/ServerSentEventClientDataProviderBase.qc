@@ -248,6 +248,23 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
         QueuedObserver queued_observer;
     }
 
+    private:internal {
+        #! True if the client is deleted with this object (qore#9608)
+        /** Set when the object is created: for a client that the object creates, and for a client given to the
+            constructor if the code that creates the object may delete it as its owner (see
+            @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"); a client
+            that that code was lent is not deleted
+        */
+        bool owns_client;
+
+        #! The identity of the object that the constructor created (qore#9608)
+        /** The destructor deletes the client only for this object: a copy has the members of the original, also this
+            one and \c owns_client, but another identity, whichever class's \c copy() method fails, so the destructor
+            of a copy, also of one that failed, never deletes the original's client
+        */
+        *string holder_id;
+    }
+
     #! Creates the object from constructor options
     /** @param options the constructor options; events are received with a
         @ref ServerSentEventClientIo "ServerSentEventClientIo" object created from the options of the synchronous
@@ -263,19 +280,31 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
         } else {
             client = new ServerSentEventClientIo(copts);
         }
+        # the client is this object's own
+        owns_client = True;
+        holder_id = get_object_unique_hash(self);
         if (copts.logger) {
             setLogger(copts.logger);
         }
     }
 
     #! Creates the object with the client used to receive events
-    /** @param client the client used to receive events; it is deleted with this object
+    /** @param client the client used to receive events; it is deleted with this object if the calling code may
+        delete it as its owner (see @ref Qore::SandboxManager::isObjectOwnedByCaller()
+        "SandboxManager::isObjectOwnedByCaller()"), as with the \c delete operator: a client that the calling code
+        was lent by code of another %Program that it may not delete, such as a client of the host that an isolating
+        sandbox was lent, is not deleted, so that releasing this object never deletes a client that its creator could
+        not delete (qoretechnologies/qore#9608)
         @param logger an optional logger
 
         @since ServerSentEventClient 1.1
     */
     constructor(ServerSentEventClientIo client, *Logger::LoggerInterface logger) {
         self.client = client;
+        # decided when the object is created, for the code that creates it: the destructor runs as the code that
+        # releases the object, which can be the code of another Program
+        owns_client = SandboxManager::isObjectOwnedByCaller(client);
+        holder_id = get_object_unique_hash(self);
         if (logger) {
             setLogger(logger);
         }
@@ -302,8 +331,21 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
         return client.createAsyncClient();
     }
 
+    #! Data providers of this class cannot be copied
+    /** A copy would share the original's client; the destructor of a copy, which also runs for a copy that failed,
+        does not delete it (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR data providers of this class cannot be copied
+    */
+    private:internal copy() {
+        throw "COPY-ERROR", sprintf("%s objects cannot be copied", self.className());
+    }
+
+    #! Destroys the object; the client is deleted with it if it is the object's own (see the constructors)
     destructor() {
-        delete client;
+        if (owns_client && get_object_unique_hash(self) == holder_id) {
+            delete client;
+        }
     }
 
     string getName() {

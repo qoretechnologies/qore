@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file ServerSentEventClientDataProvider.qc SSE connection client
 
-/*  ServerSentEventClientDataProvider.qc Copyright 2025 Qore Technologies, s.r.o.
+/*  ServerSentEventClientDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -45,7 +45,9 @@ public class ServerSentEventClientDataProvider inherits ServerSentEventClientDat
     }
 
     #! Creates the object with the client used to receive events
-    /** @param client the client used to receive events; it is deleted with this object
+    /** @param client the client used to receive events; it is deleted with this object if the calling code may
+        delete it as its owner, and otherwise only released (see
+        @ref ServerSentEventClientDataProviderBase "ServerSentEventClientDataProviderBase"; qoretechnologies/qore#9608)
         @param logger an optional logger
 
         @since ServerSentEventClient 1.1

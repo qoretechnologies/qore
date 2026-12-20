@@ -1,0 +1,453 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires AnthropicRestClient
+%requires ServerSentEventClient
+%requires reflection
+
+%exec-class SandboxCopyReleaseTest
+
+# objects that hold the capability to close what their creator owns cannot be copied by code that they are lent to
+# (qore#9608), and the destructor of a copy, which also runs for a copy that failed in the borrower's code, neither
+# closes nor ends nor deletes anything of the original's owner, whichever class's copy() fails:
+# - RestClientSyncSseStream (also a subclass: AnthropicSseStream): the client of the stream stays open and the stream
+#   can still be read
+# - RestPersistentSession: the session stays open on its connection
+# - ServerSentEventClientIo: the client is not disconnected and its REST client stays open
+# - ServerSentEventClientDataProvider: the client of the provider is not deleted
+# - the owner of the connection manager of a RestClientIo: the manager stays open
+# each class is copied as itself (its private copy() refuses the copy before it is made), but for the provider, which
+# is a subclass itself, as a subclass, whose public copy() fails in the copy() of the class, and as a subclass whose
+# first parent class refuses the copy, so that the copy() of the class never runs
+
+#! an event handler that sends two events
+class EventHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream"},
+            "body": "data: one\n\ndata: two\n\n",
+        };
+    }
+}
+
+#! the hang guard of a stream that the test holds open: a failed case cannot leave the server's thread waiting forever
+const ServerHangGuard = 120s;
+
+#! the hang guard of the test's waits for the server
+const HangGuard = 30s;
+
+#! The body of an event stream that stays open until the test ends it
+class HeldInputStream inherits InputStream {
+    private {
+        Queue q();
+        binary buf = binary();
+        bool done = False;
+    }
+
+    #! sends an event with the given data
+    sendEvent(string data) {
+        q.push(binary("data: " + data + "\n\n"));
+    }
+
+    #! ends the stream
+    end() {
+        q.push();
+    }
+
+    int peek() {
+        if (!fill()) {
+            return -1;
+        }
+        return buf[0];
+    }
+
+    *binary read(int limit) {
+        if (!fill()) {
+            return;
+        }
+        binary rv = buf.substr(0, min(limit, buf.size()));
+        splice buf, 0, rv.size();
+        return rv;
+    }
+
+    #! returns False at the end of the stream
+    private bool fill() {
+        if (buf.size()) {
+            return True;
+        }
+        if (done) {
+            return False;
+        }
+        *binary b = q.get(ServerHangGuard);
+        if (!b) {
+            done = True;
+            return False;
+        }
+        buf = b;
+        return True;
+    }
+}
+
+#! Answers each request with an event stream that stays open until the test ends it
+class HeldStreamHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the stream of each request, in order
+        Queue streams();
+    }
+
+    private {
+        Mutex m();
+        list<HeldInputStream> all = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        HeldInputStream stream();
+        {
+            AutoLock al(m);
+            all += stream;
+        }
+        streams.push(stream);
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Transfer-Encoding": "chunked",
+            },
+            "chunked_body": stream,
+        };
+    }
+
+    #! ends every stream, so that the server's threads end
+    endAll() {
+        AutoLock al(m);
+        map $1.end(), all;
+    }
+}
+
+#! a subclass of the host: its copy() is public, so a copy fails in the copy() of the base class
+class HostSession inherits RestPersistentSession {
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnection conn)
+            : RestPersistentSession(mgr, conn) {
+    }
+}
+
+#! a subclass of the host: its copy() is public, so a copy fails in the copy() of the base class
+class HostSseClient inherits ServerSentEventClientIo {
+    constructor(hash<auto> opts) : ServerSentEventClientIo(opts) {
+    }
+}
+
+#! a class whose copy() fails: listed before a class in the parent list, its copy() runs and fails first
+class CopyThrower {
+    copy() {
+        throw "THROWER-COPY", "the first parent class refuses the copy";
+    }
+}
+
+#! a subclass of the host whose first parent class refuses the copy, before the copy() of the stream runs
+class ThrowerStream inherits CopyThrower, RestClientSyncSseStream {
+    constructor(RestClient::RestClient sync_rest, RestClientIo::RestClientIo rest, string method, string path)
+            : RestClientSyncSseStream(sync_rest, rest, method, path) {
+    }
+}
+
+#! a subclass of the host whose first parent class refuses the copy, before the copy() of the session runs
+class ThrowerSession inherits CopyThrower, RestPersistentSession {
+    constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnection conn)
+            : RestPersistentSession(mgr, conn) {
+    }
+}
+
+#! a subclass of the host whose first parent class refuses the copy, before the copy() of the client runs
+class ThrowerSseClient inherits CopyThrower, ServerSentEventClientIo {
+    constructor(hash<auto> opts) : ServerSentEventClientIo(opts) {
+    }
+}
+
+#! a subclass of the host whose first parent class refuses the copy, before the copy() of the provider runs
+class ThrowerSseProvider inherits CopyThrower, ServerSentEventClientDataProvider {
+    constructor(hash<auto> opts) : ServerSentEventClientDataProvider(opts) {
+    }
+}
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+# copies a lent object and releases the copy; returns the error of the copy, or 'copied'
+string sub copyRelease(object o) {
+    try {
+        object c = o.copy();
+        remove c;
+        return 'copied';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# serializes a lent object and releases the deserialized object; returns the error, or 'deserialized'
+string sub serializeRelease(object o) {
+    try {
+        object c = Serializable::deserialize(Serializable::serialize(o));
+        remove c;
+        return 'deserialized';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+class SandboxCopyReleaseTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        HeldStreamHandler held();
+        string url;
+        int port;
+    }
+
+    constructor() : QUnit::Test("SandboxCopyRelease", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("held", "held", NOTHING, held);
+        server.setDefaultHandler("events", new EventHandler());
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        addTestCase("a borrower's copy of a lent stream", \streamTest());
+        addTestCase("a borrower's copy of a lent persistent session", \sessionTest());
+        addTestCase("a borrower's copy of a lent server-sent event client", \sseClientTest());
+        addTestCase("a borrower's copy of a lent server-sent event data provider", \sseProviderTest());
+        addTestCase("a borrower's copy of the owner of a client's connection manager", \managerOwnerTest());
+        set_return_value(main());
+    }
+
+    destructor() {
+        held.endAll();
+        server.stop();
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "code-safety": getBorrower(PO_NO_CHILD_PO_RESTRICTIONS, sub (SandboxManager sm) {
+                sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "copy-code-safety"),
+            "isolated": getBorrower(PO_NO_CHILD_PO_RESTRICTIONS, sub (SandboxManager sm) {
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "copy-isolated"),
+            "no-external-info": getBorrower(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO,
+                sub (SandboxManager sm) {
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "copy-no-external-info"),
+            "tenant": getBorrower(PO_NO_CHILD_PO_RESTRICTIONS, sub (SandboxManager sm) {
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("copy-tenant");
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "copy-tenant"),
+            "no-network": getBorrower(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_NETWORK, NOTHING, "copy-no-network"),
+        };
+    }
+
+    #! returns a borrower with the given parse options and sandbox settings
+    private Program getBorrower(int po, *code setup, string label) {
+        Program p(po);
+        if (setup) {
+            SandboxManager sm();
+            setup(sm);
+            p.setSandboxManager(sm);
+        }
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! asserts that the borrower's copy of the object failed
+    private assertCopyRefused(string err, string label) {
+        assertTrue(err == "METHOD-IS-PRIVATE" || err == "COPY-ERROR" || err == "THROWER-COPY",
+            sprintf("%s: the copy is refused (%s)", label, err));
+    }
+
+    #! returns True if the manager is shut down; makes a request otherwise
+    private bool isClosed(HttpClientIo::HttpClientConnectionManager mgr) {
+        try {
+            hash<auto> resp = mgr.request(url, "GET", "/events");
+            assertEq(200, resp.status_code, "an open manager makes the request");
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-SHUTDOWN") {
+                return True;
+            }
+            rethrow;
+        }
+    }
+
+    #! returns the client of a stream
+    private RestClientIo::RestClientIo getStreamClient(RestClientIo::RestClientSyncSseStream s) {
+        return cast<NormalMember>(Class::forName("RestClientIo::RestClientSyncSseStream").getMember("rest"))
+            .getValue(s);
+    }
+
+    streamTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            # the base class
+            {
+                RestClient::RestClient sync_rest({"url": url}, True);
+                RestClientIo::RestClientIo rest({"url": url});
+                HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+                RestClientIo::RestClientSyncSseStream s(sync_rest, rest, "GET", "/events");
+                assertEq("one", s.readEvent().data, b.key + ": the host reads the stream");
+                string err = b.value.callFunction("copyRelease", s);
+                assertEq("two", s.readEvent().data, b.key + ": the host reads the next event of the stream");
+                assertFalse(isClosed(mgr), b.key + ": the client of the stream is open");
+                assertCopyRefused(err, b.key + ": stream");
+            }
+            # a subclass whose first parent class refuses the copy: the stream's copy() never runs
+            {
+                RestClient::RestClient sync_rest({"url": url}, True);
+                RestClientIo::RestClientIo rest({"url": url});
+                HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+                ThrowerStream s(sync_rest, rest, "GET", "/events");
+                assertEq("one", s.readEvent().data, b.key + ": the host reads the thrower stream");
+                string err = b.value.callFunction("copyRelease", s);
+                assertEq("two", s.readEvent().data, b.key + ": the host reads the next event of the thrower stream");
+                assertFalse(isClosed(mgr), b.key + ": the client of the thrower stream is open");
+                assertEq("THROWER-COPY", err, b.key + ": the first parent class refuses the copy of the stream");
+                remove rest;
+                remove s;
+                assertTrue(isClosed(mgr), b.key + ": the host's release of the thrower stream closes its client");
+            }
+            # a subclass, whose copy fails in the copy of the base class
+            {
+                AnthropicRestClient c({"url": url, "apikey": "x"});
+                AnthropicSseStream s = c.openMessagesStream({"model": "m"});
+                HttpClientIo::HttpClientConnectionManager mgr = getStreamClient(s).getConnectionManager();
+                assertEq("one", s.readEvent().data, b.key + ": the host reads the AI stream");
+                string err = b.value.callFunction("copyRelease", s);
+                assertEq("two", s.readEvent().data, b.key + ": the host reads the next event of the AI stream");
+                assertFalse(isClosed(mgr), b.key + ": the client of the AI stream is open");
+                assertCopyRefused(err, b.key + ": AI stream");
+                # the host's release of its stream closes the client of the stream
+                remove s;
+                assertTrue(isClosed(mgr), b.key + ": the host's release of the AI stream closes its client");
+            }
+        }
+    }
+
+    sessionTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            foreach string kind in (("class", "subclass", "thrower")) {
+                string label = sprintf("%s, %s", b.key, kind);
+                RestClientIo::RestClientIo rest({"url": url});
+                HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+                RestPersistentSession sess;
+                switch (kind) {
+                    case "class": sess = rest.startPersistentSession(); break;
+                    case "subclass": sess = new HostSession(mgr, mgr.leaseConnection(url)); break;
+                    case "thrower": sess = new ThrowerSession(mgr, mgr.leaseConnection(url)); break;
+                }
+                assertEq(1, mgr.getStats().total_connections, label + ": the session has its connection");
+                string err = b.value.callFunction("copyRelease", sess);
+                assertTrue(sess.isOpen(), label + ": the host's session is open");
+                assertEq(1, mgr.getStats().total_connections, label + ": the session keeps its connection");
+                assertFalse(isClosed(mgr), label + ": the host's client works");
+                assertCopyRefused(err, label + ": session");
+                sess.close();
+                assertFalse(sess.isOpen(), label + ": the host closes its session");
+            }
+        }
+    }
+
+    sseClientTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            foreach string kind in (("class", "subclass", "thrower")) {
+                string label = sprintf("%s, %s", b.key, kind);
+                hash<auto> opts = {"url": sprintf("sse://127.0.0.1:%d/held", port)};
+                ServerSentEventClientIo c;
+                switch (kind) {
+                    case "class": c = new ServerSentEventClientIo(opts); break;
+                    case "subclass": c = new HostSseClient(opts); break;
+                    case "thrower": c = new ThrowerSseClient(opts); break;
+                }
+                RestClientIo::RestClientIo rest = cast<NormalMember>(
+                    Class::forName("ServerSentEventClient::ServerSentEventClientIo").getMember("rest")).getValue(c);
+                HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+                # the host's client is connected, on a stream that stays open, while the borrower copies it
+                c.connect();
+                HeldInputStream stream = held.streams.get(HangGuard);
+                # a failed case ends the stream too, so that the client's event thread ends
+                on_exit stream.end();
+                assertTrue(c.isOpen(), label + ": the host's client connects");
+                string err = b.value.callFunction("copyRelease", c);
+                assertTrue(c.isOpen(), label + ": the host's client is still connected");
+                assertFalse(isClosed(mgr), label + ": the REST client of the host's client is open");
+                c.disconnect();
+                assertCopyRefused(err, label + ": client");
+                # the host's release of its client closes its REST client
+                remove c;
+                assertTrue(isClosed(mgr), label + ": the host's release of its client closes the REST client");
+            }
+        }
+    }
+
+    managerOwnerTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            RestClientIo::RestClientIo rest({"url": url});
+            HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+            # the owner closes the manager when the last client that uses it is released; the host gives it to the
+            # borrower (it is not visible to subclasses, so only reflection reaches it)
+            object owner = cast<NormalMember>(Class::forName("RestClientIo::RestClientIo").getMember("mgr_owner"))
+                .getValue(rest);
+            string err = b.value.callFunction("copyRelease", owner);
+            assertFalse(isClosed(mgr), b.key + ": the manager of the host's client is open");
+            assertCopyRefused(err, b.key + ": manager owner");
+            # the host's release of its client and the owner closes the manager
+            remove owner;
+            remove rest;
+            assertTrue(isClosed(mgr), b.key + ": the host's release of its client closes the manager");
+        }
+    }
+
+    sseProviderTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            foreach bool thrower in ((False, True)) {
+                string label = sprintf("%s, %s", b.key, thrower ? "thrower" : "class");
+                # a provider that owns its client
+                hash<auto> opts = {"url": sprintf("sse://127.0.0.1:%d/events", port)};
+                ServerSentEventClientDataProvider p = thrower
+                    ? new ThrowerSseProvider(opts)
+                    : new ServerSentEventClientDataProvider(opts);
+                ServerSentEventClientIo client = p.getClient();
+                string err = b.value.callFunction("copyRelease", p);
+                assertTrue(client instanceof ServerSentEventClientIo, label + ": the client of the host's provider "
+                    "is not deleted");
+                assertCopyRefused(err, label + ": provider");
+                # the host's release of its provider deletes its client
+                remove p;
+                assertFalse(client instanceof ServerSentEventClientIo, label + ": the host's release of its provider "
+                    "deletes its client");
+            }
+            # a serialized copy of a provider is not made: its client cannot be serialized
+            ServerSentEventClientDataProvider p({"url": sprintf("sse://127.0.0.1:%d/events", port)});
+            ServerSentEventClientIo client = p.getClient();
+            assertEq("SERIALIZATION-ERROR", b.value.callFunction("serializeRelease", p), b.key + ": a provider "
+                "cannot be serialized");
+            assertTrue(client instanceof ServerSentEventClientIo, b.key + ": the client of the host's provider is not "
+                "deleted by a serialization");
+        }
+    }
+}

@@ -1899,6 +1899,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     releaseConnection(HttpClientConnection conn, *bool discard) {
         checkLeaseCaller();
+        releaseConnectionIntern(conn, discard);
+    }
+
+    #! Releases a leased connection; see releaseConnection(), whose caller check is made by the caller
+    private:internal releaseConnectionIntern(HttpClientConnection conn, *bool discard) {
         if (discard) {
             log(LoggerLevel::DEBUG, "discarding leased %s connection %d",
                 conn.getProtocol(), conn.getConnectionId());
@@ -1951,6 +1956,40 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     unpinConnection() {
         checkPinCaller();
+        unpinConnectionIntern();
+    }
+
+    #! Returns a closure that ends the persistent session of a pinned leased connection, for the code that may now
+    /** The closure clears the pin (as unpinConnection() does) and releases the connection (as releaseConnection()
+        does, with its argument as \a discard).  The caller is checked when the closure is returned, as
+        unpinConnection() and releaseConnection() check it, and not when it is called: the session that leased and
+        pinned the connection takes the closure when it is opened, so that its destructor ends it whoever's code
+        releases the session, also the host that releases a session that a sandbox opened, whose code the checks
+        would refuse (qore#9608).
+
+        It is given only to code that may unpin and release the connection when it asks for it, so it gives that code
+        no right that it does not have; it must not be given to other code.
+
+        @param conn the leased connection of the session
+
+        @return a closure that ends the session of \a conn: it clears the pin and releases the connection, closing it
+        if its argument is @ref True
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
+
+        @since HttpClientIo 1.6
+    */
+    code<nothing(*bool)> getSessionCloser(HttpClientConnection conn) {
+        checkPinCaller();
+        checkLeaseCaller();
+        return sub (*bool discard) {
+            unpinConnectionIntern();
+            releaseConnectionIntern(conn, discard);
+        };
+    }
+
+    #! Clears the persistent-session connection pin; see unpinConnection(), whose caller check is made by the caller
+    private:internal unpinConnectionIntern() {
         Mutex al = HttpClientDeferredLog::lock(pin_lock);
         on_exit HttpClientDeferredLog::unlock(al);
         remove pinned_conn;
@@ -4128,6 +4167,38 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     closeAll() {
         checkStateCaller();
         closeAllIntern();
+    }
+
+    #! Returns a closure that closes all connections as closeAll() does, for the code that may close them now
+    /** The caller is checked when the closure is returned, as closeAll() checks it, and not when it is called: code
+        that takes over a manager (or a client that owns one) and closes it when it is destroyed takes the closure
+        when it takes the manager, so that the destructor closes it whoever's code releases the object (qore#9608).
+        A destructor runs as the code that releases the object, which can be the code of another %Program than the
+        code that created the object, but with the provenance of the object: when the host releases an object that a
+        sandbox created, the code is restricted by the sandbox and is not the owner of the manager, so closeAll() would
+        be refused.
+
+        The closure closes this manager only, and can be called any number of times.  It is given only to code that
+        may close the manager when it asks for it (its owner, or the code that gives the proof of its owner), which
+        can close the manager itself then, so it gives that code no right that it does not have; it must not be given
+        to other code.  Unlike closeAll(), which takes no proof, the closure can be taken with the proof of the
+        manager's owner: that proof is only held by code of the owner (such as a client that the owner's code
+        created, see HttpClientCreatorProof), which closes the manager when its last client is released.
+
+        @param proof the proof of the manager's owner, as for the other methods that take it; see checkStateCaller()
+
+        @return a closure that closes all connections of the manager, as closeAll() does, without a caller check
+
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the manager, and gives no
+        proof of its owner
+
+        @since HttpClientIo 1.6
+    */
+    code<nothing()> getCloser(*HttpClientCreatorProof proof) {
+        checkStateCaller("close the connections of", proof);
+        return sub () {
+            closeAllIntern();
+        };
     }
 
     #! Closes all connections; the manager closes its own, whoever's code runs (see closeAll())
