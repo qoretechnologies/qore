@@ -91,7 +91,7 @@ printf("%Y\n", ans.body);
     @subsection discordrestclientv1_2 DiscordRestClient v1.2
     - the Discord connection keeps an explicit URL host and port (issue 9264)
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection discordrestclientv1_1 DiscordRestClient v1.1
     - the \c "discordws" data provider of a @ref DiscordRestClient::DiscordRestConnection "DiscordRestConnection" can

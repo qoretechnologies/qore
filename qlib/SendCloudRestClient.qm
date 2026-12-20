@@ -128,7 +128,7 @@ one hour|\c oauth2_client_id, \c oauth2_client_secret
 
     @subsection sendcloudrestclientv1_2 SendCloudRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection sendcloudrestclientv1_1 SendCloudRestClient v1.1
     - added OAuth2 client credentials authentication as the first alternative of the connection, with the HTTP

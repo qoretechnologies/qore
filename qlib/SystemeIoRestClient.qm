@@ -71,7 +71,7 @@ module SystemeIoRestClient {
 
     @subsection systemeiorestclientv1_1 SystemeIoRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection systemeiorestclientv1_0 SystemeIoRestClient v1.0
     - initial release

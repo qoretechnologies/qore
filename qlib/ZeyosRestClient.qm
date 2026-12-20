@@ -92,7 +92,7 @@ printf("Response body: %Y\n", response.body);
 
     @subsection Zeyosrestclientv1_3 ZeyosRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection Zeyosrestclientv1_2 ZeyosRestClient v1.2
     - the login request does not follow HTTP redirects (see @ref restclient_token_redirects)

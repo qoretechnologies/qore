@@ -91,7 +91,7 @@ printf("Merchant: %s\n", result.body.merchant[0].business_name);
 
     @subsection squarerestclientv1_1 SquareRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection squarerestclientv1_0 SquareRestClient v1.0
     - initial release

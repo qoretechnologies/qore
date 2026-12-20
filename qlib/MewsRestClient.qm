@@ -91,7 +91,7 @@ printf("%Y\n", ans.body);
 
     @subsection Mewsrestclientv1_1_0 MewsRestClient v1.1.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection Mewsrestclientv1_0_1 MewsRestClient v1.0.1
     - polling pings are made with a @ref MewsRestClient::MewsRestClientIo "MewsRestClientIo" (HTTP/1.1, HTTP/2, and

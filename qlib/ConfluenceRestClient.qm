@@ -126,7 +126,7 @@ printf("Spaces: %Y\n", result.body);
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection confluencerestclientv1_0 ConfluenceRestClient v1.0
     - initial release

@@ -92,7 +92,7 @@ Freshworks organization|\c domain, \c oauth2_client_id, \c oauth2_client_secret,
 
     @subsection freshsalesrestclientv1_2 FreshsalesRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection freshsalesrestclientv1_1 FreshsalesRestClient v1.1
     - added OAuth2 authorization code authentication with refresh tokens on the organization's domain as the first

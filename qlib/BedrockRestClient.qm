@@ -187,7 +187,7 @@ hash<ChatResponse> r = p.chat((
 
     @subsection bedrockrestclient_v1_4_0 BedrockRestClient v1.4.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection bedrockrestclient_v1_3 BedrockRestClient v1.3
     - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"

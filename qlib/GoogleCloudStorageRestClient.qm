@@ -129,7 +129,7 @@ printf("%d object(s)\n", resp.body.items.size());
 
     @subsection GoogleCloudStorageRestClientv1_1 GoogleCloudStorageRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection GoogleCloudStorageRestClientv1_0 GoogleCloudStorageRestClient v1.0
     - initial release

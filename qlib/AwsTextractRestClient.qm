@@ -118,7 +118,7 @@ foreach hash<auto> block in (resp.body.Blocks) {
 
     @subsection AwsTextractRestClientv1_3 AwsTextractRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection AwsTextractRestClientv1_2 AwsTextractRestClient v1.2
     - the region of the connection is checked as a region name (a name that builds the host that the signed

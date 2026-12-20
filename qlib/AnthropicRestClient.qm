@@ -130,7 +130,7 @@ stream.close();
 
     @subsection AnthropicRestClientv1_2_0 AnthropicRestClient v1.2.0
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection AnthropicRestClientv1_1 AnthropicRestClient v1.1
     - assistant turns with tool calls or reasoning blocks send their

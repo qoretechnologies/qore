@@ -389,7 +389,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       sandboxed, restricted from external information or was lent the connection while restricted from the
       \c NETWORK functional domain, and so does \c setUpdateOptionsCode() of a REST connection and of a
       @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces or
-      clears the callback that persists the stored options; requires ConnectionProvider 3.10
+      clears the callback that persists the stored options; requires ConnectionProvider 3.9
     - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
       and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" no longer give
       the \c logger and \c update_options options to code that was lent the object; the clients that a connection

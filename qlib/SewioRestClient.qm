@@ -90,7 +90,7 @@ printf("%Y\n", ans.body);
 
     @subsection Sewiorestclientv1_6 SewioRestClient v1.6
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection Sewiorestclientv1_5 SewioRestClient v1.5
     - errors no longer contain the values of options or credentials, which can be passwords or tokens

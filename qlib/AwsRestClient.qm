@@ -159,7 +159,7 @@ printf("%Y\n", ans.body);
     @subsection awsrestclientv1_7 AwsRestClient v1.7
     - the S3 connection keeps an explicit URL host and port (issue 9264)
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection awsrestclientv1_6 AwsRestClient v1.6
     - the argument of an \c AWS-EVENT-STREAM-HTTP-ERROR exception has the response headers masked as by

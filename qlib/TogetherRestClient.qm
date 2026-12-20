@@ -118,7 +118,7 @@ printf("%Y\n", ans.body);
 
     @subsection togetherrestclientv1_3 TogetherRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection togetherrestclientv1_2 TogetherRestClient v1.2
     - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder

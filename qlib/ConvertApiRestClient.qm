@@ -100,7 +100,7 @@ printf("PDF URL: %s\n", result.body.Files[0].Url);
 
     @subsection convertapirestclientv1_1 ConvertApiRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection convertapirestclientv1_0 ConvertApiRestClient v1.0
     - initial release

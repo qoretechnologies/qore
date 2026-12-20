@@ -94,7 +94,7 @@ printf("Status: %Y\n", result.body);
 
     @subsection woocommercerestclientv1_1 WooCommerceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection woocommercerestclientv1_0 WooCommerceRestClient v1.0
     - initial release

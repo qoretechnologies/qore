@@ -85,7 +85,7 @@ printf("Contacts: %y\n", result.body.contacts);
 
     @subsection keaprestclientv1_1 KeapRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection keaprestclientv1_0 KeapRestClient v1.0
     - initial release

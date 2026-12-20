@@ -185,7 +185,7 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       exceptions, including the HTTP status message, response headers, and response body
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection datastreamclient_v1_6 DataStreamClient v1.6
     - the arguments of \c SEND-ABORTED and \c DATASTREAM-CLIENT-RECEIVE-ERROR exceptions have the response headers

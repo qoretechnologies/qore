@@ -148,7 +148,7 @@ stream.close();
       \c reasoning and \c text options when converting a Chat Completions request to the Responses API
       (<a href="https://github.com/qoretechnologies/qore/issues/9546">issue 9546</a>)
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection OpenAiRestClientv1_2 OpenAiRestClient v1.2
     - the embedder takes the TLS client options of \c options.restclient_options of its configuration for its REST

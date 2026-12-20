@@ -99,7 +99,7 @@ Center|\c oauth2_client_id, \c oauth2_client_secret
 
     @subsection deelrestclientv1_2 DeelRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection deelrestclientv1_1 DeelRestClient v1.1
     - added OAuth2 authorization code authentication with refresh tokens as the first alternative of the

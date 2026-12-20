@@ -91,7 +91,7 @@ printf("Lead: %s\n", result.body.data[0].display_name);
 
     @subsection closerestclientv1_1 CloseRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection closerestclientv1_0 CloseRestClient v1.0
     - initial release
