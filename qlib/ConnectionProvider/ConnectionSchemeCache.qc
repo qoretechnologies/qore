@@ -743,6 +743,10 @@ public class ConnectionSchemeCache {
         *bool save = Priv::_trusted_scheme_init;
         on_exit Priv::_trusted_scheme_init = save;
         Priv::_trusted_scheme_init = True;
+        # only the outermost initialization is made to run detached: one that a lookup runs from inside another
+        # initialization (by any code, also sandboxed or restricted code that the outer one calls) runs as it is
+        # called, detached only if the outer one is, so that what it creates otherwise records the sandbox that
+        # governs its thread: stricter, never looser (qore#8245)
         if (!save && !Priv::_detached_scheme_registration
                 && SandboxManager::isSandboxed()
                 && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
