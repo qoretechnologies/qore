@@ -297,10 +297,29 @@ public class JsonLdContext {
         }
     }
 
+    #! Validates a remote context or \@import URL before fetching it
+    private validateRemoteContextUrl(string raw_url, string resolved_url) {
+        if (resolved_url !~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) {
+            return;
+        }
+        hash<UrlInfo> info;
+        try {
+            info = parse_url(resolved_url);
+        } catch (hash<ExceptionInfo> ex) {
+            throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
+                sprintf("invalid remote context URL: %s", ex.desc));
+        }
+        if ((isAbsoluteIri(raw_url) || raw_url =~ /^\/\//) && (exists info.username || exists info.password)) {
+            throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
+                "remote context URL must not contain user information");
+        }
+    }
+
     #! Processes a remote context reference
     private processRemoteContext(reference<hash<JsonLdActiveContext>> result, string ctx_url,
             *string base_url, list<string> remote_contexts, bool override_protected,
             bool propagate, bool validate_scoped) {
+        string raw_ctx_url = ctx_url;
         # Resolve relative URL
         if (exists base_url && !isAbsoluteIri(ctx_url)) {
             ctx_url = resolveIri(base_url, ctx_url);
@@ -335,6 +354,7 @@ public class JsonLdContext {
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
                 sprintf("no document loader available to fetch remote context: %y", get_masked_url(ctx_url)));
         }
+        validateRemoteContextUrl(raw_ctx_url, ctx_url);
 
         hash<JsonLdRemoteDocument> remote_doc;
         try {
@@ -383,7 +403,8 @@ public class JsonLdContext {
                 sprintf("@import must be a string; got %s", import_val.type()));
         }
 
-        string import_url = import_val;
+        string raw_import_url = import_val;
+        string import_url = raw_import_url;
         if (exists base_url && !isAbsoluteIri(import_url)) {
             import_url = resolveIri(base_url, import_url);
         }
@@ -392,6 +413,7 @@ public class JsonLdContext {
             throwJsonLdError(JSONLD_ERR_LOADING_REMOTE_CONTEXT_FAILED,
                 sprintf("no document loader available to fetch @import context: %y", get_masked_url(import_url)));
         }
+        validateRemoteContextUrl(raw_import_url, import_url);
 
         hash<JsonLdRemoteDocument> import_doc;
         try {
