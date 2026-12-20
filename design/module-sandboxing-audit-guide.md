@@ -1251,12 +1251,15 @@ from `NETWORK`: `AbstractConnection::callerMayUpdateStoredOptions()`,
 that callback nor the host's `Logger`: `AbstractRestConnection::getConnectionOptions()` and the clients'
 `getConstructorOptions()` omit `update_options` and `logger`, and the connection creates its clients with
 `getClientCreationOptions()`),
-certificate pinning, and the integrity of state that several callers share (an `HttpClientIo` pool's connections,
+certificate pinning, and the integrity of shared pool/authenticator state (an `HttpClientIo` pool's connections,
 leases and streams, its cookie jar, proxy authentication and origin authenticators, the authenticator of an
 `HttpServer` handler).  A reader that returns such a shared mutable object of a lent object returns a borrower a copy
 of it (`HttpClientConnectionManager::getCookieJar()`, `getProxyAuthenticator()`, `getAuthenticator()` and
 `getRequestAuthenticator()`, `RestClientIo::getCookieJar()`), so that a write through it does not bypass the writer's
-check.  An `HttpServer` is
+check.  By contrast, under Option C a borrower CAN mutate a lent connection's target (unless restricted from `NETWORK`)
+and ping state, and a lent `SqlUtil` table's name, description and SQL callback, and every other holder of that same
+object sees the change: hosts must lend each tenant an object of its own (a copy, or a wrapper that exposes only what
+that tenant needs), never one object shared between tenants or with the host's own later use.  An `HttpServer` is
 not lent to restricted code.
 
 The SQL text check of the core reads the frame of the call: the runtime marks the frame of a call that library code

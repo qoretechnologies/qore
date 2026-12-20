@@ -16,6 +16,9 @@
 # no SQL text through the DbDataProvider classes (DB-SANDBOX-ERROR, qore#6578, qore#9135).  Lending a datasource
 # (sqlutil_lend_datasource()) is for the host, and a lend ends with the Program or the datasource.
 # Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# Note: this test shares a single Table object across tenants solely to verify lending mechanics; under Option C a
+# borrower can mutate a lent Table's in-memory state (visible to other holders), so production hosts must lend each
+# tenant an object of its own (a copy or wrapper).
 
 %modern
 

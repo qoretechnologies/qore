@@ -3935,12 +3935,12 @@ printf("%s;\n", sql);
     }
 
     # refuses a change of this object that the database is not changed with, unless the code that the library acts for
-    # may use the object's connection itself (see callerMayUseConnection()): code restricted from database access may
-    # do so only on an object that it owns (qore#8947): the sql_callback_executed option of the get*Sql() methods
-    # (\a option) applies the change that the SQL makes to this object, and rename(), setInDb() and setTempScope()
-    # change its name or its state without the database; other code that holds the object shares the change, so that
-    # such code could give it the name of a table that it may not name (and then select, insert and delete in that
-    # table through the object).  The decision is about the code that the library acts for, not about the method's
+    # may use the object's connection itself (see callerMayUseConnection()): under Option C, a borrower that is not
+    # restricted from database access may use and change a lent table (and every other holder of that same table object
+    # sees the change, so hosts must lend each tenant its own object); code restricted from database access may do so
+    # only on an object that it owns.  The sql_callback_executed option of the get*Sql() methods (\a option) applies
+    # the change that the SQL makes to this object, and rename(), setInDb() and setTempScope() change its name or its
+    # state without the database.  The decision is about the code that the library acts for, not about the method's
     # immediate caller, so a wrapper or a table cache that forwards the call does not pass it
     private:internal checkCallerMayChangeObject(string meth, bool option = False) {
         if (!callerMayUseConnection()) {

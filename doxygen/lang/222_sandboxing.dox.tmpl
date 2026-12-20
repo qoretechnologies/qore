@@ -2626,23 +2626,29 @@ authenticate();
       where its class requires the owner
       (@ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()"; see
       @ref sandbox_object_ownership), and the non-public state of a lent object of a trusted class stays hidden (see
-      @ref sandbox_lent_object_private_access); code that did not create a REST connection and that is sandboxed,
-      restricted from external information or was lent it while restricted from the \c NETWORK functional domain
-      cannot update the options that its creator stores for it, nor replace the
+      @ref sandbox_lent_object_private_access).  For lent connections, clients and SqlUtil objects themselves, lending
+      grants mutation of the lent object's own mutable state: a borrower can change a lent connection's target (unless
+      restricted from the \c NETWORK functional domain) and ping state, and a lent SqlUtil table's name, description
+      and SQL callback, and every other holder of that same object sees the change.  Hosts must therefore lend each
+      tenant an object of its own (a copy, or a wrapper that exposes only what that tenant needs), never one object
+      shared between tenants or with the host's own later use.  By contrast, code that did not create a REST connection
+      and that is sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK
+      functional domain cannot update the options that its creator stores for it, nor replace the
       \c update_options callback that persists them, of the connection or of a REST client
       (@ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() raise
       \c PERMISSION-DENIED), nor get that callback or the logger of the object: \c getConnectionOptions() of a REST
       connection and \c getConstructorOptions() of a REST client do not give it the \c update_options and \c logger
       options
-    - the integrity of state that several callers share: the connections, leases and streams of a shared
+    - the integrity of shared pool and authenticator state: the connections, leases and streams of a shared
       \c HttpClientIo connection pool are not taken from the request that uses them by another caller, its cookie jar
       and authenticators are changed only by its owner (restricted code that does not own the manager gets copies of
       the jar, of the proxy authenticator and of the authenticators of its origins, see
       @ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()"),
       and code that a sandbox restricts cannot change the authenticator of an \c HttpServer handler; an
       \c HttpServer is not lent to restricted code at all (a host runs the handlers of restricted code in its own
-      server)
+      server); this protects shared pool mechanics, not the mutable state of a lent connection or SqlUtil table itself
+      (lend each tenant its own object, as above)
 
     @anchor sandbox_host_wide_objects
     An object that can make changes that reach the whole host (a @ref Qore::Logger::Logger "Logger" or a

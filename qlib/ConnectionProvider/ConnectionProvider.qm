@@ -292,7 +292,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       (@ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
       @ref ConnectionProvider::AbstractConnection::handlePingFailed() "handlePingFailed()" no longer raise
       \c PERMISSION-DENIED): code that is lent a connection or an object created from one now gets the connection and
-      its credentials, and changes its ping state (see @ref sandbox_lent_ownership); the new
+      its credentials, and changes its ping state and (unless restricted from \c NETWORK) its target — every other
+      holder of that same connection object sees those changes, so hosts must lend each tenant an object of its own (a
+      copy, or a wrapper that exposes only what that tenant needs), never one shared across tenants or with the host's
+      own later use (see @ref sandbox_lent_ownership); the new
       @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
       "AbstractConnection::callerMayUpdateStoredOptions()" tells a connection class whether its caller may change the
       options that the creator of the connection stores (not code that did not create the connection and that is
