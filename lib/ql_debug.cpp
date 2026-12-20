@@ -35057,17 +35057,35 @@ static QoreValue f_dbg_http_client_set_url_after_snapshot(const QoreListNode* pa
     return rv;
 }
 
-//! Debug-only: arms the next HTTPClient request to set the given proxy URL (with its credentials) on its client right
-//! after it copied the client's URL and proxy URL (an empty string disarms); returns the proxy URL that was armed
-//! before (qore#9291)
-static QoreValue f_dbg_http_client_set_proxy_after_snapshot(const QoreListNode* params, RuntimeConfig& rc,
+//! Debug-only: arms the next HTTPClient request to set the given proxy URL on its client at the given point (see
+//! QoreHttpClientDrainDebug::ProxyPoint: 0: between the proxy URL and the Proxy-Authorization value of its connection
+//! manager, 1: before the credentials that answer a 407 challenge are chosen, 2: right after the request copied the
+//! client's URL and proxy URL, as a completed setProxyURL(), or as a completed clearProxyURL() if the URL is "-", which
+//! is refused at the other points); an empty string disarms; returns the proxy URL that was armed before for the point (qore#9509)
+static QoreValue f_dbg_http_client_set_proxy_url_at(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    QoreStringValueHelper url(get_hard_value_param(params, 0));
+    int64 point = get_param_value(params, 0).getAsBigInt();
+    if (point < 0 || point >= QoreHttpClientDrainDebug::PROXY_POINT_COUNT) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_set_proxy_url_at(): point %lld is not in the "
+            "range 0 - %d", point, QoreHttpClientDrainDebug::PROXY_POINT_COUNT - 1);
+        return QoreValue();
+    }
+    QoreStringValueHelper url(get_hard_value_param(params, 1));
+    if (point != QoreHttpClientDrainDebug::PROXY_POINT_AFTER_SNAPSHOT
+            && !strcmp(url->c_str(), QoreHttpClientDrainDebug::PROXY_CLEAR)) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_set_proxy_url_at(): \"%s\" (clear the proxy URL) "
+            "is accepted only at point %d", QoreHttpClientDrainDebug::PROXY_CLEAR,
+            (int)QoreHttpClientDrainDebug::PROXY_POINT_AFTER_SNAPSHOT);
+        return QoreValue();
+    }
     auto& state = QoreHttpClientDrainDebug::get();
-    AutoLocker al(state.set_url_lock);
-    QoreStringNode* rv = new QoreStringNode(state.set_proxy_after_snapshot);
-    state.set_proxy_after_snapshot = url->c_str();
-    return rv;
+    std::string prev;
+    {
+        AutoLocker al(state.set_proxy_url_lock);
+        prev = state.set_proxy_url_at[point];
+        state.set_proxy_url_at[point] = url->c_str();
+    }
+    return new QoreStringNode(prev);
 }
 
 //! Debug-only: arms (or disarms) the hold of the next request of an HTTPClient after the reservation of its
@@ -56820,7 +56838,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     reports it; qore#8418); \c "client-stream-closed": an HTTP/2 or HTTP/3 client session closed a stream and erased
     its progress record (to be armed only with a release Counter of 0, so that it only reports it; qore#8418);
     \c "acquire-start": a request is about to acquire a connection
-    from its client's connection manager, before the manager's state is checked (qore#7741); \c "stream-end-close": an
+    from its client's connection manager, before the manager's state is checked (qore#7741); \c "conn-mgr": a request
+    of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a request that
+    makes one; qore#9509); \c "stream-end-close": an
     HTTP/1.1, HTTP/2 or HTTP/3 client poll operation queued the end of a streamed response for its reader and is about
     to close the stream's channel (qore#8145); \c "pool-hit-wait": a synchronous acquisition of a connection manager
     took a connection from its pool that has not been ready yet and is about to wait for it, with no lock held (with a
@@ -57043,6 +57063,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientAbortLock);
     } else if (!strcmp(name->c_str(), "quic-client-output")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput);
+    } else if (!strcmp(name->c_str(), "conn-mgr")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgr);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -62339,8 +62361,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_client_set_url_after_snapshot", f_dbg_http_client_set_url_after_snapshot,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
         stringTypeInfo, QORE_PARAM_NO_ARG, "url");
-    qns.addBuiltinVariant("dbg_http_client_set_proxy_after_snapshot", f_dbg_http_client_set_proxy_after_snapshot,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
+    qns.addBuiltinVariant("dbg_http_client_set_proxy_url_at", f_dbg_http_client_set_proxy_url_at,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 2,
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "point",
         stringTypeInfo, QORE_PARAM_NO_ARG, "url");
     qns.addBuiltinVariant("dbg_http_client_hold_after_reserve", f_dbg_http_client_hold_after_reserve,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
