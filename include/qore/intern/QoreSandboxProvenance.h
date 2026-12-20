@@ -145,11 +145,13 @@ private:
     @param lent_state if not nullptr, set to true if the object's state is lent state (qore#7983): its class's code is
     a module's (or spans Programs), and the code that creates it is not restricted from a domain that a host grant
     lends, so that it can hold what that code may use (see qore_object_private::lent_state)
-    @param unmanaged_sandboxed if not nullptr, set to true if nothing is recorded (nullptr is returned) while the code
+    @param unmanaged_sandboxed if not nullptr, set to true if no sandbox manager of the calling code is recorded
+    (nothing is recorded and nullptr is returned, or only the restrictions of the creating code are) while the code
     of a sandboxed %Program (by its flag, see qore_program_is_sandboxed()) is on the thread's stack as the lookups of
     its sandbox walk it, though no sandbox manager governs it (C++ code removed the %Program's manager with
     QoreProgram::setSandboxManager(), for example), else left unchanged; looked up only once a sandbox was ever seen
-    in the process (qore#9328)
+    in the process (qore#9328); for an object that a builtin method creates for its caller, without the receiver's
+    frames and call %Program context, as the managers are looked up (qore#9581)
 
     In a detached call (qore_sandbox_call_detached()), the trusting managers that governed its caller are left out of
     the context that is returned (nullptr if nothing else is recorded); the context of restricted code, and of code

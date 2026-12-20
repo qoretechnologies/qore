@@ -194,6 +194,8 @@ bool sub cancel(int tid) {
             \testDetachedFactory());
         addTestCase("a factory that trusted class code calls in a method of a tenant's object: that tenant owns the new "
             "object", \testWrapperOwner());
+        addTestCase("a factory that sandboxed code that no manager governs calls on a tenant's object: the new object "
+            "is not the host's", \testUnmanagedSandboxedFactory());
         set_return_value(main());
     }
 
@@ -357,8 +359,6 @@ bool sub cancel(int tid) {
         return *hash<SqlMutationDecisionInfo> sub (hash<SqlMutationEventInfo> ev) {};
     }
 
-    #! creates a tenant Program at the enforcement level of tenant isolation, whose sandbox does not restrict the
-    #! network and the file system, so that it can make pools of the mock driver
     #! the record of the frame of the receiver cannot be made: the new object of each factory stays governed by the
     #! sandboxes of the thread, though neither tenant owns it (qore#9040 fu3 B1: its provenance was left with no
     #! sandbox, which no sandbox then governed)
@@ -527,6 +527,104 @@ bool sub cancel(int tid) {
         assertEq(expected, results);
     }
 
+    #! the factories called by the code of a Program that is sandboxed by its flag only (a manager was set for it and
+    #! removed with the C++ API): its code is sandboxed code that no manager governs (qore#9328), so an object that a
+    #! factory makes for it is not the host's, also on a receiver of a tenant, whose frames and call Program context
+    #! are not the calling code's (qore#9581: the manager of the receiver's frames was found, the calling code's
+    #! context then had none, and the new object recorded nothing); trusted code that calls the same factories on the
+    #! same receivers gets the host's objects
+    testUnmanagedSandboxedFactory() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_make_program_flag_only())");
+        }
+        Program a = tenant();
+        hash<auto> o = a.callFunction("own_objects", new Datasource(DsConnStr));
+        Program u(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        u.importClass("FactoryWrapper");
+        u.parse(TenantSource + "
+Mutex sub new_mutex() { return new Mutex(); }
+AbstractDatasource sub new_ds(AbstractDatasource d) { return d.newDatasource(); }
+auto sub call(code c) { return c(); }
+", "flag-only");
+        call_function("dbg_make_program_flag_only", u);
+
+        hash<string, hash<auto>> results;
+        hash<string, hash<auto>> expected;
+        foreach hash<auto> i in (Factories.pairIterator()) {
+            # each factory on the tenant's receivers: by the unmanaged sandboxed code, by trusted code, and by trusted
+            # code that the unmanaged sandboxed code calls
+            hash<auto> r;
+            foreach string caller in ("unmanaged", "host", "host called by unmanaged") {
+                try {
+                    AbstractDatasource n;
+                    switch (caller) {
+                        case "unmanaged": n = u.callFunction("make", i.value, o); break;
+                        case "host": n = factory()(i.value, o); break;
+                        case "host called by unmanaged":
+                            code make = factory();
+                            n = u.callFunction("call", AbstractDatasource sub () {
+                                return make(i.value, o);
+                            });
+                            break;
+                    }
+                    r{caller} = SandboxManager::isGovernedObject(n);
+                } catch (hash<ExceptionInfo> ex) {
+                    r{caller} = ex.err;
+                }
+            }
+            results{i.key} = r;
+            expected{i.key} = i.key == "DatasourceCreatorProof::newPool()"
+                ? {"unmanaged": ProofPoolErr, "host": ProofPoolErr, "host called by unmanaged": ProofPoolErr}
+                : {"unmanaged": True, "host": False, "host called by unmanaged": True};
+        }
+        assertEq(expected, results);
+
+        # the controls: an object of its own, and a factory on a receiver of the host's, which recorded no
+        # provenance (the first lookup finds no manager)
+        assertTrue(SandboxManager::isGovernedObject(u.callFunction("new_mutex")), "an object of its own");
+        assertTrue(SandboxManager::isGovernedObject(u.callFunction("new_ds", new Datasource(DsConnStr))),
+            "a factory on a host receiver");
+        # the factories of a trusted wrapper that it calls in its own Program
+        AbstractDatasource n = u.callFunction("wrapper_make", u.callFunction("new_wrapper"), "newDatasource", o.ds);
+        assertTrue(SandboxManager::isGovernedObject(n), "a factory that a wrapper calls for it");
+
+        # trusted code that calls a factory on a tenant's receiver directly gets the host's object: the receiver's
+        # Program, which the call made its call Program context, is not the calling code's
+        foreach string f in ("newDatasource", "newPool") {
+            AbstractDatasource h = f == "newDatasource" ? o.ds.newDatasource() : o.ds.newPool(1, 1);
+            assertFalse(SandboxManager::isGovernedObject(h), "host: A's ds." + f + "()");
+            h = f == "newDatasource" ? o.pool.newDatasource() : o.pool.newPool(1, 1);
+            assertFalse(SandboxManager::isGovernedObject(h), "host: A's pool." + f + "()");
+        }
+
+        # a lost record of the receiver's frame: every frame counts, so the tenant's sandbox governs it
+        {
+            on_exit call_function("dbg_fail_next_receiver_records", 0);
+            call_function("dbg_fail_next_receiver_records", 100);
+            n = u.callFunction("make", "ds_new_ds", o);
+        }
+        assertTrue(SandboxManager::isGovernedObject(n), "unmanaged, lost record");
+    }
+
+    #! calls a factory of the tenant source by name in the host's Program
+    private static code factory() {
+        return AbstractDatasource sub (string f, hash<auto> o) {
+            switch (f) {
+                case "ds_new_ds": return o.ds.newDatasource();
+                case "ds_new_pool": return o.ds.newPool(1, 1);
+                case "pool_new_ds": return o.pool.newDatasource();
+                case "pool_new_pool": return o.pool.newPool(1, 1);
+                case "snapshot_new_ds": return o.snapshot.newDatasource();
+                case "proof_new_ds_string": return o.proof.newDatasource(DsConnStr);
+                case "proof_new_ds_hash": return o.proof.newDatasource(parse_datasource(DsConnStr));
+                case "proof_new_pool": return o.proof.newPool(parse_datasource(PoolConnStr));
+                case "proof_new_snapshot_string": return o.proof.newSnapshot(DsConnStr).newDatasource();
+                case "proof_new_snapshot_hash": return o.proof.newSnapshot(parse_datasource(DsConnStr)).newDatasource();
+            }
+            throw "UNKNOWN-FACTORY", f;
+        };
+    }
+
     #! a tenant whose sandbox trusts it (allows uncontrolled APIs), which may call SandboxManager::callDetached()
     private static Program trustingTenant() {
         SandboxManager sm();
@@ -541,6 +639,8 @@ bool sub cancel(int tid) {
         return p;
     }
 
+    #! creates a tenant Program at the enforcement level of tenant isolation, whose sandbox does not restrict the
+    #! network and the file system, so that it can make pools of the mock driver
     private static Program tenant() {
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
