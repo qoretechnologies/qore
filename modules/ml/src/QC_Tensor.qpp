@@ -692,6 +692,11 @@ qclass Tensor [arg=QoreTensor* tensor; ns=Qore::ML; flags=final];
     buffer writes immediately; set \c zero_copy when avoiding the construction
     copy matters and normal buffer copy-on-write isolation is acceptable.
 
+    Code that is restricted (sandboxed, or acting for sandboxed code) keeps the source buffer only when nothing else
+    can reach it (ex: the buffer is a temporary created in the call); a buffer that a variable, a container, a shared
+    object, a ColumnarResult, a DataFrame or another Tensor also holds is copied, so the Tensor never writes into
+    storage that another principal holds (ex: an ONNX output bound to it).  Unrestricted code always keeps the buffer.
+
     @throw ML-TENSOR-ERROR if the source contains null values or unsupported data
     @throw ML-TENSOR-SHAPE-ERROR if the shape is invalid or does not match the
     source element count
@@ -719,6 +724,8 @@ Tensor::copy() {
     @param zero_copy when True, keep a shared reference to \a data instead of
         copying its storage; later writes to ordinary Qore-owned buffers still
         detach through buffer copy-on-write
+        (restricted code gets a private copy unless nothing else holds the buffer; see
+        @ref Qore::ML::Tensor::constructor())
     @return a Tensor wrapping the buffer data with the given shape
 */
 static Tensor Tensor::fromBuffer(auto data, list<int> shape, bool zero_copy = False) [flags=RET_VALUE_ONLY,NAMED_ARGS] {

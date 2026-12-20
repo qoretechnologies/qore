@@ -1467,6 +1467,17 @@ bool QoreBufferNode::hasSharedOwner() const {
     return false;
 }
 
+bool QoreBufferNode::isHeldOnlyByCaller() const {
+    if (hasExternalStorage() || hasExternalDeviceStorage()) {
+        return false;
+    }
+    if (reference_count() != 1) {
+        return false;
+    }
+    // a view holds a reference to its root, and so does every other view of it
+    return !view_parent || view_parent->reference_count() == 1;
+}
+
 void qore_buffer_node_private::normalizeDecimalMetadataImpl(QoreBufferNode* b) {
 
     if (b->element_type != QoreBufferElementType::Decimal128) {
@@ -2393,7 +2404,9 @@ QoreBufferNode* qore_buffer_node_private::copyImpl(QoreBufferNode* b, bool n_nul
         }
     } else if (b->length) {
         size_t element_size = qore_buffer_element_storage_size(b->element_type);
-        memcpy(rv->data_buffer.data(), static_cast<const uint8_t*>(b->getRawData()), b->length * element_size);
+        // the const getRawData() reads external storage (Arrow); the non-const form gives nullptr for it
+        memcpy(rv->data_buffer.data(), static_cast<const uint8_t*>(static_cast<const QoreBufferNode*>(b)->getRawData()),
+            b->length * element_size);
     }
 
     if (n_nullable_elements && b->element_type != QoreBufferElementType::String) {

@@ -712,6 +712,19 @@ public:
     //! is shared (qore#9576)
     DLLEXPORT bool hasSharedOwner() const;
 
+    //! Returns true if nothing but the caller's own reference can reach this buffer's storage (qore#9576)
+    /** True when this node is referenced exactly once (by the caller, ex: a temporary that a call argument holds) and,
+        for a view, its storage root is referenced only by this view: no variable, container, shared object or other
+        view holds it or can hand out a reference to it.  A caller that needs to write into a buffer in place, or to
+        keep it as its own storage, without a copy, must not do so with code that must not write into storage that
+        another principal holds unless this returns true; it gives false for a buffer with external or device
+        storage, which the caller cannot show to be its own.
+
+        @note the answer is only meaningful while the caller holds the only reference it counted: the reference count
+        is read without a lock, so a node that is reachable from another thread can change between the call and the use
+    */
+    DLLEXPORT bool isHeldOnlyByCaller() const;
+
 protected:
     //! @copydoc AbstractQoreNode::~AbstractQoreNode()
     DLLEXPORT virtual ~QoreBufferNode();

@@ -1276,6 +1276,23 @@ std::shared_ptr<ColumnData> buildColumnDataAuto(const QoreListNode* values,
     return col;
 }
 
+// a column that keeps a buffer is written in place (the in-place mutators of a DataFrame, an ONNX output bound to a
+// Tensor over its storage), so a caller that must not write into storage that another principal holds keeps a buffer it
+// was given only when nothing but its own reference can reach it (a temporary); a buffer that a variable, a container,
+// a shared object, a ColumnarResult, a DataFrame or another view holds is copied instead (qore#9576)
+int privateColumnBuffer(const QoreBufferNode*& values, ReferenceHolder<QoreBufferNode>& holder, bool held_by_source,
+        ExceptionSink* xsink) {
+    if (!values || qore_caller_creates_shared_objects() || (!held_by_source && values->isHeldOnlyByCaller())) {
+        return 0;
+    }
+    holder = values->copy(xsink);
+    if (*xsink) {
+        return -1;
+    }
+    values = *holder;
+    return 0;
+}
+
 std::shared_ptr<ColumnData> buildColumnDataFromBuffer(const QoreBufferNode* values,
         ExceptionSink* xsink) {
     if (!values) {
@@ -1284,7 +1301,6 @@ std::shared_ptr<ColumnData> buildColumnDataFromBuffer(const QoreBufferNode* valu
     if (values->ensureHostStorage(xsink)) {
         return nullptr;
     }
-
     auto col = std::make_shared<ColumnData>();
     int64_t n = values ? (int64_t)values->size() : 0;
     col->n_rows = n;
@@ -1557,7 +1573,6 @@ std::shared_ptr<ColumnData> buildColumnDataFromTemporalBuffer(const QoreBufferNo
     if (values->ensureHostStorage(xsink)) {
         return nullptr;
     }
-
     auto col = std::make_shared<ColumnData>();
     int64_t n = static_cast<int64_t>(values->size());
     col->type = ColumnType::DATE;

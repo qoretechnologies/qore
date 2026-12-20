@@ -574,6 +574,13 @@ QoreTensor* QoreTensor::fromValue(QoreValue data, const QoreListNode* shape_arg,
                 (int64)count, source->size());
             return nullptr;
         }
+        // a Tensor that keeps the buffer is written in place (its mutators, an ONNX output bound to it), so code that
+        // must not write into storage that another principal holds gets a Tensor over the buffer only when nothing
+        // but its own reference can reach it (a temporary); a buffer that a variable, a container, a shared object, a
+        // ColumnarResult, a DataFrame or another view holds is copied instead (qore#9576)
+        if (zero_copy && !qore_caller_creates_shared_objects() && !source->isHeldOnlyByCaller()) {
+            zero_copy = false;
+        }
         if (zero_copy) {
             return new QoreTensor(source, std::move(shape));
         }

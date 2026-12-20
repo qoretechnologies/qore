@@ -570,7 +570,11 @@ DataFrame::constructor(list<auto> records) {
 
 //! Creates a DataFrame from a hash of column lists
 /** @param columns a hash where keys are column names and values are lists
-    of column values; all lists must have the same length
+    of column values or dense \c buffer<T> columns; all columns must have the same length
+
+    Restricted code (sandboxed, or acting for sandboxed code) keeps a \c buffer<T> column without a copy only when
+    nothing else can reach the buffer (ex: it is created in the call); a buffer that a variable, a container or
+    another object also holds is copied, so the DataFrame never writes into storage that another principal holds.
 
     @throw DATAFRAME-ERROR if column lengths are inconsistent
 */
@@ -1245,7 +1249,8 @@ auto DataFrame::toColumnarResult() [flags=RET_VALUE_ONLY] {
 /** This method preserves dense \c buffer<T> columns stored in native
     ColumnarResult objects, so SQL-to-DataFrame flows can avoid materializing
     primitive and string columns as lists. ColumnarResult-compatible objects are still
-    accepted through their \c toColumnHash() method.
+    accepted through their \c toColumnHash() method.  Restricted code (sandboxed, or acting for sandboxed code) gets a
+    copy of every \c buffer<T> column, as the ColumnarResult holds the buffers.
 
     @param result a \c Qore::SQL::ColumnarResult object
     @return a new DataFrame

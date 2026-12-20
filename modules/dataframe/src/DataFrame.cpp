@@ -1003,6 +1003,11 @@ QoreDataFrame* QoreDataFrame::fromColumns(const QoreHashNode* columns,
 
         Column col;
         col.name = hi.getKey();
+        ReferenceHolder<QoreBufferNode> private_buffer(xsink);
+        if (!values && privateColumnBuffer(buffer, private_buffer, !columns->is_unique(), xsink)) {
+            delete df;
+            return nullptr;
+        }
         col.data = values
             ? buildColumnDataAuto(values, xsink)
             : buildColumnDataFromBuffer(buffer, xsink);
@@ -1050,16 +1055,22 @@ QoreDataFrame* QoreDataFrame::fromColumnarResult(const QoreColumnarResult* resul
                     ? buildColumnData(values, ColumnType::AUTO, xsink) : buildColumnData(values, type, xsink);
                 break;
             }
-            case NT_BUFFER:
+            case NT_BUFFER: {
+                const QoreBufferNode* src_buffer = src->data.get<const QoreBufferNode>();
+                ReferenceHolder<QoreBufferNode> private_buffer(xsink);
+                if (privateColumnBuffer(src_buffer, private_buffer, true, xsink)) {
+                    break;
+                }
                 if ((src->schema.kind == QoreColumnarTypeKind::Date
                             || src->schema.kind == QoreColumnarTypeKind::Timestamp
                             || src->schema.kind == QoreColumnarTypeKind::Duration)
-                        && src->data.get<const QoreBufferNode>()->getElementType() == QoreBufferElementType::Int64) {
-                    col.data = buildColumnDataFromTemporalBuffer(src->data.get<const QoreBufferNode>(), xsink);
+                        && src_buffer->getElementType() == QoreBufferElementType::Int64) {
+                    col.data = buildColumnDataFromTemporalBuffer(src_buffer, xsink);
                 } else {
-                    col.data = buildColumnDataFromBuffer(src->data.get<const QoreBufferNode>(), xsink);
+                    col.data = buildColumnDataFromBuffer(src_buffer, xsink);
                 }
                 break;
+            }
             default:
                 xsink->raiseException("DATAFRAME-ERROR",
                     "ColumnarResult column '%s' has unsupported storage type '%s'; expected list or buffer",
