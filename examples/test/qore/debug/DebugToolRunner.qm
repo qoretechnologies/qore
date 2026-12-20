@@ -51,6 +51,12 @@ public class DebugToolChild {
         #! bounded wait time after sending SIGUSR1 on timeout so a stack-dump handler can flush output
         const DumpSignalWaitTimeout = 2s;
 
+        #! the default time budget of the runs of the debugger that dumps native stacks on a timeout (all together)
+        const NativeStackTimeout = 20s;
+
+        #! the most processes (the tool and its descendants) of which the native stacks are dumped on a timeout
+        const MaxNativeStackPids = 16;
+
         #! the command
         Process p;
     }
@@ -62,6 +68,13 @@ public class DebugToolChild {
         string label;
         #! True once the tool reported that SIGUSR1 dumps its state without ending it (see declareDumpHandler())
         bool dump_handler;
+        #! the debugger that dumps the native stacks of the tool and its descendants on a timeout (see
+        #! setNativeStackDumper())
+        string stack_dumper = "gdb";
+        #! the time budget of all the runs of the native stack dumper
+        timeout stack_dumper_timeout = NativeStackTimeout;
+        #! the directory in which the debugger's output is kept (the temporary directory of the process if not set)
+        *string stack_dumper_tmp;
     }
 
     #! Formats a sanitized tool label from \a command and \a args without exposing flags or sensitive arguments
@@ -102,6 +115,125 @@ public class DebugToolChild {
     */
     declareDumpHandler() {
         dump_handler = True;
+    }
+
+    #! Sets the debugger that dumps the native thread stacks of the tool on a timeout (default: \c gdb)
+    /** A tool that hangs inside a lock, as one whose threads all wait in \c futex(), shows nothing in a dump of its
+        Qore call stacks; waitBounded() runs this debugger, as \c gdb -batch -nx -p \<pid> -ex "thread apply all bt 30",
+        for the tool and each of its descendants (at most MaxNativeStackPids) before it ends them, and adds what it
+        printed to the timeout error (qore#8752).  What a debugger printed counts as stacks only if it has frame lines
+        (\c #0 ...).  A debugger that is not found, that cannot attach (ptrace denied by the kernel's
+        \c ptrace_scope or by a container, which gdb reports with exit code 0 and a diagnostic only), that fails or
+        that does not finish is reported after the timeout, under "native stack capture failed:", with the reason
+        and what the debugger printed; the timeout is always raised and told first, and a debugger that does not
+        finish is ended with its process tree.  The runs of all the processes, with the listing of the descendants,
+        share the time budget \a limit, so that the capture cannot take the time of the watchdog of the test.
+
+        @param command the debugger command
+        @param limit the time budget of all the runs of the debugger together
+        @param tmp_path the directory in which the output of the debugger is kept; a directory that cannot be used
+        is a failure of the capture that is reported after the timeout (the temporary directory of the process if not
+        given)
+    */
+    setNativeStackDumper(string command, timeout limit = NativeStackTimeout, *string tmp_path) {
+        stack_dumper = command;
+        stack_dumper_timeout = limit;
+        stack_dumper_tmp = tmp_path;
+    }
+
+    #! Returns the native thread stacks of \a pid and its descendants as the debugger \a command prints them, and the
+    #! reasons why the debugger gave none for the others
+    /** Never raises an error.  The hash has the keys \c stacks (the stacks of the processes for which the debugger
+        printed frame lines, one section for each) and \c failures (a line for each process of which the capture
+        failed, with the reason: the debugger could not be run, exited with a code and printed what it did, as
+        gdb does when ptrace is denied, printed no frame line, did not finish, or the budget was used up), both
+        empty strings if there is nothing to tell.  A failed capture is never taken for stacks.  A process that
+        ended meanwhile is skipped; the stacks read are at most 64 KiB per process and the processes are at most
+        MaxNativeStackPids.
+
+        @param pid the PID of the tool
+        @param command the debugger command, started as \c command -batch -nx -p \<pid> -ex "thread apply all bt 30"
+        @param limit the time budget of the listing of the descendants and all the runs of the debugger together
+        @param tmp_path the directory in which the output of the debugger is kept (the temporary directory of the
+        process if not given)
+    */
+    static hash<string, string> dumpNativeStacks(int pid, string command, timeout limit = NativeStackTimeout,
+            *string tmp_path) {
+        hash<string, string> rv = {"stacks": "", "failures": ""};
+        try {
+            # the budget is measured on the monotonic clock
+            int deadline = clock_get_monotonic_us() + limit * 1000;
+            list<int> pids = (pid,);
+            try {
+                # the descendants, level by level; the list grows while it is walked
+                for (int i = 0; i < pids.size() && pids.size() < MaxNativeStackPids
+                        && clock_get_monotonic_us() < deadline; ++i) {
+                    pids += Process::getChildPids(pids[i]);
+                }
+            } catch () {
+                # a process that ended meanwhile has no children to list
+            }
+            if (pids.size() > MaxNativeStackPids) {
+                splice pids, MaxNativeStackPids;
+            }
+            foreach int dump_pid in (pids) {
+                # what is left of the budget is the time limit of this run
+                timeout remaining = (deadline - clock_get_monotonic_us()) / 1000;
+                if (remaining <= 0) {
+                    rv.failures += sprintf("pid %d: the time budget of %d ms is used up\n", dump_pid, limit);
+                    continue;
+                }
+                try {
+                    TmpDir tmp("qore-native-stacks-", NOTHING, tmp_path);
+                    string path = tmp.path + "/output";
+                    File input();
+                    input.open2("/dev/null", O_RDONLY);
+                    File output();
+                    output.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+                    Process dumper(command, ("-batch", "-nx", "-p", dump_pid.toString(), "-ex",
+                        "thread apply all bt 30"), {"stdin": input, "stdout": output, "stderr": output});
+                    on_exit if (dumper.running()) {
+                        try {
+                            dumper.terminateTree();
+                            dumper.wait(5s);
+                        } catch () {
+                            # ignore if the debugger ended meanwhile
+                        }
+                    }
+                    bool finished = dumper.wait(remaining);
+                    # the output is read up to the limit only
+                    File result();
+                    result.open2(path, O_RDONLY);
+                    string text = result.read(65536) ?? "";
+                    if (!finished) {
+                        rv.failures += sprintf("pid %d: the debugger did not finish within the time budget; it "
+                            "printed: %s\n", dump_pid, DebugToolChild::excerpt(text));
+                    } else if (dumper.exitCode() != 0) {
+                        rv.failures += sprintf("pid %d: the debugger exited with code %d: %s\n", dump_pid,
+                            dumper.exitCode(), DebugToolChild::excerpt(text));
+                    } else if (text =~ /^#[0-9]+ /m) {
+                        # a debugger that could not attach exits with 0 and a diagnostic: only frame lines are stacks
+                        rv.stacks += sprintf("--- native stacks of pid %d ---\n%s\n", dump_pid, text);
+                    } else {
+                        rv.failures += sprintf("pid %d: the debugger printed no stack frame (it could not attach?): "
+                            "%s\n", dump_pid, DebugToolChild::excerpt(text));
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    # the debugger was not found or could not be run, or no temporary file could be made
+                    rv.failures += sprintf("pid %d: the debugger could not be run: %s: %s\n", dump_pid, ex.err,
+                        DebugToolChild::excerpt(ex.desc));
+                }
+            }
+        } catch () {
+            # the capture is optional: whatever happens to it, the timeout is reported
+        }
+        return rv;
+    }
+
+    #! Returns at most 500 characters of \a text, for the report of a capture that failed
+    static private string excerpt(string text) {
+        text = trim(text);
+        return text.size() > 500 ? text.substr(0, 500) + "..." : text;
     }
 
     #! Starts a command as a child that ends when the test's process ends
@@ -174,6 +306,16 @@ public class DebugToolChild {
         }
         int pid = p.id();
         string tool = label_override ?? label;
+        # the native stacks show a hang that the Qore call stacks do not, as one inside a lock; they are taken first,
+        # as a tool without a SIGUSR1 handler ends on that signal (qore#8752)
+        hash<string, string> native = {"stacks": "", "failures": ""};
+        try {
+            if (p.running()) {
+                native = DebugToolChild::dumpNativeStacks(pid, stack_dumper, stack_dumper_timeout, stack_dumper_tmp);
+            }
+        } catch () {
+            # the stacks are optional: the timeout is raised whatever happens to them
+        }
         if (p.running() && DebugToolChild::canSendDumpSignal(pid, dump_handler)) {
             try {
                 p.sendSignal(SIGUSR1);
@@ -219,6 +361,13 @@ public class DebugToolChild {
             msg += sprintf(" (cleanup failed: %s)", cleanup_err);
         }
         msg += sprintf("; output:\n%s", out);
+        # the timeout comes first: what the capture found, or why it found nothing, is secondary
+        if (native.stacks) {
+            msg += sprintf("\nnative stacks:\n%s", native.stacks);
+        }
+        if (native.failures) {
+            msg += sprintf("\nnative stack capture failed:\n%s", native.failures);
+        }
         throw "DEBUG-TOOL-RUNNER-TIMEOUT", msg;
     }
 

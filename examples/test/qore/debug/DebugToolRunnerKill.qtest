@@ -32,6 +32,7 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
         string qore_exe = DebugToolRunnerKillTest::getQoreExecutable();
         string helper = normalize_dir(get_script_dir() + "/DebugToolRunnerKillHelper.q");
         string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+        int fifo_count = 0;
     }
 
     constructor() : Test("DebugToolRunnerKill", "1.0", \ARGV) {
@@ -47,6 +48,12 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
             \timeoutAndCleanupTest());
         addTestCase("end() wait expiry escalates, throws on failure, and propagates cleanup errors",
             \endExpiryAndCleanupErrorTest());
+        addTestCase("a timeout adds the native stacks that the debugger gives and is raised unchanged without them",
+            \nativeStacksTest());
+        addTestCase("the native stacks need frames, share a budget and survive a failure to make a file",
+            \nativeStacksBudgetTest());
+        addTestCase("the native stacks of a deep process tree are bounded", \nativeStacksTreeTest());
+        addTestCase("a timeout of a deadlocked tool shows its native stacks", \deadlockNativeStacksTest());
         set_return_value(main());
     }
 
@@ -77,6 +84,22 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
     }
 
     timeoutAndCleanupTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    nativeStacksTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    nativeStacksBudgetTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    nativeStacksTreeTest() {
+        testSkip("no process module 2.2 or later");
+    }
+
+    deadlockNativeStacksTest() {
         testSkip("no process module 2.2 or later");
     }
 
@@ -200,6 +223,192 @@ public class DebugToolRunnerKillTest inherits QUnit::Test {
     # Tests run() and direct DebugToolChild::waitBounded() with deterministic FIFO readiness synchronization (no
     # startup-time assumptions), SIGUSR1 stack dump, grandchild cleanup on both run() and direct waitBounded() paths,
     # and argv sanitization (qore#8752)
+    #! runs the helper \a point under run() with the debugger \a dumper; returns the error of the timeout
+    private hash<ExceptionInfo> runTimeout(string dir, string point, *string dumper, *timeout limit,
+            timeout wait_timeout = 1s, *string dumper_tmp) {
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        hash<string, string> env = {
+            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+        };
+        # a FIFO of its own for each run
+        string fifo = sprintf("%s/ready-%s-%d", dir, point, ++fifo_count);
+        assertEq(0, system(sprintf("mkfifo %y", fifo)));
+        ReadySyncRunner runner(fifo, dumper, limit, dumper_tmp);
+        on_exit runner.stopAll();
+        try {
+            runner.run(dir, env, (qore_exe, helper, point, fifo), NOTHING, wait_timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", sprintf("run() of %y did not time out", point);
+    }
+
+    #! writes an executable debugger stand-in script to \a path
+    private writeDumper(string path, string body) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0700);
+        f.write("#!/bin/sh\n" + body + "\n");
+        f.close();
+    }
+
+    nativeStacksTest() {
+        TmpDir tmp("qore-dtr-native-");
+
+        # 1. the debugger gives stacks: they are in the error, for the tool, run as the documented command line
+        string ok = tmp.path + "/dumper-ok";
+        writeDumper(ok, "echo \"#0  0x0000 in fake-stack-of $*\"");
+        hash<ExceptionInfo> ex = runTimeout(tmp.path, "hang-silent", ok);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertRegex("native stacks:", ex.desc);
+        *list<*string> pm = (ex.desc =~ x/pid ([0-9]+)/);
+        assertTrue(exists pm && pm[0].toInt() > 0, "timeout error includes child pid");
+        assertRegex("#0  0x0000 in fake-stack-of -batch -nx -p " + pm[0] + " -ex thread apply all bt 30", ex.desc);
+        assertFalse(Process::checkPid(pm[0].toInt()), "the tool was ended");
+
+        # 2. the debugger runs for the tool and for each descendant
+        ex = runTimeout(tmp.path, "hang-tree", ok);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        *list<*string> gm = (ex.desc =~ x/grandchild-pid ([0-9]+)/);
+        assertTrue(exists gm && gm[0].toInt() > 0, sprintf("worker started before timeout; desc: %y", ex.desc));
+        assertRegex("fake-stack-of -batch -nx -p " + gm[0] + " ", ex.desc, "the descendant's stacks are dumped");
+
+        # 3. ptrace denied (the kernel's ptrace_scope, a container): the debugger fails, and the timeout is raised as
+        # without the native stacks
+        string denied = tmp.path + "/dumper-denied";
+        writeDumper(denied, "echo \"ptrace: Operation not permitted.\"; exit 1");
+        ex = runTimeout(tmp.path, "hang-silent", denied);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertFalse(ex.desc =~ /native stacks:/, "no native stacks of a failed debugger");
+        assertRegex("native stack capture failed:", ex.desc, "the failure is told");
+        assertRegex("the debugger exited with code 1: ptrace: Operation not permitted", ex.desc,
+            "with what the debugger said");
+        assertRegex("timed out after", ex.desc);
+        assertTrue(ex.desc.find("timed out after") < ex.desc.find("native stack capture failed:"),
+            "the timeout is told first");
+
+        # 4. no debugger: the same
+        ex = runTimeout(tmp.path, "hang-silent", tmp.path + "/no-such-debugger");
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertFalse(ex.desc =~ /native stacks:/);
+        assertRegex("the debugger could not be run", ex.desc);
+
+        # 5. a debugger that does not finish is ended with its process tree after its time limit, and the timeout is
+        # raised without the stacks; the script writes its PID before it waits
+        string hung = tmp.path + "/dumper-hung";
+        string pidfile = tmp.path + "/dumper-pid";
+        writeDumper(hung, sprintf("echo $$ > %s; exec sleep 1000000", pidfile));
+        date start = now_us();
+        ex = runTimeout(tmp.path, "hang-silent", hung, 500ms);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertFalse(ex.desc =~ /native stacks:/);
+        assertRegex("the debugger did not finish within the time budget", ex.desc);
+        assertTrue(now_us() - start < 60s, "the wait for the debugger is bounded");
+        int dumper_pid = trim(ReadOnlyFile::readTextFile(pidfile)).toInt();
+        assertTrue(dumper_pid > 0);
+        assertFalse(Process::checkPid(dumper_pid), "the debugger that did not finish was ended");
+
+        # 6. the dump is also bounded in size
+        string big = tmp.path + "/dumper-big";
+        writeDumper(big, "echo '#0  0x0000 in big'; head -c 200000 /dev/zero | tr '\\0' x");
+        ex = runTimeout(tmp.path, "hang-silent", big);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertRegex("#0  0x0000 in big", ex.desc, "the stacks are there, cut");
+        assertTrue(ex.desc.size() < 100000, sprintf("the native stacks are bounded: %d", ex.desc.size()));
+    }
+
+    nativeStacksBudgetTest() {
+        TmpDir tmp("qore-dtr-budget-");
+
+        # 7. a debugger that cannot attach and says so with exit code 0 (gdb 17 does, for a tool that is not
+        # dumpable): its output has no frame, so there are no native stacks, and no heading without them
+        string diag = tmp.path + "/dumper-diag";
+        writeDumper(diag, "echo \"ptrace: Operation not permitted.\"; echo \"No stack.\"; exit 0");
+        hash<ExceptionInfo> ex = runTimeout(tmp.path, "hang-silent", diag);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertFalse(ex.desc =~ /native stacks:/, "a zero exit with a diagnostic only is no native stacks");
+        assertRegex("the debugger printed no stack frame \\(it could not attach\\?\\): ptrace: Operation not permitted",
+            ex.desc, "it is told as the failure that it is, with the diagnostic");
+
+        # 8. the runs for the tool and a descendant share one budget: the first run, which does not finish, takes it
+        # all, so the run for the worker is not started (each run writes its PID before it waits)
+        string hung = tmp.path + "/dumper-budget";
+        string pids = tmp.path + "/dumper-pids";
+        writeDumper(hung, sprintf("echo $$ >> %s; exec sleep 1000000", pids));
+        date start = now_us();
+        ex = runTimeout(tmp.path, "hang-tree", hung, 1s);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        assertFalse(ex.desc =~ /native stacks:/);
+        assertRegex("the time budget of 1000 ms is used up", ex.desc, "the run for the worker is told as not made");
+        assertTrue(now_us() - start < 60s, "the capture is bounded");
+        list<string> runs = ReadOnlyFile::readTextFile(pids).split("\n");
+        runs = (select runs, strlen($1));
+        assertEq(1, runs.size(), "one run of the debugger used the budget: " + runs.join(","));
+        assertFalse(Process::checkPid(runs[0].toInt()), "the debugger that did not finish was ended");
+
+        # 9. no temporary file can be made: the timeout is raised as without the stacks, not a TMP-ERROR
+        string ok = tmp.path + "/dumper-ok";
+        writeDumper(ok, "echo \"#0  0x0000 in fake\"");
+        # the directory for the debugger's output does not exist
+        ex = runTimeout(tmp.path, "hang-silent", ok, NOTHING, 1s, tmp.path + "/missing-directory");
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err, "no DIR-WRITE-ERROR: " + ex.desc);
+        assertFalse(ex.desc =~ /native stacks:/);
+        assertRegex("native stack capture failed:\npid [0-9]+: the debugger could not be run: ", ex.desc,
+            "the failure to make the file is secondary and told");
+        assertTrue(ex.desc.find("timed out after") < ex.desc.find("native stack capture failed:"),
+            "the timeout is told first");
+    }
+
+    nativeStacksTreeTest() {
+        TmpDir tmp("qore-dtr-tree-");
+        # a tool with a deep tree of processes: no more than MaxNativeStackPids are dumped, in one budget
+        string script = tmp.path + "/tree.sh";
+        string fifo = tmp.path + "/ready";
+        assertEq(0, system(sprintf("mkfifo %y", fifo)));
+        # the deepest process writes to the FIFO when the whole tree exists
+        writeDumper(script, "n=$1; if [ $n -gt 0 ]; then \"$0\" $((n - 1)) \"$2\" & wait; else echo ready > \"$2\"; "
+            "exec sleep 1000000; fi");
+        string runs = tmp.path + "/runs";
+        string dumper = tmp.path + "/dumper";
+        writeDumper(dumper, sprintf("echo x >> %s; echo \"#0  0x0000 in frame\"", runs));
+        Process tree(script, ("40", fifo));
+        on_exit {
+            try {
+                tree.terminateTree();
+                tree.wait(5s);
+            } catch () {
+                # ended meanwhile
+            }
+        }
+        {
+            File rf();
+            rf.open2(fifo, O_RDONLY);
+            assertEq("ready", trim(rf.readLine()), "the tree is built");
+        }
+        date start = now_us();
+        hash<string, string> r = DebugToolChild::dumpNativeStacks(tree.id(), dumper, 20s);
+        assertTrue(now_us() - start < 20s, "the capture is within the budget");
+        int count = (select ReadOnlyFile::readTextFile(runs).split("\n"), strlen($1)).size();
+        assertEq(DebugToolChild::MaxNativeStackPids, count, "the debugger runs for the bounded number of processes");
+        assertEq(count, (select r.stacks.split("--- native stacks of pid"), strlen($1)).size(), "each of them has stacks");
+        assertEq("", r.failures);
+    }
+
+    deadlockNativeStacksTest() {
+        # the real debugger on a deadlock in which every thread waits in a lock: skipped where gdb is not found or
+        # cannot attach (ptrace_scope, a container); the cases of nativeStacksTest() check the rest with a stand-in
+        TmpDir tmp("qore-dtr-deadlock-");
+        hash<ExceptionInfo> ex = runTimeout(tmp.path, "deadlock", "gdb", 20s, 3s);
+        assertEq("DEBUG-TOOL-RUNNER-TIMEOUT", ex.err);
+        if (!(ex.desc =~ /native stacks:/)) {
+            testSkip("gdb is not found or cannot attach to the tool");
+        }
+        assertRegex("\n#[0-9]+ ", ex.desc, "the native stacks have frames");
+        # a lock name that gdb cannot resolve (stripped symbols) shows as ?? ()
+        assertRegex("(futex|lll_lock|mutex_lock|__lll_lock_wait|\\?\\? \\()", ex.desc,
+            "the native stacks show the threads that wait in a lock");
+        assertRegex("helper-deadlock-stack-dump|ready", ex.desc);
+    }
+
     timeoutAndCleanupTest() {
         TmpDir tmp("qore-dtr-timeout-");
         *string module_dir = ENV.QORE_MODULE_DIR;
@@ -453,15 +662,27 @@ class FailingChild inherits DebugToolChild {
 class ReadySyncRunner inherits DebugToolRunner {
     private {
         string ready_fifo;
+        # a debugger that is not found, so that a test that does not test the native stacks does not run gdb
+        string dumper = "/nonexistent/native-stack-dumper";
+        timeout dumper_limit = DebugToolChild::NativeStackTimeout;
+        *string dumper_tmp;
     }
 
-    constructor(string fifo) {
+    constructor(string fifo, *string dumper_command, *timeout limit, *string dumper_tmp_path) {
+        dumper_tmp = dumper_tmp_path;
         ready_fifo = fifo;
+        if (dumper_command) {
+            dumper = dumper_command;
+        }
+        if (exists limit) {
+            dumper_limit = limit;
+        }
     }
 
     private DebugToolChild newChild(string command, list<string> args, string dir, hash<string, string> env,
             *hash<auto> opts) {
         DebugToolChild child = DebugToolRunner::newChild(command, args, dir, env, opts);
+        child.setNativeStackDumper(dumper, dumper_limit, dumper_tmp);
         File rf();
         rf.open2(ready_fifo, O_RDONLY);
         *string line = rf.readLine(False);
