@@ -338,8 +338,16 @@ list<string> types = http_split_list(accept);
     @ref restclientintro "RestClient" with an OAuth2 token) can authenticate to its own server.  Once a listener or a
     handler is added to the server by other code, or with a handler of another class, the server withholds the field
     as described above for good; so does a server that trusted code created, and the handler of the request with an
-    authenticator of trusted code.  Only the dispatch of the server itself gives a handler the field this way: a host
-    that dispatches requests itself opts its handlers in with setRequestCredentialHeaders().
+    authenticator of trusted code.  The handler and the authenticator count only if their classes are declared by
+    that %Program: an object of a class of a module (such as a ready-made handler of a module, or a
+    @ref HttpServer::PermissiveAuthenticator "PermissiveAuthenticator" that the %Program creates as it is) is not the
+    %Program's own, so a server with such a handler withholds the field from all its handlers, and a handler with such
+    an authenticator does not get it; a %Program that wants the field declares a subclass of the module's class.
+    The server's dispatch (also of a request that a handler answers inline) gives a handler the field this way; a host
+    that dispatches requests itself opts its handlers in with setRequestCredentialHeaders(), or gives the request the
+    \c own_credentials key when it starts the request with the capability of its dispatch (the \c beginRequest()
+    method of the capability that
+    @ref HttpServer::AbstractHttpRequestHandler::claimHostDispatch() "claimHostDispatch()" returns).
 
     The trusted code of the hierarchy of a request handler gets the raw request of the request that it serves with
     @ref HttpServer::AbstractHttpRequestHandler::getRawRequest() "getRawRequest()", and a handler that dispatches
@@ -4689,9 +4697,18 @@ class HttpServerDispatchCapability {
         @param handler the handler that the request is dispatched to
         @param request the request's target: \c id: the ID of the request (the \c id key of its context), \c raw_path:
         the raw request target as received, \c mask_path: the code that makes the masked path of a raw target as the
-        dispatch makes \c masked_path (<tt>string sub (string raw_target)</tt>)
+        dispatch makes \c masked_path (<tt>string sub (string raw_target)</tt>), and \c own_credentials:
+        @ref True if the handler gets the \c Authorization field of its request by default (see
+        @ref httpserverutil_own_program_credentials; the scope keeps it only for a handler without an authenticator or
+        with one of a class of the handler's %Program)
 
         @return an object with the method \c endRequest(), which is of a class that is not public
+
+        @note \c own_credentials is taken from every holder of a capability: the HTTP server passes it for a handler
+        of the restricted %Program that owns the whole server, and the trusted code of a host that dispatches requests
+        with a capability of its own (claimHostDispatch()) can pass it for its handlers as well, as an alternative to
+        AbstractHttpRequestHandler::setRequestCredentialHeaders() for one request; restricted code cannot hold a host
+        capability, and a sandboxed caller of a host capability is refused
     */
     object beginRequest(AbstractHttpRequestHandler handler, *hash<auto> request) {
         # a host's capability that trusted code exposes by mistake gives sandboxed code no scope
