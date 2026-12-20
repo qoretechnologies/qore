@@ -123,10 +123,10 @@ string sub program_load_module() {
         addTestCase("a registration of another thread accepts what a store that ended before its mark stored",
             \storeOtherThreadHostValueTest());
         addTestCase("a store into a registered object is refused before it is made", \storeAfterMarkRefusedTest());
-        addTestCase("a store of the host into a registered object waits for the store of another thread in a value",
+        addTestCase("a store of the host into a registered object waits for an import of another thread in a value",
             \storeIntoRegisteredWaitsTest());
-        addTestCase("a governed registration waits for the store of another thread before it marks",
-            \governedRegistrationWaitsTest());
+        addTestCase("a governed registration refuses a lent Program before it marks anything",
+            \governedRegistrationRefusedTest());
         addTestCase("a registration of another thread fails when tenant code imports into the Program meanwhile",
             \attachImportRaceTest());
         addTestCase("a registration of another thread fails when tenant code loads a module into the Program meanwhile",
@@ -276,7 +276,7 @@ string sub program_load_module() {
         on_exit dbg_registered_store_hook();
         hp.setGlobalVarValue("g", 42);
         assertEq("SANDBOX-REGISTRATION-ERROR", reg_ex.err, "registration refused");
-        assertRegex("builtin method is storing a value .*busy", reg_ex.desc);
+        assertRegex("busy: a builtin method is storing a value", reg_ex.desc);
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-same-thread-%d", getpid())));
         assertEq(42, hp.getGlobalVariable("g"));
         # once the store has ended, the registration can be made again
@@ -361,10 +361,11 @@ string sub program_load_module() {
         assertEq(42, hp.getGlobalVariable("g"));
     }
 
-    #! the host stores in a registered Program a hash that holds a second Program, which a tenant's setter of another
-    #! thread is storing its closure in: the walk of the store of the host (qore_registered_object_mark_store())
-    #! marks the second Program only once that store has ended, reads the tenant's closure and refuses the store of
-    #! the host, which stores nothing (qore#9569)
+    #! the host stores in a registered Program a hash that holds a second Program, which a tenant of another thread is
+    #! importing a function into: the walk of the store of the host (qore_registered_object_mark_store()) marks the
+    #! second Program only once the import has ended, sees the mark that the import left and refuses the store of the
+    #! host, which stores nothing (qore#9569; a host store marks the values that it stores and does not check them,
+    #! so it tests the mark only)
     storeIntoRegisteredWaitsTest() {
 %ifdef QoreDebug
         Program t = tenant();
@@ -373,44 +374,35 @@ string sub program_load_module() {
         Program hp = hostProgram();
         *string store;
         hash<auto> r = registerDuringCall("into-registered-store", hp, sub () {
-            store = t.callFunction("program_set_global_code");
+            store = t.callFunction("program_import_fn");
         }, 1, NOTHING, sub (string key, auto obj) { reg.setGlobalVarValue("g", {"p": obj}); });
         assertTrue(r.hooked);
-        assertEq("\"set\"", store);
+        assertEq("\"done\"", store, "the import was made, as the Program was not registered");
         assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "store of the host refused");
-        assertEq(NOTHING, reg.getGlobalVariable("g"));
+        assertRegex("attached code to", r.reg_ex.desc ?? "", "store of the host: the cause");
+        assertEq(NOTHING, reg.getGlobalVariable("g"), "nothing stored");
+        assertFalse(SandboxManager::isRegisteredObject(hp), "the Program is not registered");
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
     }
 
-    #! tenant code registers a value of its own that holds a Program that its host lends it, while a store of the host
-    #! in another thread pins that Program: the marks of the governed registration (QoreRegisteredObjectList::
-    #! markPending()) wait for the store, and its next check reads the value stored (qore#9569)
-    governedRegistrationWaitsTest() {
-%ifdef QoreDebug
+    #! tenant code cannot register a value that holds a Program that its host lends it: its check walk refuses the
+    #! Program before any mark, so the marks of a governed registration (QoreRegisteredObjectList::markPending()) never
+    #! reach an object of a class whose store pins it (Program, Socket, HTTPClient, FtpClient, Datasource,
+    #! DatasourcePool, ThreadPool: their private data is not registrable), and the wait for a pin there is reached
+    #! only by a registration of code that no sandbox governs (qore#9569)
+    governedRegistrationRefusedTest() {
         Program t = tenant();
         Program hp = hostProgram();
-        *string reg_result;
-        hash<auto> r = registerDuringCall("governed", hp, sub () { hp.setGlobalVarValue("g", 42); }, 1, NOTHING,
-            sub (string key, auto obj) {
-                string k = sprintf("q6948fu8-%s-%d", key, getpid());
-                reg_keys{k} = True;
-                reg_result = t.callFunction("tenant_register", k);
-                if (reg_result != "registered") {
-                    throw "TENANT-REGISTRATION", reg_result;
-                }
-            });
-        assertTrue(r.hooked);
-        if (r.reg_ex.err == "TENANT-REGISTRATION") {
-            # the tenant cannot register the host's Program at all: the case does not apply to this policy
-            testSkip("the tenant cannot register the Program that its host lends it: " + r.reg_ex.desc);
-        }
-        assertEq(NOTHING, r.reg_ex);
-        assertEq(42, get_app_registry(sprintf("q6948fu8-governed-%d", getpid())).p.getGlobalVariable("g"));
-%else
-        testSkip("needs a debug build (dbg_registered_store_hook())");
-%endif
+        string k = sprintf("q6948fu8-governed-%d", getpid());
+        reg_keys{k} = True;
+        date start = now_us();
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*class 'Program'.*private data cannot be walked",
+            t.callFunction("tenant_register", k));
+        assertLt(2s, now_us() - start, "refused at once");
+        assertEq(NOTHING, get_app_registry(k));
+        assertFalse(SandboxManager::isRegisteredObject(hp));
     }
 
     #! another thread of the host registers the Program that it lends its tenant between the check and the import of
