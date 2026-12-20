@@ -1,0 +1,680 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class ActionGetterReaderCallbacksTest
+
+#! The registered callbacks of the fixture actions: who called them
+class Calls {
+    public {
+        #! Calls of the dynamic-options callbacks per app
+        static hash<string, int> options = {};
+
+        #! The thread of each call of a dynamic-options callback, per app, in call order
+        static hash<string, list<int>> options_tids = {};
+
+        #! Calls of the output-type callbacks per app
+        static hash<string, int> output_types = {};
+
+        #! The thread of each call of an output-type callback, per app, in call order
+        static hash<string, list<int>> output_type_tids = {};
+    }
+
+    #! Returns a dynamic-options callback, which records its call and completes the action's description
+    static code getOptions(string app) {
+        return sub (reference<hash<DataProviderActionInfo>> info) {
+            ++Calls::options{app};
+            Calls::options_tids{app} += gettid();
+            info.desc = "options built";
+        };
+    }
+
+    #! Returns a dynamic-options callback that completes the action with callbacks of its own
+    /** The action that it completes has an output-type callback and a dynamic-options callback, which record their
+        calls under \c "<app>-added"
+    */
+    static code getCompletingOptions(string app) {
+        return sub (reference<hash<DataProviderActionInfo>> info) {
+            ++Calls::options{app};
+            Calls::options_tids{app} += gettid();
+            info.desc = "options built";
+            string added = app + "-added";
+            info.get_output_type = AbstractDataProviderType sub () {
+                ++Calls::output_types{added};
+                Calls::output_type_tids{added} += gettid();
+                return AbstractDataProviderType::get(StringType);
+            };
+            info.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+                ++Calls::options{added};
+                Calls::options_tids{added} += gettid();
+                info.desc = "options built again";
+            };
+        };
+    }
+
+    #! Returns an output-type callback, which records its call and fails if requested
+    static code getOutputType(string app, bool fail) {
+        return AbstractDataProviderType sub () {
+            ++Calls::output_types{app};
+            Calls::output_type_tids{app} += gettid();
+            if (fail) {
+                throw "FIXTURE-ERROR", "the output type cannot be built";
+            }
+            return AbstractDataProviderType::get(StringType);
+        };
+    }
+}
+
+#! Verifies that the getters of the action catalog give a reader that may not publish what it builds no callback
+#! that a registration gave (qore#8882)
+/** Such a callback is the registering module's code, which runs with that code's rights wherever it is called: the
+    reader gets closures of the catalog that act for it, through the catalog's routing, and a reader that may publish
+    gets the registered callbacks
+*/
+public class ActionGetterReaderCallbacksTest inherits QUnit::Test {
+    private {
+        #! Distinguishes the fixtures of the test cases, which share the process-wide catalog
+        int fixture_id = 0;
+
+        #! The connection scheme of the fixture applications
+        const Scheme = "qore-test-reader-callbacks";
+
+        #! The getters that return the action \c "act" of an application with its dynamic-options callback
+        const Getters = (
+            "getAppAction", "getAppActionEx", "getActionHash", "getActionHashEx", "getActions", "getActionsEx",
+            "getActionsNoInit", "getAllActions", "getActionsForScheme", "searchAppActionRegex",
+            "searchAppActionSubstr", "searchAppActionRegexEx", "searchAppActionSubstrEx", "searchActionRegex",
+            "searchActionSubstr",
+        );
+
+        #! The getter that returns the actions that a module owns, with their callbacks (qore#8882)
+        const PresentationGetter = "getPresentationContributionsForModule";
+
+        #! The module that owns the actions of the presentation getter's fixtures
+        const PresentationModule = "ActionGetterReaderCallbacksModule";
+
+        #! The getters that return an action whose output-type callback failed with the callback
+        const FailedOutputTypeGetters = ("getActionsNoInit", "getAllActions", "searchActionRegex",
+            "searchActionSubstr");
+
+        #! The reader's code: finds the action through a getter, and calls the callbacks that it got
+        const ReaderSource = "%requires DataProvider
+*hash<DataProviderActionInfo> sub find(string getter, string app, string scheme) {
+    *list<hash<DataProviderActionInfo>> l;
+    switch (getter) {
+        case \"getAppAction\": return DataProviderActionCatalog::getAppAction(app, \"act\");
+        case \"getAppActionEx\": return DataProviderActionCatalog::getAppActionEx(app, \"act\");
+        case \"getActionHash\": return DataProviderActionCatalog::getActionHash(app).act;
+        case \"getActionHashEx\": return DataProviderActionCatalog::getActionHashEx(app).act;
+        case \"getActions\": l = DataProviderActionCatalog::getActions(app); break;
+        case \"getActionsEx\": l = DataProviderActionCatalog::getActionsEx(app); break;
+        case \"getActionsNoInit\": l = DataProviderActionCatalog::getActionsNoInit(app); break;
+        case \"getAllActions\": l = DataProviderActionCatalog::getAllActions(); break;
+        case \"getActionsForScheme\": l = DataProviderActionCatalog::getActionsForScheme(scheme); break;
+        case \"searchAppActionRegex\": l = DataProviderActionCatalog::searchAppActionRegex(app, app); break;
+        case \"searchAppActionSubstr\": l = DataProviderActionCatalog::searchAppActionSubstr(app, app); break;
+        case \"searchAppActionRegexEx\": l = DataProviderActionCatalog::searchAppActionRegexEx(app, app); break;
+        case \"searchAppActionSubstrEx\": l = DataProviderActionCatalog::searchAppActionSubstrEx(app, app); break;
+        case \"searchActionRegex\": l = DataProviderActionCatalog::searchActionRegex(app); break;
+        case \"searchActionSubstr\": l = DataProviderActionCatalog::searchActionSubstr(app); break;
+        case \"getPresentationContributionsForModule\":
+            foreach hash<auto> c in (DataProviderActionCatalog::getPresentationContributionsForModule(
+                    \"ActionGetterReaderCallbacksModule\")) {
+                if (c.app.name == app) {
+                    foreach hash<DataProviderActionInfo> action in (c.actions) {
+                        if (action.action == \"act\") {
+                            return action;
+                        }
+                    }
+                }
+            }
+            return;
+        default: throw \"TEST-ERROR\", sprintf(\"unknown getter %y\", getter);
+    }
+    l = map $1, l, $1.app == app && $1.action == \"act\";
+    return l[0];
+}
+
+# calls the dynamic-options callback of the action that a getter returns, as the catalog does
+hash<auto> sub call_options(string getter, string app, string scheme) {
+    *hash<DataProviderActionInfo> action = find(getter, app, scheme);
+    if (!action) {
+        return {\"found\": False};
+    }
+    if (!action.get_dynamic_options) {
+        return {\"found\": True, \"callback\": False};
+    }
+    code get_dynamic_options = remove action.get_dynamic_options;
+    hash<DataProviderActionInfo> info = action;
+    get_dynamic_options(\\info);
+    return {\"found\": True, \"callback\": True, \"desc\": info.desc,
+        \"still_has_callback\": exists info.get_dynamic_options};
+}
+
+# calls the output-type callback of the action that a getter returns
+hash<auto> sub call_output_type(string getter, string app, string scheme) {
+    *hash<DataProviderActionInfo> action = find(getter, app, scheme);
+    if (!action) {
+        return {\"found\": False};
+    }
+    if (!action.get_output_type) {
+        return {\"found\": True, \"callback\": False};
+    }
+    try {
+        *AbstractDataProviderType type = action.get_output_type();
+        return {\"found\": True, \"callback\": True, \"type\": type ? type.getName() : NOTHING};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"found\": True, \"callback\": True, \"err\": ex.err};
+    }
+}
+
+# returns the dynamic-options callback of the action that a getter returns, for other code to call
+*code sub get_options_callback(string getter, string app, string scheme) {
+    return find(getter, app, scheme).get_dynamic_options;
+}
+
+# calls the output-type callback and then the dynamic-options callback of the action that a getter returns
+hash<auto> sub call_both(string getter, string app, string scheme) {
+    return {
+        \"output_type\": call_output_type(getter, app, scheme),
+        \"options\": call_options(getter, app, scheme),
+    };
+}
+
+auto sub call_host(code c, string getter, string app, string scheme) { return c(getter, app, scheme); }
+
+# gets the action with its options from checkAppActionOptions(), and calls the callbacks that the action has
+hash<auto> sub check_options(string app) {
+    hash<DataProviderActionInfo> action = DataProviderActionCatalog::checkAppActionOptions(app, \"act\");
+    hash<auto> rv = {\"desc\": action.desc, \"output_type_callback\": exists action.get_output_type,
+        \"options_callback\": exists action.get_dynamic_options};
+    if (action.get_output_type) {
+        action.get_output_type();
+    }
+    if (action.get_dynamic_options) {
+        code get_dynamic_options = remove action.get_dynamic_options;
+        hash<DataProviderActionInfo> info = action;
+        get_dynamic_options(\\info);
+        rv.options_desc = info.desc;
+    }
+    return rv;
+}
+";
+    }
+
+    constructor() : Test("DataProvider action getters give readers callbacks that act for them", "1.0") {
+        ConnectionSchemeCache::registerScheme(Scheme, <ConnectionSchemeInfo>{
+            "display_name": "Reader Callbacks",
+            "short_desc": "Reader callbacks test scheme",
+            "desc": "Reader callbacks test scheme",
+            "schemes": {
+                Scheme: True,
+            },
+            "base_scheme_map": {
+                Scheme: Scheme,
+            },
+            "cls": Class::forName("ConnectionProvider::HttpConnection"),
+            "options": {},
+        });
+
+        addTestCase("a trusted reader gets the registered callbacks", \trustedTest());
+        addTestCase("a sandboxed reader gets callbacks that act for it", \sandboxedTest());
+        addTestCase("a trusted governed reader gets callbacks that act for it", \trustedGovernedTest());
+        addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS gets callbacks that act for it",
+            \restrictedTest());
+        addTestCase("a reader restricted with PO_NO_DATABASE gets callbacks that act for it", \otherDomainTest());
+        addTestCase("the host's code that a restricted Program calls gets callbacks that act for it",
+            \hostCodeForRestrictedTest());
+        addTestCase("a callback given to a restricted reader keeps the reader's restrictions", \handedOnTest());
+        addTestCase("a callback given to a sandboxed reader keeps acting through the catalog",
+            \handedOnSandboxedTest());
+        addTestCase("a reader that may not publish gets both callbacks of an action acting for it", \bothTest());
+        addTestCase("the actions of a module's presentation contributions act for a reader that may not publish",
+            \presentationTest());
+        addTestCase("the action that the catalog worker completes for a reader acts for it", \workerResultTest());
+
+        set_return_value(main());
+    }
+
+    trustedTest() {
+        # dynamic options: the callback runs on the reader's thread, as before
+        foreach string getter in (Getters) {
+            string app = registerFixture();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            hash<auto> rv = getReader().callFunction("call_options", getter, app, Scheme);
+            assertTrue(rv.callback, getter);
+            assertEq("options built", rv.desc, getter);
+            assertEq((gettid(),), Calls::options_tids{app}, getter + ": the registered callback ran for the reader");
+        }
+
+        # an output type whose callback failed: a trusted reader gets the registered callback
+        foreach string getter in (FailedOutputTypeGetters) {
+            string app = registerOutputTypeFixture(True);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            failOutputType(app);
+            hash<auto> rv = getReader().callFunction("call_output_type", getter, app, Scheme);
+            assertTrue(rv.callback, getter);
+            assertEq("FIXTURE-ERROR", rv.err, getter + ": the registered callback ran for the reader");
+            assertEq(2, Calls::output_types{app}, getter);
+            assertEq(gettid(), Calls::output_type_tids{app}[1], getter);
+        }
+
+        # an output type that has not been built: a trusted reader gets the registered callback
+        string app = registerOutputTypeFixture(False);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<auto> rv = getReader().callFunction("call_output_type", "getActionsNoInit", app, Scheme);
+        assertTrue(rv.callback);
+        assertEq("string", rv.type);
+        assertEq((gettid(),), Calls::output_type_tids{app});
+    }
+
+    sandboxedTest() {
+        Program reader = getReader();
+        reader.setSandboxManager(new SandboxManager());
+        actingTest(reader);
+    }
+
+    trustedGovernedTest() {
+        Program reader = getReader();
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        reader.setSandboxManager(sm);
+        actingTest(reader);
+    }
+
+    restrictedTest() {
+        actingTest(getReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks a reader restricted in another functional domain
+    /** What the registered callbacks create on its thread would record its restrictions (qore#8804)
+    */
+    otherDomainTest() {
+        actingTest(getReader(PO_NO_DATABASE));
+    }
+
+    #! Checks the host's code that a restricted Program calls
+    /** The host's code has no restrictions of its own, but what it creates for the restricted Program records the
+        Program's restrictions (qore#8804)
+    */
+    hostCodeForRestrictedTest() {
+        actingTest(getReader(PO_NO_DATABASE), True);
+    }
+
+    #! Checks that a callback that the catalog gave a restricted reader keeps the reader's restrictions
+    /** The closure records the restrictions of the reader that it was created for, as anything created for it does,
+        so trusted code that calls it later gets the options that the catalog worker built, and the registered
+        callback never runs on the caller's thread
+    */
+    handedOnTest() {
+        handedOn(getReader(PO_NO_UNCONTROLLED_APIS));
+    }
+
+    #! Checks that a callback that the catalog gave a sandboxed reader keeps acting through the catalog
+    handedOnSandboxedTest() {
+        Program reader = getReader();
+        reader.setSandboxManager(new SandboxManager());
+        handedOn(reader);
+    }
+
+    #! Checks that a reader that may not publish what it builds gets both callbacks of an action acting for it
+    /** The output type and the options are built by the catalog worker, never on the reader's thread
+    */
+    bothTest() {
+        list<Program> readers = (getReader(PO_NO_UNCONTROLLED_APIS), getReader());
+        readers[1].setSandboxManager(new SandboxManager());
+        foreach Program reader in (readers) {
+            string app = sprintf("QoreTestReaderCallbacks%dx", ++fixture_id);
+            registerApp(app);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            registerAction(app, Calls::getOptions(app), Calls::getOutputType(app, False));
+
+            hash<auto> rv = reader.callFunction("call_both", "getActionsNoInit", app, Scheme);
+            assertTrue(rv.output_type.callback, "the reader sees that the output type has not been built");
+            assertEq("string", rv.output_type.type, "the reader gets the output type");
+            assertTrue(rv.options.callback, "the reader sees that the options have not been built");
+            assertEq("options built", rv.options.desc, "the reader gets the options");
+            assertEq(1, Calls::output_types{app});
+            assertEq(1, Calls::options{app});
+            assertTrue(Calls::output_type_tids{app}[0] != gettid(),
+                "the output-type callback did not run on the reader's thread");
+            assertTrue(Calls::options_tids{app}[0] != gettid(),
+                "the dynamic-options callback did not run on the reader's thread");
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "act");
+            assertNothing(action.get_output_type, "the worker published the output type");
+            assertNothing(action.get_dynamic_options, "the worker published the options");
+        }
+    }
+
+    #! Checks the actions of getPresentationContributionsForModule(), which a module owns (qore#8882)
+    /** A trusted reader gets the registered callbacks, which run on its thread; a reader that may not publish what
+        it builds gets closures that act for it: the catalog worker runs the registered callbacks and publishes what
+        they build.  Each reader reads an application of its own, as the worker publishes what it builds
+    */
+    presentationTest() {
+        # the module is loaded here, so that the other test cases, whose trusted readers build what the getters
+        # resolve, build nothing for its actions
+        load_module(PresentationModule);
+        Program sandboxed = getReader();
+        sandboxed.setSandboxManager(new SandboxManager());
+        Program governed = getReader();
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        governed.setSandboxManager(sm);
+        hash<string, Program> readers = {
+            "QoreTestReaderCallbacksModSandboxed": sandboxed,
+            "QoreTestReaderCallbacksModGoverned": governed,
+            "QoreTestReaderCallbacksModUncontrolled": getReader(PO_NO_UNCONTROLLED_APIS),
+            "QoreTestReaderCallbacksModDatabase": getReader(PO_NO_DATABASE),
+            "QoreTestReaderCallbacksModHost": getReader(PO_NO_DATABASE),
+        };
+        # the host's code that a restricted Program calls, which calls the getter as the host's code
+        code host_both = hash<auto> sub (string getter, string app, string scheme) {
+            return {
+                "output_type": ActionGetterReaderCallbacksTest::callOutputType(getter, app, scheme),
+                "options": ActionGetterReaderCallbacksTest::callOptions(getter, app, scheme),
+            };
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            string app = i.key;
+            Program reader = i.value;
+            hash<auto> rv = app == "QoreTestReaderCallbacksModHost"
+                ? reader.callFunction("call_host", host_both, PresentationGetter, app, Scheme)
+                : reader.callFunction("call_both", PresentationGetter, app, Scheme);
+            assertTrue(rv.output_type.found, app + ": the getter returns the module's action");
+            assertTrue(rv.output_type.callback, app + ": the reader sees that the output type has not been built");
+            assertEq("string", rv.output_type.type, app + ": the reader gets the output type");
+            assertTrue(rv.options.callback, app + ": the reader sees that the options have not been built");
+            assertEq("options built", rv.options.desc, app + ": the reader gets the options");
+            assertEq(1, moduleTids("getOutputTypeTids", app).size(), app);
+            assertEq(1, moduleTids("getOptionsTids", app).size(), app);
+            assertTrue(moduleTids("getOutputTypeTids", app)[0] != gettid(),
+                app + ": the registered output-type callback did not run on the reader's thread");
+            assertTrue(moduleTids("getOptionsTids", app)[0] != gettid(),
+                app + ": the registered dynamic-options callback did not run on the reader's thread");
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getActionsNoInit(app)[0];
+            assertNothing(action.get_output_type, app + ": the worker published the output type");
+            assertNothing(action.get_dynamic_options, app + ": the worker published the options");
+        }
+
+        # a trusted reader gets the registered callbacks, which run on its thread
+        string app = "QoreTestReaderCallbacksModTrusted";
+        hash<auto> rv = getReader().callFunction("call_both", PresentationGetter, app, Scheme);
+        assertEq("string", rv.output_type.type);
+        assertEq("options built", rv.options.desc);
+        assertEq((gettid(),), moduleTids("getOutputTypeTids", app));
+        assertEq((gettid(),), moduleTids("getOptionsTids", app));
+    }
+
+    #! Returns the threads of the calls of a callback of the presentation fixture module, which this test loads
+    private static *list<int> moduleTids(string method, string app) {
+        return call_static_method("ReaderCallbacksModCalls", method, app);
+    }
+
+    #! Checks that a dynamic-options callback that the catalog gave a reader acts through the catalog when trusted
+    #! code calls it later
+    private handedOn(Program reader) {
+        string app = registerFixture();
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        code get_dynamic_options = reader.callFunction("get_options_callback", "getAppActionEx", app, Scheme);
+        assertEq(0, Calls::options{app} ?? 0, "getting the callback calls nothing");
+
+        hash<DataProviderActionInfo> info = DataProviderActionCatalog::getAppActionEx(app, "act")
+            - "get_dynamic_options";
+        get_dynamic_options(\info);
+        assertEq("options built", info.desc);
+        assertNothing(info.get_dynamic_options);
+        assertEq(1, Calls::options{app});
+        assertTrue(Calls::options_tids{app}[0] != gettid(), "the catalog worker built the options");
+        assertNothing(DataProviderActionCatalog::getAppActionEx(app, "act").get_dynamic_options,
+            "the catalog worker published the options");
+    }
+
+    #! Checks the action that the catalog worker completes for checkAppActionOptions() (qore#8882)
+    /** The registered dynamic-options callback, which the worker runs, completes the action with callbacks of its
+        own: the reader gets closures that act for it in their place, and none of them runs on the reader's thread
+    */
+    workerResultTest() {
+        Program sandboxed = getReader();
+        sandboxed.setSandboxManager(new SandboxManager());
+        foreach Program reader in ((getReader(PO_NO_UNCONTROLLED_APIS), sandboxed)) {
+            string app = sprintf("QoreTestReaderCallbacks%dx", ++fixture_id);
+            registerApp(app);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            registerAction(app, Calls::getCompletingOptions(app));
+            string added = app + "-added";
+
+            hash<auto> rv = reader.callFunction("check_options", app);
+            assertEq("options built", rv.desc, "the reader gets the options");
+            assertEq(1, Calls::options{app}, "the registered callback ran once");
+            assertTrue(Calls::options_tids{app}[0] != gettid(),
+                "the registered callback did not run on the reader's thread");
+            assertTrue(rv.output_type_callback, "the reader sees the output-type callback of the completed action");
+            assertTrue(rv.options_callback, "the reader sees the dynamic-options callback of the completed action");
+            assertFalse(inlist(gettid(), Calls::output_type_tids{added}),
+                "the completed action's output-type callback did not run on the reader's thread");
+            assertEq("options built again", rv.options_desc, "the worker ran the completed action's callback");
+            assertEq(1, Calls::options{added});
+            assertTrue(Calls::options_tids{added}[0] != gettid(),
+                "the completed action's dynamic-options callback did not run on the reader's thread");
+        }
+    }
+
+    #! Checks that a reader that may not publish what it builds gets callbacks that act for it from every getter
+    /** The registered callbacks never run on the reader's thread: the catalog worker runs them; the reader sees the
+        keys of the callbacks as a trusted reader does
+    */
+    private actingTest(Program reader, bool host = False) {
+        code call_options = auto sub (string getter, string app, string scheme) {
+            return reader.callFunction("call_options", getter, app, scheme);
+        };
+        code call_output_type = auto sub (string getter, string app, string scheme) {
+            return reader.callFunction("call_output_type", getter, app, scheme);
+        };
+        # the host's closures that the reader calls, which call the getters as the host's code
+        if (host) {
+            code host_options = hash<auto> sub (string getter, string app, string scheme) {
+                return ActionGetterReaderCallbacksTest::callOptions(getter, app, scheme);
+            };
+            call_options = auto sub (string getter, string app, string scheme) {
+                return reader.callFunction("call_host", host_options, getter, app, scheme);
+            };
+            code host_output_type = hash<auto> sub (string getter, string app, string scheme) {
+                return ActionGetterReaderCallbacksTest::callOutputType(getter, app, scheme);
+            };
+            call_output_type = auto sub (string getter, string app, string scheme) {
+                return reader.callFunction("call_host", host_output_type, getter, app, scheme);
+            };
+        }
+
+        # dynamic options: the worker builds them for the reader
+        foreach string getter in (Getters) {
+            string app = registerFixture();
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            hash<auto> rv = call_options(getter, app, Scheme);
+            assertTrue(rv.found, getter);
+            assertTrue(rv.callback, getter + ": the reader sees that the options have not been built");
+            assertEq("options built", rv.desc, getter + ": the reader gets the options");
+            assertFalse(rv.still_has_callback, getter);
+            assertEq(1, Calls::options{app}, getter);
+            assertTrue(Calls::options_tids{app}[0] != gettid(),
+                getter + ": the registered callback did not run on the reader's thread");
+            assertNothing(DataProviderActionCatalog::getAppActionEx(app, "act").get_dynamic_options,
+                getter + ": the worker published the options");
+        }
+
+        # an output type whose callback failed: the reader gets the retained failure, and the callback is not called
+        foreach string getter in (FailedOutputTypeGetters) {
+            string app = registerOutputTypeFixture(True);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+            failOutputType(app);
+            hash<auto> rv = call_output_type(getter, app, Scheme);
+            assertTrue(rv.callback, getter + ": the reader sees that the output type has not been built");
+            assertEq("ACTION-OUTPUT-TYPE-ERROR", rv.err, getter + ": the reader gets the retained failure");
+            assertEq(1, Calls::output_types{app}, getter + ": the registered callback was not called again");
+        }
+
+        # an output type that has not been built: the worker builds it for the reader
+        string app = registerOutputTypeFixture(False);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        hash<auto> rv = call_output_type("getActionsNoInit", app, Scheme);
+        assertTrue(rv.callback, "the reader sees that the output type has not been built");
+        assertEq("string", rv.type, "the reader gets the output type");
+        assertEq(1, Calls::output_types{app});
+        assertTrue(Calls::output_type_tids{app}[0] != gettid(),
+            "the registered callback did not run on the reader's thread");
+        assertNothing(DataProviderActionCatalog::getAppActionEx(app, "act").get_output_type,
+            "the worker published the output type");
+    }
+
+    #! The host's code that a restricted Program calls: calls the dynamic-options callback that a getter returns
+    static hash<auto> callOptions(string getter, string app, string scheme) {
+        *hash<DataProviderActionInfo> action = ActionGetterReaderCallbacksTest::find(getter, app, scheme);
+        if (!action) {
+            return {"found": False};
+        }
+        if (!action.get_dynamic_options) {
+            return {"found": True, "callback": False};
+        }
+        code get_dynamic_options = remove action.get_dynamic_options;
+        hash<DataProviderActionInfo> info = action;
+        get_dynamic_options(\info);
+        return {"found": True, "callback": True, "desc": info.desc,
+            "still_has_callback": exists info.get_dynamic_options};
+    }
+
+    #! The host's code that a restricted Program calls: calls the output-type callback that a getter returns
+    static hash<auto> callOutputType(string getter, string app, string scheme) {
+        *hash<DataProviderActionInfo> action = ActionGetterReaderCallbacksTest::find(getter, app, scheme);
+        if (!action) {
+            return {"found": False};
+        }
+        if (!action.get_output_type) {
+            return {"found": True, "callback": False};
+        }
+        try {
+            *AbstractDataProviderType type = action.get_output_type();
+            return {"found": True, "callback": True, "type": type ? type.getName() : NOTHING};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"found": True, "callback": True, "err": ex.err};
+        }
+    }
+
+    #! The host's code: finds the action \c "act" of an application through a getter
+    static *hash<DataProviderActionInfo> find(string getter, string app, string scheme) {
+        *list<hash<DataProviderActionInfo>> l;
+        switch (getter) {
+            case "getAppAction": return DataProviderActionCatalog::getAppAction(app, "act");
+            case "getAppActionEx": return DataProviderActionCatalog::getAppActionEx(app, "act");
+            case "getActionHash": return DataProviderActionCatalog::getActionHash(app).act;
+            case "getActionHashEx": return DataProviderActionCatalog::getActionHashEx(app).act;
+            case "getActions": l = DataProviderActionCatalog::getActions(app); break;
+            case "getActionsEx": l = DataProviderActionCatalog::getActionsEx(app); break;
+            case "getActionsNoInit": l = DataProviderActionCatalog::getActionsNoInit(app); break;
+            case "getAllActions": l = DataProviderActionCatalog::getAllActions(); break;
+            case "getActionsForScheme": l = DataProviderActionCatalog::getActionsForScheme(scheme); break;
+            case "searchAppActionRegex": l = DataProviderActionCatalog::searchAppActionRegex(app, app); break;
+            case "searchAppActionSubstr": l = DataProviderActionCatalog::searchAppActionSubstr(app, app); break;
+            case "searchAppActionRegexEx": l = DataProviderActionCatalog::searchAppActionRegexEx(app, app); break;
+            case "searchAppActionSubstrEx": l = DataProviderActionCatalog::searchAppActionSubstrEx(app, app); break;
+            case "searchActionRegex": l = DataProviderActionCatalog::searchActionRegex(app); break;
+            case "searchActionSubstr": l = DataProviderActionCatalog::searchActionSubstr(app); break;
+            case PresentationGetter:
+                foreach hash<auto> c in (DataProviderActionCatalog::getPresentationContributionsForModule(
+                        PresentationModule)) {
+                    if (c.app.name == app) {
+                        foreach hash<DataProviderActionInfo> action in (c.actions) {
+                            if (action.action == "act") {
+                                return action;
+                            }
+                        }
+                    }
+                }
+                return;
+            default: throw "TEST-ERROR", sprintf("unknown getter %y", getter);
+        }
+        l = map $1, l, $1.app == app && $1.action == "act";
+        return l[0];
+    }
+
+    #! Has trusted code attempt the failing output-type callback of an application, so that its failure is retained
+    private failOutputType(string app) {
+        assertThrows("ACTION-OUTPUT-TYPE-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "act"));
+        assertEq(1, Calls::output_types{app});
+        assertTrue(exists DataProviderActionCatalog::getActionsNoInit(app)[0].get_output_type,
+            "the action keeps its callback");
+    }
+
+    #! Returns a Program that reads the action catalog
+    private Program getReader(int po = 0) {
+        Program reader(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | po, True);
+        reader.parse(ReaderSource, "reader-callbacks");
+        return reader;
+    }
+
+    #! Registers an application whose action \c "act" has a dynamic-options callback
+    /** @return the application name
+    */
+    private string registerFixture() {
+        string app = sprintf("QoreTestReaderCallbacks%dx", ++fixture_id);
+        registerApp(app);
+        registerAction(app, Calls::getOptions(app));
+        return app;
+    }
+
+    #! Registers an application whose action \c "act" has an output-type callback
+    /** @return the application name
+    */
+    private string registerOutputTypeFixture(bool fail) {
+        string app = sprintf("QoreTestReaderCallbacks%dx", ++fixture_id);
+        registerApp(app);
+        registerAction(app, NOTHING, Calls::getOutputType(app, fail));
+        return app;
+    }
+
+    #! Registers a dynamic application with the test scheme
+    private static registerApp(string app) {
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "Reader callbacks fixture",
+            "desc": "Reader callbacks fixture",
+            "groups": (AppGroup::DataTransformation,),
+            "scheme": Scheme,
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "reader-callbacks.svg",
+            "dynamic": True,
+        });
+    }
+
+    #! Registers the action \c "act" of an application, whose descriptions name the application
+    private static registerAction(string app, *code get_dynamic_options, *code get_output_type) {
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{
+            "app": app,
+            "action": "act",
+            "path": "/act",
+            "display_name": "Action",
+            "short_desc": app,
+            "desc": app,
+            "action_code": DPAT_API,
+        };
+        if (get_dynamic_options) {
+            action.get_dynamic_options = get_dynamic_options;
+        }
+        if (get_output_type) {
+            action.get_output_type = get_output_type;
+        }
+        DataProviderActionCatalog::registerAction(action);
+    }
+}

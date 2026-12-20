@@ -2026,6 +2026,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the errors that the data providers and pipelines log, and the records of the debug log of a pipeline, are
       masked, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the action getters of @ref DataProvider::DataProviderActionCatalog "DataProviderActionCatalog" no longer give
+      code that may not publish what it builds (code that a sandbox governs, that may not change a process-wide
+      registry or whose creations record restrictions) the \c get_output_type and \c get_dynamic_options
+      callbacks that a registration gave, which would run with the registering code's rights: it gets closures of
+      the catalog that act for it through the catalog worker (see @ref dataprovider_reader_callbacks)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8882">issue 8882</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold

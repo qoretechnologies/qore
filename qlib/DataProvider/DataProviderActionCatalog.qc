@@ -897,10 +897,20 @@ public hashdecl DataProviderActionInfo inherits DataProviderActionBaseInfo {
     #! In case the output type is expensive to acquire or requires I/O, this closure can be used to set it
     /** The closure is called when a getter returning the action needs the output type, and the result is published
         as \c output_type; see @ref dataprovider_deferred_output_types
+
+        A reader that may not publish what it builds gets a closure of the catalog that acts for it in place of the
+        registered one; see @ref dataprovider_reader_callbacks
     */
     *code get_output_type;
 
     #! For the case when options should be generated dynamically
+    /** The closure is called with a reference to the action, which it completes; see
+        DataProviderActionCatalog::checkAppActionOptions()
+
+        A reader that may not publish what it builds gets a closure of the catalog that acts for it in place of the
+        registered one; that closure replaces the referenced action with the catalog's built action and ignores what
+        the caller put in it; see @ref dataprovider_reader_callbacks
+    */
     *code get_dynamic_options;
 }
 
@@ -1307,6 +1317,32 @@ hashdecl DataProviderDiscoveryStateInfo {
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("stripe", "create-customer");
 AbstractDataProviderType output_type = action.output_type;
     @endcode
+
+    @anchor dataprovider_reader_callbacks
+    @par Callbacks Given to Readers That May Not Publish
+
+    The getters that return actions (getAppAction(), getAppActionEx(), getActions(), getActionsEx(),
+    getActionsNoInit(), getActionHash(), getActionHashEx(), getActionsForScheme(), getAllActions(), the
+    \c search*Action*() methods, checkAppActionOptions() and the \c actions of
+    getPresentationContributionsForModule()) give a reader that may not publish what it builds (a
+    reader that a sandbox governs, that may not change a process-wide registry, or whose creations record
+    restrictions, also the host's code that a restricted %Program calls; see @ref dataprovider_deferred_output_types)
+    no \c get_output_type or \c get_dynamic_options callback that a registration gave: such a callback is code of the
+    registering module, which runs with that code's rights wherever it is called.  The reader gets a copy of the
+    action whose callbacks are closures of the catalog that act for their caller, under its own restrictions, when it
+    calls them (qore#8882):
+    - \c get_output_type returns the output type that getAppActionEx() resolves for its caller: the catalog worker
+      builds it for a caller that may not publish what it builds, and a failure retained for the action is thrown
+    - \c get_dynamic_options sets its argument to the action that checkAppActionOptions() returns for its caller,
+      with the options that the catalog worker built for a caller that may not publish what it builds
+
+    A closure that the catalog creates for such a reader records the reader's restrictions, as anything created for
+    it does, so it keeps acting under them when other code, also trusted code, calls it later.  A reader that may
+    publish what it builds gets the callbacks that the registration gave.  A key is present in the copy only when the
+    registered action has the callback, so a reader that checks for them, for example to know whether the options of
+    an action must still be built, sees the same as before.  Each call of a getter creates new closures, so two copies
+    of the same action that such a reader gets are not equal (compareActions() reports them as different), and a
+    copy that such a reader registers again is not the registered action's duplicate.
 
     @anchor dataprovider_lazy_actions
     @par Lazy Action Registration
@@ -4175,7 +4211,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 rv += {
                     "app": app,
                     "include_app": include_app,
-                    "actions": actions,
+                    # a reader that may not publish what it builds gets the actions' callbacks as the other getters
+                    # give them (qore#8882)
+                    "actions": DataProviderActionCatalog::readerActions(actions) ?? actions,
                 };
             }
         }
@@ -5496,7 +5534,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 && exists resolve_output_types{$1.name})) {
             DataProviderActionCatalog::resolveOutputTypes(apps, NOTHING, True);
         }
-        return smap{scheme};
+        return DataProviderActionCatalog::readerActions(smap{scheme});
     }
 
     # process-wide registry getter (qore#8245)
@@ -5528,7 +5566,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
-        return app_actionmap{app};
+        return DataProviderActionCatalog::readerActionHash(app_actionmap{app});
     }
 
     # process-wide registry getter (qore#8245)
@@ -5563,7 +5601,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
         if (*hash<string, hash<DataProviderActionInfo>> rv = app_actionmap{app}) {
-            return rv;
+            return DataProviderActionCatalog::readerActionHash(rv);
         }
         throw "APP-ERROR", sprintf("application %y is not registered", app);
     }
@@ -5651,7 +5689,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
-        return app_actionmap{app}.values();
+        return DataProviderActionCatalog::readerActions(app_actionmap{app}.values());
     }
 
     # process-wide registry getter (qore#8245)
@@ -5671,7 +5709,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @since %DataProvider 3.7
     */
     static *list<hash<DataProviderActionInfo>> getActionsNoInit(string app) {
-        return app_actionmap{app}.values();
+        return DataProviderActionCatalog::readerActions(app_actionmap{app}.values());
     }
 
     # process-wide registry getter (qore#8245)
@@ -5706,7 +5744,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
         if (*list<hash<DataProviderActionInfo>> rv = app_actionmap{app}.values()) {
-            return rv;
+            return DataProviderActionCatalog::readerActions(rv);
         }
         throw "APP-ERROR", sprintf("application %y is not registered", app);
     }
@@ -5723,7 +5761,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (resolve_output_types) {
             DataProviderActionCatalog::resolveOutputTypes();
         }
-        return top_actionmap.values();
+        return DataProviderActionCatalog::readerActions(top_actionmap.values());
     }
 
     # process-wide registry getter (qore#8245)
@@ -5757,7 +5795,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (resolve_output_type && exists resolve_output_types{app}{action}) {
             DataProviderActionCatalog::resolveOutputTypes(app, action, True);
         }
-        return app_actionmap{app}{action};
+        return DataProviderActionCatalog::readerAction(app_actionmap{app}{action});
     }
 
     # process-wide registry getter (qore#8245)
@@ -5804,7 +5842,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             throw "APP-ACTION-ERROR", sprintf("application %y is not registered", app);
         }
         if (*hash<DataProviderActionInfo> rv = actionmap{action}) {
-            return rv;
+            return DataProviderActionCatalog::readerAction(rv);
         }
         throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
             keys actionmap);
@@ -6025,8 +6063,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
-        return map $1, app_actionmap{app}.values(),
-            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
+        return DataProviderActionCatalog::readerActions(map $1, app_actionmap{app}.values(),
+            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6060,10 +6098,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (ignore_case) {
             substr = substr.upr();
-            return map $1, app_actionmap{app}.values(),
-                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0);
+            return DataProviderActionCatalog::readerActions(map $1, app_actionmap{app}.values(),
+                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0));
         }
-        return map $1, app_actionmap{app}.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
+        return DataProviderActionCatalog::readerActions(map $1, app_actionmap{app}.values(),
+            ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6103,8 +6142,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!appmap) {
             throw "APP-ERROR", sprintf("application %y is not registered", app);
         }
-        return map $1, appmap.values(),
-            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
+        return DataProviderActionCatalog::readerActions(map $1, appmap.values(),
+            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6145,10 +6184,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (ignore_case) {
             substr = substr.upr();
-            return map $1, appmap.values(),
-                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0);
+            return DataProviderActionCatalog::readerActions(map $1, appmap.values(),
+                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0));
         }
-        return map $1, appmap.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
+        return DataProviderActionCatalog::readerActions(map $1, appmap.values(),
+            ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6167,8 +6207,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (resolve_output_types) {
             DataProviderActionCatalog::resolveOutputTypes();
         }
-        return map $1, top_actionmap.values(),
-            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
+        return DataProviderActionCatalog::readerActions(map $1, top_actionmap.values(),
+            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6188,10 +6228,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (ignore_case) {
             substr = substr.upr();
-            return map $1, top_actionmap.values(),
-                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0);
+            return DataProviderActionCatalog::readerActions(map $1, top_actionmap.values(),
+                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0));
         }
-        return map $1, top_actionmap.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
+        return DataProviderActionCatalog::readerActions(map $1, top_actionmap.values(),
+            ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
     #! Converts field definitions into option descriptions
@@ -6500,7 +6541,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # queues a job unless another job builds the options already (see runOnWorker())
                 auto rv = DataProviderActionCatalog::runOnWorker(job);
                 if (rv.typeCode() == NT_HASH) {
-                    return rv;
+                    # the worker's action, as the getters give it to this caller
+                    return DataProviderActionCatalog::readerAction(rv);
                 }
                 # another job builds them: this caller waits for it, and reads the action again
                 DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
@@ -8110,6 +8152,67 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static bool mayPublishBuiltValue() {
         return DataProviderSandboxState::mayPublishShared();
+    }
+
+    #! Returns @ref True if the getters give the current thread the actions with callables that act for it
+    /** A thread that may not publish what it builds (see mayPublishBuiltValue()) runs no callback that trusted code
+        registered: the getters give it no such callback, which it could call outside of the catalog's routing and run
+        with the rights of the code that registered it (qore#8882); see @ref dataprovider_reader_callbacks
+    */
+    private:internal static bool readsActingCallbacks() {
+        # the common case, a reader that may publish, does not look up the worker
+        return !DataProviderActionCatalog::mayPublishBuiltValue() && !DataProviderActionCatalog::isLazyWorker();
+    }
+
+    #! Returns an action as the getters give it to the current thread; see @ref dataprovider_reader_callbacks
+    private:internal static *hash<DataProviderActionInfo> readerAction(*hash<DataProviderActionInfo> action) {
+        if ((!action.get_output_type && !action.get_dynamic_options)
+                || !DataProviderActionCatalog::readsActingCallbacks()) {
+            return action;
+        }
+        return DataProviderActionCatalog::actingAction(action);
+    }
+
+    #! Returns actions as the getters give them to the current thread; see @ref dataprovider_reader_callbacks
+    private:internal static *list<hash<DataProviderActionInfo>> readerActions(
+            *list<hash<DataProviderActionInfo>> actions) {
+        if (!actions || !DataProviderActionCatalog::readsActingCallbacks()) {
+            return actions;
+        }
+        return map DataProviderActionCatalog::actingAction($1), actions;
+    }
+
+    #! Returns the actions of an application as the getters give them to the current thread; see
+    #! @ref dataprovider_reader_callbacks
+    private:internal static *hash<string, hash<DataProviderActionInfo>> readerActionHash(
+            *hash<string, hash<DataProviderActionInfo>> actions) {
+        if (!actions || !DataProviderActionCatalog::readsActingCallbacks()) {
+            return actions;
+        }
+        return map {$1.key: DataProviderActionCatalog::actingAction($1.value)}, actions.pairIterator();
+    }
+
+    #! Returns a copy of an action whose callbacks are replaced by closures of the catalog that act for their caller
+    /** The closures call no code that the action's registration gave: the \c get_output_type closure returns the
+        output type that getAppActionEx() resolves for its caller, and the \c get_dynamic_options closure sets its
+        argument to the action with the options that checkAppActionOptions() builds for its caller; both follow the
+        catalog's routing and the rules of the code that calls them, when it calls them, and the restrictions of the
+        reader that they were created for, which they record (qore#8882)
+    */
+    private:internal static hash<DataProviderActionInfo> actingAction(hash<DataProviderActionInfo> action) {
+        string app = action.app;
+        string name = action.action;
+        if (action.get_output_type) {
+            action.get_output_type = *AbstractDataProviderType sub () {
+                return DataProviderActionCatalog::getAppActionEx(app, name).output_type;
+            };
+        }
+        if (action.get_dynamic_options) {
+            action.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+                info = DataProviderActionCatalog::checkAppActionOptions(app, name);
+            };
+        }
+        return action;
     }
 
     #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held
