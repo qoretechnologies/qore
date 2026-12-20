@@ -182,6 +182,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
     - the \c Basic credential of the user name and password of a client, which its request headers do not show, is
       redacted from them too (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - echoed credentials are also redacted from response bodies in UTF-16 or UTF-32 and from their JSON \c \\uXXXX
+      escapes (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
 
     @subsection datastreamclient_v1_7 DataStreamClient v1.7
     - the request information of a request that raises an exception has the user information of the URLs in its

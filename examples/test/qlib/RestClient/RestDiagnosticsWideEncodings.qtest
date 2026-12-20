@@ -1,0 +1,651 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# qore#9564: the scrub of echoed credentials finds them in strings in encodings that are not ASCII-compatible (UTF-16,
+# UTF-32), in binary data holding text in those encodings (the raw body of an asynchronous client), and in JSON
+# \uXXXX escapes of secrets that are not ASCII, and writes its marker in the encoding of the value
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClient
+%requires json
+
+%exec-class RestDiagnosticsWideEncodingsTest
+
+# echoes the Authorization header of a request in an error response in the encoding of the path
+class WideEchoHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string path = cx.url.path ?? "";
+        string echo = "ECHO-SENTINEL auth: " + (hdr.authorization ?? "");
+        if (hdr.authorization =~ /^Basic /) {
+            string pair = parse_base64_string_to_string(hdr.authorization.substr(6), "UTF-8");
+            echo += " pass: " + pair.substr(pair.find(":") + 1);
+        }
+        if (path =~ /json-escaped/) {
+            # every character that is not ASCII as a \uXXXX escape, as Python's json.dumps() writes it
+            return <HttpResponseInfo>{
+                "code": 401,
+                "body": sprintf("{\"error\": \"%s\"}", RestDiagnosticsWideEncodingsTest::jsonEscape(echo)),
+                "hdr": {"Content-Type": "application/json"},
+            };
+        }
+        if (path =~ /utf8-as/) {
+            # UTF-8 text sent with the charset of the path, padded to an even length, which is valid UTF-16
+            string text = echo + (echo.size() % 2 ? " " : "");
+            return <HttpResponseInfo>{
+                "code": 500,
+                "body": binary(text),
+                "hdr": {"Content-Type": "text/plain; charset=" + (path =~ x/(UTF-(?:16|32)(?:LE|BE)?)/)[0].lwr()},
+            };
+        }
+        *string enc = (path =~ x/(UTF-(?:16|32)(?:LE|BE)?)/)[0];
+        if (!enc) {
+            enc = "UTF-8";
+        }
+        string ct = path =~ /json/ ? "application/json" : "text/plain";
+        string text = ct == "application/json" ? make_json({"error": echo}) : echo;
+        return <HttpResponseInfo>{
+            "code": path =~ /401/ ? 401 : 500,
+            "body": binary(convert_encoding(text, enc)),
+            "hdr": {"Content-Type": sprintf("%s; charset=%s", ct, enc.lwr())},
+        };
+    }
+}
+
+class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
+    public {
+        # a bearer token
+        const Token = "tok-9564-Zq9SecretValue";
+        # a password outside of ISO-8859-1
+        const Cyrillic = "пароль-секрет-9564";
+        # a password outside of the Basic Multilingual Plane, held as a surrogate pair in UTF-16
+        const Astral = "pass-" + binary_to_string(<f09f9491>, "UTF-8") + "-9564";
+
+        # the encodings of Unicode that are not ASCII-compatible
+        const WideEncodings = ("UTF-16LE", "UTF-16BE", "UTF-16", "UTF-32LE", "UTF-32BE", "UTF-32");
+        # the forms of a secret that are searched for in a result
+        const LeakEncodings = ("UTF-8", "ISO-8859-1", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE");
+    }
+
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("RestDiagnosticsWideEncodingsTest", "1.0") {
+        # every encoding and form is a test case of its own, so that each one that fails is reported
+        foreach string enc in (WideEncodings + ("UTF-8", "ISO-8859-1", "KOI8-R", "WINDOWS-1251")) {
+            addTestCase("string " + enc + ": bearer token", \stringTokenTest(), enc);
+        }
+        foreach string enc in (WideEncodings) {
+            foreach string pass in ((Cyrillic, Astral)) {
+                addTestCase(sprintf("string %s: Basic password %s", enc, pass), \stringPasswordTest(), (enc, pass));
+            }
+        }
+        addTestCase("UTF-16LE strings and binary data in request information", \nestedTest());
+        foreach string enc in (WideEncodings) {
+            addTestCase("binary " + enc + ": bearer token", \binaryTokenTest(), enc);
+            foreach string pass in ((Cyrillic, Astral)) {
+                addTestCase(sprintf("binary %s: Basic password %s", enc, pass), \binaryPasswordTest(), (enc, pass));
+            }
+        }
+        foreach string enc in (("UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE")) {
+            addTestCase("binary " + enc + ": bearer token at an odd offset", \oddOffsetTest(), enc);
+        }
+        addTestCase("binary data without secrets is not changed", \binaryKeptTest());
+        foreach string enc in (("UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE")) {
+            addTestCase("binary " + enc + ": a byte order mark is kept", \bomTest(), enc);
+            addTestCase("binary " + enc + ": hex and JSON-escaped forms in text that is not valid",
+                \invalidTextFormsTest(), enc);
+        }
+        addTestCase("a UTF-8 string holding a UTF-16LE hex form at an odd offset", \oddHexStringTest());
+        addTestCase("a secret at the start of a value", \startTest());
+        addTestCase("a token of 6000 characters", \longTokenTest());
+        addTestCase("a token whose escaped forms are too large for a regex", \hugeTokenTest());
+        addTestCase("a token whose hex form is too large for a regex", \hugeHexTest());
+        {
+            string astral = binary_to_string(<f09f9491>);
+            foreach list<string> l in ((
+                    ("slashes, \\/ escapes", strmul("/", 2000), strmul("\\/", 2000)),
+                    ("slashes, \\u002f escapes", strmul("/", 2000), strmul("\\u002f", 2000)),
+                    ("Cyrillic, \\u escapes", strmul("п", 2000), strmul("\\u043f", 2000)),
+                    ("outside the BMP, surrogate pairs", strmul(astral, 1000), strmul("\\ud83d\\udd11", 1000)),
+                )) {
+                addTestCase("a long secret with no unescaped run, JSON-escaped: " + l[0], \longEscapedTest(),
+                    (l[1], l[2]));
+            }
+        }
+        addTestCase("a secret with control characters, JSON-escaped", \controlCharacterTest());
+        foreach string enc in (("UTF-16LE", "UTF-16BE", "UTF-16")) {
+            addTestCase("a string tagged " + enc + " holding UTF-8 text", \mislabeledWideStringTest(), enc);
+        }
+        foreach string pass in ((Cyrillic, Astral)) {
+            foreach bool upper in ((False, True)) {
+                addTestCase(sprintf("JSON escapes of %s%s", pass, upper ? " (upper case)" : ""), \jsonEscapeTest(),
+                    (pass, upper));
+            }
+            addTestCase("JSON escapes of some characters of " + pass, \jsonMixedTest(), pass);
+        }
+        addTestCase("JSON escapes of some characters in a KOI8-R string", \jsonKoi8Test());
+        addTestCase("JSON escapes of other text are kept", \jsonKeptTest());
+        addTestCase("a match across the characters of an EUC-JP string", \splitCharacterTest());
+        foreach string enc in (("UTF-16LE", "UTF-32BE")) {
+            addTestCase("a UTF-8 string holding " + enc + " JSON with escapes", \mislabeledJsonTest(), enc);
+        }
+        addTestCase("an invalid UTF-16 string is replaced whole", \invalidWideTest(), "odd");
+        addTestCase("a UTF-16 string with a lone surrogate is replaced whole", \invalidWideTest(), "surrogate");
+        addTestCase("the fail-closed redaction keeps the err of the exception chain only", \redactAllTest());
+        addTestCase("form fields that name a kind of value are not secrets", \formFieldTest());
+        foreach string enc in (("UTF-16LE", "UTF-16BE", "UTF-32LE")) {
+            foreach string type in (("text", "json")) {
+                addTestCase(sprintf("RestClient %s %s error response", enc, type), \syncTest(), (enc, type));
+            }
+            foreach string type in (("text", "json-401")) {
+                addTestCase(sprintf("RestClientIo %s %s error response", enc, type), \asyncTest(), (enc, type));
+            }
+        }
+        foreach string enc in (("UTF-16LE", "UTF-16BE")) {
+            addTestCase("DataStreamClient " + enc + " error response", \dataStreamTest(), enc);
+            addTestCase("RestClient UTF-8 error response with charset " + enc, \syncMislabeledTest(), enc);
+            addTestCase("RestClientIo UTF-8 error response with charset " + enc, \asyncMislabeledTest(), enc);
+        }
+        foreach string pass in ((Cyrillic, Astral)) {
+            addTestCase("RestClient JSON-escaped echo of " + pass, \jsonEchoTest(), (pass, False));
+            addTestCase("RestClientIo JSON-escaped echo of " + pass, \jsonEchoTest(), (pass, True));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("echo", new WideEchoHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    # every character that is not ASCII as a JSON \uXXXX escape (a surrogate pair outside of the BMP)
+    static string jsonEscape(string s, bool upper = False) {
+        string rv = "";
+        for (int i = 0; i < s.length(); ++i) {
+            string c = s[i];
+            if (c.size() == 1) {
+                rv += c;
+                continue;
+            }
+            int cp = c.getUnicode();
+            string esc = cp > 0xffff
+                ? sprintf("\\u%04x\\u%04x", 0xd800 + ((cp - 0x10000) >> 10), 0xdc00 + ((cp - 0x10000) & 0x3ff))
+                : sprintf("\\u%04x", cp);
+            rv += upper ? replace(esc.upr(), "\\U", "\\u") : esc;
+        }
+        return rv;
+    }
+
+    # the bytes of a value read one character per byte
+    private static string byteView(data d) {
+        return convert_encoding(binary_to_string(binary(d), "ISO-8859-1"), "UTF-8");
+    }
+
+    # the bytes of every string and binary value of a value, and every string also as UTF-8
+    private static string flat(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH: return foldl $1 + " " + $2, (map $1.key + "=" + flat($1.value), v.pairIterator()) ?? "";
+            case NT_LIST: return foldl $1 + " " + $2, (map flat($1), v) ?? "";
+            case NT_STRING: {
+                string rv = byteView(v);
+                if (v.encoding() != "UTF-8") {
+                    try {
+                        rv += " " + byteView(convert_encoding(v, "UTF-8"));
+                    } catch () {
+                    }
+                }
+                return rv;
+            }
+            case NT_BINARY:
+                return byteView(v);
+        }
+        return exists v ? v.toString() : "";
+    }
+
+    # returns the forms of a secret that are found in a value
+    private static list<string> leaks(auto v, string secret) {
+        string all = flat(v);
+        list<string> rv = ();
+        foreach string enc in (LeakEncodings) {
+            try {
+                if (all.find(byteView(convert_encoding(secret, enc))) >= 0) {
+                    rv += enc;
+                }
+            } catch () {
+                # the encoding cannot represent the secret
+            }
+        }
+        if (all.find(make_base64_string(secret)) >= 0) {
+            rv += "base64";
+        }
+        if (secret.size() != secret.length()) {
+            foreach bool upper in ((False, True)) {
+                foreach string enc in (LeakEncodings) {
+                    if (all.find(byteView(convert_encoding(jsonEscape(secret, upper), enc))) >= 0) {
+                        rv += sprintf("json-escaped%s %s", upper ? " (upper case)" : "", enc);
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
+    stringTokenTest(string enc) {
+        string subject = convert_encoding("SENTINEL said: Bearer " + Token + " is bad", enc);
+        auto r = RestDiagnostics::redact(subject, {"Authorization": "Bearer " + Token});
+        assertEq((), leaks(r, Token), enc + ": no form of the token");
+        assertEq(NT_STRING, r.typeCode(), enc + ": a string stays a string");
+        assertEq(subject.encoding(), r.encoding(), enc + ": the encoding is kept");
+        assertEq("SENTINEL said: <redacted> is bad", convert_encoding(r, "UTF-8"),
+            enc + ": the marker is written in the encoding of the value");
+    }
+
+    # a password that is not ASCII, from a Basic credential, in a string in UTF-16 or UTF-32
+    stringPasswordTest(string enc, string pass) {
+        hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + pass)};
+        auto r = RestDiagnostics::redact(convert_encoding("x " + pass + " y", enc), basic);
+        assertEq((), leaks(r, pass), "no form of the password");
+        assertEq("x <redacted> y", convert_encoding(r, "UTF-8"), "the result is valid text with the marker");
+    }
+
+    # in a hash of request information and an exception, as the clients give them
+    nestedTest() {
+        string body = convert_encoding("echo: Bearer " + Token, "UTF-16LE");
+        hash<auto> r = RestDiagnostics::redact({"err": "X", "desc": "d", "arg": {"response-body": body,
+            "response-body-raw": body, "body": binary(body)}}, {"Authorization": "Bearer " + Token});
+        assertEq((), leaks(r, Token), "no form of the token");
+        assertEq("echo: <redacted>", convert_encoding(r.arg."response-body", "UTF-8"), "string");
+        assertEq("echo: <redacted>", convert_encoding(binary_to_string(r.arg.body, "UTF-16LE"), "UTF-8"), "binary");
+    }
+
+    binaryTokenTest(string enc) {
+        binary subject = binary(convert_encoding("SENTINEL said: Bearer " + Token + " is bad", enc));
+        auto r = RestDiagnostics::redact(subject, {"Authorization": "Bearer " + Token});
+        assertEq(NT_BINARY, r.typeCode(), "binary data stays binary");
+        assertEq((), leaks(r, Token), "no form of the token");
+        assertEq("SENTINEL said: <redacted> is bad", convert_encoding(binary_to_string(r, enc), "UTF-8"),
+            "the marker is written in the encoding of the text");
+    }
+
+    # a password that is not ASCII in UTF-16 or UTF-32 binary data
+    binaryPasswordTest(string enc, string pass) {
+        hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + pass)};
+        auto r = RestDiagnostics::redact(binary(convert_encoding("x " + pass + " y", enc)), basic);
+        assertEq((), leaks(r, pass), "no form of the password");
+        assertEq("x <redacted> y", convert_encoding(binary_to_string(r, enc), "UTF-8"), "the result is valid text");
+    }
+
+    # the secret at an odd offset of binary data that is not valid text: the forms of the secret are searched for at
+    # any offset
+    oddOffsetTest(string enc) {
+        binary subject = <ff> + binary(convert_encoding("Bearer " + Token, enc)) + <00d8>;
+        auto r = RestDiagnostics::redact(subject, {"Authorization": "Bearer " + Token});
+        assertEq((), leaks(r, Token), "no form of the token");
+        assertEq(<ff> + binary(convert_encoding("<redacted>", enc)) + <00d8>, r, "the marker in the encoding");
+    }
+
+    # binary data that holds no secret in any encoding is not changed
+    binaryKeptTest() {
+        foreach binary subject in ((binary("plain UTF-8 text without secrets: пароль"),
+                binary(convert_encoding("UTF-16 text without secrets", "UTF-16LE")), <00d8ff00fe01>)) {
+            assertEq(subject, RestDiagnostics::redact(subject, {"Authorization": "Bearer " + Token}),
+                sprintf("%y", subject));
+        }
+    }
+
+    # a byte order mark at the start of the data is kept
+    bomTest(string enc) {
+        binary bom = binary(convert_encoding("\ufeff", enc));
+        binary subject = bom + binary(convert_encoding("x: Bearer " + Token + " end", enc));
+        auto r = RestDiagnostics::redact(subject, {"Authorization": "Bearer " + Token});
+        assertEq(bom + binary(convert_encoding("x: <redacted> end", enc)), r);
+    }
+
+    # the hex form and the JSON escapes of a secret in text that is cut off at an odd length or carries an invalid
+    # code unit, so that the whole data is not valid text in the encoding
+    invalidTextFormsTest(string enc) {
+        string hex = make_hex_string(Token);
+        hash<auto> bearer = {"Authorization": "Bearer " + Token};
+        foreach binary subject in ((<01> + binary(convert_encoding("err: " + hex, enc)),
+                binary(convert_encoding("err: " + hex.upr(), enc)) + <00d8>)) {
+            auto r = RestDiagnostics::redact(subject, bearer);
+            foreach string form in ((hex, hex.upr())) {
+                assertEq(-1, flat(r).find(byteView(convert_encoding(form, enc))), sprintf("%y: hex form", subject));
+            }
+        }
+        hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + Cyrillic)};
+        binary subject = <01> + binary(convert_encoding(sprintf("{\"e\": \"%s\"}", jsonEscape(Cyrillic)), enc));
+        auto r = RestDiagnostics::redact(subject, basic);
+        assertEq((), leaks(r, Cyrillic), "JSON escapes");
+        assertEq(<01> + binary(convert_encoding("{\"e\": \"<redacted>\"}", enc)), r, "the marker in the encoding");
+    }
+
+    # a secret at the start of a string, and of binary data that is not valid text in its encoding
+    startTest() {
+        hash<auto> bearer = {"Authorization": "Bearer " + Token};
+        assertEq("<redacted> end", RestDiagnostics::redact(Token + " end", bearer), "string");
+        foreach string enc in (("UTF-16LE", "UTF-32BE")) {
+            binary subject = binary(convert_encoding(Token + " end", enc)) + <01>;
+            assertEq(binary(convert_encoding("<redacted> end", enc)) + <01>, RestDiagnostics::redact(subject, bearer),
+                "binary " + enc);
+        }
+    }
+
+    # a long token, as a Kerberos or large JWT credential: the regexes of its forms in UTF-32 are large, and other
+    # values are kept
+    longTokenTest() {
+        string tok = strmul("Zq9x-Tk_7", 667);
+        hash<auto> bearer = {"Authorization": "Bearer " + tok};
+        hash<auto> r = RestDiagnostics::redact({
+            "desc": "echo " + tok + " end",
+            "other": "ok text",
+            "raw": binary(convert_encoding("e: " + tok, "UTF-16LE")) + <01>,
+            "hex": <01> + binary(convert_encoding("h: " + make_hex_string(tok), "UTF-32LE")),
+        }, bearer);
+        assertEq("echo <redacted> end", r.desc);
+        assertEq("ok text", r.other, "another value is kept");
+        assertEq((), leaks(r, tok), "no form of the token");
+        assertEq(-1, flat(r.hex).find(byteView(convert_encoding(make_hex_string(tok), "UTF-32LE"))), "no hex form");
+    }
+
+    # a token so long, with so many characters that JSON escapes, that the regexes of its escaped forms cannot be
+    # compiled: a value that holds a part of it is replaced whole, and other values are kept
+    hugeTokenTest() {
+        string tok = strmul("abcdefghi/", 1200);
+        string esc = replace(tok, "/", "\\/");
+        hash<auto> r = RestDiagnostics::redact({"plain": "x " + tok + " y", "escaped": "x " + esc + " y",
+            "other": "ok text", "path": "dir\\file ok",
+            "wpath": binary(convert_encoding("dir\\file ok", "UTF-16LE"))}, {"Authorization": "Bearer " + tok});
+        assertEq("x <redacted> y", r.plain);
+        assertEq("<redacted>", r.escaped);
+        assertEq("ok text", r.other, "another value is kept");
+        assertEq("dir\\file ok", r.path, "a value with a backslash is kept");
+        assertEq(binary(convert_encoding("dir\\file ok", "UTF-16LE")), r.wpath,
+            "a UTF-16LE value with a backslash is kept");
+    }
+
+    # a token whose hex form is too large for a regex: the hex form is replaced in either case, not the whole value
+    hugeHexTest() {
+        string tok = strmul("Zq9x-Tk_7", 4500);
+        string hex = make_hex_string(tok);
+        hash<auto> r = RestDiagnostics::redact({"lower": "h: " + hex + " end", "upper": "h: " + hex.upr() + " end",
+            "other": "ok text"}, {"Authorization": "Bearer " + tok});
+        assertEq("h: <redacted> end", r.lower);
+        assertEq("h: <redacted> end", r.upper);
+        assertEq("ok text", r.other, "another value is kept");
+    }
+
+    # a long secret whose escaped forms are too large for a regex and that has no long run of characters that a JSON
+    # escape keeps: its escaped echo is not found in any form, and another value is kept
+    longEscapedTest(string secret, string echo) {
+        string text = "e: " + echo + " end";
+        hash<string, data> v = {
+            "status": "ok text",
+            "s": text,
+            "ws": convert_encoding(text, "UTF-16LE"),
+        };
+        foreach string enc in (("UTF-8", "UTF-16LE", "UTF-32BE")) {
+            v{"b-" + enc} = <01> + binary(convert_encoding(text, enc));
+        }
+        hash<auto> r = RestDiagnostics::redact(v, NOTHING, NOTHING, NOTHING, secret);
+        assertEq("ok text", r.status, "another value is kept");
+        string all = flat(r);
+        foreach string enc in (("UTF-8", "UTF-16LE", "UTF-32BE")) {
+            assertEq(-1, all.find(byteView(convert_encoding(echo, enc))), enc + ": no escaped echo");
+        }
+        assertEq(-1, all.find(byteView(secret)), "no echo");
+    }
+
+    # a secret with control characters, which JSON writes as their short escapes or as \u00XX
+    controlCharacterTest() {
+        string secret = "tab\tnew\nline-9564/x\x01";
+        foreach string echo in (("tab\\tnew\\nline-9564\\/x\\u0001", "tab\\u0009new\\u000Aline-9564/x\\u0001")) {
+            string text = "x " + echo + " y";
+            hash<auto> r = RestDiagnostics::redact({"s": text, "b": binary(convert_encoding(text, "UTF-16LE"))},
+                NOTHING, NOTHING, NOTHING, secret);
+            assertEq("x <redacted> y", r.s, echo);
+            assertEq(binary(convert_encoding("x <redacted> y", "UTF-16LE")), r.b, echo + ": UTF-16LE");
+        }
+    }
+
+    # a UTF-16 form at an odd offset of a UTF-8 string
+    oddHexStringTest() {
+        string hex = make_hex_string(Token);
+        string subject = binary_to_string(binary("x") + binary(convert_encoding("err: " + hex, "UTF-16LE")), "UTF-8");
+        assertTrue(subject.isEncodingValid(), "premise: valid UTF-8");
+        auto r = RestDiagnostics::redact(subject, {"Authorization": "Bearer " + Token});
+        assertEq(-1, flat(r).find(byteView(convert_encoding(hex, "UTF-16LE"))), "no hex form");
+        assertTrue(r.isEncodingValid(), "the result is valid UTF-8");
+    }
+
+    # a string tagged UTF-16 that holds UTF-8 text, as a server can send UTF-8 under a UTF-16 charset: its bytes are
+    # valid UTF-16 when their number is even
+    mislabeledWideStringTest(string enc) {
+        hash<auto> bearer = {"Authorization": "Bearer " + Token};
+        # the token alone has an odd length: a marker written in its place leaves an odd number of bytes
+        foreach string text in (("x: Bearer " + Token + "!", "x: Bearer " + Token + "!!", "x: " + Token + "!!")) {
+            string subject = binary_to_string(binary(text), enc);
+            # outside of a message body and in one, where the URL masking does not apply
+            auto r = RestDiagnostics::redact({"desc": subject, "body": subject}, bearer);
+            assertEq((), leaks(r, Token), sprintf("%y: no form of the token", text));
+            if (r.body.typeCode() == NT_STRING) {
+                assertTrue(r.body.isEncodingValid(), sprintf("%y: the result is valid in its encoding", text));
+            }
+        }
+    }
+
+    jsonEscapeTest(string pass, bool upper) {
+        hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + pass)};
+        string json = sprintf("{\"error\": \"bad password %s\"}", jsonEscape(pass, upper));
+        string expected = "{\"error\": \"bad password <redacted>\"}";
+        assertEq(expected, RestDiagnostics::redact(json, NOTHING, NOTHING, NOTHING, pass), "a secret given by value");
+        assertEq(expected, RestDiagnostics::redact(json, basic), "the Basic password");
+        auto r = RestDiagnostics::redact(binary(json), basic);
+        assertEq((), leaks(r, pass), "binary UTF-8");
+        r = RestDiagnostics::redact(binary(convert_encoding(json, "UTF-16LE")), basic);
+        assertEq((), leaks(r, pass), "binary UTF-16LE");
+        assertEq(expected, convert_encoding(binary_to_string(r, "UTF-16LE"), "UTF-8"), "binary UTF-16LE text");
+        r = RestDiagnostics::redact(convert_encoding(json, "UTF-16BE"), basic);
+        assertEq(expected, convert_encoding(r, "UTF-8"), "a UTF-16BE string");
+    }
+
+    # only some characters escaped
+    jsonMixedTest(string pass) {
+        string mixed = pass[0] + jsonEscape(pass.substr(1));
+        assertEq("x <redacted> y", RestDiagnostics::redact("x " + mixed + " y", NOTHING, NOTHING, NOTHING, pass));
+    }
+
+    # the characters of a string in an ASCII-compatible encoding that are not escaped are in that encoding
+    jsonKoi8Test() {
+        string mixed = Cyrillic[0] + jsonEscape(Cyrillic.substr(1));
+        auto r = RestDiagnostics::redact(convert_encoding("x " + mixed + " y", "KOI8-R"), NOTHING, NOTHING, NOTHING,
+            Cyrillic);
+        assertEq("KOI8-R", r.encoding(), "the encoding is kept");
+        assertEq("x <redacted> y", convert_encoding(r, "UTF-8"));
+    }
+
+    # the UTF-8 bytes of a secret are found in the bytes of a string in any encoding, where they can span the
+    # characters of a multi-byte encoding: a marker there would leave a string that is not valid in its encoding
+    splitCharacterTest() {
+        string subject = binary_to_string(<41a4c3bcc3bcc3bcc3bca442>, "EUC-JP");
+        assertTrue(subject.isEncodingValid(), "premise: valid EUC-JP");
+        assertEq(binary("üüüü"), <c3bcc3bcc3bcc3bc>, "premise: the UTF-8 bytes of the secret");
+        # outside of a message body and in one, where the URL masking does not apply
+        auto r = RestDiagnostics::redact({"desc": subject, "body": subject}, NOTHING, NOTHING, NOTHING, "üüüü");
+        assertTrue(r.desc.isEncodingValid(), "the description is valid in its encoding");
+        assertTrue(r.body.isEncodingValid(), "the body is valid in its encoding");
+        assertEq(-1, flat(r).find(byteView("üüüü")), "no UTF-8 bytes of the secret");
+    }
+
+    # escapes of other text are kept
+    jsonKeptTest() {
+        string json = "{\"error\": \"\\u0441\\u0435 \\u043F\"}";
+        assertEq(json, RestDiagnostics::redact(json, NOTHING, NOTHING, NOTHING, Cyrillic));
+    }
+
+    # a JSON body is read as UTF-8 whatever its charset (RFC 8259): a UTF-16 or UTF-32 body is held in a UTF-8 string
+    mislabeledJsonTest(string enc) {
+        hash<auto> basic = {"Authorization": "Basic " + make_base64_string("alice:" + Cyrillic)};
+        string json = sprintf("{\"error\": \"bad password %s\"}", jsonEscape(Cyrillic));
+        string subject = binary_to_string(binary(convert_encoding(json, enc)), "UTF-8");
+        auto r = RestDiagnostics::redact(subject, basic);
+        assertEq((), leaks(r, Cyrillic), "no form of the password");
+        assertEq("UTF-8", r.encoding(), "the string keeps its encoding");
+        assertEq("{\"error\": \"bad password <redacted>\"}",
+            convert_encoding(binary_to_string(binary(r), enc), "UTF-8"), "the marker is written in the encoding");
+    }
+
+    # a string that is not valid in an encoding that is not ASCII-compatible is replaced whole
+    invalidWideTest(string how) {
+        binary text = binary(convert_encoding("x Bearer " + Token, "UTF-16LE"));
+        string bad = binary_to_string(how == "odd" ? text + <41> : <00d8> + text, "UTF-16LE");
+        assertEq("<redacted>", RestDiagnostics::redact(bad, {"Authorization": "Bearer " + Token}));
+    }
+
+    # secrets that cannot be determined: an err key is kept only in the exception and its chained exceptions
+    redactAllTest() {
+        string bad = binary_to_string(parse_hex_string("426173696320ff41fe42"), "UTF-8");
+        auto r = RestDiagnostics::redact({"err": "X", "desc": "text", "arg": {"body": {"err": "body-secret"},
+            "list": ({"err": "list-secret"},)}, "next": {"err": "Y", "desc": "chained"}},
+            {"Authorization": bad});
+        assertEq({"err": "X", "desc": "<redacted>", "arg": {"body": {"err": "<redacted>"},
+            "list": ({"err": "<redacted>"},)}, "next": {"err": "Y", "desc": "<redacted>"}}, r);
+    }
+
+    # the form fields that name a kind of value are not secrets
+    formFieldTest() {
+        assertEq(("s1", "a1", "r1"), RestDiagnostics::getSecretFieldValues({
+            "client_secret": "s1", "client_assertion": "a1",
+            "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+            "token": "r1", "token_type_hint": "refresh_token", "code_challenge_method": "S256",
+        }), "secret form fields");
+        assertEq("invalid refresh_token", RestDiagnostics::redact("invalid refresh_token", NOTHING, NOTHING, NOTHING,
+            RestDiagnostics::getSecretFieldValues({"token": "abcdefgh", "token_type_hint": "refresh_token"})),
+            "the value of token_type_hint is not scrubbed");
+    }
+
+    # checks that no form of a secret is in an exception or request information
+    private checkLeaks(string label, hash<ExceptionInfo> ex, *hash<auto> info, string secret) {
+        # in any encoding: a JSON body is read as UTF-8 whatever its charset (RFC 8259)
+        assertNeq((), leaks({"ex": ex, "info": info}, "ECHO-SENTINEL"),
+            label + ": premise: the server echoed the request");
+        assertEq((), leaks(ex, secret), label + ": no form of the secret in the exception");
+        assertEq((), leaks(info, secret), label + ": no form of the secret in the information");
+    }
+
+    # the server sends a text body in the encoding, or JSON, which is read as UTF-8 whatever its charset
+    syncTest(string enc, string type) {
+        RestClient rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json",
+            "headers": {"Authorization": "Bearer " + Token}});
+        hash<auto> info;
+        try {
+            rc.get(sprintf("%s/%s", type, enc), NOTHING, \info);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            checkLeaks("sync", ex, info, Token);
+            if (type == "text") {
+                assertEq(enc, info."response-body".encoding(), "premise: a string in " + enc);
+                assertNeq(-1, convert_encoding(info."response-body", "UTF-8").find("auth: <redacted>"),
+                    "the marker is readable text");
+            }
+        }
+    }
+
+    # the raw body of an asynchronous client is binary data
+    asyncTest(string enc, string type) {
+        RestClientIo rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json",
+            "headers": {"Authorization": "Bearer " + Token}});
+        on_exit rc.close();
+        try {
+            rc.restGet(sprintf("%s/%s", type, enc));
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            checkLeaks("async", ex, NOTHING, Token);
+            assertEq(NT_BINARY, ex.arg.response_body_raw.typeCode(), "premise: a binary raw body");
+            assertNeq(-1, convert_encoding(binary_to_string(ex.arg.response_body_raw, enc), "UTF-8")
+                .find("auth: <redacted>"), "the marker is written in the encoding of the body");
+        }
+    }
+
+    dataStreamTest(string enc) {
+        DataStreamClient dsc({"url": sprintf("http://127.0.0.1:%d", port),
+            "headers": {"Authorization": "Bearer " + Token}});
+        hash<auto> info;
+        try {
+            dsc.get("text/" + enc, NOTHING, \info);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            checkLeaks("DataStreamClient", ex, info, Token);
+        }
+    }
+
+    # a UTF-8 body sent with a UTF-16 charset
+    syncMislabeledTest(string enc) {
+        RestClient rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json",
+            "headers": {"Authorization": "Bearer " + Token}});
+        hash<auto> info;
+        try {
+            rc.get("utf8-as/" + enc, NOTHING, \info);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            checkLeaks("sync", ex, info, Token);
+        }
+    }
+
+    asyncMislabeledTest(string enc) {
+        RestClientIo rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json",
+            "headers": {"Authorization": "Bearer " + Token}});
+        on_exit rc.close();
+        try {
+            rc.restGet("utf8-as/" + enc);
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            checkLeaks("async", ex, NOTHING, Token);
+        }
+    }
+
+    # the user name and password of a client, whose password the server echoes as JSON escapes
+    jsonEchoTest(string pass, bool async) {
+        hash<auto> opts = {"url": sprintf("http://127.0.0.1:%d", port), "data": "json", "username": "alice",
+            "password": pass};
+        if (async) {
+            RestClientIo rc(opts);
+            on_exit rc.close();
+            try {
+                rc.restGet("json-escaped");
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                checkLeaks("async", ex, NOTHING, pass);
+            }
+        } else {
+            RestClient rc(opts);
+            hash<auto> info;
+            try {
+                rc.get("json-escaped", NOTHING, \info);
+                fail("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                checkLeaks("sync", ex, info, pass);
+            }
+        }
+    }
+}

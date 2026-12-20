@@ -4037,6 +4037,10 @@
         form secrets and the \c Basic credential of a client's user name and password, in encoded forms and in values
         of any encoding, from failed response errors and logs (see @ref restclientv2_13;
         <a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+      - REST, DataStream, and OAuth2 clients also scrub echoed credentials from UTF-16 and UTF-32 strings and bodies,
+        such as the raw body of a failed asynchronous request, and from the JSON \c \\uXXXX escapes of secrets that
+        are not ASCII (see @ref restclientv2_13; <a href="https://github.com/qoretechnologies/qore/issues/9564">issue
+        9564</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an

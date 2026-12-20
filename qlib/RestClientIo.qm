@@ -254,6 +254,9 @@ resp = rc.restGet("/api/data");
       form of the request (the client secret, refresh token, password, authorization code or client assertion)
       scrubbed from its body and headers, and a body that is not valid text is kept as binary data instead of
       raising an encoding error (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - the echoed credentials in a raw response body of a failed request in UTF-16 or UTF-32 (\c response_body_raw),
+      which is binary data, are scrubbed as in the string body of a synchronous request, as are their JSON
+      \c \\uXXXX escapes (<a href="https://github.com/qoretechnologies/qore/issues/9564">issue 9564</a>)
 
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
