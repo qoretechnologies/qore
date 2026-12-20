@@ -1,0 +1,41 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# a module of RestrictedGlobalLoggers.qtest that the test loads by its path: its objects that the host creates are lent
+# to the borrowers that the host gives them (a regression guard for a library method of a lent object that would read
+# a global logger for its caller; no qlib method does so)
+
+%modern
+
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires ConnectionProvider
+
+module HostLoggerLib {
+    version = "1.0";
+    desc = "RestrictedGlobalLoggers.qtest: module code that reads the global loggers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace HostLoggerLib {
+#! reads the global loggers for the code that calls its methods
+public class HostLoggerReader {
+    #! returns the global data provider logger
+    *LoggerInterface getDataProviderLogger() {
+        return DataProvider::getGlobalLogger();
+    }
+
+    #! returns the global logger of ProviderIndexUtil
+    *LoggerInterface getProviderIndexLogger() {
+        return ProviderIndexUtil::getGlobalLogger();
+    }
+}
+
+#! a helper whose public method returns the logger that RestartableIoHelper::getLogger() gives
+public class HostLoggerHelper inherits ConnectionProvider::RestartableIoHelper {
+    *LoggerInterface get() {
+        return getLogger();
+    }
+}
+}

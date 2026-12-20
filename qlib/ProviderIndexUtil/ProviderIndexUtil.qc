@@ -3638,16 +3638,26 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     /** @return the configured logger, or @ref nothing "NOTHING" when no logger is set or the caller may not use it:
         when it has no terminal I/O, is sandboxed, or may not read external information, as the logger receives the
         module's diagnostics, which name the index directory, the files in it and the IDs of the process (see
-        @ref providerindexutil_external_info)
+        @ref providerindexutil_external_info); a @ref Logger::RestrictedLogger "RestrictedLogger" for it if the
+        caller is other code restricted from a functional domain
 
         Module-generated diagnostics may still reach the logger while serving a restricted caller (see
         @ref sandbox_process_wide_registries).
+
+        Other code that is restricted from any functional domain, also through library code that it calls, gets the
+        logger only in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it logs into the logger but
+        cannot change it (see @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()"
+        and @ref sandbox_host_wide_objects)
+
+        @since ProviderIndexUtil 1.6 other restricted code gets the logger only in a
+        @ref Logger::RestrictedLogger "RestrictedLogger"
     */
     static *LoggerInterface getGlobalLogger() {
         if (!ProviderIndexUtil::mayUseGlobalLogger() || !SandboxManager::callerMayReadExternalInfo()) {
             return;
         }
-        return logger;
+        # other restricted code gets it only in a RestrictedLogger, as it is a host-wide object (optc-logger-a2)
+        return LoggerWrapper::getHostWideLogger(logger, SandboxManager::getImmediateCaller());
     }
 
     #! Writes the data provider index to the configured directory

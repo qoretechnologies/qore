@@ -202,9 +202,10 @@
     apply (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
 
     @par Restricted Code Gets the Logger of a Client or Connection Only in a RestrictedLogger
-    Sandboxed or restricted code (also with only a \c PO_NO_* option) gets the logger of a REST client or connection,
-    also one it supplied, only in a @ref Logger::RestrictedLogger "RestrictedLogger" (declare it as \c LoggerInterface,
-    not \c Logger), and the level methods of the object refuse it (see @ref sandbox_host_wide_objects).
+    Sandboxed or restricted code (also with only a \c PO_NO_* option) gets the logger of a REST client or connection
+    (also one it supplied) only in a @ref Logger::RestrictedLogger "RestrictedLogger" (declare it as
+    \c LoggerInterface, not \c Logger), and the level methods of the object refuse it; restricted code that may get
+    the global loggers of the data provider modules gets them only in one too (see @ref sandbox_host_wide_objects).
 
     @par Subclasses Cannot Change the SQL That the Library Builds
     Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text

@@ -1,0 +1,339 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Restricted code gets the global loggers of the data provider modules only in a RestrictedLogger (optc-logger-a2):
+# sandboxed code and code restricted from external information do not get them at all, other code restricted from any
+# functional domain gets them in a RestrictedLogger, also through the library code that it calls (a subclass of
+# ConnectionProvider::RestartableIoHelper, whose private getLogger() reads the global data provider logger, a call
+# reference of the host, and the methods of module objects that the host lends it), and cannot change the level of the
+# logger of a RestartableIoHelper; host code that it calls (a closure or a method of a class of the host) answers for
+# itself and gets the logger itself, and the host gets the loggers themselves (see LoggerWrapper::getHostWideLogger()).
+# A RestrictedLogger for a RestrictedLogger holds the logger itself.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires DataProvider
+%requires ProviderIndexUtil
+%requires ConnectionProvider
+%requires reflection
+%requires ./RestrictedGlobalLoggers/HostLoggerLib.qm
+
+%exec-class RestrictedGlobalLoggersTest
+
+#! the code of every borrower
+const BorrowerCode = "%modern
+%requires Logger
+%requires DataProvider
+%requires ProviderIndexUtil
+
+#! the global loggers of the data provider modules
+hash<auto> sub global_loggers() {
+    return {
+        \"DataProvider\": DataProvider::getGlobalLogger(),
+        \"ProviderIndexUtil\": ProviderIndexUtil::getGlobalLogger(),
+    };
+}
+
+#! calls a call reference or closure that the host gives the borrower
+auto sub call_it(code c) {
+    return c();
+}
+
+#! calls the methods of the objects of module code that the host lends the borrower
+hash<auto> sub call_lent(object reader, object helper) {
+    return {
+        \"lent DataProvider\": reader.getDataProviderLogger(),
+        \"lent ProviderIndexUtil\": reader.getProviderIndexLogger(),
+        \"lent RestartableIoHelper\": helper.get(),
+    };
+}
+
+#! calls a method of the host's own class
+auto sub call_get(object o) {
+    return o.get();
+}
+
+#! changes the level of the logger of a helper that the host lends it: returns the error, if any
+*string sub lent_set_level(object helper) {
+    try {
+        helper.setLevel(LoggerLevel::getLevelAll());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! a logger as LoggerWrapper::getHostWideLogger() gives it to the borrower
+auto sub host_wide(LoggerInterface l) {
+    return LoggerWrapper::getHostWideLogger(l, SandboxManager::getImmediateCaller());
+}
+";
+
+#! the code of the borrowers that are not sandboxed: a class of sandboxed code cannot use the private declarations of
+#! a library class
+const HelperCode = "
+%requires ConnectionProvider
+
+#! a helper of the borrower's own class, which reads the global data provider logger through library code
+class ThiefHelper inherits RestartableIoHelper {
+    auto steal() {
+        return getLogger();
+    }
+}
+
+auto sub helper_logger() {
+    return (new ThiefHelper()).steal();
+}
+
+#! changes the level of the logger of a helper of the library class: returns the error, if any
+*string sub helper_set_level() {
+    try {
+        (new RestartableIoHelper()).setLevel(LoggerLevel::getLevelAll());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! records the messages that it is given
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+}
+
+#! the host's own helper
+class HostHelper inherits RestartableIoHelper {
+    auto get() {
+        return getLogger();
+    }
+}
+
+public class RestrictedGlobalLoggersTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RestrictedGlobalLoggers", "1.0", \ARGV) {
+        addTestCase("the global loggers of the data provider modules", \globalLoggerTest());
+        addTestCase("getHostWideLogger()", \hostWideLoggerTest());
+        addTestCase("a RestrictedLogger for a RestrictedLogger", \nestedTest());
+        set_return_value(main());
+    }
+
+    #! the borrowers: every kind of restricted code; kind -> Program
+    private hash<string, Program> borrowers() {
+        hash<string, Program> rv;
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            rv.sandboxed = p;
+        }
+        {
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("restricted-global-loggers-tenant-" + gettid());
+            p.setSandboxManager(sm);
+            rv.tenant = p;
+        }
+        # every functional domain option, except PO_NO_MODULES: such code cannot load the modules, nor can a module be
+        # loaded into its Program
+        foreach hash<auto> i in ({
+                "PO_NO_EXTERNAL_INFO": PO_NO_EXTERNAL_INFO,
+                "PO_NO_NETWORK": PO_NO_NETWORK,
+                "PO_NO_FILESYSTEM": PO_NO_FILESYSTEM,
+                "PO_NO_DATABASE": PO_NO_DATABASE,
+                "PO_NO_PROCESS_CONTROL": PO_NO_PROCESS_CONTROL,
+                "PO_NO_THREAD_CONTROL": PO_NO_THREAD_CONTROL,
+                "PO_NO_TERMINAL_IO": PO_NO_TERMINAL_IO,
+                "PO_NO_GUI": PO_NO_GUI,
+                "PO_NO_LOCALE_CONTROL": PO_NO_LOCALE_CONTROL,
+                "PO_NO_EXTERNAL_PROCESS": PO_NO_EXTERNAL_PROCESS,
+                "PO_NO_REFLECTION": PO_NO_REFLECTION,
+                "PO_NO_UNCONTROLLED_APIS": PO_NO_UNCONTROLLED_APIS,
+                "PO_NO_THREAD_CLASSES": PO_NO_THREAD_CLASSES,
+                "PO_NO_THREAD_INFO": PO_NO_THREAD_INFO,
+                "PO_NO_EMBEDDED_LOGIC": PO_NO_EMBEDDED_LOGIC,
+            }.pairIterator()) {
+            rv{i.key} = new Program(i.value | PO_NO_CHILD_PO_RESTRICTIONS);
+        }
+        foreach hash<auto> i in (rv.pairIterator()) {
+            i.value.parse(BorrowerCode + (isSandboxed(i.key) ? "" : HelperCode), "borrower-" + i.key);
+        }
+        return rv;
+    }
+
+    private static bool isSandboxed(string kind) {
+        return kind == "sandboxed" || kind == "tenant";
+    }
+
+    #! True if the borrower gets no global logger on the given path
+    private static bool none(string kind, string path) {
+        return isSandboxed(kind) || kind == "PO_NO_EXTERNAL_INFO"
+            || (path =~ /ProviderIndexUtil/ && kind == "PO_NO_TERMINAL_IO");
+    }
+
+    private Logger hostLogger(Recorder rec) {
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        logger.addAppender(rec);
+        return logger;
+    }
+
+    #! the logger that a RestrictedLogger holds, read with the reflection API
+    private auto restrictedHeld(RestrictedLogger l) {
+        return cast<Reflection::NormalMember>(Reflection::Class::forName("Logger::RestrictedLogger")
+            .getMember("logger")).getValue(l);
+    }
+
+    #! a RestrictedLogger for the logger, and it logs into the logger, but cannot change it
+    private checkGiven(auto v, Logger logger, Recorder rec, string label) {
+        assertFalse(v === logger, label + ": not the logger itself");
+        assertTrue(v instanceof RestrictedLogger, label + ": a RestrictedLogger");
+        if (v instanceof RestrictedLogger) {
+            assertTrue(restrictedHeld(v) === logger, label + ": for the logger");
+            rec.msgs = ();
+            v.info("through %s", label);
+            assertEq(("through " + label,), rec.msgs, label + " logs into the logger");
+            assertThrows("PERMISSION-DENIED", \v.addAppender(), new LoggerAppenderNull("x"), label);
+            assertThrows("PERMISSION-DENIED", \v.setLevel(), LoggerLevel::getLevelAll(), label);
+        }
+    }
+
+    #! the global loggers: nothing for sandboxed code and code restricted from external information, a
+    #! RestrictedLogger for other restricted code, the logger itself for the host
+    globalLoggerTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        *LoggerInterface dp_old = DataProvider::getGlobalLogger();
+        *LoggerInterface piu_old = ProviderIndexUtil::getGlobalLogger();
+        DataProvider::setGlobalLogger(logger);
+        on_exit DataProvider::setGlobalLogger(dp_old);
+        ProviderIndexUtil::setGlobalLogger(logger);
+        on_exit ProviderIndexUtil::setGlobalLogger(piu_old);
+
+        assertTrue(DataProvider::getGlobalLogger() === logger, "host DataProvider");
+        assertTrue(ProviderIndexUtil::getGlobalLogger() === logger, "host ProviderIndexUtil");
+        assertTrue((new HostHelper()).get() === logger, "host RestartableIoHelper");
+
+        int checked = 0;
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            hash<auto> r = b.value.callFunction("global_loggers");
+            if (!isSandboxed(b.key)) {
+                # through a subclass of a library class whose (private) method reads it
+                r.RestartableIoHelper = b.value.callFunction("helper_logger");
+                # the level of the logger that a helper of the library class holds cannot be changed (code restricted
+                # from external information gets no logger, which has no level to change)
+                assertEq(b.key == "PO_NO_EXTERNAL_INFO" ? NOTHING : "PERMISSION-DENIED",
+                    b.value.callFunction("helper_set_level"), b.key + " setLevel()");
+            }
+            # through a call reference that the host gives it
+            r."call reference" = b.value.callFunction("call_it", \DataProvider::getGlobalLogger());
+            # through the methods of the objects of module code that the host lends it
+            r += b.value.callFunction("call_lent", new HostLoggerReader(), new HostLoggerHelper());
+            # nor can it change the level of the logger of a library helper that the host lends it (sandboxed code
+            # cannot change an object that its sandbox did not create; code restricted from external information gets
+            # no logger, which has no level to change)
+            assertEq(isSandboxed(b.key) ? "SANDBOX-OBJECT-ACCESS-ERROR"
+                    : (b.key == "PO_NO_EXTERNAL_INFO" ? NOTHING : "PERMISSION-DENIED"),
+                b.value.callFunction("lent_set_level", new RestartableIoHelper()), b.key + " lent setLevel()");
+            # host code that it calls answers for itself (see sandbox_host_wide_objects): a closure of the host and a
+            # method of the host's own class get the logger itself, and the host must not give it on
+            {
+                auto v = b.value.callFunction("call_it", *LoggerInterface sub () {
+                    return DataProvider::getGlobalLogger();
+                });
+                auto h = b.value.callFunction("call_get", new HostHelper());
+                if (isSandboxed(b.key)) {
+                    assertNothing(v, b.key + " host closure");
+                    assertNothing(h, b.key + " host method");
+                } else {
+                    assertTrue(v === logger, b.key + " host closure");
+                    assertTrue(h === logger, b.key + " host method");
+                }
+            }
+            foreach hash<auto> i in (r.pairIterator()) {
+                string label = b.key + " " + i.key;
+                if (none(b.key, i.key)) {
+                    assertNothing(i.value, label);
+                } else {
+                    checkGiven(i.value, logger, rec, label);
+                    ++checked;
+                }
+            }
+        }
+        # 14 kinds get a RestrictedLogger on each of the seven paths, except the two ProviderIndexUtil paths for
+        # TERMINAL_IO
+        assertEq(96, checked, "RestrictedLoggers checked");
+
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode + HelperCode, "unrestricted");
+        hash<auto> r = p.callFunction("global_loggers");
+        r.RestartableIoHelper = p.callFunction("helper_logger");
+        r."call reference" = p.callFunction("call_it", \DataProvider::getGlobalLogger());
+        r += p.callFunction("call_lent", new HostLoggerReader(), new HostLoggerHelper());
+        assertEq(7, r.size(), "unrestricted paths");
+        foreach hash<auto> i in (r.pairIterator()) {
+            assertTrue(i.value === logger, "unrestricted " + i.key);
+        }
+        assertNothing(p.callFunction("helper_set_level"), "unrestricted setLevel()");
+
+        # no logger set: nothing for any caller
+        DataProvider::setGlobalLogger();
+        ProviderIndexUtil::setGlobalLogger();
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            hash<auto> r0 = b.value.callFunction("global_loggers");
+            assertNothing(r0.DataProvider, b.key + " DataProvider without a logger");
+            assertNothing(r0.ProviderIndexUtil, b.key + " ProviderIndexUtil without a logger");
+            if (!isSandboxed(b.key)) {
+                assertNothing(b.value.callFunction("helper_logger"), b.key + " RestartableIoHelper without a logger");
+            }
+        }
+    }
+
+    #! getHostWideLogger() for the host and for every borrower
+    hostWideLoggerTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        foreach hash<auto> b in (borrowers().pairIterator()) {
+            checkGiven(b.value.callFunction("host_wide", logger), logger, rec, b.key + " getHostWideLogger()");
+            # a RestrictedLogger is given as it is, not in another RestrictedLogger
+            RestrictedLogger rw(logger);
+            assertTrue(b.value.callFunction("host_wide", rw) === rw, b.key + " getHostWideLogger() RestrictedLogger");
+        }
+        assertNothing(LoggerWrapper::getHostWideLogger(NOTHING, SandboxManager::getImmediateCaller()), "no logger");
+        assertTrue(LoggerWrapper::getHostWideLogger(logger, SandboxManager::getImmediateCaller()) === logger,
+            "the host gets the logger");
+        RestrictedLogger w(logger);
+        assertTrue(LoggerWrapper::getHostWideLogger(w, SandboxManager::getImmediateCaller()) === w,
+            "a RestrictedLogger is returned as it is");
+    }
+
+    #! a RestrictedLogger for a RestrictedLogger holds the logger itself, not the other RestrictedLogger
+    nestedTest() {
+        Recorder rec();
+        Logger logger = hostLogger(rec);
+        RestrictedLogger w(logger);
+        RestrictedLogger w2(w);
+        assertTrue(restrictedHeld(w) === logger, "a RestrictedLogger holds the logger");
+        assertTrue(restrictedHeld(w2) === logger, "a RestrictedLogger for a RestrictedLogger holds the logger");
+        assertFalse(restrictedHeld(w2) === w, "not the other RestrictedLogger");
+        rec.msgs = ();
+        w2.info("nested");
+        assertEq(("nested",), rec.msgs, "logs into the logger");
+        assertThrows("PERMISSION-DENIED", \w2.setLevel(), LoggerLevel::getLevelAll(), "nested setLevel");
+    }
+}

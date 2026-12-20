@@ -3057,6 +3057,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     - the level methods of the connections and clients that inherit @ref Logger::LoggerWrapper "LoggerWrapper"
       (\c setLevel(), \c incLevel() and \c decLevel()) raise \c PERMISSION-DENIED for such code; their logging
       methods log into the logger for any caller
+    - the global loggers of the data provider modules
+      (@ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" and
+      @ref ProviderIndexUtil::ProviderIndexUtil::getGlobalLogger() "ProviderIndexUtil::getGlobalLogger()"):
+      sandboxed code and code restricted from external information do not get them, and code restricted from terminal
+      I/O does not get the ProviderIndexUtil logger.  Other code restricted from a functional domain gets them only in
+      a @ref Logger::RestrictedLogger "RestrictedLogger", also through the library code that it calls, such as a
+      subclass of \c ConnectionProvider::RestartableIoHelper or a method of a library object that the host lends it
+      (see @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()").  Host code that
+      such code calls, such as a function or closure of the host or a method of a class of the host, answers for
+      itself: it gets the logger itself, and the host must not give it on to the code that called it
 
     Code restricted from a functional domain that gave such an object a logger that it created itself gets that
     logger in a @ref Logger::RestrictedLogger "RestrictedLogger" from the object as well: it keeps its own reference to

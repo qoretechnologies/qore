@@ -2372,6 +2372,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       (<a href="https://github.com/qoretechnologies/qore/issues/9596">issue 9596</a>)
 
     @section dataprovider_v3_24 DataProvider v3.24
+    - @ref DataProvider::DataProvider::getGlobalLogger() "DataProvider::getGlobalLogger()" gives code that is
+      restricted from any functional domain the logger only in a \c Logger::RestrictedLogger (see
+      @ref sandbox_host_wide_objects)
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
       @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change

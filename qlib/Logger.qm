@@ -345,6 +345,9 @@ if (laq.isFull()) {
     - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
       \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
       @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
+    - added @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()", which gives a
+      process-wide logger to restricted code, also through the library code that it calls, only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger"
 
     @section logger_v1_2 v1.2
     - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal
@@ -3176,6 +3179,47 @@ public class LoggerWrapper inherits LoggerInterface {
             return logger;
         }
         return new RestrictedLogger(logger);
+    }
+
+    #! Returns a process-wide logger, or a @ref RestrictedLogger for it if the caller is restricted code
+    /** A getter of a logger that the host configures for the whole process (such as the global logger of the data
+        provider modules) returns it with this method: unlike getLoggerForCaller(), it also gives the logger only in a
+        @ref RestrictedLogger when the immediate caller is library code that restricted code reached, such as a method
+        of a library class that a subclass of restricted code calls
+
+        Code of the host that restricted code calls (a function or closure of the host, or a method of a class of the
+        host) answers for itself and gets the logger itself: the host must not give it on to the restricted code
+
+        @param logger the logger, if any
+        @param caller the immediate caller of the getter (see
+        @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()")
+
+        @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING"; a @ref RestrictedLogger for \a logger
+        if the immediate caller may not receive it itself (see callerMayReceiveLogger()), or if the code that called
+        into the library modules, also through other modules, is restricted from any functional domain, also one that
+        an object lent to it lends
+        (@ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()"); otherwise
+        \a logger
+
+        @par Example:
+        @code{.py}
+static *LoggerInterface getGlobalLogger() {
+    return LoggerWrapper::getHostWideLogger(global_logger, SandboxManager::getImmediateCaller());
+}
+        @endcode
+
+        @since Logger 1.3
+    */
+    static *LoggerInterface getHostWideLogger(*LoggerInterface logger, *hash<ImmediateCallerInfo> caller) {
+        if (!logger || logger instanceof RestrictedLogger) {
+            return logger;
+        }
+        # isLentToRestricted() also finds the restricted code past the library modules that it called, and restricted
+        # code that calls a lent object (which runs its methods with the lent domains)
+        if (!LoggerWrapper::callerMayReceiveLogger(logger, caller) || SandboxManager::isLentToRestricted(-1)) {
+            return new RestrictedLogger(logger);
+        }
+        return logger;
     }
 
     #! Returns the given options with their \c logger option in a @ref RestrictedLogger if the calling code may not receive that logger itself
