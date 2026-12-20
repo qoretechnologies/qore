@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.13";
+    version = "1.11";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -533,7 +533,7 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
 
-    @section http1_13 HttpServer 1.13
+    @section http1_11 HttpServer 1.11
     - the server takes a digest of the credentials of a request when it receives it, before any code of the handler runs
       for it, for @ref HttpServer::isServerAuthentication() "isServerAuthentication()" (requires HttpServerUtil 1.13)
 

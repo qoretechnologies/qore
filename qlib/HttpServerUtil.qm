@@ -2096,6 +2096,10 @@ public bool sub is_extended_connect(hash<auto> cx, hash<auto> hdr) {
     - A request that the server dispatches without taking its credentials (a request that reaches the handler by
       another path than the server's dispatch of an HTTP request, or one whose carriers cannot be digested) has no
       digest: for it the function answers @ref False (fails closed).
+    - The server takes the credentials of a request only for a handler that has an authenticator (see
+      @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "AbstractHttpRequestHandler::setAuthenticator()"):
+      for a handler without one, also one that overrides \c authenticateRequest(), the function always answers
+      @ref False (fails closed).
     - The handler of the authenticator and the authenticator reference each other in the example below; delete the
       authenticator (or pass a @ref weak_references "weak reference") when the handler is discarded.
 

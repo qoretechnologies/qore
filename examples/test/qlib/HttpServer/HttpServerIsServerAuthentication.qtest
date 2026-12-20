@@ -15,14 +15,31 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 20s;
 
+
 #! what the authenticators saw: the answers of isServerAuthentication(), by the name of the call site
 class Answers {
     public {
         static hash<string, list<bool>> answers = {};
+        static hash<auto> captured = {};
         static Mutex lock();
     }
 
-    #! records an answer
+    #! keeps the request context and header fields that the server's authentication gave to trusted code
+    static capture(hash<auto> cx, hash<auto> hdr) {
+        AutoLock al(lock);
+        Answers::captured = {"cx": cx, "hdr": hdr};
+    }
+
+    static clearCaptured() {
+        AutoLock al(lock);
+        Answers::captured = {};
+    }
+
+    static hash<auto> getCaptured() {
+        AutoLock al(lock);
+        return Answers::captured;
+    }
+
     static add(string name, bool answer) {
         AutoLock al(lock);
         Answers::answers{name} = (Answers::answers{name} ?? ()) + (answer,);
@@ -38,6 +55,12 @@ class Answers {
 }
 
 #! the authenticator of the handlers: asks the module function from the server's own authentication of a request
+#! the genuine request context and header fields that the server's authentication gave to trusted code: a leak that
+#! restricted code gets from trusted code, as the credentials of a request are withheld from restricted code
+hash<auto> sub host_captured() {
+    return Answers::getCaptured();
+}
+
 /** Real module code (HttpServerUtil::isServerAuthentication()), called from a real server dispatch; a real
     authenticator, as the wrapper of a service is one
 */
@@ -67,6 +90,9 @@ class QueryAuthenticator inherits AbstractAuthenticator {
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
             reference<hash<auto>> cx) {
         bool server = isServerAuthentication(handler, cx, hdr);
+        if (server) {
+            Answers::capture(cx, hdr);
+        }
         Answers::add(tag, server);
         Answers::add(tag + "-peer", cx."peer-info".address == "127.0.0.1");
         Answers::add(tag + "-forged-declared", isServerAuthentication(handler, cx, hdr + {"x-api-key": "forged"}));
@@ -140,6 +166,21 @@ class QueryHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! a handler that overrides authenticateRequest() and has no authenticator: the server takes no credentials of its requests
+class NoAuthenticatorHandler inherits AbstractHttpRequestHandler {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        Answers::add("no-authenticator", isServerAuthentication(self, cx, hdr));
+        return AbstractHttpRequestHandler::authenticateRequest(listener, hdr, \cx);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        Answers::add("no-authenticator-request", isServerAuthentication(self, cx, hdr));
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
 class StubListener inherits HttpListenerInterface {
     nothing addUserThreadContext(hash<auto> uctx) {}
     auto removeUserThreadContext(*string k) {}
@@ -181,6 +222,7 @@ class HttpServerIsServerAuthenticationTest inherits QUnit::Test {
         addTestCase("a handler of restricted code with a trusted authenticator", \restrictedTest());
         addTestCase("an authenticator of restricted code is not given the mark", \restrictedAuthenticatorTest());
         addTestCase("the server's own keys of the request context that preprocessRequest() changes", \cxCredentialsTest());
+        addTestCase("a handler without an authenticator", \noAuthenticatorTest());
         set_return_value(main());
     }
 
@@ -406,16 +448,29 @@ AbstractHttpRequestHandler sub get_handler(AbstractAuthenticator authenticator) 
         assertEq((False,), r.auth, "forged credentials of the context are no authentication of the server");
     }
 
+    #! the server takes the credentials of a request only for a handler that has an authenticator: the function answers
+    #! False for a handler without one, also in its own authenticateRequest() that the server calls
+    noAuthenticatorTest() {
+        NoAuthenticatorHandler h();
+        assertEq(200, send(h));
+        hash<auto> r = take();
+        assertEq(True, r.hasKey("no-authenticator-request"), "the handler served the request");
+        assertEq((False,), r."no-authenticator-request", "False in the handler of a request that has no authenticator");
+        assertEq((False,), r."no-authenticator", "False in the handler's own authenticateRequest()");
+    }
+
     restrictedTest() {
         # the handler's class is of a Program that a sandbox governs: its authenticator is the host's
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         p.setSandboxManager(new SandboxManager());
         p.importClass("StubListener");
+        p.importFunction("host_captured");
         p.parse("%modern
 %requires HttpServer
 class TenantHandler inherits AbstractHttpRequestHandler {
     public {
         *bool self_check;
+        *bool genuine_check;
     }
     private {
         AbstractAuthenticator authn;
@@ -428,6 +483,11 @@ class TenantHandler inherits AbstractHttpRequestHandler {
         # the handler's own authentication of a restricted class runs after the call that invalidated the mark: the
         # request and its credentials are the genuine ones, and the answer is still False
         self_check = isServerAuthentication(self, cx, hdr);
+        # trusted code gave this code the genuine request context and header fields (the id of the connection, the
+        # credentials and this handler): the invalidated mark of the server's authentication, which the server
+        # invalidated before it called this method, is the only thing that refuses it (qore#8965)
+        hash<auto> g = host_captured();
+        genuine_check = isServerAuthentication(self, g.cx, g.hdr);
     }
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         # the tenant's direct call of the host's authenticator, with the request as the handler gets it
@@ -443,9 +503,18 @@ AbstractHttpRequestHandler sub get_handler(AbstractAuthenticator authenticator) 
         QueryAuthenticator a();
         object h = p.callFunction("get_handler", a);
         a.handler = h;
+        Answers::clearCaptured();
         assertEq(200, send(h));
         hash<auto> r = take();
         assertEq(False, h.self_check, "False in the handler's own authenticateRequest() of a restricted class");
+        # the genuine request that trusted code gave to restricted code, while the server's authentication was running
+        # (the host's authenticator ran before the call that invalidated the mark): False; the mark is the barrier
+        assertEq(False, h.genuine_check, "False for restricted code that is given the genuine request context and "
+            "header fields, after the server invalidated the mark");
+        hash<auto> captured = Answers::getCaptured();
+        assertTrue(captured.hasKey("cx") && captured.hasKey("hdr"),
+            "the host's authenticator captured the genuine request of this case");
+        assertTrue(exists h.genuine_check, "the restricted handler asked with the genuine request");
         # the server authenticates (True); the tenant's direct call is not the server's (False)
         assertEq((True, False), r.auth, "the server's authentication, then the tenant's direct call");
     }
