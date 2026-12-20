@@ -32,13 +32,14 @@
 
 %requires(reexport) ConnectionProvider
 %requires(reexport) DataProvider >= 3.12
+%requires Logger >= 1.5
 %requires(reexport) MewsRestClient
 %requires SwaggerDataProvider
 
 module MewsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Mews instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -561,6 +562,12 @@ module MewsRestDataProvider {
     @endverbatim
 
     @section mewsrestdataprovider_relnotes Release Notes
+
+    @subsection mewsrestdataprovider_v1_2 MewsRestDataProvider v1.2
+    - a REST client or Swagger data provider that sandboxed code or a tenant created or declared gets the logger of the
+      data provider only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection mewsrestdataprovider_v1_1 MewsRestDataProvider v1.1
     - fixed bulk reads of tables: a record without a field no longer leaves its column short, which made the block

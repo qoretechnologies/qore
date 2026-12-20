@@ -31,6 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.5
+%requires Logger >= 1.5
 %requires(reexport) AwsRestClient
 %requires(reexport) RestClientDataProvider
 %requires FileLocationHandler
@@ -38,7 +39,7 @@
 module AwsRestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for AWS REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -75,6 +76,12 @@ module AwsRestClientDataProvider {
     - @ref AwsRestClientDataProvider::AwsRestClientPutDataProvider "AwsRestClientPutDataProvider"
 
     @section awsrestclientdataprovider_relnotes Release Notes
+
+    @subsection awsrestclientdataprovider_v1_2 AwsRestClientDataProvider v1.2
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection awsrestclientdataprovider_v1_1 AwsRestClientDataProvider v1.1
     - migrated from @ref AwsRestClient::AwsRestClient "AwsRestClient" (synchronous HTTP/1.x) to

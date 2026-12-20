@@ -81,7 +81,7 @@ public class OpenSearchDataProvider inherits OpenSearchDataProviderBase {
     #! Accepts a LoggerInterface object for logging (or clears it)
     setLogger(*LoggerInterface logger) {
         LoggerWrapper::setLogger(logger);
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     static AbstractRestClient getRestConnection(*hash<auto> options) {

@@ -110,7 +110,7 @@ public class PdfCoDataProviderBase inherits DataProvider::AbstractDataProvider {
 
     #! Sets the logger for the data provider
     setLogger(*LoggerInterface logger) {
-        rest.setLogger(logger);
+        Logger::LoggerWrapper::setLoggerOf(rest, logger);
     }
 
     #! Returns the supported reference data types for this provider

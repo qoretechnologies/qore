@@ -32,6 +32,7 @@
 
 %requires(reexport) ConnectionProvider >= 2.2
 %requires(reexport) DataProvider >= 3.0
+%requires Logger >= 1.5
 %requires(reexport) RestClientIo
 
 %requires json
@@ -44,7 +45,7 @@
 module ElasticSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for ElasticSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -246,6 +247,12 @@ module ElasticSearchDataProvider {
     @endverbatim
 
     @section elasticsearchdataprovider_relnotes Release Notes
+
+    @subsection elasticsearchdataprovider_v1_5 ElasticSearchDataProvider v1.5
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection elasticsearchdataprovider_v1_4 ElasticSearchDataProvider v1.4
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update

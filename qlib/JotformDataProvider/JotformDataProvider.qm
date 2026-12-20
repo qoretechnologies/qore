@@ -31,6 +31,7 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.15
+%requires Logger >= 1.5
 %requires(reexport) JotformRestClient
 # masks the request and response data in debug output
 %requires HttpServerUtil >= 1.6
@@ -39,7 +40,7 @@
 module JotformDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for JotForm form and submission management";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -428,6 +429,12 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
     @endcode
 
     @section jotformdataproviderrelnotes Release Notes
+
+    @subsection jotformdataproviderv1_2 JotformDataProvider v1.2
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection jotformdataproviderv1_1 JotformDataProvider v1.1
     - code that is lent a provider now gets the connection and the credentials that the provider holds instead of

@@ -32,6 +32,7 @@
 
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) DataProvider >= 3.0
+%requires Logger >= 1.5
 %requires(reexport) RestClientIo
 %requires(reexport) QoreRagTypes
 %requires(reexport) SearchIndexDataProvider
@@ -46,7 +47,7 @@
 module OpenSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for OpenSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -420,6 +421,12 @@ module OpenSearchDataProvider {
     @endverbatim
 
     @section opensearchdataprovider_relnotes Release Notes
+
+    @subsection opensearchdataprovider_v1_2 OpenSearchDataProvider v1.2
+    - a REST client that sandboxed code or a tenant created or declared gets the logger of the data provider only in a
+      @ref Logger::RestrictedLogger "RestrictedLogger" (see
+      @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9606">issue 9606</a>)
 
     @subsection opensearchdataprovider_v1_1 OpenSearchDataProvider v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
