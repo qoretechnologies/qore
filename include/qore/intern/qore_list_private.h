@@ -744,45 +744,55 @@ struct qore_list_private {
         }
         const size_t orig_len = length;
         const size_t orig_obj_count = obj_count;
-        for (size_t idx = 0; idx < n; ++idx) {
-            if constexpr (Mode == MergeMode::Lexical) {
-                if ((idx + 1) % 100 == 0 && qore_check_cancel(xsink, "list merge")) {
-                    return -1;
-                }
-            }
-            ValueHolder holder(list->getReferencedEntry(idx), xsink);
-            int rc;
-            bool alloc_err = false;
-            {
-                // isolate this element's conversion when xsink already carries an earlier exception so
-                // isAllocationError() classifies THIS conversion's failure, not the oldest pending exception (qore#9567)
-                ScopedTypeCheckSink ts(xsink);
-                try {
-                    if constexpr (Mode == MergeMode::Lexical) {
-                        rc = checkVal(holder, nullptr, *ts, policy);
-                    } else if constexpr (Mode == MergeMode::Native) {
-                        rc = checkValNative(holder, *ts);
-                    } else {
-                        rc = checkVal(holder, *ts);
+        int merge_rc = 0;
+        bool alloc_err = false;
+        try {
+            // Isolate element conversions ONCE before mutating the list so that:
+            // - if xsink already carries a pending exception, isAllocationError(*ts) classifies THIS conversion's
+            //   failure before assimilation (qore#9567),
+            // - no per-element ScopedTypeCheckSink allocation occurs after elements have been appended, and
+            // - any allocation failure in constructing ts or converting elements is caught and rolled back.
+            ScopedTypeCheckSink ts(xsink);
+            for (size_t idx = 0; idx < n; ++idx) {
+                if constexpr (Mode == MergeMode::Lexical) {
+                    if ((idx + 1) % 100 == 0 && qore_check_cancel(*ts, "list merge")) {
+                        merge_rc = -1;
+                        break;
                     }
-                } catch (const std::bad_alloc&) {
-                    rollbackMerge(orig_len, orig_obj_count, xsink);
-                    throw;
+                }
+                ValueHolder holder(list->getReferencedEntry(idx), *ts);
+                int rc;
+                if constexpr (Mode == MergeMode::Lexical) {
+                    rc = checkVal(holder, nullptr, *ts, policy);
+                } else if constexpr (Mode == MergeMode::Native) {
+                    rc = checkValNative(holder, *ts);
+                } else {
+                    rc = checkVal(holder, *ts);
                 }
                 if (rc) {
                     alloc_err = isAllocationError(*ts);
+                    merge_rc = -1;
+                    break;
+                }
+                if (pushHeld(holder, *ts)) {
+                    alloc_err = true;
+                    merge_rc = -1;
+                    break;
                 }
             }
-            if (rc) {
-                if (alloc_err) {
-                    rollbackMerge(orig_len, orig_obj_count, xsink);
-                }
-                return -1;
+        } catch (const std::bad_alloc&) {
+            rollbackMerge(orig_len, orig_obj_count, xsink);
+            if (!xsink) {
+                throw;
             }
-            if (pushHeld(holder, xsink)) {
+            qore_raise_allocation_failure(xsink, "the growth of a list");
+            return -1;
+        }
+        if (merge_rc) {
+            if (alloc_err) {
                 rollbackMerge(orig_len, orig_obj_count, xsink);
-                return -1;
             }
+            return -1;
         }
         return 0;
     }

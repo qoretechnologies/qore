@@ -17,7 +17,33 @@
 #include <qore/Qore.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <new>
+
+static thread_local int oom_target = 0;
+static thread_local int oom_count = 0;
+
+void* operator new(size_t n) {
+    if (oom_target) {
+        if (++oom_count == oom_target) {
+            oom_target = 0;
+            throw std::bad_alloc();
+        }
+    }
+    if (void* p = std::malloc(n)) {
+        return p;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* p) noexcept {
+    std::free(p);
+}
+
+void operator delete(void* p, size_t) noexcept {
+    std::free(p);
+}
 
 static int failures = 0;
 
@@ -124,6 +150,43 @@ static void testTypeRejectionWithDirtySink(const char* prior_err) {
     xs.clear();
 }
 
+// Verify that injecting std::bad_alloc on any heap allocation during merge() with a dirty sink
+// (including ScopedTypeCheckSink construction) either rolls back completely to size 1 or completes
+// cleanly to size 3, never leaving a partial prefix (size 2) (qore#9567 fu1)
+static void testSinkAllocOom() {
+    for (int fail = 1; fail <= 5; ++fail) {
+        ExceptionSink xs;
+        ReferenceHolder<QoreListNode> dst(new QoreListNode(), &xs);
+        ReferenceHolder<QoreListNode> src(new QoreListNode(autoTypeInfo), &xs);
+        dst->push(QoreValue(int64(3)), &xs);
+        src->push(QoreValue(int64(17)), &xs);
+        src->push(QoreValue(int64(19)), &xs);
+        xs.raiseException("OTHER-ERROR", "previous");
+
+        int rc = -77;
+        oom_count = 0;
+        oom_target = fail;
+        try {
+            rc = dst->merge(*src, &xs);
+        } catch (const std::bad_alloc&) {
+            rc = -99;
+        }
+        oom_target = 0;
+
+        if (rc == 0) {
+            check(dst->size() == 3, "sink-oom: success has size 3");
+            check(chainMatches(xs, "OTHER-ERROR", nullptr), "sink-oom: success preserves OTHER-ERROR");
+        } else {
+            check(rc == -1, "sink-oom: failure returns -1 (no escaping std::bad_alloc)");
+            check(dst->size() == 1, "sink-oom: failure rolls back to size 1 (no partial merge)");
+            check(dst->retrieveEntry(0).getAsBigInt() == 3, "sink-oom: dst[0] preserved");
+            check(chainMatches(xs, "OTHER-ERROR", "MEMORY-ALLOCATION-ERROR"),
+                "sink-oom: preserves OTHER-ERROR -> MEMORY-ALLOCATION-ERROR chain");
+        }
+        xs.clear();
+    }
+}
+
 int main() {
     qore_init(QL_MIT, "UTF-8", false, QLO_DISABLE_SIGNAL_HANDLING);
     testAllocFailureWithDirtySink(false);
@@ -131,6 +194,7 @@ int main() {
     testTypeRejectionWithDirtySink(nullptr);
     testTypeRejectionWithDirtySink("OTHER-ERROR");
     testTypeRejectionWithDirtySink("MEMORY-ALLOCATION-ERROR");
+    testSinkAllocOom();
     qore_cleanup();
     if (failures) {
         fprintf(stderr, "FAILED %d checks\n", failures);
