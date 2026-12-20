@@ -2926,6 +2926,8 @@ struct QoreGovernedAttachRecord {
     qore_program_id_t pgm_id;
     //! true if the Program of the code is known
     bool has_pgm;
+    //! true if the change was not a parse or a commit (see WG_GOVERNED_ATTACH_BY_NAME)
+    bool by_name = false;
 };
 
 //! the descriptions of the changes that marked the objects that exist (qore#9569); an entry is removed by the
@@ -2938,17 +2940,24 @@ std::unordered_map<const QoreObject*, QoreGovernedAttachRecord>* qore_governed_a
 
 void qore_object_mark_governed_attach(const QoreObject* obj, const char* what) noexcept {
     assert(obj);
+    // a parse or a commit also makes the Program a sandboxed one (see WG_GOVERNED_ATTACH_BY_NAME); the texts are those
+    // of the QoreRegisteredAttach objects of the parse and commit methods of Program
+    bool by_name = !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
     // the mark first: it is what every walk tests, and it is set even if the description cannot be kept
-    const_cast<qore_object_private*>(qore_object_private::get(*obj))->setGovernedAttach();
+    const_cast<qore_object_private*>(qore_object_private::get(*obj))->setGovernedAttach(by_name);
     try {
         const QoreProgram* pgm = getProgram();
         std::lock_guard<std::mutex> lk(qore_governed_attach_lock);
         if (!qore_governed_attach_records) {
             qore_governed_attach_records = new std::unordered_map<const QoreObject*, QoreGovernedAttachRecord>;
         }
-        // the first change is kept: it is the cause
-        qore_governed_attach_records->emplace(obj, QoreGovernedAttachRecord{what, pgm ? pgm->getProgramId() : 0,
-            pgm != nullptr});
+        // the first change is kept: it is the cause; but for a parse or a commit, which a change by name replaces, as
+        // that change is the cause that a Program that the parse made sandboxed is refused for
+        QoreGovernedAttachRecord r{what, pgm ? pgm->getProgramId() : 0, pgm != nullptr, by_name};
+        auto i = qore_governed_attach_records->emplace(obj, r);
+        if (!i.second && by_name && !i.first->second.by_name) {
+            i.first->second = r;
+        }
     } catch (...) {
     }
 }

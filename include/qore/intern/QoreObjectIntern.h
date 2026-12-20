@@ -1120,6 +1120,11 @@ public:
     //! commit into a Program) when it was not registered; set once, never cleared, and no registration accepts the
     //! object (qore#9569; see qore_object_mark_governed_attach()).  Not a member-write bit: it changes no write
     static constexpr uint8_t WG_GOVERNED_ATTACH = 64;
+    //! write_gate: set with WG_GOVERNED_ATTACH by a change other than a parse or a commit (an import, a module load):
+    //! a governed parse or commit also makes the Program a sandboxed one, which host code may register as a handle,
+    //! while code attached by name stays in the Program after such a parse, so the test made before a Program is
+    //! taken as a handle is of this bit (qore#9569)
+    static constexpr uint8_t WG_GOVERNED_ATTACH_BY_NAME = 128;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
@@ -1129,11 +1134,12 @@ public:
     // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
     // the bits equals their union only if no two of them overlap)
     static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
-        + WG_LOGGER_PUBLISHED + WG_GOVERNED_ATTACH
+        + WG_LOGGER_PUBLISHED + WG_GOVERNED_ATTACH + WG_GOVERNED_ATTACH_BY_NAME
         == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING
-            | WG_LOGGER_PUBLISHED | WG_GOVERNED_ATTACH),
+            | WG_LOGGER_PUBLISHED | WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME),
         "the write_gate bits must not overlap");
-    static_assert((WG_MEMBER_WRITE & WG_GOVERNED_ATTACH) == 0 && (WG_SHARE_BITS & WG_GOVERNED_ATTACH) == 0,
+    static_assert((WG_MEMBER_WRITE & (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME)) == 0
+        && (WG_SHARE_BITS & (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME)) == 0,
         "the governed-attach mark changes no write and no share state");
     static_assert((WG_MEMBER_WRITE & (WG_PROCESS_CONSTANT | WG_LOGGER_PUBLISHED)) == 0
         && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
@@ -1229,9 +1235,17 @@ public:
         return write_gate.load(std::memory_order_acquire) & WG_REGISTERED;
     }
 
-    //! Marks the object as one that governed code attached code to (see WG_GOVERNED_ATTACH; qore#9569)
-    DLLLOCAL void setGovernedAttach() {
-        write_gate.fetch_or(WG_GOVERNED_ATTACH, std::memory_order_release);
+    //! Marks the object as one that governed code attached code to (see WG_GOVERNED_ATTACH; qore#9569); \a by_name:
+    //! by a change other than a parse or a commit (see WG_GOVERNED_ATTACH_BY_NAME)
+    DLLLOCAL void setGovernedAttach(bool by_name) {
+        write_gate.fetch_or(by_name ? (WG_GOVERNED_ATTACH | WG_GOVERNED_ATTACH_BY_NAME) : WG_GOVERNED_ATTACH,
+            std::memory_order_release);
+    }
+
+    //! Returns true if governed code attached code to the object by a change other than a parse or a commit (see
+    //! WG_GOVERNED_ATTACH_BY_NAME; qore#9569)
+    DLLLOCAL bool hasGovernedAttachByName() const {
+        return write_gate.load(std::memory_order_acquire) & WG_GOVERNED_ATTACH_BY_NAME;
     }
 
     //! Returns true if governed code attached code to the object (see WG_GOVERNED_ATTACH; qore#9569)
