@@ -725,6 +725,44 @@ public:
     */
     DLLEXPORT bool isHeldOnlyByCaller() const;
 
+    //! Records that a module-internal holder (ex: a Tensor) owns one reference to this node (qore#9576)
+    /** The holder must already own the reference it declares.  Call before the holder releases the reference with
+        removeModuleHolder().  hasForeignHolder() and beginStorageWrite() compare the reference count with these
+        declarations to tell references of the module's own objects from references that reached other code.
+    */
+    DLLEXPORT void addModuleHolder() const;
+
+    //! Removes a declaration made with addModuleHolder(); call before the holder releases its reference (qore#9576)
+    DLLEXPORT void removeModuleHolder() const;
+
+    //! Returns true if code other than the declared module holders references this buffer's storage (qore#9576)
+    /** Compares, under the lock of the storage root, the reference counts of the root and of every live view of it
+        with their declared module holders: any variable, container, shared object or other holder that obtained a
+        reference to the root or to any of its views (ex: through Tensor::getBuffer()) makes this true, whichever node
+        this is called on.  The answer is stable only while no thread can obtain another reference: use
+        beginStorageWrite() to hold it.
+    */
+    DLLEXPORT bool hasForeignHolder() const;
+
+    //! Begins an in-place write into this buffer's storage (qore#9576)
+    /** Atomically (under the lock of the storage root) checks hasForeignHolder() and, if nothing foreign holds the
+        storage, pins it so that refUnlessStorageWrite() hands out no reference until endStorageWrite() is called.
+
+        @return 0 if the write may proceed (call endStorageWrite() afterwards), -1 if a foreign holder exists
+    */
+    DLLEXPORT int beginStorageWrite() const;
+
+    //! Ends a write begun with a successful beginStorageWrite() (qore#9576)
+    DLLEXPORT void endStorageWrite() const;
+
+    //! Returns this node with a new reference unless an in-place write is active on its storage (qore#9576)
+    /** Takes the reference under the lock of the storage root, so a reference is either counted before
+        beginStorageWrite() or refused.
+
+        @return a new reference, or nullptr if a write is active (the caller then copies the buffer)
+    */
+    DLLEXPORT QoreBufferNode* refUnlessStorageWrite() const;
+
 protected:
     //! @copydoc AbstractQoreNode::~AbstractQoreNode()
     DLLEXPORT virtual ~QoreBufferNode();
@@ -756,6 +794,12 @@ private:
     QoreBufferNode* view_parent = nullptr;
     size_t view_offset = 0;
     mutable std::atomic_int view_ref_count{0};
+    //! Number of references of this node that module-internal holders declared (qore#9576)
+    mutable std::atomic_int module_holders{0};
+    //! Number of active in-place writes into this root's storage, guarded by storage_mutex (qore#9576)
+    mutable int storage_writes = 0;
+    //! Live views of this root (they do not own a reference), guarded by storage_mutex (qore#9576)
+    mutable std::vector<const QoreBufferNode*> live_views;
     //! Monotone latch: true once any QoreObject registered on this root buffer has been observed shared (qore#9576)
     mutable std::atomic<bool> shared_owner_latched{false};
     //! Weak (tRef) QoreObject owners registered on this root buffer, guarded by storage_mutex (qore#9576)

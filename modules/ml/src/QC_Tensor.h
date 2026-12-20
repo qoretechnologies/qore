@@ -115,6 +115,11 @@ public:
     //! Returns the underlying buffer with a new reference.
     DLLLOCAL QoreBufferNode* refBuffer() const;
 
+    //! Returns the underlying buffer with a new reference unless an ONNX run is writing into its storage (null)
+    DLLLOCAL QoreBufferNode* refUnlessStorageWrite() const {
+        return buffer->refUnlessStorageWrite();
+    }
+
     //! Returns the shape as a new Qore list.
     DLLLOCAL QoreListNode* getShapeList(ExceptionSink* xsink) const;
 

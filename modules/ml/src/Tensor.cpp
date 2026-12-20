@@ -268,12 +268,14 @@ int64_t tensorTrailingElementCount(const std::vector<int64_t>& shape, ExceptionS
 QoreTensor::QoreTensor(QoreBufferNode* n_buffer, std::vector<int64_t> n_shape)
         : buffer(n_buffer), shape(std::move(n_shape)) {
     assert(buffer);
+    buffer->addModuleHolder();
 }
 
 QoreTensor::QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_shape)
         : buffer(const_cast<QoreBufferNode*>(n_buffer)), shape(std::move(n_shape)) {
     assert(buffer);
     buffer->ref();
+    buffer->addModuleHolder();
 }
 
 QoreTensor::~QoreTensor() {
@@ -290,6 +292,9 @@ QoreTensor::~QoreTensor() {
         const_cast<QoreObject*>(obj)->tDeref();
     }
     if (buffer) {
+        // declare the release first: a count that transiently exceeds the declarations only makes a concurrent check
+        // refuse (fail closed), never accept (qore#9576)
+        buffer->removeModuleHolder();
         ExceptionSink xsink;
         buffer->deref(&xsink);
     }

@@ -1366,6 +1366,11 @@ QoreBufferNode::QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t len
     assert(!parent->isView());
     assert(offset <= parent->length);
     assert(length <= parent->length - offset);
+    {
+        // registered first: if the registration throws, nothing else was done and no destructor runs
+        std::lock_guard<std::mutex> lg(view_parent->storage_mutex);
+        view_parent->live_views.push_back(this);
+    }
     view_parent->ref();
     ++view_parent->view_ref_count;
 }
@@ -1407,6 +1412,14 @@ QoreBufferNode::~QoreBufferNode() {
     }
     shared_owners.clear();
     if (view_parent) {
+        {
+            std::lock_guard<std::mutex> lg(view_parent->storage_mutex);
+            auto it = std::find(view_parent->live_views.begin(), view_parent->live_views.end(), this);
+            assert(it != view_parent->live_views.end());
+            if (it != view_parent->live_views.end()) {
+                view_parent->live_views.erase(it);
+            }
+        }
         --view_parent->view_ref_count;
         view_parent->deref(nullptr);
     }
@@ -1465,6 +1478,62 @@ bool QoreBufferNode::hasSharedOwner() const {
         }
     }
     return false;
+}
+
+void QoreBufferNode::addModuleHolder() const {
+    ++module_holders;
+}
+
+void QoreBufferNode::removeModuleHolder() const {
+    assert(module_holders.load() > 0);
+    --module_holders;
+}
+
+// the caller holds root->storage_mutex: true if a reference to the root or to one of its live views exists that no
+// module holder declared (a view's own reference to the root is counted by view_ref_count)
+bool qore_buffer_node_private::foreignHolderLocked(const QoreBufferNode* root) {
+    if (root->reference_count() > root->view_ref_count.load() + root->module_holders.load()) {
+        return true;
+    }
+    for (const QoreBufferNode* v : root->live_views) {
+        if (v->reference_count() > v->module_holders.load()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreBufferNode::hasForeignHolder() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    return qore_buffer_node_private::foreignHolderLocked(root);
+}
+
+int QoreBufferNode::beginStorageWrite() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (qore_buffer_node_private::foreignHolderLocked(root)) {
+        return -1;
+    }
+    ++root->storage_writes;
+    return 0;
+}
+
+void QoreBufferNode::endStorageWrite() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    assert(root->storage_writes > 0);
+    --root->storage_writes;
+}
+
+QoreBufferNode* QoreBufferNode::refUnlessStorageWrite() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (root->storage_writes) {
+        return nullptr;
+    }
+    ref();
+    return const_cast<QoreBufferNode*>(this);
 }
 
 bool QoreBufferNode::isHeldOnlyByCaller() const {
