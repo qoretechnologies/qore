@@ -37288,8 +37288,9 @@ struct DbgPendingConnection {
     - \c "pipe": a pipe from qore_pipe_cloexec(), as without pipe2() (macOS before 27)
     - \c "socket": a socket from qore_socket_cloexec(), as without \c SOCK_CLOEXEC (macOS)
     - \c "accept": a connection accepted with qore_accept_cloexec(), as without \c accept4() (macOS)
-    - \c "code": \a code is called, with sockets created and accepted as without \c SOCK_CLOEXEC and \c accept4();
-      the first descriptor that it creates through the library's fallback is held (a module's socket, for example)
+    - \c "code": \a code is called, with sockets created and accepted and descriptors duplicated as without
+      \c SOCK_CLOEXEC, \c accept4() and \c dup3(); the first descriptor that it creates or duplicates through the
+      library's fallback is held (a module's socket, or the descriptor of a File::redirect(), for example)
 
     A debug hook holds the descriptor between its creation and fcntl(), within the window.  Another thread then starts
     a shell that lists its descriptors in the file \c during in \a dir, with \a method \c "fork" (fork() and execl():
@@ -37443,6 +37444,161 @@ static QoreValue f_dbg_cloexec_window_check(const QoreListNode* params, RuntimeC
     rv->setKeyValue("entered", s.entered, xsink);
     rv->setKeyValue("waited", s.start_waited, xsink);
     return rv.release();
+}
+
+//! Accepts a waiting loopback connection with qore_accept_cloexec() as on a system without \c accept4() (qore#8844)
+/** With \a blocking, the listening socket is made blocking first, which the fallback refuses (\c EINVAL) before it
+    takes the close-on-exec window, where an accept() could wait for a connection and fork() with it.  Returns a hash
+    with \c accepted (a socket was accepted), \c errno (the error of the accept, else 0), \c cloexec (the accepted
+    socket was close-on-exec) and \c pending (after a failed accept: the connection was then still waiting, and was
+    accepted from the listening socket made non-blocking again)
+*/
+static QoreValue f_dbg_accept_cloexec_fallback(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    bool blocking = get_param_value(params, 0).getAsBool();
+    DbgPendingConnection pending;
+    if (int err = pending.make()) {
+        return xsink->raiseErrnoException("DBG-ACCEPT-CLOEXEC-ERROR", err, "cannot make the connection");
+    }
+    int fl = fcntl(pending.lfd, F_GETFL);
+    if (fl < 0 || (blocking && fcntl(pending.lfd, F_SETFL, fl & ~O_NONBLOCK) < 0)) {
+        return xsink->raiseErrnoException("DBG-ACCEPT-CLOEXEC-ERROR", errno,
+            "cannot set the mode of the listening socket");
+    }
+    int fd, err;
+    bool cloexec = false, still_pending = false;
+    {
+        // the fallback of a system without accept4(), on any system; the previous setting is restored on every path
+        struct FallbackHelper {
+            bool old = qore_dbg_sock_cloexec_fallback.exchange(true);
+            ~FallbackHelper() {
+                qore_dbg_sock_cloexec_fallback.store(old);
+            }
+        } fallback;
+        fd = qore_accept_cloexec(pending.lfd, nullptr, nullptr);
+        err = fd < 0 ? errno : 0;
+        if (fd >= 0) {
+            int fdfl = fcntl(fd, F_GETFD);
+            cloexec = fdfl >= 0 && (fdfl & FD_CLOEXEC);
+            ::close(fd);
+        } else if (fcntl(pending.lfd, F_SETFL, fl | O_NONBLOCK) == 0) {
+            int fd2 = qore_accept_cloexec(pending.lfd, nullptr, nullptr);
+            if (fd2 >= 0) {
+                still_pending = true;
+                ::close(fd2);
+            }
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("accepted", fd >= 0, xsink);
+    rv->setKeyValue("errno", err, xsink);
+    rv->setKeyValue("cloexec", cloexec, xsink);
+    rv->setKeyValue("pending", still_pending, xsink);
+    return rv.release();
+}
+
+namespace {
+//! true in the thread of dbg_dup2_cloexec_keep_check() while it duplicates
+thread_local bool dbg_dup2_keep_holder = false;
+//! the read end of the pipe whose write end is replaced (non-blocking)
+std::atomic<int> dbg_dup2_keep_read_fd{-1};
+//! 1 if the pipe had its end of file while the window was held, 0 if not, -1 if the hook was not called
+std::atomic<int> dbg_dup2_keep_eof_in_window{-1};
+
+//! returns 1 if the pipe's write end is closed (end of file), 0 if it is open (nothing to read), or -1 on error
+int dbg_pipe_read_eof(int rfd) {
+    char c;
+    ssize_t n;
+    while ((n = ::read(rfd, &c, 1)) < 0 && errno == EINTR) {
+    }
+    if (!n) {
+        return 1;
+    }
+    return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
+}
+
+//! the window hook of dbg_dup2_cloexec_keep_check(): checks the pipe while the window is held, after dup2()
+void dbg_dup2_keep_hook(const int* fds) {
+    if (!dbg_dup2_keep_holder) {
+        return;
+    }
+    dbg_dup2_keep_eof_in_window.store(dbg_pipe_read_eof(dbg_dup2_keep_read_fd.load()));
+}
+}
+
+//! Replaces the write end of a pipe with qore_dup2_cloexec() as on a system without \c dup3() (qore#8844)
+/** Checks where the final close of the open file description that the number referred to is made: the read end of
+    the pipe has its end of file only once the write end's description is closed.  Returns a hash with \c rc (the
+    duplication succeeded), \c eof_in_window (the description was closed while the close-on-exec window was held,
+    after \c dup2(): it must not be), \c eof_after (it was closed when the call returned: it must be) and
+    \c cloexec (the number is close-on-exec)
+*/
+static QoreValue f_dbg_dup2_cloexec_keep_check(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int p[2];
+    if (qore_pipe_cloexec(p, true)) {
+        return xsink->raiseErrnoException("DBG-DUP2-KEEP-ERROR", errno, "cannot create the pipe");
+    }
+    int src = qore_open_internal("/dev/null", O_RDONLY);
+    if (src < 0) {
+        int err = errno;
+        ::close(p[0]);
+        ::close(p[1]);
+        return xsink->raiseErrnoException("DBG-DUP2-KEEP-ERROR", err, "cannot open the null device");
+    }
+    int drc, fdfl, eof_after;
+    {
+        // the hook, the state and the fallback switch are reset on every path
+        struct KeepCheckHelper {
+            bool old_fallback = qore_dbg_sock_cloexec_fallback.exchange(true);
+            void (*old_hook)(const int*) = qore_dbg_cloexec_window_hook.exchange(dbg_dup2_keep_hook);
+            KeepCheckHelper(int rfd) {
+                dbg_dup2_keep_read_fd.store(rfd);
+                dbg_dup2_keep_eof_in_window.store(-1);
+                dbg_dup2_keep_holder = true;
+            }
+            ~KeepCheckHelper() {
+                dbg_dup2_keep_holder = false;
+                qore_dbg_cloexec_window_hook.store(old_hook);
+                qore_dbg_sock_cloexec_fallback.store(old_fallback);
+                dbg_dup2_keep_read_fd.store(-1);
+            }
+        } helper(p[0]);
+        drc = qore_dup2_cloexec(src, p[1]);
+        fdfl = fcntl(p[1], F_GETFD);
+        eof_after = dbg_pipe_read_eof(p[0]);
+    }
+    for (int fd : {p[0], p[1], src}) {
+        ::close(fd);
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("rc", drc == p[1], xsink);
+    rv->setKeyValue("eof_in_window", dbg_dup2_keep_eof_in_window.load() == 1, xsink);
+    rv->setKeyValue("hooked", dbg_dup2_keep_eof_in_window.load() >= 0, xsink);
+    rv->setKeyValue("eof_after", eof_after == 1, xsink);
+    rv->setKeyValue("cloexec", fdfl >= 0 && (fdfl & FD_CLOEXEC), xsink);
+    return rv.release();
+}
+
+//! Sets or clears \c O_NONBLOCK on the descriptor of a socket behind its back, as a process that shares its open file
+//! description could (qore#8844); returns the previous setting, or nothing if the socket has no descriptor
+static QoreValue f_dbg_socket_set_nonblocking(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreObject* obj = const_cast<QoreObject*>(get_param_value(params, 0).get<const QoreObject>());
+    bool on = get_param_value(params, 1).getAsBool();
+    ReferenceHolder<QoreSocketObject> sock(
+        static_cast<QoreSocketObject*>(obj->getReferencedPrivateData(CID_SOCKET, xsink)), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    qore_socket_private* sp = qore_socket_private::get(*my_socket_priv::getPriv(**sock)->socket);
+    qore_socket_private::IoUseHelper io_use(*sp);
+    int fd = io_use.getDescriptor();
+    if (fd == QORE_INVALID_SOCKET) {
+        return QoreValue();
+    }
+    int fl = fcntl(fd, F_GETFL);
+    if (fl < 0 || fcntl(fd, F_SETFL, on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK)) < 0) {
+        return xsink->raiseErrnoException("DBG-SOCKET-NONBLOCKING-ERROR", errno, "cannot change the socket's mode");
+    }
+    return (fl & O_NONBLOCK) != 0;
 }
 #endif
 
@@ -63892,6 +64048,13 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_cloexec_window_check", f_dbg_cloexec_window_check, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "dir", stringTypeInfo, QORE_PARAM_NO_ARG, "method",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "kind", codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "code");
+    qns.addBuiltinVariant("dbg_accept_cloexec_fallback", f_dbg_accept_cloexec_fallback, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "blocking");
+    qns.addBuiltinVariant("dbg_dup2_cloexec_keep_check", f_dbg_dup2_cloexec_keep_check, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_socket_set_nonblocking", f_dbg_socket_set_nonblocking, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK | QDOM_NETWORK, boolOrNothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock",
+        boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_pipe_cloexec", f_dbg_pipe_cloexec, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, hashTypeInfo, 1,
         boolTypeInfo, QORE_PARAM_NO_ARG, "nonblock");
 #endif

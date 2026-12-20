@@ -573,7 +573,8 @@ DLLLOCAL inline int qore_socket_cloexec_nonblock(int family, int type, int proto
 
 //! Accepts a connection on a socket as a close-on-exec socket without moving it; QORE_INVALID_SOCKET on error
 /** With \c accept4() where the platform has it; elsewhere (macOS) qore_accept_cloexec_fallback() sets the flag within
-    the close-on-exec window (qore#8844); \a fd must then be non-blocking
+    the close-on-exec window (qore#8844); \a fd must then be non-blocking (a blocking one is refused there with
+    \c EINVAL)
 */
 DLLLOCAL inline int qore_accept_cloexec_unmoved(int fd, struct sockaddr* addr, socklen_t* size) {
 #ifdef _Q_WINDOWS
@@ -4356,6 +4357,24 @@ public:
                 return QSE_TIMEOUT;
             }
 
+#ifndef _Q_WINDOWS
+            // the accept of a system without accept4() refuses a blocking listening socket (EINVAL; qore#8844): the
+            // descriptor was made non-blocking above, so its mode was changed outside of this object (a process or
+            // module that shares its open file description)
+#if defined(__linux__) && defined(SOCK_CLOEXEC)
+            bool accept_fallback = !qore_sock_cloexec_atomic();
+#else
+            bool accept_fallback = true;
+#endif
+            if (err == EINVAL && accept_fallback) {
+                int fl = fcntl(io_use.getDescriptor(), F_GETFL);
+                if (fl >= 0 && !(fl & O_NONBLOCK)) {
+                    xsink->raiseException("SOCKET-ACCEPT-ERROR", "error in accept(): the listening socket must be "
+                        "non-blocking, but its mode was changed to blocking outside of this object");
+                    return -1;
+                }
+            }
+#endif
             // a failed accept() wrote no peer address to addr: the error has none (qore#7565)
             qore_socket_error(xsink, "SOCKET-ACCEPT-ERROR", "error in accept()");
             return -1;
