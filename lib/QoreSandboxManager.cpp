@@ -8610,9 +8610,9 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
         case QRMR_STORE_PENDING:
             return "busy: a builtin method is storing a value in an object of class '" + fail.class_name + "' that it "
                 "did not check, as the object was not registered then: a method of this thread, whose store runs the "
-                "code that made this change, or of another thread that did not end its store in time or whose recheck "
-                "refused the value that it stored, as the object was registered meanwhile; the change can be made "
-                "again once that store has ended";
+                "code that made this change, a method of another thread that did not end its store in time, or one "
+                "that this thread waits for while it makes a store of its own; the change can be made again once that "
+                "store has ended";
         case QRMR_GOVERNED_ATTACH:
             return "it holds an object of class '" + fail.class_name + "' that code that a sandbox governs attached "
                 "code to (an import, a module load or a parse into it) when it was not registered, which no "

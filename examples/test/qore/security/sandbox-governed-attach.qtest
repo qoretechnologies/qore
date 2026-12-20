@@ -393,13 +393,14 @@ string sub clear_object_cache() { return run(sub () { return host_program().clea
     expressionTest() {
         Program t = tenant();
         Program hp = hostProgram();
+        hash<auto> globals = hp.getGlobalVars();
         assertEq("2", t.callFunction("expr_eval"));
         foreach string src in (("our int zz = 1", "sub () { our int zy = 1; }()", "class X {}",
                 "int sub g() { return 1; }", "namespace N { const C = 1; }")) {
             assertRegex("^error: PARSE-EXCEPTION", t.callFunction("expr_declare", src), src);
         }
         assertEq(hp, get_app_registry(register("expression", hp)));
-        assertEq(("Qore::ARGV", "Qore::QORE_ARGV", "Qore::ENV", "g").sort(), hp.getGlobalVars().keys().sort());
+        assertEq(globals, hp.getGlobalVars(), "no global variable declared");
         assertFalse(hp.existsFunction("g"));
     }
 
