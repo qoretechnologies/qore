@@ -47,6 +47,19 @@ our string pending_scheme;
 #! the pending initialization that the host created before any tenant runs: it has a cancellation point
 our code fixed_init;
 
+#! returns the host's pending initialization
+/** Built in a function, not in a method of the test: a closure built in a method captures the test object, whose
+    call references to its own methods a governed registration refuses (qore#8245 step 4)
+*/
+code sub make_fixed_init() {
+    return sub () {
+        Mutex m();
+        m.lock();
+        m.unlock();
+        ConnectionSchemeCache::registerScheme(pending_scheme, fixed_info);
+    };
+}
+
 #! the host gives its caller its existing scheme information with the given metadata
 hash<ConnectionSchemeInfo> sub host_info(*hash<auto> metadata) {
     hash<ConnectionSchemeInfo> rv = fixed_info;
@@ -129,12 +142,7 @@ string sub lookup(string scheme) {
 
     constructor() : QUnit::Test("ConnectionSchemeProcessWideRegistrationsTest", "1.0") {
         fixed_info = ConnectionSchemeCache::getSchemeEx("file");
-        fixed_init = sub () {
-            Mutex m();
-            m.lock();
-            m.unlock();
-            ConnectionSchemeCache::registerScheme(pending_scheme, fixed_info);
-        };
+        fixed_init = make_fixed_init();
         addTestCase("a trusted governed caller registers a scheme without sandbox code", \trustedTest());
         addTestCase("the registration of a trusted governed caller runs detached", \detachedTest());
         addTestCase("a pending scheme that a trusted governed caller's lookup initializes is registered detached",

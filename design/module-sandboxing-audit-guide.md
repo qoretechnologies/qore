@@ -838,7 +838,7 @@ chains, at most 256 hops each, are bounded with the values.  The walks and their
 
 So no walk is left with only the checkpoint, and code that no sandbox limits cannot drive a walk past 16M values.
 Each bound refuses a value with an error of its own, which names the bound, its value and the walk that reached it
-(`qore_walk_bound_desc()`: rc 10 of the registration decision, the marker's `QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES`
+(`qore_walk_bound_desc()`: rc 13 of the registration decision, the marker's `QRMR_TOO_DEEP`, `QRMR_TOO_MANY_NODES`
 and `QRMR_TOO_MANY_VALUES`).  A stop at a checkpoint refuses the value: it is not a C++ exception in the walk, the
 decision returns the stopped code, and every caller raises it; nothing is registered.  A stop of the first walk of a
 governed registration comes before any mark; a stop of its walk after the marks leaves the objects that the first
@@ -904,7 +904,37 @@ owner, and was not created in a detached call (`qore_object_private::created_det
 context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
 still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
 registration of governed code accepts only references with no provenance, created in a detached call, and marks their
-objects.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
+objects.  Of the callbacks, a registration of governed code accepts only those bound to no object (a function or a
+static method) and closures built by code that no sandbox governs (qore#8245): `checkCallReference()` classifies each
+call reference by its exact class (`qore_call_reference_registration_kind()`, a table of the library's classes in
+`lib/CallReferenceNode.cpp`) before its provenance test, whoever created it, and fails closed: it refuses every kind
+of method reference bound to an object (also a pseudo-method reference of an object, which is made as one) and every
+class that the table does not have (a call reference class of a binary module, or one added without being
+classified), as it cannot see what such a class calls (decision code 11, `SANDBOX-REGISTRATION-ERROR` naming the
+remedy); this refuses the callables of the language modules of other repositories (the call reference classes of the
+python, jni and javascript modules) for a governed registration.  It accepts a function or static method reference, a
+closure, a pseudo-method reference whose value passes, and a bound callback or capability whose callback passes (a
+holder whose callback `qore_get_call_reference_held_callback()` does not return is refused, and the guard test requires
+a branch there for each holder class): the callback of a bound callback or of a system-policy or
+trusted build capability (`SandboxManager::bindCall()`, `createSystemPolicyCall()`, `createTrustedBuildCall()`), of a
+system thread capability (`createSystemThreadCall()`) and the code of the guard of a thread capability
+(`get_thread_capability()`) are returned by `qore_get_call_reference_held_callback()` and judged by the same rule, so
+no wrapper launders a bound object; the marking walk follows them too.  The classification lists every class that
+derives from `AbstractCallReferenceNode` in `include/`, `lib/` and `modules/*/src`, in the table or in a
+`// call-reference-kind refused|not-a-value:` line next to it, which `examples/test/runner/test_call_reference_kinds.py`
+enforces.  The rule covers the value anywhere: a host object whose member holds a bound method reference, a closure
+built in `callDetached()` that captured one, a detached-created bound method reference planted inside a host closure's
+graph, and any unknown call-reference class (even inside a host closure) are refused as well; inside a closure built by
+trusted code outside `callDetached()`, a bound method reference that trusted code also created outside `callDetached()`
+is admitted as trusted code's choice (`trusted_capture_depth`).  A closure built by code that no sandbox governs is
+accepted also when it is bound to the object of the method that built it (`QoreObjectClosureNode`), while `\o.m()` of
+the same object is refused: the closure runs only code that trusted code wrote, and its bound object is checked as its
+captured values are (the decided rule of step 4).  The value that the builder of a process-shared lazy value that
+governed code created returns (`created_by_sandboxed`) is checked by the same rule before it is published
+(`lazy_shared_check_value()`; the commit's own publication is the trusted build's, which makes no decision of its
+caller), as every caller of `get()` reaches it; a lazy value that the host created is not governed.  The Program that
+a capability enters for its callback (the creator of a system-policy capability, or the Program of the thread of a
+system thread capability) is not judged by the check.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
 signal handler); a host that hands it to governed code is responsible for it, as for references (qore#8185).  A call
 reference created in a detached call is marked in the provenance side table (`qore_call_reference_created_detached()`,
 a set next to the provenance contexts, erased with them), so the object that it is bound to is followed whatever its

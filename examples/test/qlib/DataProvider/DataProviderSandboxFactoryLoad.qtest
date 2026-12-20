@@ -975,7 +975,7 @@ printf(\"%s\\n\", make_json({\"b1\": b1, \"a1\": a1, \"po_cls\": po_cls, \"trust
         # 2) Trusted registerKnownFactories / registerKnownFactoriesWithReport / registerKnownTypes
         # Use a restricted module dir with only core qlib modules + FileDataProvider so bulk load is fast
         list<string> minimal_qlib = (
-            "DataProvider", "ProviderIndexUtil", "Logger.qm", "Util.qm", "Mime.qm", "FsUtil.qm",
+            "DataProvider", "SandboxPublication.qm", "ProviderIndexUtil", "Logger.qm", "Util.qm", "Mime.qm", "FsUtil.qm",
             "MapperUtil.qm", "HttpUtil.qm", "ConnectionProvider", "FileLocationHandler", "FileDataProvider",
             "FtpPollerUtil.qm", "SftpPollerUtil.qm", "FsEventPollerUtil.qm",
         );

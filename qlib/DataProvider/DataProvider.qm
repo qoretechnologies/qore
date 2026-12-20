@@ -33,6 +33,7 @@
 # enable all warnings
 
 %requires(reexport) reflection
+%requires SandboxPublication
 %requires(reexport) Util >= 3.0
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
@@ -2328,6 +2329,23 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref dataprovider_lazy_actions; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section dataprovider_v3_24 DataProvider v3.24
+    - registered factories and the types of the process-wide type cache are published to every %Program, and the
+      type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
+      them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
+      the other process-wide registrations for the values that they set, so code that a trusted sandbox governs can
+      also clear them; the factories and types of a module outside the library directories that restricted code
+      loads first are refused with the module, its file and the remedy
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the deferred registrations
+      (@ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()",
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()",
+      @ref DataProvider::DataProviderActionCatalog::registerLazyAppActions() "registerLazyAppActions()" and
+      @ref DataProvider::DataProvider::registerStaticInitializer() "registerStaticInitializer()") of code with a
+      restricting parse option and no sandbox, also of a module that it loads first by its path, run at once, not as
+      trusted code, and raise their errors to the caller; code without restrictions cannot register an initialization
+      that reaches what restricted code created, and the code of a sandboxed or restricted Program that a trusted
+      initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
       @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change

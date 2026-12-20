@@ -289,6 +289,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
+    - @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" runs the
+      initialization of code with a restricting parse option and no sandbox at once, not as trusted code, and raises
+      its error to the caller; code without restrictions cannot register an initialization that reaches what
+      restricted code created, and the code of a sandboxed or restricted Program that a trusted initialization calls
+      is checked as itself (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
       header options whose values the connection information redacts, for the clients of a connection to redact in
       their diagnostics

@@ -233,6 +233,11 @@ private:
 
     @param v the value
     @param desc if not nullptr and the value does not pass, set to a description of the value that does not
+    @param deep true for the deep check
+    @param governed true if code that a sandbox governs makes the value process-wide (a lazy shared value that it
+    created, qore#8245): a callback is then also refused if it is bound to an object or of a kind that the check does
+    not know (the rule of a registration of such code)
+    @param bound_callback if not nullptr, set to true if the value was refused for such a callback
 
     @param stopped if not nullptr, set to true if the check was stopped at a checkpoint (a cancellation or an
     interrupt of the thread, or a limit of the sandbox of the calling code), rather than refusing the value itself
@@ -242,7 +247,7 @@ private:
     @return true if the value passes; may throw std::bad_alloc
 */
 DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc = nullptr, bool deep = true,
-        bool* stopped = nullptr, bool* bounded = nullptr);
+        bool governed = false, bool* bound_callback = nullptr, bool* stopped = nullptr, bool* bounded = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
@@ -270,6 +275,18 @@ DLLLOCAL int qore_freeze_published_objects_intern(const QoreValue value, const q
     (\c SANDBOX-REGISTRATION-ERROR or \c SANDBOX-REGISTRATION-BUSY as for the publication)
 */
 DLLLOCAL int qore_check_publication_intern(const QoreValue value, ExceptionSink* xsink);
+
+//! The check of the restricted origin of a value that code without restrictions registers to run later as its own
+//! code (SandboxManager::checkUnrestrictedOrigin(); qore#8245)
+/** Walks \a value with QoreDetachedValueCheck::setRestrictedOrigin(): refuses it if anything that it reaches records
+    the restrictions of the code that created it or declared its class (also the creator of a sandboxed Program), or
+    the provenance of restricted code, and fails closed on what cannot be checked.  Nothing is marked, and no lock is
+    waited for.
+
+    @return 0 if the value passes, -1 if \c SANDBOX-REGISTRATION-ERROR (with \c arg.cause for a refusal for an
+    origin) or another exception was raised in \a xsink
+*/
+DLLLOCAL int qore_check_unrestricted_origin_intern(const QoreValue value, ExceptionSink* xsink);
 
 //! Resolves the class paths of a publication in the calling code's Program to their class IDs (qore#6945)
 /** @return 0 if all were resolved, -1 with \c UNKNOWN-CLASS (or another exception) raised if not

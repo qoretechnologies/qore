@@ -10401,7 +10401,7 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
                 "stopped: %s; it was not registered", desc.c_str());
             return -1;
         }
-        if (rc == 10) {
+        if (rc == 13) {
             xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered with %s; it was not "
                 "registered", desc.c_str());
             return -1;

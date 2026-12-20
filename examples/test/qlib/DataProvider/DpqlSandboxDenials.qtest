@@ -651,8 +651,8 @@ hash<auto> sub run_set_context(string spec) {
         string qlib_dir = realpath(get_script_dir() + "/../../../../qlib");
         string mod_dir = dir + "/tree-only-mods";
         mkdir(mod_dir);
-        foreach string entry in (("DataProvider", "Util.qm", "MapperUtil.qm", "Mime.qm", "Logger.qm",
-                "ProviderIndexUtil", "FsUtil.qm", "FileDataProvider")) {
+        foreach string entry in (("DataProvider", "SandboxPublication.qm", "Util.qm", "MapperUtil.qm", "Mime.qm",
+                "Logger.qm", "ProviderIndexUtil", "FsUtil.qm", "FileDataProvider")) {
             symlink(qlib_dir + "/" + entry, mod_dir + "/" + entry);
         }
         hash<auto> mhash = get_module_hash();
