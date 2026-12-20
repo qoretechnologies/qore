@@ -4583,19 +4583,32 @@ void QoreJIT::finishBgCompileWork(BgCompileWork& work) {
         // blocked on bg_in_progress is released as soon as this compile finishes,
         // even when other Programs' work remains in the queue.
         std::lock_guard<std::mutex> lock(bg_queue_mutex);
-        // the active work is released with the claim, under the same lock: waitForBgCompileQueue() waits for no
-        // active work, and a waiter that saw none while the claim of a detached compile was still set returned while
-        // this thread held the compile lock with bg_in_progress_detached set, which made the debug counts that it
-        // allows (dbgGetDebuggerEntryCount(), dbgGetCodeUnitCount()) skip the work of the compile lock (qore#7831)
-        bg_active_work.fetch_sub(1, std::memory_order_acq_rel);
+        // the claim is cleared here, and the work stays active until the compile lock is released (see
+        // releaseBgActiveWork()), so the claim is never set while the work is no longer active: a waiter of
+        // waitForBgCompileQueue() that saw no active work while the claim of a detached compile was still set
+        // returned while this thread held the compile lock with bg_in_progress_detached set, which made the debug
+        // counts that it allows (dbgGetDebuggerEntryCount(), dbgGetCodeUnitCount()) skip the work of the compile lock
+        // (qore#7831)
         bg_in_progress = nullptr;
         bg_in_progress_pgms.clear();
         bg_in_progress_phase = BgCompilePhase::Lowering;
         bg_in_progress_detached.store(false, std::memory_order_relaxed);
     }
-    // Always notify: both the shutdown waiter (queue empty && active_work == 0)
-    // and per-Program waiters (in-progress no longer references their Program)
-    // re-evaluate their predicates here.
+    // Always notify: the per-Program waiters (in-progress no longer references their Program) re-evaluate their
+    // predicates here.  The work is still active: the compile thread holds the compile lock until the end of its
+    // iteration, and releaseBgActiveWork() ends the work then, so that a waiter for an idle compiler (which does
+    // not return while work is active) finds the compile lock free (qore#8653)
+    bg_queue_empty_cv.notify_all();
+    // a test stops the compile thread here, with the compile lock held and the work active (qore#8653)
+    dbgBgHold(BgCompileHoldPoint::Done);
+}
+
+void QoreJIT::releaseBgActiveWork() {
+    // under bg_queue_mutex, as cancelQueuedBgCompileWork() notifies: a waiter of waitForBgCompileQueue() that read
+    // the active work before the decrement holds the lock until it waits, so the notification cannot come between
+    // its check and its wait (qore#7831)
+    std::lock_guard<std::mutex> lock(bg_queue_mutex);
+    bg_active_work.fetch_sub(1, std::memory_order_acq_rel);
     bg_queue_empty_cv.notify_all();
 }
 
@@ -4952,6 +4965,19 @@ void QoreJIT::bgCompileThreadLoop() {
         // work is claimed: a synchronous compile on another thread can hold it through a long LLVM run, and a claimed
         // work item would make the teardown of its Programs wait for that run although nothing of them was read yet.
         // Unclaimed work is still in the queue, where a teardown cancels it.
+        // The work that this iteration claims stays active until the compile lock is released, so that a thread that
+        // waits for an idle compiler (dbg_wait_bg_compile_idle(), waitForBgCompileQueue()) finds the lock free: it
+        // is declared before the lock, so it is destroyed after it (qore#8653).  A local class has the access of the
+        // member function.
+        struct ActiveWorkRelease {
+            QoreJIT& jit;
+            bool claimed = false;
+            ~ActiveWorkRelease() {
+                if (claimed) {
+                    jit.releaseBgActiveWork();
+                }
+            }
+        } active_work_release{*this};
         std::unique_lock<std::mutex> compile_lock(compile_mutex);
         // the code units released while this thread holds the lock are removed before it releases it
         CompileLockScope lock_scope(*this, compile_lock);
@@ -4969,6 +4995,7 @@ void QoreJIT::bgCompileThreadLoop() {
             }
             work = std::move(bg_compile_queue.front());
             bg_compile_queue.pop();
+            active_work_release.claimed = true;
             // Publish the in-progress work under bg_queue_mutex (before releasing
             // it to compile) so waitForBgCompileQueue(QoreProgram*) sees the claim
             // atomically with the pop and cannot race past an in-flight compile of
@@ -5572,6 +5599,11 @@ void QoreJIT::stopBackgroundCompiler() {
 #endif
             bg_queue_empty_cv.wait(lock);
         }
+#ifdef DEBUG
+        // a compile held at the end of its iteration (BgCompileHoldPoint::Done) is no compile in progress any more, so
+        // the loop above does not see it: it is let go here, as the thread is joined below (qore#8653)
+        dbgReleaseOrphanedBgCompileHold(true);
+#endif
         if (abandon) {
             bg_thread_abandoned.store(true, std::memory_order_release);
         }
@@ -5670,7 +5702,7 @@ void QoreJIT::dbgExitIfAbandonedCompileHeld() noexcept {
         return;
     }
     // the names of the hold points, as dbg_hold_bg_compile() takes them
-    static const char* const hold_point_names[] = {"lowering", "llvm", "commit", "install", "finish"};
+    static const char* const hold_point_names[] = {"lowering", "llvm", "commit", "install", "finish", "done"};
     static_assert(sizeof(hold_point_names) / sizeof(hold_point_names[0])
         == static_cast<size_t>(BgCompileHoldPoint::Count), "a hold point has no name");
     const char* point = static_cast<size_t>(held_at) < sizeof(hold_point_names) / sizeof(hold_point_names[0])

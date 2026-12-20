@@ -50422,9 +50422,11 @@ static bool dbg_get_bg_compile_hold_point(const QoreStringNode* point, QoreJIT::
         rv = QoreJIT::BgCompileHoldPoint::Install;
     } else if (!strcmp(point->c_str(), "finish")) {
         rv = QoreJIT::BgCompileHoldPoint::Finish;
+    } else if (!strcmp(point->c_str(), "done")) {
+        rv = QoreJIT::BgCompileHoldPoint::Done;
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "unknown background compile hold point '%s'; expecting "
-            "\"lowering\", \"llvm\", \"commit\", \"install\" or \"finish\"", point->c_str());
+            "\"lowering\", \"llvm\", \"commit\", \"install\", \"finish\" or \"done\"", point->c_str());
         return false;
     }
     return true;
@@ -50456,9 +50458,10 @@ static QoreValue f_dbg_force_finalize_cancel(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
-//! stops the next background JIT compile at the given point (\c "lowering", \c "llvm", \c "commit", \c "install" or
-//! \c "finish", at the end of the compile)
-/** The compile thread holds the compile lock while it is stopped, as a compile that takes a long time does.  If a
+//! stops the next background JIT compile at the given point (\c "lowering", \c "llvm", \c "commit", \c "install",
+//! \c "finish", at the end of the compile, or \c "done", after the compile in progress is cleared)
+/** The compile thread holds the compile lock while it is stopped, as a compile that takes a long time does, and the
+    compiler is not idle while it is stopped at any point, \c "done" included (qore#8653).  If a
     function name is given, only the compile of that function (the root function of the batch) stops.
 
     The hold belongs to the calling Program.  When that Program is torn down, a hold that has not fired is disarmed,
