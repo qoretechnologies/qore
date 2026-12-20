@@ -138,7 +138,7 @@ on `exec-path' and the buffer is visiting a file."
     "new" "cast" "background" "delete" "remove" "exists" "elements" "keys"
     "shift" "pop" "chomp" "trim" "push" "unshift" "splice" "extract"
     "map" "select" "foldl" "foldr" "find" "in" "where" "iterate"
-    "instanceof" "not" "and" "or" "first" "any" "all" "count" "take"
+    "instanceof" "first" "any" "all" "count" "take"
     "drop" "takewhile" "takeuntil"
     "constructor" "destructor" "copy" "context" "summarize" "by"
     "sortBy" "sortDescendingBy" "@debug" "@assert" "@discard")

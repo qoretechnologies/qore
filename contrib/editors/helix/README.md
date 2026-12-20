@@ -19,3 +19,7 @@ hx --grammar build
 ```
 
 4. Verify with `hx --health qore` (should show green checks for `qls`, `highlights`, `indents`, `locals`, and `textobjects`).
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.

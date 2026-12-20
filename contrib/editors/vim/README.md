@@ -37,3 +37,7 @@ Or with [coc.nvim](https://github.com/neoclide/coc.nvim) in `coc-settings.json`:
   }
 }
 ```
+
+## QLS diagnostics
+
+QLS checks types when you open or save a file. After an edit, it reports only syntax errors until the next save.

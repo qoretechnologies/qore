@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - shell installer, executable permissions and temporary paths
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
@@ -76,6 +77,8 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         TmpDir tmp("qore-setup-editors-dry-");
         hash<string, string> env = {
             "HOME": tmp.path,
+            # mktemp -d must never run during a preview.
+            "TMPDIR": tmp.path + "/missing",
             "XDG_CONFIG_HOME": tmp.path + "/config",
             "XDG_DATA_HOME": tmp.path + "/share",
             "QORE_EDITORS_DIR": editors_dir,
@@ -162,6 +165,16 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         foreach string q in (("highlights.scm", "indents.scm", "folds.scm", "locals.scm", "textobjects.scm")) {
             assertTrue(is_file(zed_dir + "/languages/qore/" + q), sprintf("missing zed query %s", q));
         }
+
+        string indents = ReadOnlyFile::readTextFile(zed_dir + "/languages/qore/indents.scm");
+        assertRegex("@indent\\b", indents);
+        assertEq(-1, indents.find("@indent."));
+        string objects = ReadOnlyFile::readTextFile(zed_dir + "/languages/qore/textobjects.scm");
+        foreach string capture in (("@function.inside", "@function.around", "@class.around", "@comment.around")) {
+            assertTrue(objects.find(capture) >= 0, capture);
+        }
+        assertEq(-1, objects.find(".outer"));
+        assertEq(-1, objects.find(".inner"));
 
         # Idempotency: running a second time must not duplicate marked blocks
         hash<auto> res2 = runScript(("--vim", "--kate", "--zed"), env);
@@ -253,6 +266,19 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         }
         string cmake_txt = ReadOnlyFile::readTextFile(repo_root + "/CMakeLists.txt");
         assertRegex("install\\(DIRECTORY contrib/editors[^)]*USE_SOURCE_PERMISSIONS\\)", cmake_txt);
+
+        string emacs = ReadOnlyFile::readTextFile(editors_dir + "/emacs/qore-ts-mode.el");
+        string vim = ReadOnlyFile::readTextFile(editors_dir + "/vim/syntax/qore.vim");
+        string xml = ReadOnlyFile::readTextFile(editors_dir + "/kate/qore.xml");
+        foreach string name in (("not", "and", "or")) {
+            assertEq(-1, emacs.find("\"" + name + "\""), name);
+            assertEq(-1, xml.find("<item>" + name + "</item>"), name);
+        }
+        foreach string line in (vim.split("\n")) {
+            if (line.startsWith("syn keyword ")) {
+                assertFalse(line =~ /\b(not|and|or|count)\b/, line);
+            }
+        }
 
         # Validate JSON config files parse cleanly
         hash<auto> subl = parse_json(ReadOnlyFile::readTextFile(editors_dir + "/sublime/LSP-qls.sublime-settings"));
