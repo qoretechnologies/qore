@@ -3415,8 +3415,17 @@ static bool SandboxManager::isCodeFromRestrictedProgram(code c) [flags=RET_VALUE
     restricts any code that the call runs (a hash member, a callback that a reference wraps, the class of the object of
     a method) makes it restricted as well.
 
-    Library code that hands data to code that another component registered with it uses it to refuse callbacks of
+    Library code that hands data to code that another component registered with it uses it to leave out callbacks of
     code that may not see the data, also when trusted code registered them and also when no sandbox governs that code.
+
+    For a %Program that is restricted only by its parse options (no sandbox governs it), it is no boundary against that
+    %Program's code: a call reference that its code makes to builtin or host code is not restricted, also when the call
+    delivers the data into an object that the %Program holds (a reference to the \c push() method of a
+    @ref Qore::Thread::Queue "Queue" that it created, or to a method of an object of a host class that holds one of its
+    closures), and neither is a closure of host code that wraps one of its closures.  Code that must refuse such
+    callbacks when the restricted code registers them checks the code that registers them (isCallerRestricted());
+    otherwise it relies on a sandbox, whose check of the code that created a reference covers the references that the
+    sandboxed code creates (not a closure that host code builds on its own around one of its closures).
 
     It reveals only whether the code of a callable that the caller holds is restricted, so it is not restricted
     itself.
@@ -3437,9 +3446,9 @@ static bool SandboxManager::isCodeFromRestrictedProgram(code c) [flags=RET_VALUE
 
     @par Example:
     @code{.py}
-# a callback that may not see database connections gets none
-if (SandboxManager::isCodeFromProgramRestrictedFrom(callback, DOM_DATABASE | DOM_EXTERNAL_INFO)) {
-    throw "PERMISSION-DENIED", "the callback's code may not use the host's connections";
+# a callback whose code may not see database connection information is not called with it
+if (!SandboxManager::isCodeFromProgramRestrictedFrom(callback, DOM_DATABASE | DOM_EXTERNAL_INFO)) {
+    callback(connection_info);
 }
     @endcode
 
