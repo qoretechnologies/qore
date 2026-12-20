@@ -91,6 +91,11 @@
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
 
+    @par SQLStatement Executions Start a Server Transaction
+    An @ref Qore::SQL::SQLStatement "SQLStatement" executed outside a transaction without autocommit now starts the
+    transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
+    nothing (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass

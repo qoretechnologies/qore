@@ -263,8 +263,17 @@ class ImapInjectionTest inherits QUnit::Test {
             });
             # the user information of a URL is checked when it is decoded (qore#9290)
             assertThrows("IMAP-URL-ERROR", "^invalid URL password: it has a control character", sub () {
-                ImapClient imap(sprintf("imap://user:pass\nA1 DELETE INBOX@127.0.0.1:%d", server.getPort()));
+                ImapClient imap(sprintf("imap://user:pass%%0AA1%%20DELETE%%20INBOX@127.0.0.1:%d", server.getPort()));
             });
+            # a raw control character in the user information is refused by the URL parser, with no text of the URL
+            # (qore#9545)
+            try {
+                ImapClient imap(sprintf("imap://user:pass\nA1 DELETE INBOX@127.0.0.1:%d", server.getPort()));
+                fail("expected PARSE-URL-ERROR");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-URL-ERROR", ex.err, ex.desc);
+                assertEq(-1, ex.desc.find("DELETE"), "the password is not given: " + ex.desc);
+            }
             # a ^A character would end a field of the bearer-token message
             assertThrows("IMAP-CONFIG-ERROR", "bearer token contains a NUL or \\^A character", sub () {
                 ImapClient imap(server.getUrl(), {"username": "user", "token": "token\x01\x01"});

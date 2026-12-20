@@ -196,7 +196,8 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
         }
     }
 
-    #! connect, reconnect, and async ping logs mask passwords containing whitespace, quotes, and angle brackets (#8885)
+    #! connect, reconnect, and async ping logs mask passwords containing spaces, quotes, and angle brackets (#8885);
+    #! a password with a raw tab or newline is refused when the client is created (qore#9545)
     connectReconnectPingLogTest() {
         # Characters where http_mask_url()'s user-info regex stops, so get_masked_url() must run first
         hash<string, string> bad_passwords = {
@@ -211,6 +212,20 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
             string label = pair.key;
             string pw = pair.value;
             string url = sprintf("ws://user:%s@127.0.0.1:%d/ws-ok?token=QTOKEN", pw, port);
+
+            # a raw control character in the user information is refused by the URL parser when the client is
+            # created, with no text of the URL (qore#9545)
+            if (label == "tab" || label == "newline") {
+                try {
+                    new WebSocketClient(sub (*data msg) {}, {"url": url});
+                    fail(sprintf("expected PARSE-URL-ERROR for the %s password", label));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("PARSE-URL-ERROR", ex.err, ex.desc);
+                    assertEq(-1, ex.desc.find(Secret), sprintf("the error does not give the password (%s)", label));
+                    assertEq(-1, ex.desc.find("QTOKEN"), sprintf("the error does not give the token (%s)", label));
+                }
+                continue;
+            }
 
             WsLogCapture cap();
             Logger logger("ws-mask-test-" + label, LoggerLevel::getLevelDebug());
@@ -230,21 +245,8 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
             wsc.triggerReconnectPreamble();
 
             # 3. WebSocketPingPollOperation::constructor() ("WebSocketConnection async ping start: url=%y")
-            # Control characters (newline) are rejected by decode_url_userinfo() in getRequestHeaders() (qore#9200)
-            bool expect_ping_log = (label != "newline");
-            if (expect_ping_log) {
-                WebSocketPingPollOperation ping_op(url, NOTHING, NOTHING, logger);
-                ping_op.abort();
-            } else {
-                try {
-                    new WebSocketPingPollOperation(url, NOTHING, NOTHING, logger);
-                    fail(sprintf("expected HTTP-CLIENT-URL-ERROR for %s password", label));
-                } catch (hash<ExceptionInfo> ex) {
-                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
-                    assertEq(-1, ex.desc.find(Secret),
-                        sprintf("WebSocketPingPollOperation error must not contain password (%s)", label));
-                }
-            }
+            WebSocketPingPollOperation ping_op(url, NOTHING, NOTHING, logger);
+            ping_op.abort();
 
             bool saw_connected = False;
             bool saw_reconnect = False;
@@ -269,9 +271,7 @@ public class WebSocketClientMaskedUrlTest inherits QUnit::Test {
             }
             assertTrue(saw_connected, sprintf("expected Connected log (%s)", label));
             assertTrue(saw_reconnect, sprintf("expected Reconnect log (%s)", label));
-            if (expect_ping_log) {
-                assertTrue(saw_ping, sprintf("expected async ping start log (%s)", label));
-            }
+            assertTrue(saw_ping, sprintf("expected async ping start log (%s)", label));
         }
     }
 

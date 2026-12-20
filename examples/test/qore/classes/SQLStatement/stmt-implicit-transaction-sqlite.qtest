@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class StmtImplicitTransactionSqliteTest
+
+#! An SQLStatement executed outside a transaction keeps working with the SQLite driver (qore#9562)
+/** A statement executed outside a transaction starts one with the driver's begin method; the sqlite3 driver's
+    statement execution also starts one itself, and its begin method sends \c BEGIN only when the connection is not
+    in a transaction, so the two begins must not conflict and the transaction semantics stay the same.  The
+    PostgreSQL cases (a driver whose statement execution starts no transaction), with a savepoint, an autocommit
+    datasource and a DatasourcePool, are in stmt-implicit-transaction-pgsql.qtest.
+*/
+public class StmtImplicitTransactionSqliteTest inherits QUnit::Test {
+    public {
+        const TableName = "qore_stmt_implicit_tx_test";
+    }
+
+    private {
+        *TmpDir tmp;
+        string db;
+    }
+
+    constructor() : Test("StmtImplicitTransactionSqliteTest", "1.0") {
+        addTestCase("a rollback undoes an insert made through a statement", \insertRollbackTest());
+        addTestCase("a commit keeps an insert made through a statement", \insertCommitTest());
+        addTestCase("a rollback undoes an exec() after a select made through a statement", \selectExecRollbackTest());
+        addTestCase("SQLStatement::rollback() and SQLStatement::commit()", \statementCommitRollbackTest());
+        addTestCase("an explicit transaction is unchanged", \explicitTransactionTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        tmp = new TmpDir("qore-stmt-implicit-tx-");
+        db = tmp.path + DirSep + "stmt.db";
+%endif
+    }
+
+    globalTearDown() {
+        # removes the database file with the directory
+        delete tmp;
+    }
+
+    #! returns an open datasource with an empty test table and no transaction
+    private Datasource getDs() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Datasource ds("sqlite3", "", "", db);
+        ds.open();
+        ds.execRaw(sprintf("drop table if exists %s", TableName));
+        ds.execRaw(sprintf("create table %s (id integer)", TableName));
+        ds.commit();
+        return ds;
+    }
+
+    #! returns the number of rows of the test table, read on another connection: only committed rows are counted
+    private int committedRows() {
+        Datasource ds("sqlite3", "", "", db);
+        on_exit ds.rollback();
+        return ds.selectRow(sprintf("select count(*) as c from %s", TableName)).c;
+    }
+
+    insertRollbackTest() {
+        Datasource ds = getDs();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (1)", TableName));
+            stmt.exec();
+            assertTrue(ds.inTransaction(), "the datasource is in a transaction after the statement");
+            assertEq(0, committedRows(), "the insert is not committed before the rollback");
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert");
+    }
+
+    insertCommitTest() {
+        Datasource ds = getDs();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (1)", TableName));
+            stmt.exec();
+            ds.commit();
+        }
+        assertEq(1, committedRows(), "the commit kept the insert");
+    }
+
+    selectExecRollbackTest() {
+        Datasource ds = getDs();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare("select 1 as a");
+            stmt.exec();
+            assertTrue(stmt.next(), "the select gives a row");
+            stmt.close();
+            ds.exec(sprintf("insert into %s values (2)", TableName));
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert of exec()");
+    }
+
+    statementCommitRollbackTest() {
+        Datasource ds = getDs();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (6)", TableName));
+            stmt.exec();
+            stmt.rollback();
+        }
+        assertEq(0, committedRows(), "SQLStatement::rollback() undid the insert");
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (7)", TableName));
+            stmt.exec();
+            stmt.commit();
+        }
+        assertEq(1, committedRows(), "SQLStatement::commit() kept the insert");
+    }
+
+    explicitTransactionTest() {
+        Datasource ds = getDs();
+        ds.beginTransaction();
+        {
+            SQLStatement stmt(ds);
+            stmt.prepare(sprintf("insert into %s values (8)", TableName));
+            stmt.exec();
+            ds.rollback();
+        }
+        assertEq(0, committedRows(), "the rollback undid the insert of the explicit transaction");
+    }
+}
