@@ -60,6 +60,7 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         addTestCase("the forms of a private key block", \keyForms());
         addTestCase("a file of begin words in one line is checked in linear time", \unclosedBegins());
         addTestCase("a large CRL is checked in linear time", \largeCrls());
+        addTestCase("unclosed certificate BEGIN lines are checked in linear time", \unclosedCertBegins());
         addTestCase("a file larger than 8 MiB is refused", \largeFile());
         addTestCase("a missing file is left to the handshake", \missingFile());
         addTestCase("a file is not read for restricted code", \restrictedCode());
@@ -400,7 +401,8 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         string crlf_ca = replace(ca, "\n", "\r\n");
         string key = keyBlock("PRIVATE KEY");
         string secret = keyBody()[1];
-        # files with a key that OpenSSL reads: refused
+        # files with a private key, in a form that OpenSSL reads or not, or with a PEM block that a file of CA
+        # certificates does not hold: refused
         hash<string, data> key_files = {
             "PKCS#8": ca + key,
             "traditional RSA": ca + keyBlock("RSA PRIVATE KEY"),
@@ -516,6 +518,17 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
                 "-----END PUBLIC KEY-----", "-----END FOO-----"),
             "a BEGIN line of another label without an END line": ca + "-----BEGIN FOO-----\n"
                 + make_base64_string(keyDer(), 64) + "\n",
+            # every BEGIN is read, also one in the dashes of the line before it, and a label holds no line end
+            # (the blind review of qore#9593)
+            "an END line glued to the BEGIN of a key block": regex_subst(ca, "\n+$", "") + "BEGIN DATA-----\n"
+                + make_base64_string(keyDer(), 64) + "\n-----END DATA-----\n",
+            "a BEGIN line without dashes before a key block": ca + "-----BEGIN CERTIFICATE\n-----BEGIN FOO-----\n"
+                + make_base64_string(keyDer(), 64) + "\n-----END FOO-----\n",
+            "a certificate in a block whose label ends with a line end": ca + "-----BEGIN CERTIFICATE\n-----\n"
+                + make_base64_string(caDer(), 64) + "\n-----END CERTIFICATE\n-----\n",
+            "a key block whose BEGIN is in the dashes of a BEGIN line": ca
+                + "-----BEGIN CERTIFICATE-----BEGIN FOO-----\n" + make_base64_string(keyDer(), 64)
+                + "\n-----END FOO-----\n",
             # trust settings of at most 1 KiB, with one alias, one key identifier and valid object identifiers; no key
             # wrapped in another DER structure in a block (the fourth blind review of the GB delivery)
             "a key in the object identifiers of the trusted uses": ca + derBlock("TRUSTED CERTIFICATE",
@@ -631,6 +644,86 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         int large = checkTime("unclosed-begins-2m.pem", 2 * 1024 * 1024, 3);
         assertLt(20 * small + 50000, large, sprintf("%d connections checked 256 KiB in %d us and 2 MiB in %d us",
             conns.size(), small, large));
+    }
+
+    #! the fewest microseconds that the rule takes, in the given number of runs, to check the given content
+    private int ruleTime(string content, int runs, bool expect) {
+        *int best;
+        for (int i = 0; i < runs; ++i) {
+            date start = now_us();
+            bool rv = http_client_ca_data_has_private_key(content);
+            int us = get_duration_microseconds(now_us() - start);
+            assertEq(expect, rv);
+            if (!exists best || us < best) {
+                best = us;
+            }
+        }
+        return best;
+    }
+
+    #! the fewest microseconds that an HTTP connection takes, in the given number of runs, to check the CA file and
+    #! the CA certificate data of the given content
+    private int connectionTime(string name, string content, int runs) {
+        string file = writeFile(name, content);
+        on_exit unlink(file);
+        *int best;
+        for (int i = 0; i < runs; ++i) {
+            date start = now_us();
+            foreach hash<auto> opt in ({"ssl_ca_file": file}, {"ssl_ca_cert_data": content}) {
+                assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                    HttpConnection c("ca", "", s.url, {}, opt);
+                    c.get(False);
+                }, (), opt.firstKey());
+            }
+            int us = get_duration_microseconds(now_us() - start);
+            if (!exists best || us < best) {
+                best = us;
+            }
+        }
+        return best;
+    }
+
+    unclosedCertBegins() {
+        checkPki();
+        # BEGIN lines of certificates without their END lines: a search to the end of the data for the END line of
+        # each one took time quadratic in their number (1 MiB: 13 s, the limit of 8 MiB: about 12 minutes;
+        # qore#9593); the END line of a block is searched for only up to the next BEGIN, and the BEGIN lines after
+        # the last END line are read with one search; each bound is that of the BEGIN words above: 8 times the size
+        # takes at most 20 times as long, and 50 ms more (64 times as long when the check is quadratic)
+        string line = "-----BEGIN CERTIFICATE-----\n";
+        string end = "-----END CERTIFICATE-----\n";
+        # through an HTTP connection: a CA file and CA certificate data, after a certificate
+        int small = connectionTime("unclosed-certs-1m.pem", s.pki.ca_pem + strmul(line, 1024 * 1024 / line.size()), 3);
+        int large = connectionTime("unclosed-certs-8m.pem", s.pki.ca_pem + strmul(line, 8 * 1024 * 1024 / line.size()
+            - 64), 2);
+        assertLt(20 * small + 50000, large, sprintf("a connection checked 1 MiB of unclosed BEGIN lines in %d us and "
+            "8 MiB in %d us", small, large));
+        # the rule alone, up to the limit of 8 MiB: one search of the BEGIN lines after the last END line (a loop over
+        # them took about 8 s in a debug build; the bound holds under valgrind)
+        small = ruleTime(strmul(line, 1024 * 1024 / line.size()), 3, False);
+        large = ruleTime(strmul(line, 8 * 1024 * 1024 / line.size()), 2, False);
+        assertLt(20 * small + 50000, large, sprintf("the rule checked 1 MiB of unclosed BEGIN lines in %d us and 8 MiB "
+            "in %d us", small, large));
+        # no slower than 10 times the line scan of 8 MiB of "begin" words, which is native code too (a loop over the
+        # BEGIN lines in Qore code takes about 40 times as long); a ratio, so that it holds under valgrind
+        int words = ruleTime("# private\n" + strmul("begin ", 8 * 1024 * 1024 / 6), 2, False);
+        assertLt(10 * words + 50000, large, sprintf("the rule checked 8 MiB of unclosed BEGIN lines in %d us and 8 MiB "
+            "of begin words in %d us", large, words));
+        # BEGIN lines before one END line: each BEGIN, up to the next one, is read in the loop
+        small = ruleTime(strmul(line, 64 * 1024 / line.size()) + end, 5, False);
+        large = ruleTime(strmul(line, 512 * 1024 / line.size()) + end, 3, False);
+        assertLt(20 * small + 50000, large, sprintf("the rule checked 64 KiB of BEGIN lines before one END line in "
+            "%d us and 512 KiB in %d us", small, large));
+        # and a closed certificate block after each of them
+        small = ruleTime(strmul(line + caPemBlock(), 64 * 1024 / (line.size() + caPemBlock().size())), 5, False);
+        large = ruleTime(strmul(line + caPemBlock(), 512 * 1024 / (line.size() + caPemBlock().size())), 3, False);
+        assertLt(20 * small + 50000, large, sprintf("the rule checked 64 KiB of unclosed BEGIN lines between "
+            "certificates in %d us and 512 KiB in %d us", small, large));
+    }
+
+    #! the CA certificate as one PEM block
+    private string caPemBlock() {
+        return derBlock("CERTIFICATE", caDer());
     }
 
     largeCrls() {
