@@ -529,6 +529,11 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
             "a key block whose BEGIN is in the dashes of a BEGIN line": ca
                 + "-----BEGIN CERTIFICATE-----BEGIN FOO-----\n" + make_base64_string(keyDer(), 64)
                 + "\n-----END FOO-----\n",
+            # the spaces after the END line: a segment that ended before its start would still reach that line
+            "the same before an END CERTIFICATE line": ca + "-----BEGIN CERTIFICATE-----BEGIN FOO-----\n"
+                + make_base64_string(keyDer(), 64) + "\n-----END CERTIFICATE-----\n     ",
+            "an unclosed CERTIFICATE REQUEST block after the certificates": ca
+                + "-----BEGIN CERTIFICATE REQUEST-----\n" + make_base64_string(keyDer(), 64) + "\n",
             # trust settings of at most 1 KiB, with one alias, one key identifier and valid object identifiers; no key
             # wrapped in another DER structure in a block (the fourth blind review of the GB delivery)
             "a key in the object identifiers of the trusted uses": ca + derBlock("TRUSTED CERTIFICATE",
