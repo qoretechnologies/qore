@@ -2168,6 +2168,7 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
             # as runRegistrationNow(), but the error of a lazy registration that runs now is raised to the caller in
             # both branches (doInitIntern(), not doInit(), which retains it as an initialization failure)
             if (DataProviderActionCatalog::isRestrictedRegistrant()) {
+                # defense in depth: inTrustedDeferredInit() also checks !isCallerRestricted(-1)
                 h.untrusted = True;
                 DataProviderActionCatalog::doInitIntern(h);
             } else {
@@ -8095,6 +8096,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static runRegistrationNow(hash<auto> h) {
         if (DataProviderActionCatalog::isRestrictedRegistrant()) {
+            # defense in depth: inTrustedDeferredInit() also checks !isCallerRestricted(-1)
             h.untrusted = True;
             DataProviderActionCatalog::doInitIntern(h);
             return;

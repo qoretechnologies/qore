@@ -533,7 +533,9 @@ public class ConnectionSchemeCache {
         # that no sandbox governs, which runs as trusted code, records no restrictions; the detached registration of
         # code that a trusted (governed) sandbox governs was checked by checkRegistration() (see runDetached())
         bool restricted_registrant;
-        if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
+        if (ConnectionSchemeCache::trustedSchemeInit()) {
+            ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
+        } else if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
             restricted_registrant = SandboxManager::isCallerRestricted(-1);
             if (!restricted_registrant) {
                 ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
@@ -731,22 +733,22 @@ public class ConnectionSchemeCache {
     }
 
     #! Runs the initialization of a pending scheme, which trusted code registered
-    /** On the thread of a caller that a trusted (governed) sandbox governs without an isolation domain, the
-        initialization runs detached from that sandbox (see runDetached()), and what it registers is checked as a
-        registration of that caller, so that the objects that the registry creates for it do not record the sandbox
-        (qore#7838); otherwise (no sandbox, restricted code, or a sandbox with an isolation domain, which cannot detach)
-        it runs as the deferred initialization of trusted code
+    /** The initialization runs as a trusted scheme initialization (\c _trusted_scheme_init), so host code inside it
+        stays admissible (while any sandboxed or restricted code it calls is still checked as itself by
+        trustedSchemeInit()).  On the thread of a caller that a trusted (governed) sandbox governs without an isolation
+        domain, it also runs detached from that sandbox (see runDetached()), so that objects and closures created by it
+        do not record the caller's sandbox provenance (qore#7838, qore#8245).
     */
     private:internal static runPendingInit(code init) {
-        if (!ConnectionSchemeCache::trustedSchemeInit() && !Priv::_detached_scheme_registration
+        *bool save = Priv::_trusted_scheme_init;
+        on_exit Priv::_trusted_scheme_init = save;
+        Priv::_trusted_scheme_init = True;
+        if (!save && !Priv::_detached_scheme_registration
                 && SandboxManager::isSandboxed()
                 && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
             ConnectionSchemeCache::runDetached(sub () { init(); });
             return;
         }
-        *bool save = Priv::_trusted_scheme_init;
-        on_exit Priv::_trusted_scheme_init = save;
-        Priv::_trusted_scheme_init = True;
         init();
     }
 
