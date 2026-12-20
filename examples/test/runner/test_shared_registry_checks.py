@@ -27,8 +27,9 @@ A check that only refuses a sandboxed caller does not keep a value that the regi
 code that a sandbox governs that the host lends such an object could change what every caller of the registry uses.
 So a checked mutator that stores a value that is not a scalar passes that value to a helper that checks and marks it
 as registered (SandboxManager::checkProcessWideRegistrationOf(), markProcessWideRegistrationOf(), a module's
-checkSharedRegistrationOf(), or a helper of the same file that calls one of them), or shared-registry-marks.txt next
-to this file lists it with a category (qore#6948):
+checkSharedRegistrationOf(), the data provider catalog's checkPublicationOf() with its publication, or a helper of
+the same file that calls one of them), or shared-registry-marks.txt next to this file lists it with a category
+(qore#6948):
 
     deferred      the value-aware check of the registry is deferred (the reason is in a comment at the check)
     host-hook     a hook or handler that only code that no sandbox governs may set, and that holds no state that
@@ -48,9 +49,11 @@ LIST = Path(__file__).resolve().parent / "shared-registry-checks.txt"
 MARKS_LIST = Path(__file__).resolve().parent / "shared-registry-marks.txt"
 MARK_CATEGORIES = {"deferred", "host-hook"}
 
-#! the helpers that check and mark a value that a registry stores
+#! the helpers that check and mark a value that a registry stores; DataProviderSandboxState::checkPublicationOf() marks
+#! the value of code that a sandbox governs, and the publication that follows it (publish()) registers the value of
+#! other code (qore#8245)
 MARK = re.compile(r"\b(checkProcessWideRegistrationOf|markProcessWideRegistrationOf|checkSharedRegistrationOf|"
-                  r"checkRegistrationOf|mayRegisterSharedValue|markSharedValue|checkNotGoverned|checkChildRegistration|"
+                  r"checkRegistrationOf|checkPublicationOf|mayRegisterSharedValue|markSharedValue|checkNotGoverned|checkChildRegistration|"
                   r"checkPublishedIndexChange)\s*\(")
 #! a call of a helper and its arguments (one line)
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
