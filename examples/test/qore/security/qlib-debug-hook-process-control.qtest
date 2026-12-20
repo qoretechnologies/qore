@@ -1,0 +1,480 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires ConnectionProvider
+%requires DataProvider
+%requires GmailDataProvider
+%requires HttpClientIo
+%exec-class QlibDebugHookProcessControlTest
+
+#! Verifies that every debug/process-wide test hook and counter in qlib checks PO_NO_PROCESS_CONTROL
+#! ([dom=PROCESS_CONTROL] + SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) and sandbox registration
+#! restrictions (qore#9390).
+public class QlibDebugHookProcessControlTest inherits QUnit::Test {
+    public {
+        #! Every debug-only hook/counter method hardened by the qore#9390 sweep:
+        #! - mod: module to %requires in child Programs
+        #! - cls: full class name
+        #! - method: static method name
+        #! - parse_call: direct call expression for PO_NO_PROCESS_CONTROL parse-time refusal
+        #! - runtime_args: argument list for call_static_method()
+        #! - sandbox_err: expected error code for a restricted SandboxManager caller without PO_NO_PROCESS_CONTROL
+        #! - hook_expr: Qore expression for a typed local closure when the method stores a callback (tested for governed-sandbox provenance)
+        #! - restore_args: optional argument list to restore process-wide state after a positive host call
+        const Methods = (
+            {
+                "mod": "GmailDataProvider",
+                "cls": "GmailDataProvider::GmailMessageWatchDataProvider",
+                "method": "setEventTypeBuildHook",
+                "parse_call": "GmailDataProvider::GmailMessageWatchDataProvider::setEventTypeBuildHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "ConnectionProvider",
+                "cls": "ConnectionProvider::AbstractConnection",
+                "method": "dbgTakeHeaderRedactionOps",
+                "parse_call": "ConnectionProvider::AbstractConnection::dbgTakeHeaderRedactionOps()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+            },
+            {
+                "mod": "ConnectionProvider",
+                "cls": "ConnectionProvider::AbstractConnection",
+                "method": "dbgSetHeaderRedactionContextFault",
+                "parse_call": "ConnectionProvider::AbstractConnection::dbgSetHeaderRedactionContextFault(False)",
+                "runtime_args": (False,),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "restore_args": (False,),
+            },
+            {
+                "mod": "ConnectionProvider",
+                "cls": "ConnectionProvider::AbstractConnection",
+                "method": "dbgTakeHeaderRedactionBuildWork",
+                "parse_call": "ConnectionProvider::AbstractConnection::dbgTakeHeaderRedactionBuildWork()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+            },
+            {
+                "mod": "ConnectionProvider",
+                "cls": "ConnectionProvider::AbstractConnection",
+                "method": "dbgSetHeaderRedactionBuildFault",
+                "parse_call": "ConnectionProvider::AbstractConnection::dbgSetHeaderRedactionBuildFault(0)",
+                "runtime_args": (0,),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "restore_args": (0,),
+            },
+            {
+                "mod": "ConnectionProvider",
+                "cls": "ConnectionProvider::AbstractConnection",
+                "method": "dbgTakeHeaderRedactionBuilds",
+                "parse_call": "ConnectionProvider::AbstractConnection::dbgTakeHeaderRedactionBuilds()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+            },
+            {
+                "mod": "ConnectionProvider",
+                "cls": "ConnectionProvider::AbstractConnection",
+                "method": "dbgSetLentTargetHook",
+                "parse_call": "ConnectionProvider::AbstractConnection::dbgSetLentTargetHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (AbstractConnection c) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "runWithCatalogLock",
+                "parse_call": "DataProvider::DataProviderActionCatalog::runWithCatalogLock(sub () {})",
+                "runtime_args": (sub () {},),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "setDeliveryTestHook",
+                "parse_call": "DataProvider::DataProviderActionCatalog::setDeliveryTestHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "waitForLazyInitsQueued",
+                "parse_call": "DataProvider::DataProviderActionCatalog::waitForLazyInitsQueued(0, 1ms)",
+                "runtime_args": (0, 1ms),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "waitForInitWait",
+                "parse_call": "DataProvider::DataProviderActionCatalog::waitForInitWait(0, \"none\", 1ms)",
+                "runtime_args": (0, "none", 1ms),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "setMaxLazyWorkers",
+                "parse_call": "DataProvider::DataProviderActionCatalog::setMaxLazyWorkers(4)",
+                "runtime_args": (4,),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "restore_args": (4,),
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "waitForOutputTypeWaits",
+                "parse_call": "DataProvider::DataProviderActionCatalog::waitForOutputTypeWaits(0, 1ms)",
+                "runtime_args": (0, 1ms),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "getOutputTypeWaits",
+                "parse_call": "DataProvider::DataProviderActionCatalog::getOutputTypeWaits()",
+                "runtime_args": (),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "getLazyInitsQueued",
+                "parse_call": "DataProvider::DataProviderActionCatalog::getLazyInitsQueued()",
+                "runtime_args": (),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderActionCatalog",
+                "method": "getLazyWorkers",
+                "parse_call": "DataProvider::DataProviderActionCatalog::getLazyWorkers()",
+                "runtime_args": (),
+                "sandbox_err": "PERMISSION-DENIED",
+            },
+            {
+                "mod": "DataProvider",
+                "cls": "DataProvider::DataProviderPipeline",
+                "method": "setTestHooks",
+                "parse_call": "DataProvider::DataProviderPipeline::setTestHooks()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::Http3ClientPollOperation",
+                "method": "dbgSetBeforeQuicSubmitHook",
+                "parse_call": "HttpClientIo::Http3ClientPollOperation::dbgSetBeforeQuicSubmitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (Http3ClientPollOperation op) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnectionManager",
+                "method": "dbgSetAttemptFailedHook",
+                "parse_call": "HttpClientIo::HttpClientConnectionManager::dbgSetAttemptFailedHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (hash<ExceptionInfo> ex, *int dl) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnectionManager",
+                "method": "dbgSetBeforeAcquireHook",
+                "parse_call": "HttpClientIo::HttpClientConnectionManager::dbgSetBeforeAcquireHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string u, *int dl) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnectionManager",
+                "method": "dbgSetCreationClaimedHook",
+                "parse_call": "HttpClientIo::HttpClientConnectionManager::dbgSetCreationClaimedHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string k) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnectionManager",
+                "method": "dbgSetSingleCreationHook",
+                "parse_call": "HttpClientIo::HttpClientConnectionManager::dbgSetSingleCreationHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string k, string p) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnectionManager",
+                "method": "dbgSetSingleSlotWaitMs",
+                "parse_call": "HttpClientIo::HttpClientConnectionManager::dbgSetSingleSlotWaitMs()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnectionManager",
+                "method": "dbgSetAsyncRaceStepHook",
+                "parse_call": "HttpClientIo::HttpClientConnectionManager::dbgSetAsyncRaceStepHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (string k, string p) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientStreamHandle",
+                "method": "dbgSetReadWaitHook",
+                "parse_call": "HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub () {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientStreamHandle",
+                "method": "dbgSetBeforeSubmitHook",
+                "parse_call": "HttpClientIo::HttpClientStreamHandle::dbgSetBeforeSubmitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpClientConnection c) {}",
+                "restore_args": (),
+            },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientStreamHandle",
+                "method": "dbgSetBeforeReadyCheckHook",
+                "parse_call": "HttpClientIo::HttpClientStreamHandle::dbgSetBeforeReadyCheckHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpClientConnection c) {}",
+                "restore_args": (),
+            },
+        );
+
+        const RuntimeCallerSource = "%modern
+%requires ConnectionProvider
+%requires DataProvider
+%requires GmailDataProvider
+%requires HttpClientIo
+
+string sub invoke(string cls, string method, list<auto> args) {
+    try {
+        call_static_method_args(cls, method, args);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : Test("QlibDebugHookProcessControlTest", "1.0") {
+        addTestCase("parse-time refusal under PO_NO_PROCESS_CONTROL", \parseTimeRefusalTest());
+        addTestCase("runtime refusal under unsandboxed PO_NO_PROCESS_CONTROL", \unsandboxedNoProcessControlTest());
+        addTestCase("runtime refusal under trusted SandboxManager + PO_NO_PROCESS_CONTROL",
+            \trustedSandboxNoProcessControlTest());
+        addTestCase("runtime refusal under restricted SandboxManager", \restrictedSandboxTest());
+        addTestCase("runtime refusal via user module and PO_NO_PROCESS_CONTROL closure",
+            \callerRestrictedViaModuleAndClosureTest());
+        addTestCase("governed sandbox cannot register a sandboxed hook closure", \governedSandboxProvenanceTest());
+        addTestCase("trusted host positive control and restricted module loading", \positiveControlTest());
+        addTestCase("debug methods absent in release build", \releaseBuildAbsentTest());
+        set_return_value(main());
+    }
+
+    private Program makeCallerProgram(int po, *SandboxManager sm) {
+        Program p(po);
+        p.parse(RuntimeCallerSource, "caller-" + po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    parseTimeRefusalTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        foreach hash<auto> m in (Methods) {
+            Program p(PO_NO_PROCESS_CONTROL);
+            string src = sprintf("%%modern\n%%requires %s\nsub f() { %s; }\n", m.mod, m.parse_call);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), (src, "parse-" + m.method),
+                sprintf("%s::%s refused at parse time under PO_NO_PROCESS_CONTROL", m.cls, m.method));
+        }
+    }
+
+    unsandboxedNoProcessControlTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        Program p = makeCallerProgram(PO_NO_PROCESS_CONTROL);
+        foreach hash<auto> m in (Methods) {
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("invoke", m.cls, m.method, m.runtime_args),
+                sprintf("%s::%s refused at run time under unsandboxed PO_NO_PROCESS_CONTROL", m.cls, m.method));
+        }
+    }
+
+    trustedSandboxNoProcessControlTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p = makeCallerProgram(PO_NO_PROCESS_CONTROL, sm);
+        foreach hash<auto> m in (Methods) {
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("invoke", m.cls, m.method, m.runtime_args),
+                sprintf("%s::%s refused under trusted SandboxManager + PO_NO_PROCESS_CONTROL", m.cls, m.method));
+        }
+    }
+
+    restrictedSandboxTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        SandboxManager sm();
+        Program p = makeCallerProgram(PO_NO_CHILD_PO_RESTRICTIONS, sm);
+        foreach hash<auto> m in (Methods) {
+            assertEq(m.sandbox_err, p.callFunction("invoke", m.cls, m.method, m.runtime_args),
+                sprintf("%s::%s refused under restricted SandboxManager", m.cls, m.method));
+        }
+    }
+
+    callerRestrictedViaModuleAndClosureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        # 1) Calling through an unrestricted user module still refuses a PO_NO_PROCESS_CONTROL caller
+        #    (both [dom=PROCESS_CONTROL] propagation and SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)).
+        string tmp = make_tmp_dir("qore-9390-mod-");
+        on_exit remove_tree(tmp);
+        string mod_path = tmp + DirSep + "DbgHookProxy9390.qm";
+        {
+            File f();
+            f.open2(mod_path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n"
+                "%requires ConnectionProvider\n"
+                "%requires DataProvider\n"
+                "%requires GmailDataProvider\n"
+                "%requires HttpClientIo\n"
+                "module DbgHookProxy9390 {\n"
+                "    version = \"1.0\";\n"
+                "    desc = \"test helper proxy\";\n"
+                "    author = \"Qore\";\n"
+                "    license = \"MIT\";\n"
+                "}\n"
+                "public string sub dbg_hook_proxy_9390(string cls, string method, list<auto> args) {\n"
+                "    try {\n"
+                "        call_static_method_args(cls, method, args);\n"
+                "        return \"ok\";\n"
+                "    } catch (hash<ExceptionInfo> ex) {\n"
+                "        return ex.err;\n"
+                "    }\n"
+                "}\n");
+        }
+        load_module(mod_path);
+        Program p(PO_NO_PROCESS_CONTROL);
+        p.parse("%modern\n%requires DbgHookProxy9390\n"
+            "string sub callViaModule(string cls, string method, list<auto> args) {\n"
+            "    return dbg_hook_proxy_9390(cls, method, args);\n"
+            "}\n"
+            "code sub makeClosure(string cls, string method, list<auto> args) {\n"
+            "    return string sub () {\n"
+            "        try {\n"
+            "            call_static_method_args(cls, method, args);\n"
+            "            return \"ok\";\n"
+            "        } catch (hash<ExceptionInfo> ex) {\n"
+            "            return ex.err;\n"
+            "        }\n"
+            "    };\n"
+            "}\n", "module-proxy-caller");
+        foreach hash<auto> m in (Methods) {
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("callViaModule", m.cls, m.method, m.runtime_args),
+                sprintf("%s::%s refused through user module for PO_NO_PROCESS_CONTROL caller", m.cls, m.method));
+            code restricted_cb = p.callFunction("makeClosure", m.cls, m.method, m.runtime_args);
+            assertEq("INVALID-FUNCTION-ACCESS", restricted_cb(),
+                sprintf("%s::%s refused when host invokes PO_NO_PROCESS_CONTROL closure", m.cls, m.method));
+        }
+    }
+
+    governedSandboxProvenanceTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        foreach hash<auto> m in (Methods) {
+            if (!exists m.hook_expr) {
+                continue;
+            }
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            string src = sprintf("%%modern\n%%requires %s\nstring sub f() {\n"
+                "    try {\n"
+                "        call_static_method(%y, %y, %s);\n"
+                "        return \"ok\";\n"
+                "    } catch (hash<ExceptionInfo> ex) {\n"
+                "        return ex.err;\n"
+                "    }\n"
+                "}\n", m.mod, m.cls, m.method, m.hook_expr);
+            p.parse(src, "prov-" + m.method);
+            p.setSandboxManager(sm);
+            on_exit if (exists m.restore_args) {
+                call_static_method_args(m.cls, m.method, m.restore_args);
+            }
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("f"),
+                sprintf("%s::%s refuses closure with governed-sandbox provenance", m.cls, m.method));
+        }
+    }
+
+    positiveControlTest() {
+        # Restricted Programs with PO_NO_PROCESS_CONTROL must still load all four modules cleanly.
+        Program restricted = makeCallerProgram(PO_NO_PROCESS_CONTROL);
+        assertTrue(exists restricted);
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug hooks exist only in a debug build of the library");
+        }
+        # Trusted host code can invoke the hooks and restore them cleanly.
+        foreach hash<auto> m in (Methods) {
+            on_exit if (exists m.restore_args) {
+                call_static_method_args(m.cls, m.method, m.restore_args);
+            }
+            call_static_method_args(m.cls, m.method, m.runtime_args);
+        }
+        assertTrue(True, "all debug hooks succeeded for trusted host code and were restored");
+    }
+
+    releaseBuildAbsentTest() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("checking absence of debug-only methods applies only to a release build");
+        }
+        foreach hash<auto> m in (Methods) {
+            Reflection::Class cls = Reflection::Class::forName(m.cls);
+            assertThrows("UNKNOWN-METHOD", \cls.findStaticMethod(), m.method,
+                sprintf("%s::%s does not exist in a release build", m.cls, m.method));
+        }
+    }
+}

@@ -94,18 +94,33 @@ public class GmailMessageWatchDataProvider inherits GmailMessageWatchDataProvide
     }
 
 %ifdef QoreDebug
-    #! Sets the hook that the builds of the message event type call before they build it (debug builds only)
-    /** For tests that hold concurrent builds at one point; the hook runs in the trusted builds that every later
-        caller starts, so only code that no sandbox governs sets it
+    #! @cond nodoc
+    #! Sets the hook that the builds of the message event type call before they build it; a debug build of the library
+    #! only
+    /** For tests that hold concurrent builds at one point: the hook runs in the trusted builds that every later
+        caller starts, so only trusted code with process control can set it, and the method exists only in a debug
+        build of the library
 
-        @throw PERMISSION-DENIED the caller is sandboxed or restricted
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static setEventTypeBuildHook(*code hook) {
-        if (SandboxManager::isSandboxed() || SandboxManager::isRestricted()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot set the build hook";
+    static setEventTypeBuildHook(*code hook) [dom=PROCESS_CONTROL] {
+        # the method's functional domain refuses a caller restricted with PO_NO_PROCESS_CONTROL; restricted Programs
+        # load this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        SandboxManager::checkProcessWideRegistrationOf("set the message event type build hook of GmailDataProvider",
+            hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the message event type build hook of GmailDataProvider from a "
+                "context with restricted process control";
         }
         event_type_build_hook = hook;
     }
+    #! @endcond
 %endif
 
     #! Builds the message event type, and keeps the first one that is stored; the build has no input from the caller

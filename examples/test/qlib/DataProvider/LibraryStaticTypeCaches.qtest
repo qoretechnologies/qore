@@ -456,7 +456,7 @@ AbstractDataProviderType sub google_response(string api) {
         });
         hooked = True;
         on_exit host.callFunction("set_gmail_hook");
-        assertEq("PERMISSION-DENIED", a.callFunction("tenant_set_gmail_hook"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", a.callFunction("tenant_set_gmail_hook"));
 %endif
         Queue q();
         code run_get = sub (Program pgm, Queue results) {

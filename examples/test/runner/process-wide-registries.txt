@@ -215,7 +215,12 @@ gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedS
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
+entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetHeaderRedactionBuildFault header-redaction-debug
+entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetHeaderRedactionContextFault header-redaction-debug
 entry never-handed-out+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetLentTargetHook lent-target-hook
+entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgTakeHeaderRedactionBuilds header-redaction-debug
+entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgTakeHeaderRedactionBuildWork header-redaction-debug
+entry data-only qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgTakeHeaderRedactionOps header-redaction-debug
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::get
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getAsync
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getCreatorLentRestrictions  # the connection domains only
@@ -351,8 +356,11 @@ reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalo
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDataProviderForAction
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyInitsQueued
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyWorkers
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getOutputTypeFailures
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getOutputTypeWaits
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getPresentationContributionsForModule
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getUnattemptedOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initAllLazyActions

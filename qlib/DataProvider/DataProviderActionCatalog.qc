@@ -2588,12 +2588,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Runs code while this thread holds the catalog lock (debug builds only)
     /** For tests: catalog code that the catalog runs under its lock can register (see checkNotPending())
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is governed by a
+        sandbox
     */
-    static auto runWithCatalogLock(code c) {
+    static auto runWithCatalogLock(code c) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot hold the catalog lock from a context with restricted process control";
@@ -2606,6 +2608,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         on_exit DataProviderActionCatalog::unlockCatalog();
         return c();
     }
+    #! @endcond
 %endif
 
     #! Throws \c APP-ERROR if an app, or an action of it, is registered or pending already
@@ -2771,23 +2774,24 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Sets code that runs when a thread that a sandbox governs requests a delivery, before it is queued
     /** For tests (debug builds only): the code can interrupt the thread's sandbox at that point
 
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static setDeliveryTestHook(*code hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the delivery test hook of DataProviderActionCatalog", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set a catalog test hook from a context with restricted process control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
-        }
         delivery_test_hook = hook;
     }
-
+    #! @endcond
 %endif
 
     #! Records the start of a listener call unless the listener was removed; never throws
@@ -7952,6 +7956,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Waits until a number of jobs have been queued for the catalog worker since the process started
     /** For tests of the readers that wait for the worker (debug builds only): a test makes the worker run a job that
         blocks, and then knows when another reader's job is queued behind it
@@ -7961,9 +7966,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @return @ref True if the number was reached, @ref False if the time ran out
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
     */
-    static bool waitForLazyInitsQueued(int count, timeout timeout_ms) {
+    static bool waitForLazyInitsQueued(int count, timeout timeout_ms) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot wait for the catalog worker from a context with restricted process "
@@ -8015,7 +8020,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
     */
-    static bool waitForInitWait(int tid, string app, timeout timeout_ms) {
+    static bool waitForInitWait(int tid, string app, timeout timeout_ms) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot wait for the catalog's initializations from a context with restricted "
@@ -8038,17 +8043,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Sets the most catalog workers that run at once, from 1 to @ref MaxLazyWorkers (debug builds only)
     /** For tests that need every worker busy: the workers running already are not stopped
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
         @throw DATA-PROVIDER-LAZY-WORKER-ERROR the number is out of range
     */
-    static setMaxLazyWorkers(int count) {
+    static setMaxLazyWorkers(int count) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the catalog workers of DataProviderActionCatalog");
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the catalog workers from a context with restricted process control";
-        }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
         }
         if (count < 1 || count > MaxLazyWorkers) {
             throw "DATA-PROVIDER-LAZY-WORKER-ERROR", sprintf("the number of catalog workers must be from 1 to %d; got %d",
@@ -8070,7 +8073,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
     */
-    static bool waitForOutputTypeWaits(int count, timeout timeout_ms) {
+    static bool waitForOutputTypeWaits(int count, timeout timeout_ms) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot wait for the catalog worker from a context with restricted process "
@@ -8091,20 +8094,45 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns the number of waits of readers for output types that another job attempts, since the process started
     #! (debug builds only)
-    static int getOutputTypeWaits() {
+    static int getOutputTypeWaits() [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read the catalog worker wait count from a context with restricted "
+                "process control";
+        }
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
         return lazy_output_type_waits;
     }
 
     #! Returns the number of jobs queued for the catalog worker since the process started (debug builds only)
-    static int getLazyInitsQueued() {
+    static int getLazyInitsQueued() [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read the catalog worker queue count from a context with restricted "
+                "process control";
+        }
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
         return lazy_jobs_submitted;
     }
 
     #! Returns the TIDs of the catalog workers running (debug builds only)
-    static list<int> getLazyWorkers() {
+    static list<int> getLazyWorkers() [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read the catalog worker thread IDs from a context with restricted "
+                "process control";
+        }
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
         AutoLock al(lazy_worker_lck);
         return map $1.toInt(), keys lazy_workers;
     }
+    #! @endcond
 %endif
 
     #! Creates the capability that starts the catalog worker, and the exit hook that stops it
