@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.24";
+    version = "3.25";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2302,7 +2302,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_24 DataProvider v3.24
+    @section dataprovider_v3_25 DataProvider v3.25
     - registered factories and the types of the process-wide type cache are published to every %Program, and the
       type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
       them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
@@ -2320,6 +2320,29 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       that reaches what restricted code created, and the code of a sandboxed or restricted Program that a trusted
       initialization calls is checked as itself (see @ref sandbox_deferred_registrations)
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the savepoints of @ref DataProvider::ImplicitModuleTransaction "ImplicitModuleTransaction" raise
+      \c DATA-PROVIDER-REGISTRATION-DENIED for code that a sandbox governs, so that it cannot remove or keep the
+      host's registrations through them; the initialization of a pending connection scheme that a lookup of such
+      code, or of code restricted from process control, runs registers in a scope of the new
+      @ref DataProvider::ImplicitModuleTransaction::keepRegistrations() "keepRegistrations()", which only the
+      \c ConnectionProvider module may open, wherever it was loaded from, with the token that the new
+      @ref DataProvider::ImplicitModuleTransaction::registerScopeOwner() "registerScopeOwner()" gives it, also for
+      any lookup outside a module load, which the new
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()" tells; the scope ends
+      when the object that it returns is released, also with a cancellation or interrupt pending (see
+      @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+      9062</a>)
+    - @ref DataProvider::ImplicitModuleTransaction::add() "ImplicitModuleTransaction::add()" records no closure,
+      outside a scope, that restricted code adds or that module code adds while serving code restricted from process
+      control, so that no such closure runs in the host's rollback
+      (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - the pending app registrations that trusted code made and that run on the thread of a reader outside a module
+      load, or on the catalog worker, leave no rollback closure on the thread, so that its death with an exception
+      does not remove the apps for the whole process (see
+      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+
+    @section dataprovider_v3_24 DataProvider v3.24
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to
       @ref ProviderIndexUtil::ProviderIndexUtil::inspect() (<a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
     - removed the public static member \c AbstractDataProvider::ExtraExpressionImplementations: any code could change
@@ -2354,27 +2377,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       callbacks that a registration gave, which would run with the registering code's rights: it gets closures of
       the catalog that act for it through the catalog worker (see @ref dataprovider_reader_callbacks)
       (<a href="https://github.com/qoretechnologies/qore/issues/8882">issue 8882</a>)
-    - the savepoints of @ref DataProvider::ImplicitModuleTransaction "ImplicitModuleTransaction" raise
-      \c DATA-PROVIDER-REGISTRATION-DENIED for code that a sandbox governs, so that it cannot remove or keep the
-      host's registrations through them; the initialization of a pending connection scheme that a lookup of such
-      code, or of code restricted from process control, runs registers in a scope of the new
-      @ref DataProvider::ImplicitModuleTransaction::keepRegistrations() "keepRegistrations()", which only the
-      \c ConnectionProvider module may open, wherever it was loaded from, with the token that the new
-      @ref DataProvider::ImplicitModuleTransaction::registerScopeOwner() "registerScopeOwner()" gives it, also for
-      any lookup outside a module load, which the new
-      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()" tells; the scope ends
-      when the object that it returns is released, also with a cancellation or interrupt pending (see
-      @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
-      9062</a>)
-    - @ref DataProvider::ImplicitModuleTransaction::add() "ImplicitModuleTransaction::add()" records no closure,
-      outside a scope, that restricted code adds or that module code adds while serving code restricted from process
-      control, so that no such closure runs in the host's rollback
-      (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-    - the pending app registrations that trusted code made and that run on the thread of a reader outside a module
-      load, or on the catalog worker, leave no rollback closure on the thread, so that its death with an exception
-      does not remove the apps for the whole process (see
-      @ref DataProvider::ImplicitModuleTransaction::hasOpenSavepoint() "hasOpenSavepoint()";
-      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold

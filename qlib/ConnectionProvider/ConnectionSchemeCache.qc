@@ -968,7 +968,7 @@ public class ConnectionSchemeCache {
         given no token, and its sandboxed and restricted callers get \c DATA-PROVIDER-REGISTRATION-DENIED for the
         pending initializations of the host
 
-        @since ConnectionProvider 3.9
+        @since ConnectionProvider 3.10
     */
     static initScopeOwner() {
         if (!exists scope_token) {

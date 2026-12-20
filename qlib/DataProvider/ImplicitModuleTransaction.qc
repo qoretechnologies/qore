@@ -306,7 +306,7 @@ public class ImplicitModuleTransaction {
         @throw DATA-PROVIDER-REGISTRATION-DENIED \a token is not the token of the %Program of the immediate caller, or
         the immediate caller is not the code of a module named \c ConnectionProvider
 
-        @since DataProvider 3.24
+        @since DataProvider 3.25
     */
     static object keepRegistrations(*object token) {
         ImplicitModuleTransaction::checkScopeCaller(token);
@@ -345,7 +345,7 @@ public class ImplicitModuleTransaction {
 
         It reveals only the state of the current thread's own transaction, so it declares no functional domain.
 
-        @since DataProvider 3.24
+        @since DataProvider 3.25
     */
     static bool hasOpenSavepoint() {
         return rb ? rb.hasOpenSavepointImpl() : False;
@@ -439,7 +439,7 @@ public class ImplicitModuleTransaction {
         @note The answer is kept for each %Program for the life of the process, a refusal as well: a %Program whose
         first call was refused is never given a token.  One small entry is kept for each %Program that calls it
 
-        @since DataProvider 3.24
+        @since DataProvider 3.25
     */
     static *object registerScopeOwner() {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
