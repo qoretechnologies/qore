@@ -1105,8 +1105,8 @@ class PgsqlTest inherits SqlTestBase {
 
         assertEq(1, proxy.getPrimaryKeyIntrospectionRows(),
             "primary-key introspection returns one row for the target key column");
-        assertEq(3, proxy.getIndexIntrospectionRows(),
-            "index introspection returns the target primary-key row plus two target index-column rows");
+        assertEq(2, proxy.getIndexIntrospectionRows(),
+            "index introspection returns only the two target index-column rows (excluding primary-key backing index)");
         assertTrue(indexes.hasKey(iname), "the target secondary index is described");
         assertEq(2, indexes.memberGate(iname).columns.size(),
             "the target secondary index retains its two columns");

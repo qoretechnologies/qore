@@ -1,0 +1,423 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%prepend-module-path "${SCRIPT_DIR}"
+%requires ./PgsqlTestIsolation.qm
+%requires ./TestRunIsolation.qm
+
+%try-module pgsql
+%define NO_PGSQL
+%endtry
+
+%exec-class PgsqlKeyBackingIndexLoadOrderTest
+
+#! issue #9377: PostgreSQL primary key and unique constraint backing indexes must never appear as ordinary indexes
+#! regardless of the order in which getIndexes(), getConstraints(), getPrimaryKey(), or cache() loads descriptions
+class PgsqlKeyBackingIndexLoadOrderTest inherits QUnit::Test {
+    public {
+        const LoadOrders = (
+            "getIndexes",
+            "getConstraints",
+            "getPrimaryKey",
+            "cache",
+        );
+    }
+
+    constructor() : Test("PgsqlKeyBackingIndexLoadOrderTest", "1.0", \ARGV) {
+        addTestCase("load-order invariance for PK-only, unique-only, PK+unique, mixed, USING INDEX, quoted, and partitioned tables",
+            \loadOrderInvarianceTest());
+        addTestCase("getAlignSql produces no index create or drop across every load order",
+            \alignSqlInvarianceTest());
+        addTestCase("copy() of key-only tables moves cleanly after every load order",
+            \copyKeyOnlyTableTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    private skipIfNoConnection(string connstr) {
+        Datasource ds(connstr);
+        try {
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            TestRun::failOrSkipConnect("no DB connection", ex);
+        }
+        ds.close();
+    }
+
+    private Datasource datasource() {
+%ifdef NO_PGSQL
+        testSkip("pgsql module unavailable");
+%endif
+        if (!ENV.QORE_DB_CONNSTR_PGSQL) {
+            testSkip("QORE_DB_CONNSTR_PGSQL is not set");
+        }
+        skipIfNoConnection(ENV.QORE_DB_CONNSTR_PGSQL);
+        PgsqlRunSchema::setup(ENV.QORE_DB_CONNSTR_PGSQL, "PgsqlKeyBackingIndex");
+        return new Datasource(ENV.QORE_DB_CONNSTR_PGSQL);
+    }
+
+    #! Captures a canonical snapshot of PK, constraints, and indexes after invoking \a first_method first
+    private hash<auto> describeWithOrder(Datasource ds, string table_name, string first_method) {
+        AbstractTable t = (new Table(ds, table_name)).getTable();
+        call_object_method(t, first_method);
+
+        AbstractPrimaryKey pk = t.getPrimaryKey();
+        Constraints cs = t.getConstraints();
+        Indexes ixs = t.getIndexes();
+
+        hash<string, hash<auto>> c_snap = {};
+        foreach hash<auto> c in (cs.pairIterator()) {
+            hash<auto> entry = {
+                "class": c.value.className(),
+                "columns": c.value instanceof AbstractUniqueConstraint ? c.value.keys() : NOTHING,
+            };
+            if (c.value instanceof PgsqlUniqueConstraint) {
+                PgsqlUniqueConstraint uk = cast<PgsqlUniqueConstraint>(c.value);
+                entry.tablespace = uk.getTablespace();
+                entry.enabled = uk.isEnabled();
+            }
+            c_snap{c.key} = entry;
+        }
+
+        hash<string, hash<auto>> ix_snap = {};
+        foreach hash<auto> ix in (ixs.pairIterator()) {
+            ix_snap{ix.key} = {
+                "unique": ix.value.unique,
+                "columns": ix.value.columns.keys(),
+            };
+        }
+
+        return {
+            "pk_name": pk.empty() ? NOTHING : pk.getName(),
+            "pk_cols": pk.empty() ? () : pk.keys(),
+            "pk_ts": pk.empty() ? NOTHING : cast<PgsqlPrimaryKey>(pk).getTablespace(),
+            "constraints": c_snap,
+            "indexes": ix_snap,
+        };
+    }
+
+    private createFixtureTables(Datasource ds) {
+        ds.execRaw("create table t_lo_pk (id integer not null, val text, constraint pk_lo_pk primary key (id))");
+        ds.execRaw("create table t_lo_uk (id integer, code text, constraint uk_lo_uk unique (code))");
+        ds.execRaw("create table t_lo_both (id integer not null, a integer, b integer, "
+            "constraint pk_lo_both primary key (id), constraint uk_lo_both unique (b, a))");
+        ds.execRaw("create table t_lo_mix (id integer not null, a integer, b integer, c integer, d integer, "
+            "constraint pk_lo_mix primary key (id), constraint uk_lo_mix unique (b, a))");
+        ds.execRaw("create unique index ix_lo_mix_u on t_lo_mix (c)");
+        ds.execRaw("create index ix_lo_mix_n on t_lo_mix (d)");
+        ds.execRaw("create table t_lo_using (id integer not null, k integer not null)");
+        ds.execRaw("create unique index ix_lo_pre on t_lo_using (k)");
+        ds.execRaw("alter table t_lo_using add constraint uk_lo_using unique using index ix_lo_pre");
+        ds.execRaw('create table t_lo_quoted ("Order" integer not null, "a""b" integer, '
+            'constraint "Pk""1" primary key ("Order"), constraint "Uk""1" unique ("a""b", "Order"))');
+        ds.execRaw("create table t_lo_part (id integer not null, k integer not null, "
+            "constraint pk_lo_part primary key (id, k), constraint uk_lo_part unique (k, id)) "
+            "partition by range (id)");
+        ds.execRaw("create table t_lo_part_p1 partition of t_lo_part for values from (0) to (100)");
+        ds.execRaw("create table t_lo_def (id integer, code text, "
+            "constraint uk_lo_def unique (code) deferrable initially deferred)");
+        ds.execRaw("create table t_lo_dup (id integer not null, k integer, "
+            "constraint pk_lo_dup primary key (id), constraint uk_lo_dup unique (k))");
+        ds.execRaw("create unique index ix_lo_dup_id on t_lo_dup (id)");
+        ds.execRaw("create unique index ix_lo_dup_k on t_lo_dup (k)");
+        ds.commit();
+    }
+
+    private dropFixtureTables(Datasource ds) {
+        ds.rollback();
+        foreach string tbl in ("t_lo_dup", "t_lo_def", "t_lo_part_p1", "t_lo_part", "t_lo_quoted", "t_lo_using",
+                "t_lo_mix", "t_lo_both", "t_lo_uk", "t_lo_pk") {
+            try {
+                ds.execRaw("drop table if exists " + tbl);
+            } catch () {
+            }
+        }
+        ds.commit();
+    }
+
+    loadOrderInvarianceTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropFixtureTables(ds);
+            ds.close();
+        }
+        dropFixtureTables(ds);
+        createFixtureTables(ds);
+
+        hash<string, hash<auto>> expected = {
+            "t_lo_pk": {
+                "pk_name": "pk_lo_pk",
+                "pk_cols": ("id",),
+                "pk_ts": NOTHING,
+                "constraints": {},
+                "indexes": {},
+            },
+            "t_lo_uk": {
+                "pk_name": NOTHING,
+                "pk_cols": (),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_uk": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("code",),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_both": {
+                "pk_name": "pk_lo_both",
+                "pk_cols": ("id",),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_both": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("b", "a"),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_mix": {
+                "pk_name": "pk_lo_mix",
+                "pk_cols": ("id",),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_mix": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("b", "a"),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {
+                    "ix_lo_mix_n": {"unique": False, "columns": ("d",)},
+                    "ix_lo_mix_u": {"unique": True, "columns": ("c",)},
+                },
+            },
+            "t_lo_using": {
+                "pk_name": NOTHING,
+                "pk_cols": (),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_using": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("k",),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_quoted": {
+                "pk_name": 'Pk"1',
+                "pk_cols": ("Order",),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    'Uk"1': {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ('a"b', "Order"),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_part": {
+                "pk_name": "pk_lo_part",
+                "pk_cols": ("id", "k"),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_part": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("k", "id"),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_part_p1": {
+                "pk_name": "t_lo_part_p1_pkey",
+                "pk_cols": ("id", "k"),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "t_lo_part_p1_k_id_key": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("k", "id"),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_def": {
+                "pk_name": NOTHING,
+                "pk_cols": (),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_def": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("code",),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {},
+            },
+            "t_lo_dup": {
+                "pk_name": "pk_lo_dup",
+                "pk_cols": ("id",),
+                "pk_ts": NOTHING,
+                "constraints": {
+                    "uk_lo_dup": {
+                        "class": "PgsqlUniqueConstraint",
+                        "columns": ("k",),
+                        "tablespace": NOTHING,
+                        "enabled": True,
+                    },
+                },
+                "indexes": {
+                    "ix_lo_dup_id": {"unique": True, "columns": ("id",)},
+                    "ix_lo_dup_k": {"unique": True, "columns": ("k",)},
+                },
+            },
+        };
+
+        foreach hash<auto> item in (expected.pairIterator()) {
+            string tbl = item.key;
+            hash<auto> exp = item.value;
+            *hash<auto> baseline;
+            foreach string order in (LoadOrders) {
+                hash<auto> got = describeWithOrder(ds, tbl, order);
+                assertEq(exp, got, sprintf("%s after %s()", tbl, order));
+                if (!exists baseline) {
+                    baseline = got;
+                } else {
+                    assertEq(baseline, got, sprintf("%s: %s() matches %s()", tbl, order, LoadOrders[0]));
+                }
+            }
+        }
+    }
+
+    alignSqlInvarianceTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropFixtureTables(ds);
+            ds.close();
+        }
+        dropFixtureTables(ds);
+        createFixtureTables(ds);
+
+        hash<string, hash<auto>> templates = {
+            "t_lo_pk": {
+                "columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "val": {"native_type": "text"},
+                },
+                "primary_key": {"name": "pk_lo_pk", "columns": ("id",)},
+            },
+            "t_lo_uk": {
+                "columns": {
+                    "id": {"native_type": "integer"},
+                    "code": {"native_type": "text"},
+                },
+                "unique_constraints": {
+                    "uk_lo_uk": {"columns": ("code",)},
+                },
+            },
+            "t_lo_both": {
+                "columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "a": {"native_type": "integer"},
+                    "b": {"native_type": "integer"},
+                },
+                "primary_key": {"name": "pk_lo_both", "columns": ("id",)},
+                "unique_constraints": {
+                    "uk_lo_both": {"columns": ("b", "a")},
+                },
+            },
+            "t_lo_mix": {
+                "columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "a": {"native_type": "integer"},
+                    "b": {"native_type": "integer"},
+                    "c": {"native_type": "integer"},
+                    "d": {"native_type": "integer"},
+                },
+                "primary_key": {"name": "pk_lo_mix", "columns": ("id",)},
+                "unique_constraints": {
+                    "uk_lo_mix": {"columns": ("b", "a")},
+                },
+                "indexes": {
+                    "ix_lo_mix_u": {"columns": ("c",), "unique": True},
+                    "ix_lo_mix_n": {"columns": ("d",)},
+                },
+            },
+        };
+
+        foreach hash<auto> item in (templates.pairIterator()) {
+            string tbl = item.key;
+            PgsqlTable tpl(ds, tbl);
+            tpl.setupTable(item.value);
+            *list<auto> baseline_create;
+            foreach string order in (LoadOrders) {
+                AbstractTable cur = (new Table(ds, tbl)).getTable();
+                call_object_method(cur, order);
+                list<auto> sql = cur.getAlignSql(tpl);
+                assertEq((), sql, sprintf("%s cur.getAlignSql(tpl) after %s() emits no DDL", tbl, order));
+                list<auto> rev_sql = tpl.getAlignSql(cur);
+                assertEq((), rev_sql, sprintf("%s tpl.getAlignSql(cur) after %s() emits no DDL", tbl, order));
+                list<auto> create_sql = cur.getCreateSql();
+                assertFalse((select create_sql, $1 =~ /using index /i).val(),
+                    sprintf("%s cur.getCreateSql() after %s() has no dangling 'using index'", tbl, order));
+                if (!exists baseline_create) {
+                    baseline_create = create_sql;
+                } else {
+                    assertEq(baseline_create, create_sql,
+                        sprintf("%s cur.getCreateSql() after %s() matches %s()", tbl, order, LoadOrders[0]));
+                }
+            }
+        }
+    }
+
+    copyKeyOnlyTableTest() {
+        Datasource ds = datasource();
+        Datasource ds2(ENV.QORE_DB_CONNSTR_PGSQL);
+        on_exit {
+            ds2.rollback();
+            ds2.close();
+            dropFixtureTables(ds);
+            ds.close();
+        }
+        dropFixtureTables(ds);
+        createFixtureTables(ds);
+
+        foreach string tbl in ("t_lo_pk", "t_lo_uk", "t_lo_both") {
+            foreach string order in (LoadOrders) {
+                string label = sprintf("%s copy() after %s()", tbl, order);
+                AbstractTable t = (new Table(ds, tbl)).getTable();
+                call_object_method(t, order);
+                assertTrue(t.getIndexes().empty(), label + ": no ordinary index");
+                AbstractTable c = t.copy();
+                c.setDatasource(ds2);
+                t.setDatasource(ds2);
+                assertTrue(c.usesDatasource(ds2), label + ": copy moved to ds2");
+                assertTrue(t.usesDatasource(ds2), label + ": original moved to ds2");
+            }
+        }
+    }
+}

@@ -4726,6 +4726,9 @@
       one copy under its lock, so a concurrent @ref Qore::HTTPClient::setURL() "setURL()" or
       @ref Qore::HTTPClient::setProxyURL() "setProxyURL()" cannot combine one URL's target with another's credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>)
+    - PostgreSQL tables no longer list the indexes backing primary keys and unique constraints as separate indexes
+      when the indexes load first (see @ref pgsqlsqlutilbasev1_23 "PgsqlSqlUtilBase v1.23",
+      <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)
     - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
       (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or
       raises an exception, where its construction aborted a debug build and left a null pointer in a release build

@@ -1143,6 +1143,8 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             "constraint uk_data_code unique (code))");
         ds.exec("create index ix_data_name on t_data (name)");
         ds.exec("insert into t_data (id, code) values (1, 1)");
+        # Keep the keyless copy checks independent of changes made to t_secret through a renamed table.
+        ds.exec("create table t_keyless (id integer, parent_id integer)");
         ds.exec("create table t_secret (id integer, parent_id integer)");
         ds.exec("insert into t_secret values (42, null)");
         # a lent table whose foreign constraint references t_data
@@ -1799,7 +1801,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
         # nothing: both move
         {
             # a table without a key, indexes or constraints after cache()
-            AbstractTable t = (new Table(ds, "t_secret")).getTable();
+            AbstractTable t = (new Table(ds, "t_keyless")).getTable();
             t.cache();
             assertTrue(t.getPrimaryKey().empty(), "keyless copy: no primary key");
             assertTrue(t.getIndexes().empty(), "keyless copy: no indexes");
@@ -1811,7 +1813,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
         }
         {
             # describe(), then getPrimaryKey() gives an empty key
-            AbstractTable t = (new Table(ds, "t_secret")).getTable();
+            AbstractTable t = (new Table(ds, "t_keyless")).getTable();
             t.describe();
             assertTrue(t.getPrimaryKey().empty(), "empty key copy: the primary key is empty");
             AbstractTable c = t.copy();
@@ -1826,15 +1828,17 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             createKeyTables(ds);
             on_exit dropKeyTables(ds);
             # the table, the method that loads its description, the label and the index that the copy shares, if
-            # any, by database: the PostgreSQL driver describes the index of the primary key as an index when the
-            # constraints are loaded before the key, and the index of a unique constraint when the indexes are loaded
-            # (by cache()), so the copy shares its columns
+            # any, by database: neither SQLite nor PostgreSQL describes a primary key or unique constraint backing
+            # index as an ordinary index regardless of load order (qore#9377)
             list<list<auto>> rows = (
                 ("t_pk", "getPrimaryKey", "primary key copy", {}),
-                ("t_pk", "getConstraints", "primary key copy after getConstraints()", {"pgsql": "pk_t_pk"}),
+                ("t_pk", "getConstraints", "primary key copy after getConstraints()", {}),
+                ("t_pk", "getIndexes", "primary key copy after getIndexes()", {}),
                 ("t_pk", "cache", "primary key copy after cache()", {}),
+                ("t_uk", "getPrimaryKey", "unique constraint copy after getPrimaryKey()", {}),
                 ("t_uk", "getConstraints", "unique constraint copy", {}),
-                ("t_uk", "cache", "unique constraint copy after cache()", {"pgsql": "uk_t_uk"}),
+                ("t_uk", "getIndexes", "unique constraint copy after getIndexes()", {}),
+                ("t_uk", "cache", "unique constraint copy after cache()", {}),
                 ("t_ck", "getConstraints", "check constraint copy", {}),
                 ("t_ck", "cache", "check constraint copy after cache()", {}),
                 ("t_ix", "getIndexes", "index copy", {"sqlite": "ix_t_ix", "pgsql": "ix_t_ix"}),
@@ -2249,9 +2253,16 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
         }
 
         # a constraint container subclass without a memberGate() of its own: copy() links the copied index of a
-        # constraint to the copied constraint without a lookup by name (the PostgreSQL driver describes the index of
-        # a unique constraint as an index after cache())
+        # constraint to the copied constraint without a lookup by name (use an explicit standalone unique index on
+        # t_uk (id) so both sqlite and pgsql have a supporting index without relying on key backing indexes)
         {
+            ds.exec("create unique index ix_t_uk_supp on t_uk (id)");
+            ds.commit();
+            on_exit {
+                ds.rollback();
+                ds.exec("drop index ix_t_uk_supp");
+                ds.commit();
+            }
             Program pp = program(name, "host", sprintf(PlainIndexesSource, cls, cls, cls, cls, cls, cls));
             AbstractTable t = pp.callFunction("plain_constraints_table", ds, "t_uk");
             t.cache();
@@ -2270,7 +2281,7 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
                 assertFalse(csc == sc, "plain constraints: the constraint of the copied index " + i.key
                     + " is not the table's");
             }
-            assertEq(name == "pgsql" ? 1 : 0, supported, "plain constraints: indexes of a constraint");
+            assertEq(1, supported, "plain constraints: indexes of a constraint");
         }
 
         # a foreign constraint container subclass without a memberGate() of its own: copy() links the copied index
