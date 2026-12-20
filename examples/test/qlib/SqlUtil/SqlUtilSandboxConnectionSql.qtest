@@ -400,8 +400,24 @@ list<int> sub use_select(AbstractTable t) {
         # off
         assertEach(ds, objs, tenant(name), "run_sql", (1, 2), "restricted");
         assertEach(ds, objs, tenant(name, False), "run_sql", (1, 2), "restricted, raw policy off");
-        # code restricted from database access does not, and gets no statement either
-        assertEach(ds, objs, noDatabase(name), "get_only", "PERMISSION-DENIED", "no database");
+        # Option C (qore#9562): code restricted from database access (PO_NO_DATABASE) can obtain statements from a
+        # lent Table (getRowIterator*()/getStatement*(), direct and via Table wrapper), while raw SQL (tryExec*()) and
+        # mapper statement extraction remain PERMISSION-DENIED
+        {
+            Program nodb = noDatabase(name);
+            foreach hash<auto> i in (objs.pairIterator()) {
+                foreach string how in (Methods{i.key}) {
+                    on_exit if (ds.currentThreadInTransaction()) {
+                        ds.rollback();
+                    }
+                    bool table_stmt = (i.key == "table" || i.key == "table wrapper")
+                        && (how =~ /^get(RowIterator|Statement)/);
+                    string expected = table_stmt ? "ok" : "PERMISSION-DENIED";
+                    assertEq(expected, nodb.callFunction("get_only", i.value, how, "secret_t"),
+                        sprintf("no database: %s: %s", i.key, how));
+                }
+            }
+        }
 
         # trusted code that acts for restricted code: a closure of the restricted code that the host calls
         Program p = tenant(name);

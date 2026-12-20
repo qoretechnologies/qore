@@ -176,14 +176,18 @@ Table table("pgsql:user/pass@db%host", "table");
     public {
         #! The methods of the contained AbstractTable object that methodGate() forwards for any caller
         /** methodGate() forwards these methods for any code that holds the wrapper: they neither give the connection of
-            the contained object nor run SQL or prepare a statement that the caller gives on it, take no SQL text and
-            give no description object of a table (see @ref sqlutil_sandbox_connection_sql_text).  methodGate() forwards
-            any other method (the methods that give the connection or run SQL that the caller gives, such as
-            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()", the \c tryExec*(), \c getStatement*()
-            and \c getRowIterator*() methods and @ref SqlUtil::AbstractTable::setDatasource() "setDatasource()", and the
-            public methods of a driver's subclass) only after the check of getDatasource() (code restricted from
-            database access gets the connection only of an object that it created): the check fails closed for a method
-            that is not in this list.  A call of a method of this list with an argument hash that sets the
+            the contained object nor run arbitrary raw SQL that the caller gives on it (see
+            @ref sqlutil_sandbox_connection_sql_text).  Under Option C (qore#9562), table-owned statement/iterator
+            methods (\c getStatement*(), \c getRowIterator*()) and description getters (\c describe(),
+            \c getPrimaryKey(), \c findUniqueConstraint(), \c matchAnyUnique(), \c getIndexes(),
+            \c getForeignConstraints(), \c getConstraints(), \c getTriggers(), \c getUniqueConstraintIterator()) are
+            forwarded for borrowers of a
+            lent Table.  methodGate() forwards any other method (such as
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()", the \c tryExec*() methods,
+            @ref SqlUtil::AbstractTable::setDatasource() "setDatasource()", and the public methods of a driver's
+            subclass) only after the check of getDatasource() (code restricted from database access gets the connection
+            only of an object that it created): the check fails closed for a method that is not in this list.  A call
+            of a method of this list with an argument hash that sets the
             @ref sql_callback_executed "sql_callback_executed option", which changes the contained object without the
             database, is forwarded only after the same check (see @ref sqlutil_sandbox_object_changes)
 
@@ -197,16 +201,17 @@ Table table("pgsql:user/pass@db%host", "table");
             "checkExistence": True, "clear": True, "commit": True, "create": True, "createAsSelect": True,
             "createAsSelectCommit": True, "createAsSelectWithInfo": True, "createCommit": True, "createNoCommit": True,
             "del": True, "delCommit": True, "delDpql": True, "delDpqlCommit": True, "delDpqlWithInfo": True,
-            "delNoCommit": True, "delWithInfo": True, "detachPartition": True, "detachPartitionCommit": True,
+            "delNoCommit": True, "delWithInfo": True, "describe": True, "detachPartition": True, "detachPartitionCommit": True,
             "detachPartitionConcurrently": True, "drop": True, "dropCommit": True, "dropEmptyPartition": True,
             "dropEmptyPartitionCommit": True, "dropNoCommit": True, "dropPartition": True, "dropPartitionCommit": True,
             "empty": True, "emptyData": True, "exchangePartition": True, "exchangePartitionCommit": True,
             "finalizePartitionDetach": True, "find": True, "findAll": True, "findPartitionBySpec": True,
-            "findSingle": True, "getAddForeignConstraintSql": True, "getAddPrimaryKeySql": True,
+            "findSingle": True, "findUniqueConstraint": True, "getAddForeignConstraintSql": True, "getAddPrimaryKeySql": True,
             "getAddUniqueConstraintSql": True, "getAliasSqlName": True, "getBaseType": True,
             "getBulkUpdateClosure": True, "getBulkUpsertClosure": True, "getCallerConnectionOwner": True,
             "getColumnByteSizes": True, "getColumnDataField": True, "getColumnDataType": True,
             "getColumnMigrationInfo": True, "getColumnSqlName": True, "getColumnSqlNames": True, "getComment": True,
+            "getConstraints": True,
             "getCreateAsSelectSql": True, "getCreateAsSelectSqlWithInfo": True, "getCreateConstraintsSql": True,
             "getCreateForeignConstraintsSql": True, "getCreateIndexesSql": True, "getCreateMiscSql": True,
             "getCreatePrimaryKeySql": True, "getCreateSql": True, "getCreateSqlString": True, "getCreateTableSql": True,
@@ -217,14 +222,16 @@ Table table("pgsql:user/pass@db%host", "table");
             "getDropConstraintIfExistsSql": True, "getDropConstraintSql": True, "getDropIndexSql": True,
             "getDropPartitionSql": True, "getDropPrimaryKeySql": True, "getDropSql": True, "getDropTriggerSql": True,
             "getExchangePartitionSql": True, "getExpressionArg": True, "getExpressionMap": True,
-            "getFinalizePartitionDetachSql": True, "getInsertArgs": True, "getInsertFromSelectSql": True,
+            "getFinalizePartitionDetachSql": True, "getForeignConstraints": True, "getIndexes": True, "getInsertArgs": True, "getInsertFromSelectSql": True,
             "getInsertFromSelectSqlWithInfo": True, "getMessageName": True, "getName": True, "getNumericType": True,
-            "getOrClause": True, "getPartition": True, "getPartitionStrategy": True, "getRecordType": True,
+            "getOrClause": True, "getPartition": True, "getPartitionStrategy": True, "getPrimaryKey": True, "getRecordType": True,
             "getRecursiveQueryRecordType": True, "getRenameColumnSql": True, "getRenameSql": True,
+            "getRowIterator": True, "getRowIteratorNoExec": True,
             "getSavepointHelper": True, "getSelectDpqlSql": True, "getSelectSql": True, "getSetLoggingSql": True,
             "getSetStatsPreferencesSql": True, "getSqlFromList": True, "getSqlIdentifier": True, "getSqlName": True,
-            "getSqlValue": True, "getSubtableFromObject": True, "getSubtableFromString": True, "getTempScope": True,
-            "getTruncatePartitionSql": True, "getTruncateSql": True, "getUpdateSql": True, "getUpsertClosure": True,
+            "getSqlValue": True, "getStatement": True, "getStatementNoExec": True, "getStatementNoExecWithInfo": True,
+            "getStatementWithInfo": True, "getSubtableFromObject": True, "getSubtableFromString": True, "getTempScope": True,
+            "getTriggers": True, "getTruncatePartitionSql": True, "getTruncateSql": True, "getUniqueConstraintIterator": True, "getUpdateSql": True, "getUpsertClosure": True,
             "getUpsertClosureWithValidation": True, "getWhereOperatorMap": True, "hasArrayBind": True,
             "hasColumn": True,
             "hasBulkLoad": True, "hasReturning": True, "inDb": True, "insert": True, "insertCommit": True,
@@ -233,7 +240,7 @@ Table table("pgsql:user/pass@db%host", "table");
             "insertFromSelectWithInfo": True, "insertNoCommit": True, "insertWithInfo": True,
             "isDuplicateRowError": True, "isLockNotAvailable": True, "isOwnTableName": True,
             "isPreCreatedTempTable": True, "isTempTable": True, "listPartitionCatalogPage": True,
-            "listPartitions": True, "lockNotAvailableReleasesLocks": True, "parseDpqlFieldExpression": True,
+            "listPartitions": True, "lockNotAvailableReleasesLocks": True, "matchAnyUnique": True, "parseDpqlFieldExpression": True,
             "parseDpqlSearchExpression": True, "parseDpqlSelectColumns": True, "parseDpqlUpdateSet": True,
             "prepareDpqlSelectHash": True, "rename": True,
             "requireUniqueOrderByWithOffsetLimit": True, "rollback": True, "rowCount": True, "select": True,
