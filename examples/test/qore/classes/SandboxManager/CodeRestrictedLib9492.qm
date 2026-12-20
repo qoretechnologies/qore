@@ -1,0 +1,39 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# CodeRestrictedLib9492.qm - module of is-code-from-program-restricted-from.qtest (qore#9492)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the module's own Program restricts itself from databases: as library code (found in the module path) these options
+# do not count for SandboxManager::isCodeFromProgramRestrictedFrom(); loaded by its path, it is not library code and
+# they do
+%modern
+%no-database
+
+module CodeRestrictedLib9492 {
+    version = "1.0";
+    desc = "a module whose Program is restricted from databases by its own parse options";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the module's namespace
+public namespace CodeRestrictedLib9492 {
+#! a class of the module, whose methods run in the module's Program
+public class Lib {
+    #! returns a fixed string
+    string m() {
+        return "lib";
+    }
+}
+
+#! a function of the module, which runs in the module's Program
+public string sub lib_f() {
+    return "f";
+}
+
+#! returns a closure of the module, whose code is the module's
+public code sub lib_closure() {
+    return string sub () { return "c"; };
+}
+}

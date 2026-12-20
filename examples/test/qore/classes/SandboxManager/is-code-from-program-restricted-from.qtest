@@ -1,0 +1,540 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+
+%exec-class IsCodeFromProgramRestrictedFromTest
+
+#! Verifies SandboxManager::isCodeFromProgramRestrictedFrom() (qore#9492)
+/** The method tells whether a closure or call reference runs code of a Program that a restricting sandbox governs (as
+    isCodeFromRestrictedProgram()), or of a Program whose parse options restrict it from any of the given functional
+    domains, also without a sandbox: the Program that defines a closure, that declares the class of the method that a
+    method reference calls, or that defines the function of a function reference.  A call reference that restricted
+    code makes to host or builtin code runs that code and is not restricted by the creator's parse options; code whose
+    Program has been deleted is restricted (fails closed).
+*/
+class IsCodeFromProgramRestrictedFromTest inherits QUnit::Test {
+    public {
+        const Source = "%modern
+class Made {
+    string m() {
+        return \"m\";
+    }
+    static string sm() {
+        return \"sm\";
+    }
+}
+string sub f() {
+    return \"f\";
+}
+code sub closure() {
+    return string sub () { return \"c\"; };
+}
+# a method call reference does not keep its object alive: the objects are kept in globals while their references
+# are used
+our Made kept_made;
+code sub method_ref() {
+    kept_made = new Made();
+    return \\kept_made.m();
+}
+code sub function_ref() {
+    return \\f();
+}
+code sub builtin_ref() {
+    return \\strlen();
+}
+code sub host_ref() {
+    return \\host_f();
+}
+code sub pass(code c) {
+    return c;
+}
+code sub static_ref() {
+    return \\Made::sm();
+}
+code sub hash_member_ref() {
+    hash<auto> h = {\"cb\": string sub () { return \"cb\"; }};
+    return \\h.cb();
+}
+our HostBase kept_obj;
+code sub object_member_ref() {
+    kept_obj = new HostBase();
+    kept_obj.cb = string sub () { return \"cb\"; };
+    return \\kept_obj.cb();
+}
+our Sub kept_sub;
+code sub subclass_ref() {
+    kept_sub = new Sub();
+    return \\kept_sub.m();
+}
+sub export_sub(Program p2) {
+    p2.importClass(\"Sub\");
+}
+Sub sub make_sub() {
+    return new Sub();
+}
+# a closure of a method does not keep its object alive either
+our Sub kept_closure_sub;
+code sub subclass_closure() {
+    kept_closure_sub = new Sub();
+    return kept_closure_sub.getCb();
+}
+code sub builtin_pseudo_ref() {
+    return \\(1, 2).size();
+}
+# a child Program that this Program creates takes its restrictions; it is kept while its closure is used
+our Program kept_child;
+code sub child_closure() {
+    kept_child = new Program(PO_NEW_STYLE);
+    kept_child.parse(\"code sub cl() { return string sub () { return \\\"child\\\"; }; }\", \"child\");
+    return kept_child.callFunction(\"cl\");
+}
+# a closure of this Program bound to the sandbox of its registration (none here)
+code sub bound_closure() {
+    return SandboxManager::bindCall(string sub () { return \"b\"; });
+}
+class Sub inherits HostBase {
+    string v() {
+        return \"restricted\";
+    }
+}
+";
+
+        #! the parse options that restrict a functional domain, and the domain
+        const Restrictions = (
+            {"po": PO_NO_DATABASE, "dom": DOM_DATABASE, "name": "PO_NO_DATABASE"},
+            {"po": PO_NO_EXTERNAL_INFO, "dom": DOM_EXTERNAL_INFO, "name": "PO_NO_EXTERNAL_INFO"},
+            {"po": PO_NO_PROCESS_CONTROL, "dom": DOM_PROCESS_CONTROL, "name": "PO_NO_PROCESS_CONTROL"},
+            {"po": PO_NO_FILESYSTEM, "dom": DOM_FILESYSTEM, "name": "PO_NO_FILESYSTEM"},
+            {"po": PO_NO_NETWORK, "dom": DOM_NETWORK, "name": "PO_NO_NETWORK"},
+            {"po": PO_NO_THREAD_CONTROL, "dom": DOM_THREAD_CONTROL, "name": "PO_NO_THREAD_CONTROL"},
+            {"po": PO_NO_EXTERNAL_PROCESS, "dom": DOM_EXTERNAL_PROCESS, "name": "PO_NO_EXTERNAL_PROCESS"},
+        );
+
+        #! every domain of the test
+        const AllDomains = DOM_DATABASE | DOM_EXTERNAL_INFO | DOM_PROCESS_CONTROL | DOM_FILESYSTEM | DOM_NETWORK
+            | DOM_THREAD_CONTROL | DOM_EXTERNAL_PROCESS;
+
+        #! the callables of the Program's own code
+        const OwnCode = ("closure", "method_ref", "function_ref", "static_ref", "hash_member_ref");
+    }
+
+    constructor() : Test("SandboxManager::isCodeFromProgramRestrictedFrom()", "1.0", \ARGV) {
+        addTestCase("trusted code", \trustedTest());
+        addTestCase("parse options restrict each domain", \parseOptionTest());
+        addTestCase("a call reference to host or builtin code", \hostCodeTest());
+        addTestCase("a sandbox that does not trust its code", \restrictedSandboxTest());
+        addTestCase("a sandbox that allows everything", \permissiveTest());
+        addTestCase("the options that allow something are no domain", \positiveOptionTest());
+        addTestCase("a deleted Program fails closed", \deletedProgramTest());
+        addTestCase("an inherited host method on an object of a restricted class", \subclassTest());
+        addTestCase("a member holding code of an object fails closed", \objectMemberTest());
+        addTestCase("a pseudo-method of a builtin type", \builtinPseudoTest());
+        addTestCase("a pseudo-method reference of a weak hash holds the hash it read, whose member is checked",
+            \weakHashTest());
+        addTestCase("options that are no domain are not answered", \nonDomainTest());
+        addTestCase("a method of a class of a deleted Program fails closed", \deletedClassProgramTest());
+        addTestCase("the options of a library module's class do not count", \libraryModuleClassTest());
+        addTestCase("a child Program takes the restrictions of the restricted Program that creates it",
+            \childProgramTest());
+        addTestCase("a callback bound to the sandbox of its registration", \boundCallTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program with the test's source, the given options and sandbox
+    private Program getProgram(int po = 0, *SandboxManager sm) {
+        Program p(po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.importFunction("host_f");
+        p.importClass("HostBase");
+        p.parse(Source, "code");
+        return p;
+    }
+
+    #! code of the host Program
+    static string hostF() {
+        return "h";
+    }
+
+    #! the host's own code is never restricted
+    trustedTest() {
+        Program p = getProgram();
+        foreach string f in (OwnCode + ("builtin_ref", "host_ref")) {
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction(f), AllDomains),
+                "trusted: " + f);
+        }
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(\hostF(), AllDomains), "a host method reference");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(sub () {}, AllDomains), "a host closure");
+    }
+
+    #! a Program restricted by one parse option, with no sandbox: its own code is restricted from that domain only;
+    #! isCodeFromRestrictedProgram(), which considers sandboxes only, does not see it
+    parseOptionTest() {
+        foreach hash<auto> r in (Restrictions) {
+            Program p = getProgram(r.po);
+            # another restricting domain than this one
+            int other = (r.dom == DOM_DATABASE) ? DOM_NETWORK : DOM_DATABASE;
+            foreach string f in (OwnCode) {
+                code c = p.callFunction(f);
+                string label = sprintf("%s: %s", r.name, f);
+                assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, r.dom), label + ": its domain");
+                assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, r.dom | other),
+                    label + ": a mask with its domain");
+                assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, other), label + ": another domain");
+                assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, 0), label + ": no domain");
+                assertFalse(SandboxManager::isCodeFromRestrictedProgram(c), label + ": no sandbox");
+            }
+        }
+    }
+
+    #! a call reference that restricted code makes to host or builtin code, or a host closure that it passes on,
+    #! runs that code: the creator's parse options do not count
+    hostCodeTest() {
+        foreach hash<auto> r in (Restrictions) {
+            Program p = getProgram(r.po);
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("builtin_ref"), AllDomains),
+                r.name + ": a reference to a builtin function");
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("host_ref"), AllDomains),
+                r.name + ": a reference to a host function");
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("pass", sub () {}), AllDomains),
+                r.name + ": a host closure that it passes on");
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("pass", \hostF()), AllDomains),
+                r.name + ": a host method reference that it passes on");
+        }
+    }
+
+    #! the code of a Program that a sandbox that does not trust its code governs is restricted for any domain, as for
+    #! isCodeFromRestrictedProgram()
+    restrictedSandboxTest() {
+        Program p = getProgram(0, new SandboxManager());
+        foreach string f in (OwnCode + ("builtin_ref",)) {
+            code c = p.callFunction(f);
+            assertEq(SandboxManager::isCodeFromRestrictedProgram(c),
+                SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "sandboxed: " + f + ": same answer");
+        }
+        foreach string f in (OwnCode) {
+            assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction(f), 0), "sandboxed: " + f);
+        }
+
+        # references that the host makes to code that the sandbox governs: a hash member that a pseudo-method
+        # reference calls, a method of the host's class on an object of the sandboxed Program's subclass, and a
+        # closure of the host's class bound to such an object
+        hash<auto> h = {"cb": p.callFunction("closure")};
+        code c = \h.cb();
+        assertFalse(SandboxManager::isCodeFromRestrictedProgram(c), "the host's reference");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "sandboxed hash member");
+        # a hash member that is a reference to builtin or host code that the sandboxed code made: the member is that
+        # code's, but a sandbox restricts the code that made it, which isCodeFromRestrictedProgram() reports for the
+        # member itself and not for the host's reference to the hash member
+        foreach string f in ("builtin_ref", "host_ref") {
+            code member = p.callFunction(f);
+            assertTrue(SandboxManager::isCodeFromRestrictedProgram(member), "sandboxed " + f);
+            h = {"cb": member};
+            c = \h.cb();
+            assertFalse(SandboxManager::isCodeFromRestrictedProgram(c), "the host's reference to sandboxed " + f);
+            assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE),
+                "hash member: sandboxed " + f);
+        }
+        HostBase obj = p.callFunction("make_sub");
+        c = \obj.m();
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "sandboxed subclass");
+        c = obj.getCb();
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "sandboxed bound closure");
+        # the same with a trusted Program's objects
+        p = getProgram();
+        h = {"cb": p.callFunction("closure")};
+        c = \h.cb();
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, AllDomains), "trusted hash member");
+        foreach string f in ("builtin_ref", "host_ref") {
+            h = {"cb": p.callFunction(f)};
+            c = \h.cb();
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, AllDomains), "hash member: trusted " + f);
+        }
+        obj = p.callFunction("make_sub");
+        c = \obj.m();
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, AllDomains), "trusted subclass");
+        c = obj.getCb();
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, AllDomains), "trusted bound closure");
+    }
+
+    #! a sandbox that allows uncontrolled APIs does not make the code restricted; its parse options still do
+    permissiveTest() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p = getProgram(0, sm);
+        foreach string f in (OwnCode) {
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction(f), AllDomains),
+                "permissive: " + f);
+        }
+        SandboxManager sm2();
+        sm2.setUncontrolledApiPolicy(True);
+        p = getProgram(PO_NO_DATABASE, sm2);
+        foreach string f in (OwnCode) {
+            assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction(f), DOM_DATABASE),
+                "permissive with PO_NO_DATABASE: " + f);
+        }
+    }
+
+    #! a Program with an option that allows something is not restricted from its domain
+    positiveOptionTest() {
+        Program p = getProgram(PO_ALLOW_INJECTION);
+        foreach string f in (OwnCode) {
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction(f), DOM_INJECTION),
+                "PO_ALLOW_INJECTION: " + f);
+        }
+    }
+
+    #! a method of a class of the host called on an object of a class of a restricted Program can call that class's
+    #! overrides: it is that Program's code
+    subclassTest() {
+        Program p = getProgram(PO_NO_DATABASE);
+        code c = p.callFunction("subclass_ref");
+        assertEq("restricted", c(), "the host method calls the override");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "restricted subclass");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_NETWORK), "another domain");
+        # a closure of the host's class bound to an object of the restricted subclass
+        c = p.callFunction("subclass_closure");
+        assertEq("restricted", c(), "the host closure calls the override");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "bound closure");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_NETWORK), "bound closure, another domain");
+        # a class of a trusted Program that inherits the restricted Program's subclass: the class between the
+        # object's class and the host's class that declares the method is the restricted Program's
+        Program p2(PO_NEW_STYLE);
+        p2.importClass("HostBase");
+        # the restricted Program, given the trusted Program, imports its class into it
+        p.callFunction("export_sub", p2);
+        p2.parse("class C inherits Sub {}
+our C kept_c;
+code sub c_ref() {
+    kept_c = new C();
+    return \\kept_c.m();
+}", "p2");
+        c = p2.callFunction("c_ref");
+        assertEq("restricted", c(), "the host method calls the override of the intermediate class");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "intermediate class");
+        # a trusted Program's subclass
+        p = getProgram();
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("subclass_ref"), AllDomains),
+            "trusted subclass");
+    }
+
+    #! a member holding code of an object can be replaced before a call: its restrictions are unknown, also for the
+    #! host's own objects
+    objectMemberTest() {
+        foreach int po in (0, PO_NO_DATABASE) {
+            Program p = getProgram(po);
+            assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("object_member_ref"),
+                DOM_DATABASE), sprintf("options %d", po));
+        }
+        HostBase obj();
+        obj.cb = sub () {};
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(\obj.cb(), DOM_DATABASE), "the host's own object");
+    }
+
+    #! a pseudo-method reference made from a weak reference to a hash holds the hash that it read, so its owner's
+    #! later changes do not reach it, and its member is checked as the member of any hash is
+    weakHashTest() {
+        string src = "%new-style
+our hash<auto> g = {\"cb\": string sub () { return \"old\"; }};
+code sub weak_hash_ref() {
+    hash<auto> w := g;
+    return \\w.cb();
+}
+code sub weak_hash_size_ref() {
+    hash<auto> w := g;
+    return \\w.size();
+}
+sub change() {
+    g.cb = string sub () { return \"new\"; };
+}";
+        Program p(PO_ALLOW_WEAK_REFERENCES);
+        p.parse(src, "weak");
+        # runs the top-level code, which initializes the global hash
+        p.run();
+        code c = p.callFunction("weak_hash_ref");
+        p.callFunction("change");
+        assertEq("old", c(), "the reference holds the hash that it read");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "a trusted Program's member");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("weak_hash_size_ref"),
+            DOM_DATABASE), "a builtin pseudo-method");
+        # a restricted Program's member is its code
+        Program rp(PO_ALLOW_WEAK_REFERENCES | PO_NO_DATABASE);
+        rp.parse(src, "weak-restricted");
+        rp.run();
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(rp.callFunction("weak_hash_ref"), DOM_DATABASE),
+            "a restricted Program's member");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(rp.callFunction("weak_hash_ref"), DOM_NETWORK),
+            "another domain");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(rp.callFunction("weak_hash_size_ref"),
+            DOM_DATABASE), "a builtin pseudo-method of a restricted Program's hash");
+    }
+
+    #! a pseudo-method of a builtin type is builtin code, also when restricted code made the reference
+    builtinPseudoTest() {
+        Program p = getProgram(PO_NO_DATABASE);
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(p.callFunction("builtin_pseudo_ref"),
+            AllDomains));
+    }
+
+    #! only the domains that a parse option restricts are answered
+    nonDomainTest() {
+        # %modern sets PO_NEW_STYLE and other options that restrict no domain
+        Program p = getProgram(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_ASSUME_LOCAL);
+        foreach string f in (OwnCode) {
+            code c = p.callFunction(f);
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, -1), f + ": every bit");
+            assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, PO_NEW_STYLE | PO_REQUIRE_TYPES),
+                f + ": options that are no domain");
+        }
+    }
+
+    #! the code of a function of a Program that has been deleted has unknown restrictions: it is restricted
+    deletedProgramTest() {
+        Program p = getProgram();
+        code fr = p.callFunction("function_ref");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(fr, DOM_DATABASE), "before the delete");
+        delete p;
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(fr, DOM_DATABASE), "after the delete");
+
+        # a closure of a deleted Program, which holds its Program allocated but not registered (qore#9492)
+        p = getProgram();
+        code cl = p.callFunction("closure");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(cl, DOM_DATABASE), "closure: before the delete");
+        delete p;
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(cl, DOM_DATABASE), "closure: after the delete");
+    }
+
+    #! the closure of a child Program that a Program restricted by parse options creates: the child takes the
+    #! creator's restrictions, so its own code is restricted from the same domains
+    childProgramTest() {
+        Program p = getProgram(PO_NO_DATABASE);
+        code c = p.callFunction("child_closure");
+        assertEq("child", c(), "the child's closure runs");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "the creator's domain");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_NETWORK), "another domain");
+        # an unrestricted Program's child is not restricted
+        Program t = getProgram();
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(t.callFunction("child_closure"), AllDomains),
+            "the child of an unrestricted Program");
+    }
+
+    #! a callback that a reference bound to the sandbox of its registration wraps is checked: the binding of a
+    #! restricted Program's closure is restricted from its domains, that of a host closure is not
+    boundCallTest() {
+        Program p = getProgram(PO_NO_DATABASE);
+        code b = p.callFunction("bound_closure");
+        assertEq("b", b(), "the bound closure runs");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(b, DOM_DATABASE), "its domain");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(b, DOM_NETWORK), "another domain");
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(SandboxManager::bindCall(sub () {}), AllDomains),
+            "a bound host closure");
+        # a host closure bound to an object of the restricted Program's subclass: only the unwrapped closure gives the
+        # object whose class is checked (the binding forwards the closure's function and Program, but no object)
+        code bs = SandboxManager::bindCall(p.callFunction("subclass_closure"));
+        assertEq("restricted", bs(), "the bound closure of the subclass object runs the subclass's method");
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(bs, DOM_DATABASE),
+            "a bound closure of an object of the restricted Program's class");
+    }
+
+    #! the code of a method of a class whose owning Program has been deleted is restricted (as for
+    #! isCodeFromRestrictedProgram(), qore#8592)
+    deletedClassProgramTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_add_runtime_namespace")) {
+            testSkip("the library has no debugging");
+        }
+        Program p(PO_NEW_STYLE);
+        call_function("dbg_add_runtime_namespace", "DbgOwn9492", 6, p);
+        p.parse("object sub make(string cls) { return create_object(cls); }", "make");
+        object o = p.callFunction("make", "DbgOwn9492::DbgRtM");
+        code c = \o.m();
+        assertFalse(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "before the delete");
+        delete p;
+        assertTrue(SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "after the delete");
+    }
+
+    #! the parse options of the Program of a library module's class do not count, those of a module that is not
+    #! library code do
+    /** CodeRestrictedLib9492 restricts its own Program with %no-database; a module is library code only when it is
+        found in a directory of the module path when the process starts, so each case runs in a child process: one
+        with the module's directory in its module path (library code), one that loads it by its path (not library
+        code)
+    */
+    libraryModuleClassTest() {
+        # an absolute path: the child script is in a temporary directory, which a relative path would resolve to
+        string mod = realpath(get_script_dir()) + DirSep + "CodeRestrictedLib9492.qm";
+        assertEq(("False", "False", "False", "False"), runLibChild("CodeRestrictedLib9492", True),
+            "a method, a function and a closure of a library module");
+        # the same module loaded by its path: its Program's options count, so the module is restricted from
+        # databases and not from the network
+        assertEq(("True", "False", "True", "True"), runLibChild(mod, False),
+            "a method, a function and a closure of a module loaded by its path");
+    }
+
+    #! runs a child process that requires the module given and prints whether a reference to a method of an object of
+    #! its class is restricted from databases and from the network, and whether a reference to its function and its
+    #! closure are restricted from databases; returns the lines printed on stdout (a warning of the module loader on
+    #! stderr does not change them)
+    private list<string> runLibChild(string mod, bool library) {
+        TmpDir tmp("icprf-");
+        string script = tmp.path + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\n%%requires %s\n"
+            "CodeRestrictedLib9492::Lib lib();\n"
+            "code c = \\lib.m();\n"
+            "printf(\"%%y\\n%%y\\n%%y\\n%%y\\n\", SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_DATABASE), "
+            "SandboxManager::isCodeFromProgramRestrictedFrom(c, DOM_NETWORK), "
+            "SandboxManager::isCodeFromProgramRestrictedFrom(\\CodeRestrictedLib9492::lib_f(), DOM_DATABASE), "
+            "SandboxManager::isCodeFromProgramRestrictedFrom(CodeRestrictedLib9492::lib_closure(), DOM_DATABASE));\n",
+            mod));
+        f.close();
+        string module_dir = (library ? realpath(get_script_dir()) + PathSep : "") + (ENV.QORE_MODULE_DIR ?? "");
+        int rc;
+        string err_path = tmp.path + DirSep + "child.err";
+        string out = backquote(sprintf("QORE_MODULE_DIR=%s %s %s 2>%s", shellQuote(module_dir),
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(script), shellQuote(err_path)), \rc);
+        assertEq(0, rc, "child exit code: " + out + "; stderr: " + (ReadOnlyFile::readTextFile(err_path) ?? ""));
+        return trim(out).split("\n");
+    }
+
+    #! returns the value quoted for a POSIX shell
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+}
+
+#! host code that the restricted Programs import
+string sub host_f() {
+    return "h";
+}
+
+#! a class of the host that the restricted Programs import and inherit; its method m() calls v(), which a subclass
+#! can override
+class HostBase {
+    public {
+        *code cb;
+    }
+
+    string m() {
+        return v();
+    }
+
+    string v() {
+        return "host";
+    }
+
+    code getCb() {
+        return string sub () { return v(); };
+    }
+}

@@ -3400,6 +3400,97 @@ static bool SandboxManager::isCodeFromRestrictedProgram(code c) [flags=RET_VALUE
     return qore_sandbox_code_is_restricted(c);
 }
 
+//! Returns @ref True if the code of the given closure or call reference is restricted, by a sandbox or by parse options
+/** The code is restricted when isCodeFromRestrictedProgram() says so (a sandbox that does not trust its code governs
+    it, or restricted code created it), or when the %Program whose code a call of it runs is restricted from any of
+    the given @ref functional_domain_constants "functional domains" by its @ref parse_options "parse options", also
+    without a sandbox (for example a %Program parsed with @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" for
+    @ref Qore::DOM_DATABASE "DOM_DATABASE"): the %Program that defines a closure or the function of a function
+    reference, that declares the class of the method that a method reference calls (the method that a call dispatches
+    to on the object's class) and, for a method of an object, also that declares the object's own class, whose methods
+    the method can call (also for a closure bound to an object); and, for a pseudo-method reference, the code of the
+    hash member that the call runs.  A reference to a builtin function is builtin code, whichever %Program made it.
+
+    The options of a library module's %Program do not count (a module is a capability: its code is the module's, see
+    isCallerRestricted()), and a call reference that restricted code makes to the code of another %Program or to builtin
+    code runs that code: the parse options of the code that created it do not count, only a sandbox that governs the
+    code that created it does, as for isCodeFromRestrictedProgram().  Code that library module code wraps (a closure of
+    a module that calls a callback that it was given) is the module's.  It fails closed: code whose restrictions are
+    unknown is restricted, such as code whose %Program has been deleted or that its %Program released, a reference to a
+    method of an object whose class has no method of the name (a member holding code or a pseudo-method, which the
+    object's code can replace with a member before the call), a reference that wraps a callback without a %Program (such
+    as the references of capability scopes), and a reference without a %Program that does not call builtin code.  A
+    pseudo-method reference holds the hash that it was made from, also when that was read through a weak reference, so
+    later changes of the hash's owner do not reach it, and the member that it calls is checked.  A sandbox that
+    restricts any code that the call runs (a hash member, a callback that a reference wraps, the class of the object of
+    a method) makes it restricted as well.
+
+    Library code that hands data to code that another component registered with it uses it to leave out callbacks of
+    code that may not see the data, also when trusted code registered them and also when no sandbox governs that code.
+
+    For a %Program that is restricted only by its parse options (no sandbox governs it), it is no boundary against that
+    %Program's code: a call reference that its code makes to builtin or host code is not restricted, also when the call
+    delivers the data into an object that the %Program holds (a reference to the \c push() method of a
+    @ref Qore::Thread::Queue "Queue" that it created, or to a method of an object of a host class that holds one of its
+    closures), and neither is a closure of host code that wraps one of its closures.  Code that must refuse such
+    callbacks when the restricted code registers them checks the code that registers them (isCallerRestricted());
+    otherwise it relies on a sandbox, whose check of the code that created a reference covers the references that the
+    sandboxed code creates (not a closure that host code builds on its own around one of its closures).
+
+    It reveals only whether the code of a callable that the caller holds is restricted, so it is not restricted
+    itself.
+
+    Unlike the restrictions that a thread or a callable started by restricted code takes (the restrictions of the
+    code that created it count there), only the parse options of the %Program of the code that a call runs count here
+    (a sandbox that governs the code that created the reference counts, as above): a call reference to host code that
+    restricted code made is host code, as a call of it runs host code.  If the restrictions cannot be determined (out of
+    memory), the code is restricted.
+
+    @param c the closure or call reference
+    @param domain the @ref functional_domain_constants "functional domains" to check, as a bitmask of \c DOM_*
+    constants; only the domains that a parse option restricts are answered (the domains of the options that allow
+    something, such as @ref Qore::DOM_INJECTION "DOM_INJECTION", never count as restricted)
+
+    @return @ref True if a sandbox that does not trust its code governs the code of the closure or call reference, or
+    if the %Program of its code is restricted from any of the domains in \a domain by its parse options
+
+    @par Example:
+    @code{.py}
+# a callback whose code may not see database connection information is not called with it
+if (!SandboxManager::isCodeFromProgramRestrictedFrom(callback, DOM_DATABASE | DOM_EXTERNAL_INFO)) {
+    callback(connection_info);
+}
+    @endcode
+
+    @see isCodeFromRestrictedProgram()
+    @see isCallerRestricted()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::isCodeFromProgramRestrictedFrom(code c, softint domain) [flags=RET_VALUE_ONLY] {
+    try {
+        if (qore_sandbox_code_is_restricted(c)) {
+            return true;
+        }
+        // only the domains that a parse option restricts are answered: not other options (PO_NEW_STYLE etc), the
+        // positive options (PO_ALLOW_*) or PO_IN_MODULE (qore#9492)
+        QoreParseOptions asked = QoreParseOptions(domain) & qore_restricting_domain_options();
+        if (!asked) {
+            return false;
+        }
+        // the options of the code that a call runs; unknown restrictions fail closed (a deleted Program, a member
+        // holding code of an object, a reference without a Program that is not one to builtin code)
+        QoreParseOptions code_po;
+        if (qore_call_reference_run_code_parse_options(c, code_po, xsink, qore_sandbox_code_is_restricted)) {
+            return true;
+        }
+        return (bool)(code_po & asked);
+    } catch (std::bad_alloc&) {
+        // the restrictions could not be decided: restricted (fails closed, as qore_sandbox_check_with_epoch())
+        return true;
+    }
+}
+
 //! Returns the ID of the Program of the class of the given object if a sandbox governs it
 /** The Program is that of isFromSandboxedProgram(): the sandboxed Program whose code declares the class of the object,
     or else one of its base classes (the class before its base classes), wherever the class is used, or else the
