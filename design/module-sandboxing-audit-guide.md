@@ -716,9 +716,13 @@ public function of the module that calls code that its caller gives
 (`ConnectionSchemeCache::publishStableRegistrySnapshot()` calls a publisher) makes the module's code the immediate
 caller of a call reference to `keepRegistrations()`, so sandboxed and restricted code opened and kept a scope through
 it in an earlier version; the relay cannot give the token.
-`registerScopeOwner()` answers only the first call of each Program, which the module's initialization makes before any
-other code can call the module's code, refuses a restricted immediate caller, and gives a later call nothing, so a relay
-of it (or of `initScopeOwner()`) through the module's code gets nothing; the token that other trusted code is given for
+`registerScopeOwner()` gives each Program a token at most once and refuses a restricted immediate caller; it keeps no
+refusal, so restricted code, which can create Programs without bound, adds no entry to its process-wide table.  The
+module asks only once, in `initScopeOwner()`, which its initialization calls before any other code can call the module's
+code, and keeps the answer even when it is a refusal (the initialization runs before the module is registered, so
+`registerScopeOwner()` cannot tell then that its caller is the module's code), so a relay of either through the module's
+code gets nothing (a relay is a call reference that restricted code created, which makes the call restricted, and
+`initScopeOwner()` does not ask again); the token that other trusted code is given for
 its own Program opens no scope, as that Program has no code of a module named `ConnectionProvider`; and a module named
 `ConnectionProvider` that restricted code loads (a sandbox that may read a directory can load one by its path when no
 module of that name is in the module path) is given none, as its initialization is restricted.  The other checks of the

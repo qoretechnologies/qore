@@ -10,6 +10,7 @@
 %requires QUnit
 %requires FsUtil
 %requires ConnectionProvider
+%requires reflection
 %requires ../../TestInterpreter.qm
 
 %exec-class ConnectionSchemeScopeOwnerTest
@@ -42,6 +43,27 @@ sandbox keepRegistrations: DATA-PROVIDER-REGISTRATION-DENIED
 host registerScopeOwner: True
 host keepRegistrations: DATA-PROVIDER-REGISTRATION-DENIED
 host registerScopeOwner again: False
+";
+
+        #! the code of a restricted %Program that asks for a token itself and in the child %Programs that it creates
+        const RestrictedAskSource = "%modern
+%requires DataProvider
+bool sub ask() {
+    return exists ImplicitModuleTransaction::registerScopeOwner();
+}
+# returns the number of the child Programs that were refused
+int sub spawn(int n) {
+    int refused = 0;
+    for (int i = 0; i < n; ++i) {
+        Program c(PO_NEW_STYLE);
+        c.parse(\"%modern\\n%requires DataProvider\\n\"
+            + \"bool sub ask() { return exists ImplicitModuleTransaction::registerScopeOwner(); }\\n\", \"child\");
+        if (!c.callFunction(\"ask\")) {
+            ++refused;
+        }
+    }
+    return refused;
+}
 ";
 
         #! the child's code; %s is the module path directive of the mode
@@ -207,6 +229,10 @@ try {
             sub () { modeTest("prepend"); });
         addTestCase("a module of a sandbox named ConnectionProvider, which the sandbox loads by its path when no "
             "module of that name is in the module path, cannot open a scope", \fakeModuleTest());
+        addTestCase("restricted code and the Programs that it creates add no entry to the table of tokens",
+            \restrictedEntriesTest());
+        addTestCase("the module asks for its token only once, so a refused initialization is final",
+            \askOnceTest());
         set_return_value(main());
     }
 
@@ -263,6 +289,70 @@ try {
         string err = trim(ReadOnlyFile::readTextFile(err_path) ?? "");
         assertEq(0, rc, "the child ends normally: " + err);
         assertEq(FakeExpected, out, "the child's results; stderr: " + err);
+    }
+
+    #! restricted code that asks for a token, itself or in the child %Programs that it creates, is refused and adds
+    #! no entry to the process-wide table of the tokens (qore#9062)
+    private restrictedEntriesTest() {
+        foreach string kind in (("default sandbox", "sandbox with uncontrolled APIs", "PO_NO_PROCESS_CONTROL")) {
+            # the child Programs of a Program without a sandbox inherit its restriction only without
+            # PO_NO_CHILD_PO_RESTRICTIONS; those of a sandboxed Program are governed by its sandbox
+            Program p(kind == "PO_NO_PROCESS_CONTROL" ? PO_NO_PROCESS_CONTROL : PO_NO_CHILD_PO_RESTRICTIONS);
+            if (kind != "PO_NO_PROCESS_CONTROL") {
+                SandboxManager sm();
+                if (kind == "sandbox with uncontrolled APIs") {
+                    sm.setUncontrolledApiPolicy(True);
+                }
+                p.setSandboxManager(sm);
+            }
+            p.parse(RestrictedAskSource, kind);
+            int before = tokenEntries();
+            assertFalse(p.callFunction("ask"), kind + ": the restricted Program is refused");
+            assertFalse(p.callFunction("ask"), kind + ": a later call is refused too");
+            assertEq(100, p.callFunction("spawn", 100), kind + ": each of 100 child Programs is refused");
+            assertEq(before, tokenEntries(), kind + ": no entry is added");
+        }
+
+        # positive control: an unrestricted Program is given a token, which adds an entry
+        Program t();
+        t.parse(RestrictedAskSource, "trusted");
+        int before = tokenEntries();
+        assertTrue(t.callFunction("ask"), "an unrestricted Program is given a token");
+        assertFalse(t.callFunction("ask"), "and nothing on a later call");
+        assertEq(before + 1, tokenEntries(), "its token is an entry");
+    }
+
+    #! ConnectionSchemeCache::initScopeOwner() asks only once: as %DataProvider keeps no refusal, an initialization
+    #! that was refused (that restricted code ran) leaves the module without a token for good (qore#9062)
+    private askOnceTest() {
+        Reflection::StaticMember owner = Reflection::Class::forName("ConnectionProvider::ConnectionSchemeCache")
+            .getStaticMember("scope_token");
+        Reflection::StaticMember table = Reflection::Class::forName("DataProvider::ImplicitModuleTransaction")
+            .getStaticMember("scope_tokens");
+        object token = owner.getValue();
+        hash<auto> tokens = table.getValue();
+        # the entry of the module's Program is the one whose value is its token
+        list<string> owner_keys = select keys tokens, tokens{$1} === token;
+        assertEq(1, owner_keys.size(), "the module's Program has the entry of the module's token");
+
+        # restore the module's token and the table whatever happens
+        on_exit {
+            owner.setValue(token);
+            table.setValue(tokens);
+        }
+
+        # the state that a refused initialization leaves: no token, and no entry for the module's Program
+        owner.setValue();
+        table.setValue(tokens - owner_keys[0]);
+        ConnectionSchemeCache::initScopeOwner();
+        assertFalse(exists owner.getValue(), "a later call of initScopeOwner() is given no token");
+        assertEq(tokens.size() - 1, table.getValue().size(), "and adds no entry");
+    }
+
+    #! the number of entries of the process-wide table of the tokens
+    private static int tokenEntries() {
+        return Reflection::Class::forName("DataProvider::ImplicitModuleTransaction").getStaticMember("scope_tokens")
+            .getValue().size();
     }
 
     private static writeFile(string path, string data) {
