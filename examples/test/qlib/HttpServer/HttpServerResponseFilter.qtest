@@ -2328,8 +2328,8 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             # 1. Control without a filter: server sends the plain 500 error directly
             hash<auto> r0 = mgr.request(t.url, "GET", "/nosend", {});
             assertEq(500, r0.status_code, proto + " unfiltered: 500 error");
-            assertRegex("set reply_sent without sending a response", bodyStr(r0.body),
-                proto + " unfiltered: error body");
+            # the body names no handler, which is named in the log only (qore#9540)
+            assertEq("the handler sent no response", bodyStr(r0.body), proto + " unfiltered: error body");
 
             # 2. Modifying filter: sees the 500 response and handler, and replaces status, header and body
             Counter calls(0);
@@ -2354,8 +2354,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             assertEq(1, calls.getCount(), proto + " modifying filter: filter called once");
             hash<auto> s1 = seen.get(Timeout);
             assertEq(500, s1.code, proto + " modifying filter: filter saw status 500");
-            assertRegex("set reply_sent without sending a response", s1.body,
-                proto + " modifying filter: filter saw error body");
+            assertEq("the handler sent no response", s1.body, proto + " modifying filter: filter saw error body");
             assertTrue(s1.same_handler, proto + " modifying filter: filter received the handler");
 
             # Subsequent request on the same multiplexed connection succeeds (close=False preserved)
