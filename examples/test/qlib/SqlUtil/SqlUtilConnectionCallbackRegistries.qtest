@@ -5,7 +5,8 @@
 # The process-wide callbacks that the library calls with the datasources of every caller (the SqlUtil table resolver,
 # datasource serializer and deserializer, and the DbDataProvider table lookup) are registered, removed and read only
 # by code that may take the connection of an object that it does not own, and the library calls none whose code is
-# restricted with a datasource: code restricted from external information (PO_NO_EXTERNAL_INFO) without a sandbox,
+# restricted with a datasource (the host's registration of a callback whose code is a sandboxed Program's is refused,
+# qore#6948): code restricted from external information (PO_NO_EXTERNAL_INFO) without a sandbox,
 # code restricted from database access, restricted code, tenants and code of a sandbox of tenant isolation get no
 # datasource of the host, nor its password, through a callback of their own.  A resolver that trusted code registers
 # still gets the datasource of every query that reaches it, also for the host's tables that restricted code was lent
@@ -668,14 +669,14 @@ string sub restore_trusted(binary data) {
         foreach hash<auto> b in (backends.pairIterator()) {
             AbstractDatasource ds = b.value;
             AbstractTable pub = (new Table(ds, "pub_t")).getTable();
-            # the host registers a resolver of restricted code, which the registration does not refuse to the host:
-            # the library does not call it with the query's datasource
+            # the host's registration of a resolver of restricted code is refused: a process-wide registry accepts no
+            # closure that runs the code of a sandboxed Program (the host registrations of the qlib registries are
+            # checked and marked, qore#6948)
             Program r = sandboxed(manager(False), "restricted-resolver");
-            sqlutil_register_table_resolver(r.callFunction("callback", "table_resolver"));
-            assertThrows("PERMISSION-DENIED", \pub.getSubtableFromString(), "secret_t", b.key + ": host query");
-            Program borrower = unsandboxed(PO_NO_EXTERNAL_INFO, "restricted-resolver-borrower");
-            assertEq("error: PERMISSION-DENIED", borrower.callFunction("resolve", pub, "secret_t"),
-                b.key + ": a lent table's query");
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \sqlutil_register_table_resolver(),
+                r.callFunction("callback", "table_resolver"), b.key + ": the host's registration");
+            assertNothing(sqlutil_get_table_resolver(), b.key + ": no resolver was registered");
+            assertEq("secret_t", pub.getSubtableFromString("secret_t").getName(), b.key + ": host query");
             assertEq({}, r.callFunction("get_seen"), b.key + ": the restricted resolver got no datasource");
             clear();
 
@@ -700,14 +701,12 @@ string sub restore_trusted(binary data) {
         AbstractTable pub = (new Table(ds, "pub_t")).getTable();
         Program r = sandboxed(manager(False), "restricted-serializer");
 
-        # the serializer
-        sqlutil_register_ds_serializer(r.callFunction("callback", "serializer"));
-        assertThrows("PERMISSION-DENIED", \pub.serialize(), (), "serializer");
-        sqlutil_register_ds_serializer();
-        # the deserializer: data of the default serializer
+        # the host's registrations of the serializer and the deserializer of restricted code are refused (qore#6948)
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \sqlutil_register_ds_serializer(),
+            r.callFunction("callback", "serializer"), "serializer: the host's registration");
         binary data = pub.serialize();
-        sqlutil_register_ds_deserializer(r.callFunction("callback", "deserializer"));
-        assertThrows("PERMISSION-DENIED", \Serializable::deserialize(), data, "deserializer");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \sqlutil_register_ds_deserializer(),
+            r.callFunction("callback", "deserializer"), "deserializer: the host's registration");
         assertEq({}, r.callFunction("get_seen"), "the restricted callbacks got nothing");
         clear();
 
@@ -737,8 +736,11 @@ string sub restore_trusted(binary data) {
         on_exit clear();
         AbstractDatasource ds = backends.sqlite;
         Program r = sandboxed(manager(False), "restricted-lookup");
-        DbDataProviderBase::setTableLookup(r.callFunction("callback", "table_lookup"));
-        assertThrows("PERMISSION-DENIED", \DbDataProviderBase::getTable(), (ds, "secret_t"), "table lookup");
+        # the host's registration of a lookup of restricted code is refused (qore#6948)
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DbDataProviderBase::setTableLookup(),
+            r.callFunction("callback", "table_lookup"), "table lookup: the host's registration");
+        assertTrue(DbDataProviderBase::getTable(ds, "secret_t").usesDatasource(ds),
+            "no lookup: the table of the datasource");
         assertEq({}, r.callFunction("get_seen"), "the restricted lookup got no datasource");
         # the host's lookup gets the caller's datasource, as before
         list<auto> got = ();
@@ -749,10 +751,12 @@ string sub restore_trusted(binary data) {
         assertEq("secret_t", DbDataProviderBase::getTable(ds, "secret_t").getName());
         assertTrue(got[0] == ds, "host lookup: the caller's datasource");
 
-        # a restricted lookup does not choose the table of a name either, although it gets only the names
-        DbDataProviderBase::setTableLookup(r.callFunction("callback", "table_lookup"));
-        assertThrows("PERMISSION-DENIED", \DbDataProviderBase::getTable(), ("host-ds", "secret_t"),
-            "table lookup by name");
+        # nor while the host's lookup is registered: the host's lookup stays in place
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DbDataProviderBase::setTableLookup(),
+            r.callFunction("callback", "table_lookup"), "table lookup: the host's registration over its own");
+        got = ();
+        assertEq("secret_t", DbDataProviderBase::getTable(ds, "secret_t").getName());
+        assertTrue(got[0] == ds, "host lookup: still called");
         assertEq({}, r.callFunction("get_seen"), "the restricted lookup got no name");
 
         # the lookup is removed: getTable() gives the table of the datasource, as without a lookup
@@ -772,8 +776,9 @@ string sub restore_trusted(binary data) {
         # data of the default serializer, which keeps no credentials
         binary data = (new Table(ds, "pub_t")).getTable().serialize();
         Program r = sandboxed(manager(False), "restricted-credential-resolver");
-        sqlutil_register_ds_credential_resolver(r.callFunction("callback", "credential_resolver"));
-        assertThrows("PERMISSION-DENIED", \Serializable::deserialize(), data, "credential resolver");
+        # the host's registration of a credential resolver of restricted code is refused (qore#6948)
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \sqlutil_register_ds_credential_resolver(),
+            r.callFunction("callback", "credential_resolver"), "credential resolver: the host's registration");
         assertEq({}, r.callFunction("get_seen"), "the restricted resolver got no configuration");
         clear();
 
@@ -797,10 +802,12 @@ string sub restore_trusted(binary data) {
         on_exit clear();
         AbstractDatasource ds = backends.sqlite;
         Program r = sandboxed(manager(False), "restricted-datasource-lookup");
-        DbDataProviderBase::setDatasourceLookup(r.callFunction("callback", "datasource_lookup"));
-        assertThrows("PERMISSION-DENIED", \DbDataProviderBase::getDatasource(), "host-ds", "datasource lookup");
-        assertThrows("PERMISSION-DENIED", \DbDataProviderBase::getTable(), ("host-ds", "secret_t"),
-            "datasource lookup through getTable()");
+        # the host's registration of a datasource lookup of restricted code is refused (qore#6948): a name is not
+        # resolved by it
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DbDataProviderBase::setDatasourceLookup(),
+            r.callFunction("callback", "datasource_lookup"), "datasource lookup: the host's registration");
+        assertThrows("DATASOURCE-PARSE-ERROR", \DbDataProviderBase::getDatasource(), "host-ds",
+            "no lookup: the name is parsed as a connection string");
         assertEq({}, r.callFunction("get_seen"), "the restricted lookup got no name");
 
         # the host's lookup gives the datasource, as before
