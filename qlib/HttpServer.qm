@@ -5882,7 +5882,8 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         set and whose later send was refused is reset instead (\c RST_STREAM, or \c RESET_STREAM and
         \c STOP_SENDING for HTTP/3), whatever the handler returns or raises: another response cannot be sent on the
         stream, and the client gets an error instead of a stream that is never ended; the same applies to the stream
-        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.  Such a
+        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started and before
+        it was ended (a complete response, whose end of the stream the handler queued, is sent).  Such a
         handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
         @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "AbstractStreamRequest::wantsInteractiveStreaming()")
         while a filter is set.
@@ -8610,7 +8611,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
             # a handler whose socket refused a send on the stream whose response it started (a filter that was set
             # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
-            # the stream is reset, so that the client does not wait for a stream that is never ended
+            # the stream is reset, so that the client does not wait for a stream that is never ended; also a stream
+            # that the handler ended after the refusal, whose response lacks what was refused and must not reach the
+            # client as a complete one
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
                     && request_helper.hs_state.stream_response_started
                     && request_helper.handlerResponseSendsRefused()) {
@@ -8790,10 +8793,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # on_exit after the routing above; qore#7011)
 
             # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
-            # response on it would be a second response, which the connection refuses, and the stream would never be
-            # ended; it is reset instead, so that the client gets an error (qore#9253)
+            # response on it would be a second response, which the connection refuses (qore#9253)
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
-                    && request_helper.hs_state.stream_response_started) {
+                    && request_helper.hs_state.isStreamResponseStarted()) {
+                # a response that the handler ended (END_STREAM, or the FIN of an HTTP/3 stream, was queued after it)
+                # and none of whose sends was refused is complete: the connection sends the rest of it and the end of
+                # the stream by itself, which a reset would cut off (the data that is still queued, as for a body
+                # that waits for flow control, is dropped with it); the stream is left to the connection
+                if (request_helper.hs_state.isStreamResponseEnded() && !request_helper.handlerResponseSendsRefused()) {
+                    if (async_response_out) {
+                        async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+                    }
+                    logHandlerException(listener, cx, ex, log_str);
+                    return;
+                }
+                # a response that was not ended would never be: the stream is reset instead, so that the client gets
+                # an error
                 request_helper.stream_error_sender.resetStream(s);
             }
 
