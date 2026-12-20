@@ -60678,10 +60678,11 @@ static QoreValue f_dbg_registration_mark_hook(const QoreListNode* params, Runtim
 }
 
 //! Makes the next checkpoint of a check of the values of a governed change in the calling thread stop it, as a limit
-//! of the sandbox would (DEBUG-CHANGE-CHECK-STOP; qore#7882)
+//! of the sandbox would (DEBUG-CHANGE-CHECK-STOP; qore#7882); optional \a skip skips that many checkpoints first
 static QoreValue f_dbg_registered_change_check_stop(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    qore_dbg_registered_change_check_stop_next();
+    int64 skip = get_param_value(params, 0).getAsBigInt();
+    qore_dbg_registered_change_check_stop_next(skip > 0 ? (int)skip : 0);
     return QoreValue();
 }
 
@@ -62596,7 +62597,7 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_registration_mark_hook", f_dbg_registration_mark_hook, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, codeOrNothingTypeInfo, QORE_PARAM_NO_ARG, "hook");
     qns.addBuiltinVariant("dbg_registered_change_check_stop", f_dbg_registered_change_check_stop, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, nothingTypeInfo);
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntOrNothingTypeInfo, QORE_PARAM_NO_ARG, "skip");
     qns.addBuiltinVariant("dbg_registered_change_check_count", f_dbg_registered_change_check_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_thread_cpu_time_ns", f_dbg_thread_cpu_time_ns, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

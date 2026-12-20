@@ -37,10 +37,16 @@ class HostHolder {
 
 #! the objects of the host that exist before the tenant's builders run
 our HostHolder holder;
+our auto host_val;
 
 #! the host gives its caller its existing holder object
 HostHolder sub host_holder() {
     return holder;
+}
+
+#! the host gives its caller its existing value
+auto sub host_value() {
+    return host_val;
 }
 
 #! the host creates a builder of its own code for its caller, which puts \a v into its holder object
@@ -98,12 +104,20 @@ code sub own_data_builder() {
         return o;
     };
 }
+
+#! a builder of the tenant that returns the host's arbitrary value as-is
+code sub own_passthrough_value_builder() {
+    return sub () {
+        return host_value();
+    };
+}
 ";
     }
 
     constructor() : QUnit::Test("SandboxLazyBuilderProvenanceTest", "1.0") {
         addTestCase("a governed builder's value is checked in depth", \governedBuilderTest());
         addTestCase("a provenance refusal names the origin of the refused object or closure", \provenanceMessageTest());
+        addTestCase("a non-provenance refusal omits the sandbox origin clause", \nonProvenanceRefusalMessageTest());
         addTestCase("a governed builder's data is published", \governedDataTest());
         addTestCase("a host builder's value is checked as before", \hostBuilderTest());
         addTestCase("a host builder's value that is too large to be checked", \hostLimitTest());
@@ -113,7 +127,7 @@ code sub own_data_builder() {
     #! returns a new tenant Program with a trusted (governed) manager
     private static Program tenant(SandboxManager sm) {
         Program p(PO_NEW_STYLE);
-        foreach string f in (("host_holder", "host_builder")) {
+        foreach string f in (("host_holder", "host_value", "host_builder")) {
             p.importFunction(f);
         }
         p.setSandboxManager(sm);
@@ -187,6 +201,58 @@ code sub own_data_builder() {
             assertEq("the builder of the lazy shared value of key 'k' returned an object of class 'TenantObj'"
                 + OriginClause, ex.desc, "map object");
         }
+    }
+
+    #! non-provenance refusals (references, unreadable members, unwalkable builtin private data) keep their own
+    #! description and must not append the sandbox origin clause (qore#8245)
+    nonProvenanceRefusalMessageTest() {
+        # host builder returning a reference
+        LazySharedValue rv(auto sub () { int i = 1; return \i; }, True);
+        try {
+            rv.get();
+            fail("reference: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "reference");
+            assertEq("the builder of a lazy shared value returned a reference; it is not published", ex.desc,
+                "reference");
+        }
+
+        # host builder returning a reference inside a hash
+        LazySharedValue rhv(auto sub () { int i = 1; return {"r": \i}; }, True);
+        try {
+            rhv.get();
+            fail("reference in hash: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "reference in hash");
+            assertEq("the builder of a lazy shared value returned a reference; it is not published", ex.desc,
+                "reference in hash");
+        }
+
+        # host map builder returning a reference (LazySharedMap)
+        LazySharedMap rm(auto sub (string key) { int i = 1; return \i; }, 0, True);
+        try {
+            rm.get("k");
+            fail("map reference: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "map reference");
+            assertEq("the builder of the lazy shared value of key 'k' returned a reference; it is not published",
+                ex.desc, "map reference");
+        }
+
+        # governed builder returning a host builtin object whose private data has no rule (not provenance)
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+        host_val = new Program(PO_NEW_STYLE);
+        LazySharedValue fv(p.callFunction("own_passthrough_value_builder"), True);
+        try {
+            fv.get();
+            fail("builtin private data: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "builtin private data");
+            assertEq("the builder of a lazy shared value returned an object of class 'Program' (builtin class "
+                "'Program'); it is not published", ex.desc, "builtin private data");
+        }
+        remove host_val;
     }
 
     governedDataTest() {

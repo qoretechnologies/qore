@@ -5441,9 +5441,21 @@ bool qore_dbg_publication_busy_take() {
 thread_local ResolvedCallReferenceNode* qore_dbg_registration_check_hook = nullptr;
 //! the checks of the changes of registered objects that the thread made (qore_registered_changes_check(); tests)
 thread_local int64 qore_dbg_registered_change_check_count = 0;
-//! true if the next checkpoint of a check of the values of a governed change in the thread stops it as a limit would
-//! (tests, qore#7882)
-thread_local bool qore_dbg_registered_change_check_stop = false;
+//! > 0 if a checkpoint of a check of the values of a governed change in the thread stops it as a limit would:
+//! 1 stops on the next checkpoint, n > 1 skips n - 1 checkpoints first (tests, qore#7882, qore#8245)
+thread_local int qore_dbg_registered_change_check_stop = 0;
+
+bool qore_dbg_registered_change_check_stop_take() {
+    if (!qore_dbg_registered_change_check_stop) {
+        return false;
+    }
+    if (qore_dbg_registered_change_check_stop == 1) {
+        qore_dbg_registered_change_check_stop = 0;
+        return true;
+    }
+    --qore_dbg_registered_change_check_stop;
+    return false;
+}
 #endif
 
 //! true if \a ctx, the provenance of an object or a call reference, records only the restrictions of the code that
@@ -5523,9 +5535,9 @@ public:
         return busy_found;
     }
 
-    //! true if the check failed because the value exceeded a depth or value-count limit (qore#8245)
-    bool failedByLimit() const {
-        return failed_by_limit;
+    //! true if the check failed because of sandbox or restriction provenance (qore#8245)
+    bool failedByProvenance() const {
+        return failed_by_provenance;
     }
 
     //! the description of a value that exceeds a limit names the limits without the remedy, for a message that
@@ -5556,8 +5568,7 @@ public:
         if (publication && !shared_count && !(n % 4096)) {
 #ifdef DEBUG
             // a test stops the check here, as a limit of the sandbox would
-            if (qore_dbg_registered_change_check_stop) {
-                qore_dbg_registered_change_check_stop = false;
+            if (qore_dbg_registered_change_check_stop_take()) {
                 stopped_by_limit = true;
                 return fail("a value whose check was stopped at a checkpoint (debug test)");
             }
@@ -5718,8 +5729,8 @@ private:
     bool pub_host = false;
     //! see busy()
     bool busy_found = false;
-    //! see failedByLimit()
-    bool failed_by_limit = false;
+    //! see failedByProvenance()
+    bool failed_by_provenance = false;
 
     //! a lock that another thread holds: the check fails as busy (a publication, qore#6945)
     bool failBusy(const char* what) {
@@ -5754,7 +5765,6 @@ private:
     //! a value that exceeds a limit of the check: refused, with the limits and the remedy (unless
     //! setNoLimitRemedy() was called); may throw std::bad_alloc
     bool failLimit(QoreValueLimit limit) {
-        failed_by_limit = true;
         if (desc) {
             *desc = qore_value_limit_desc(limit, MaxDepth, MaxValues, "checked", limit_remedy);
         }
@@ -5810,9 +5820,11 @@ private:
         // restrictions alone, are reported as such (qore#8245)
         const QoreSandboxContext* prov = qore_object_private::get(*obj)->sandbox_provenance;
         if (qore_object_program_is_sandboxed(obj) || (prov && !qore_provenance_records_restrictions_only(*prov))) {
+            failed_by_provenance = true;
             return failObject(obj);
         }
         if (prov || !qore_callable_origin_restrictions_po(QoreValue(const_cast<QoreObject*>(obj))).empty()) {
+            failed_by_provenance = true;
             failObject(obj);
             origin_restricted = true;
             return false;
@@ -5825,6 +5837,7 @@ private:
                 const QoreClass* described = fn(obj);
                 if (!described || qore_class_declared_by_sandboxed_code(*qore_class_private::get(*described),
                         nullptr)) {
+                    failed_by_provenance = true;
                     return failObject(obj);
                 }
             }
@@ -6078,10 +6091,12 @@ private:
         // the code that the reference runs: a closure's, function's or method's Program
         const QoreProgram* code_pgm = qore_call_reference_code_program(ref);
         if ((creation && !creation_restrictions_only) || (code_pgm && qore_program_is_sandboxed(code_pgm))) {
+            failed_by_provenance = true;
             return fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
         }
         // the restrictions of the code that created it alone (see originRestricted(), qore#8245)
         if (creation || !qore_callable_origin_restrictions_po(v).empty()) {
+            failed_by_provenance = true;
             fail(v.getType() == NT_RUNTIME_CLOSURE ? "a closure" : "a call reference");
             origin_restricted = true;
             return false;
@@ -7484,12 +7499,12 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
 }
 
 bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy,
-        bool* limit_exceeded) {
+        bool* provenance_failure) {
     QoreDetachedValueCheck check(&desc, deep);
     check.setLimitRemedy(limit_remedy);
     bool rv = check.check(v, 0);
-    if (limit_exceeded) {
-        *limit_exceeded = check.failedByLimit();
+    if (provenance_failure) {
+        *provenance_failure = check.failedByProvenance();
     }
     return rv;
 }
@@ -7582,8 +7597,7 @@ public:
         if (xsink && !(count % 4096)) {
 #ifdef DEBUG
             // a test stops the check here, as a limit of the sandbox would
-            if (qore_dbg_registered_change_check_stop) {
-                qore_dbg_registered_change_check_stop = false;
+            if (qore_dbg_registered_change_check_stop_take()) {
                 xsink->raiseException("DEBUG-CHANGE-CHECK-STOP", "registered object change check: stopped at a "
                     "checkpoint (debug test)");
                 stopped_by_limit = true;
@@ -7746,8 +7760,7 @@ public:
         if (xsink && !(count % 4096)) {
 #ifdef DEBUG
             // a test stops the collection here, as a limit of the sandbox would
-            if (qore_dbg_registered_change_check_stop) {
-                qore_dbg_registered_change_check_stop = false;
+            if (qore_dbg_registered_change_check_stop_take()) {
                 xsink->raiseException("DEBUG-CHANGE-CHECK-STOP", "registered object change check: stopped at a "
                     "checkpoint of the drop rule (debug test)");
                 nodes.insert(nullptr);
@@ -7864,7 +7877,7 @@ namespace {
 //! clears the debug stop flag when a check ends, also one that reached no checkpoint (tests, qore#7882)
 struct QoreDbgChangeCheckStopReset {
     ~QoreDbgChangeCheckStopReset() {
-        qore_dbg_registered_change_check_stop = false;
+        qore_dbg_registered_change_check_stop = 0;
     }
 };
 #endif
@@ -8631,7 +8644,7 @@ namespace {
 struct DbgPublicationScope {
     bool active = qore_dbg_publication_active;
     int busy_n = qore_dbg_publication_busy_n;
-    bool stop = qore_dbg_registered_change_check_stop;
+    int stop = qore_dbg_registered_change_check_stop;
 
     DbgPublicationScope() {
         qore_dbg_publication_active = true;
@@ -8640,7 +8653,7 @@ struct DbgPublicationScope {
     ~DbgPublicationScope() {
         qore_dbg_publication_active = active;
         qore_dbg_publication_busy_n = active ? busy_n : 0;
-        qore_dbg_registered_change_check_stop = active ? stop : false;
+        qore_dbg_registered_change_check_stop = active ? stop : 0;
     }
 };
 }
@@ -8761,8 +8774,8 @@ void qore_dbg_publication_resolve_fail_next(int what) {
 #endif
 
 #ifdef DEBUG
-void qore_dbg_registered_change_check_stop_next() {
-    qore_dbg_registered_change_check_stop = true;
+void qore_dbg_registered_change_check_stop_next(int skip) {
+    qore_dbg_registered_change_check_stop = skip > 0 ? skip + 1 : 1;
 }
 
 int64 qore_dbg_registered_change_check_count_get() {

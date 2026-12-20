@@ -768,6 +768,7 @@ public namespace %s {
         addTestCase("a governed merge of members that share a list, and of a member near the bound",
             \mergeSharedBoundTest());
         addTestCase("the drop rule of a governed merge stops at a checkpoint", \mergeDropStopTest());
+        addTestCase("the together re-walk of a governed merge stops at a checkpoint", \mergeTogetherStopTest());
         addTestCase("a governed merge of a private:internal member", \internalMergeTest());
         addTestCase("a governed merge that moves an object between members", \mergeMoveTest());
         addTestCase("a governed change that replaces a strong reference with a weak one", \weakSwapTest());
@@ -1336,6 +1337,26 @@ public namespace %s {
         assertEq(5000, h.v.size());
         # without the hook, the change is refused as one that drops the objects
         assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, {"v": 1}));
+    }
+
+    #! the "alone" re-walk that distinguishes a combined MaxValues overflow from a single-member overflow checks
+    #! cancellation / sandbox limits at its checkpoints too (qore#8245)
+    mergeTogetherStopTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the check hooks are only available in debug builds");
+        }
+        Program p = tenant();
+        string k = key("merge-together-stop");
+        object h = currentValueObject(p, "merge-together-stop", {
+            "a": (map $1, xrange(600000)),
+            "b": (map $1, xrange(600000)),
+        });
+        # the shared old-value walk reaches MaxValues (1,000,000), hitting floor(1,000,000 / 4096) = 244 checkpoints;
+        # skipping 244 checkpoints arms the stop specifically for the first checkpoint of the "alone" re-walk on b
+        call_function("dbg_registered_change_check_stop", 244);
+        assertEq("error: DEBUG-CHANGE-CHECK-STOP", p.callFunction("merge_into", k, {"a": 1, "b": 1}));
+        assertEq(600000, h.a.size(), "a: unchanged");
+        assertEq(600000, h.b.size(), "b: unchanged");
     }
 
     internalMergeTest() {

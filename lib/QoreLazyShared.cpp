@@ -252,21 +252,21 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, Exce
     // restrictions of the creating code, no code of a sandboxed Program; fails closed
     try {
         std::string desc;
-        bool limit_exceeded = false;
+        bool provenance_failure = false;
         if (qore_sandbox_value_is_detached(v, desc, deep, "split the value into smaller values that are built "
-                "separately, for example the entries of a LazySharedMap", &limit_exceeded)) {
+                "separately, for example the entries of a LazySharedMap", &provenance_failure)) {
             return 0;
         }
-        if (limit_exceeded) {
-            // a value that exceeds a limit of the check can be one that no sandboxed or restricted code touched,
-            // and desc already names the limit and the remedy
-            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
-                desc.c_str());
-        } else {
+        if (provenance_failure) {
             // desc names only the offending value (e.g. "an object of class 'X'" or "a closure"), so keep the origin
             // clause explaining why it is refused
             xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
                 "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
+                desc.c_str());
+        } else {
+            // non-provenance refusal (limit, reference, unreadable/busy members, unwalkable private data, stopped
+            // check): desc already names the true cause, so do not append the sandbox origin clause
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
                 desc.c_str());
         }
     } catch (std::bad_alloc&) {
