@@ -34,7 +34,7 @@ public class BcCompaniesDataProvider inherits CdsRestDataProviderBase {
             "name": "companies",
             "type": "BcCompaniesDataProvider",
             "supports_children": True,
-            "constructor_options": BaseConstructorOptions,
+            "constructor_options": BcBaseConstructorOptions,
             "children_can_support_apis": False,
             "children_can_support_records": True,
             "children_can_support_observers": False,
@@ -80,11 +80,11 @@ public class BcCompaniesDataProvider inherits CdsRestDataProviderBase {
             # "auto!": a caller's literal option hash may be narrowed, e.g. to hash<string, hash<string, string>>
             # for {"cdsrestclient_options": {...}}, and adding a string option would then raise RUNTIME-TYPE-ERROR
             *hash<auto!> opts = options;
-            map opts{$1.key} = ENV{$1.value}, EnvOptions.pairIterator(),
+            map opts{$1.key} = ENV{$1.value}, BcEnvOptions.pairIterator(),
                 exists ENV{$1.value} && !exists opts{$1.key};
             options = opts;
         }
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", BaseConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", BcBaseConstructorOptions, options);
         if (copts.cdsrestclient) {
             rest = CdsRestDataProviderBase::getClientFromOption(copts.cdsrestclient);
         } else {
