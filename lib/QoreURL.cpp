@@ -60,6 +60,9 @@ static bool q_url_has_port_text(const char* p) {
 // RFC 3986 section 2.3: an unreserved character (defined below with the other character classes of RFC 3986)
 static inline bool uri_is_unreserved(unsigned char c);
 
+// WHATWG-forbidden host code points after percent-decoding (defined below; qore#9545)
+static bool q_url_has_invalid_decoded_host_char(const char* str, size_t len);
+
 // returns the value of a hexadecimal digit, or -1 if the character is not one
 static int q_url_hex_value(char c) {
     if (c >= '0' && c <= '9') {
@@ -412,11 +415,19 @@ private:
 
         // perform percent decoding, if required
         if (options & QURL_DECODE_ANY) {
+            // percent-decoding a host can reintroduce a backslash, ASCII control character, space, or WHATWG-forbidden
+            // host delimiter (ex: "%5C", "%0D%0A", "%2F", "%40", "%3A"); apply the decoded-host check on non-file,
+            // non-socket, non-IP-literal hosts (per element for comma-separated host lists, preserving raw bracketed
+            // IPv6 literals and at most one raw ":port" per element) while keeping decoded userinfo allowed
+            // (qore#9545)
+            bool check_decoded_host = host && !socket_host && !ip_literal_host
+                && ((protocol && qore_ascii_strcasecmp(protocol->c_str(), "file"))
+                    || username || password || port_given);
             // a caller of the C++ API can ask for percent decoding without an ExceptionSink: the exception is then
             // discarded; either way a URL with a string that cannot be decoded is invalid, so that parse() returns -1
             // and isValid() returns false (qore#8789)
             ExceptionSink decode_xsink;
-            decodeStrings(options, &decode_xsink);
+            decodeStrings(options, check_decoded_host, &decode_xsink);
             if (decode_xsink) {
                 invalidate();
                 if (xsink) {
@@ -424,19 +435,6 @@ private:
                 } else {
                     decode_xsink.clear();
                 }
-                return;
-            }
-            // percent-decoding a host can reintroduce a backslash or ASCII control character (ex: "%5C", "%0D%0A");
-            // apply the same non-file, non-socket host check after decoding while keeping decoded userinfo allowed
-            // (qore#9545)
-            if (host && !socket_host && !ip_literal_host
-                    && ((protocol && qore_ascii_strcasecmp(protocol->c_str(), "file"))
-                        || username || password || port_given)
-                    && q_url_has_invalid_authority_char(host->c_str(), host->size())) {
-                if (xsink) {
-                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
-                }
-                invalidate();
                 return;
             }
         }
@@ -780,7 +778,7 @@ private:
         return 0;
     }
 
-    DLLLOCAL void decodeStrings(int options, ExceptionSink* xsink) {
+    DLLLOCAL void decodeStrings(int options, bool check_decoded_host, ExceptionSink* xsink) {
         if (username && !username->empty()) {
             SimpleRefHolder<QoreStringNode> holder(username);
             username = decodeString(username, xsink);
@@ -793,15 +791,111 @@ private:
         // taken verbatim, so the host is not decoded again: "%2525" would give "%" (qore#8789)
         if (host && !host->empty() && !ip_literal_host) {
             SimpleRefHolder<QoreStringNode> holder(host);
-            // the IPv6 hosts of a host list are not decoded either, as a single IPv6 host is not: a raw zone of
-            // hexadecimal digits ("[fe80::1%00]") would be decoded to another zone, or to a NUL, control or delimiter
-            // character, and a zone after "%25" to a zone after a single '%' that is read differently (qore#8789)
-            host = host_list_ip_literals ? decodeHostList(host, xsink) : decodeString(host, xsink);
+            if (check_decoded_host && memchr(host->c_str(), ',', host->size())) {
+                // comma-separated host list: decode and validate each element individually, preserving raw bracketed
+                // IPv6 literals (already validated by checkIpLiteral()) and at most one raw ":port" per element as
+                // parse_parts() allows (qore#8789, qore#9545)
+                host = decodeAndCheckHostList(host, xsink);
+            } else {
+                // the IPv6 hosts of a host list are not decoded either, as a single IPv6 host is not: a raw zone of
+                // hexadecimal digits ("[fe80::1%00]") would be decoded to another zone, or to a NUL, control or
+                // delimiter character, and a zone after "%25" to a zone after a single '%' that is read differently
+                // (qore#8789)
+                host = host_list_ip_literals ? decodeHostList(host, xsink) : decodeString(host, xsink);
+                if (host && check_decoded_host
+                        && q_url_has_invalid_decoded_host_char(host->c_str(), host->size())) {
+                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+                    host->deref();
+                    host = nullptr;
+                }
+            }
         }
         if ((options & QURL_DECODE_PATH) && path && !path->empty()) {
             SimpleRefHolder<QoreStringNode> holder(path);
             path = decodeString(path, xsink);
         }
+    }
+
+    static int decodeAndCheckHostPart(const char* part, size_t part_len, const QoreEncoding* enc,
+            QoreStringNode* out, ExceptionSink* xsink) {
+        if (!part_len) {
+            return 0;
+        }
+        QoreString raw(part, part_len, enc);
+        QoreString decoded(QCS_UTF8);
+        if (decoded.concatDecodeUrl(raw, xsink)) {
+            return -1;
+        }
+        if (q_url_has_invalid_decoded_host_char(decoded.c_str(), decoded.size())) {
+            xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+            return -1;
+        }
+        out->concat(&decoded, xsink);
+        return *xsink ? -1 : 0;
+    }
+
+    // decodes and validates a comma-separated host list element by element:
+    // - raw bracketed IPv6 literals "[...]" are copied verbatim (already validated by checkIpLiteral() in parse_parts())
+    // - at most one raw ":port" per element is allowed (as parse_parts() allows), with the host and port parts decoded
+    //   and checked separately against q_url_has_invalid_decoded_host_char()
+    // - percent-encoded delimiters (ex: "%2F", "%3A", "%40", "%5B", "%5D", "%5C", "%0D") in any element are refused
+    //   (qore#8789, qore#9545)
+    static QoreStringNode* decodeAndCheckHostList(QoreStringNode* str, ExceptionSink* xsink) {
+        assert(xsink);
+        QoreStringNodeHolder decoded_str(new QoreStringNode(QCS_UTF8));
+        const char* p = str->c_str();
+        size_t len = str->size();
+        size_t start = 0;
+        while (true) {
+            if (start > 0) {
+                decoded_str->concat(',');
+            }
+            const char* right_bracket = (start < len && p[start] == '[')
+                ? static_cast<const char*>(memchr(p + start, ']', len - start))
+                : nullptr;
+            size_t search_from = right_bracket ? static_cast<size_t>(right_bracket - p) + 1 : start;
+            const char* comma = static_cast<const char*>(memchr(p + search_from, ',', len - search_from));
+            size_t end = comma ? static_cast<size_t>(comma - p) : len;
+
+            if (right_bracket) {
+                size_t lit_end = static_cast<size_t>(right_bracket - p) + 1;
+                decoded_str->concat(p + start, lit_end - start);
+                if (lit_end < end) {
+                    // parse_parts() guarantees only a ':' can follow ']' in a host list element
+                    assert(p[lit_end] == ':');
+                    decoded_str->concat(':');
+                    if (decodeAndCheckHostPart(p + lit_end + 1, end - (lit_end + 1), str->getEncoding(),
+                            *decoded_str, xsink)) {
+                        return nullptr;
+                    }
+                }
+            } else if (end > start) {
+                const char* colon = static_cast<const char*>(memchr(p + start, ':', end - start));
+                if (colon) {
+                    size_t colon_pos = static_cast<size_t>(colon - p);
+                    if (decodeAndCheckHostPart(p + start, colon_pos - start, str->getEncoding(),
+                            *decoded_str, xsink)) {
+                        return nullptr;
+                    }
+                    decoded_str->concat(':');
+                    if (decodeAndCheckHostPart(p + colon_pos + 1, end - (colon_pos + 1), str->getEncoding(),
+                            *decoded_str, xsink)) {
+                        return nullptr;
+                    }
+                } else {
+                    if (decodeAndCheckHostPart(p + start, end - start, str->getEncoding(),
+                            *decoded_str, xsink)) {
+                        return nullptr;
+                    }
+                }
+            }
+
+            if (!comma) {
+                break;
+            }
+            start = end + 1;
+        }
+        return decoded_str.release();
     }
 
     // decodes the text of a host list outside the brackets of its IPv6 hosts, which are given as written (qore#8789)
@@ -1084,6 +1178,37 @@ bool q_url_has_invalid_authority_char(const char* str, size_t len) {
         unsigned char c = static_cast<unsigned char>(str[i]);
         if (c == '\\' || c < 0x20 || c == 0x7f) {
             return true;
+        }
+    }
+    return false;
+}
+
+// returns true if a percent-decoded host contains a WHATWG-forbidden host code point
+// (C0/DEL, space, '\', '@', ':', '/', '?', '#', '[', ']', '%', '<', '>', '^', '|'); keeps ',' for host lists
+// (qore#9545)
+static bool q_url_has_invalid_decoded_host_char(const char* str, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(str[i]);
+        if (c <= 0x20 || c == 0x7f) {
+            return true;
+        }
+        switch (c) {
+            case '\\':
+            case '@':
+            case ':':
+            case '/':
+            case '?':
+            case '#':
+            case '[':
+            case ']':
+            case '%':
+            case '<':
+            case '>':
+            case '^':
+            case '|':
+                return true;
+            default:
+                break;
         }
     }
     return false;

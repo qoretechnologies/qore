@@ -106,10 +106,10 @@
     once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
 
     @par URL Parsers Refuse Raw Backslashes and Control Characters in Authority
-    @ref Qore::parse_url() "parse_url()", @ref Qore::HTTPClient "HTTPClient", and
-    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and ASCII
-    control characters in user information (ex: \c DOMAIN\\user:pass@host — percent-encode as \c "%5C") and non-\c file
-    hosts, including decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
+    @ref Qore::parse_url() "parse_url()" and URL-configured clients/connections now refuse raw backslashes and ASCII
+    control characters in user information (percent-encode as \c "%5C") and in hosts with a non-\c file scheme,
+    userinfo, or port; decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" also refuse WHATWG-forbidden host
+    characters (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code

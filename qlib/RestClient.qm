@@ -6807,6 +6807,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         @param url the URL that a server gave the client
 
+        @throw PARSE-URL-ERROR the URL cannot be parsed
         @throw REST-URL-ERROR the server-supplied URL contains user information
         @throw REST-ORIGIN-TLS-ERROR the URL is on another origin and the client has a client certificate (given with
         \c ssl_cert_path or \c ssl_cert_data, or set with @ref Qore::Socket::setCertificate() "setCertificate()"; not
