@@ -90,7 +90,7 @@ public:
 
     @see ListIterator
  */
-qclass ListReverseIterator<T> [arg=QoreListReverseIterator* i; ns=Qore; vparent=ListIterator<T>; legacy_raw];
+qclass ListReverseIterator<T> [arg=QoreListReverseIterator* i; ns=Qore; vparent=ListIterator<T>; legacy_raw; values_visitor=qore_list_iterator_check_values];
 
 //! Creates the list iterator object
 /** @param list_value the list to iterate

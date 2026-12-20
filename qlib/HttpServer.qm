@@ -573,6 +573,10 @@ log("started listener on %s", lh.desc);
     - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
       not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
       socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
+    - the logger that an @ref HttpServer::HttpServer "HttpServer" sets on the process-wide async I/O controller is
+      checked and marked as registered, so that sandboxed code cannot change it unchecked; one that trusted sandboxed
+      code created is set if it holds nothing that a sandbox governs (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -6675,8 +6679,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the entry is removed before the logger is restored, so that a restore that raises an exception leaves
             # no entry behind
             splice controller_loggers, i, 1;
+            # the logger restored is checked and marked as registered, as when it was set (qore#6948)
             if (last && Qore::AsyncIoController::getLogger() == info.logger
-                && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
+                && (info.prev
+                    ? SandboxManager::markProcessWideRegistrationOf("restore the logger of the async I/O controller",
+                        info.prev)
+                    : SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING))) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
                 # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
                 # logger, so the controller keeps it until another server sets or restores its own
@@ -12500,7 +12508,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static dbgSetRefuseLendHook(*code<bool()> hook) [dom=PROCESS_CONTROL] {
-        SandboxManager::checkProcessWideRegistration("set the lend refusal hook of HTTP listeners");
+        SandboxManager::checkProcessWideRegistrationOf("set the lend refusal hook of HTTP listeners", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the lend refusal hook of HTTP listeners from a context with "

@@ -51,7 +51,7 @@ int i = sr.readi4();
 
     @see @ref Qore::InputStream
  */
-qclass StreamReader [arg=StreamReader* sr; ns=Qore; internal_members=InputStream is];
+qclass StreamReader [arg=StreamReader* sr; ns=Qore; internal_members=InputStream is; flags=noQoreValues];
 
 //! Creates the StreamReader for reading data from the given @ref InputStream.
 /** @param input_stream the @ref InputStream for reading data

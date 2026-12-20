@@ -67,7 +67,7 @@ extern QoreClass* QC_HASHREVERSEITERATOR;
 
     @see HashKeyIterator
  */
-qclass HashKeyReverseIterator [arg=QoreHashReverseIterator* i; ns=Qore; vparent=HashReverseIterator<auto>];
+qclass HashKeyReverseIterator [arg=QoreHashReverseIterator* i; ns=Qore; vparent=HashReverseIterator<auto>; values_visitor=qore_hash_iterator_check_values];
 
 //! Creates the hash iterator object
 /** @param hash_value the hash to iterate

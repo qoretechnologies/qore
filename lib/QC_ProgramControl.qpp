@@ -41,9 +41,32 @@
 #include "qore/intern/qore_date_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
 
 #include <set>
 #include <string>
+
+// see the declaration in qore_thread_intern.h (qore#6948): a ProgramControl, a Breakpoint or a DebugProgram object
+// is not the Program object that a process-wide registration may have accepted (ProgramControl::resolveProgramId()
+// makes a new object for any Program), so the registered-object check of that object cannot run here
+int qore_program_control_check_change(const QoreProgram* p, const char* what, ExceptionSink* xsink) {
+    if (!p || qore_program_is_sandboxed(p)) {
+        return 0;
+    }
+    int decision;
+    try {
+        decision = qore_registered_caller_decision();
+    } catch (...) {
+        // fails closed
+        decision = -1;
+    }
+    if (!decision) {
+        return 0;
+    }
+    xsink->raiseException("SANDBOX-ACCESS-ERROR", "code that a sandbox governs or that may not read external "
+        "information cannot %s a Program that no sandbox governs through the debugging API", what);
+    return -1;
+}
 
 //! statement information hash as returned by @ref Qore::ProgramControl::getStatementIdInfo() "ProgramControl::getStatementIdInfo()"
 /**
@@ -466,12 +489,18 @@ list<int> ProgramControl::getThreadList() [flags=CONSTANT] {
     @return true if cancellation was requested, false if the thread is no longer active here
 
     @throw PROGRAM-THREAD-ERROR invalid ID or self-cancellation
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot cancel a
+        thread of a Program that no sandbox governs through the debugging API (see @ref sandbox_registered_objects)
 
     @since %Qore 3.0
 */
 bool ProgramControl::cancelThread(int tid, *string reason) [dom=THREAD_CONTROL] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API ends no thread of a Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(p, "cancel a thread of", xsink)) {
         return QoreValue();
     }
    if (tid <= 0 || tid > INT_MAX) {
@@ -596,10 +625,16 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
     process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
     %Qore 3.0; see @ref sandbox_program_process_information)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
+        Program that no sandbox governs through the debugging API (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(p, "change a global variable of", xsink)) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
@@ -613,23 +648,57 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
 
 //! Assign @ref Breakpoint instance to @ref Qore::Program "Program". If breakpoint has been assigned to an program then is unassigned in the first step.
 /** @param breakpoint the breakpoint to assign to this program
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
+        Program that no sandbox governs through the debugging API: neither this one nor the one that the breakpoint is
+        assigned to (since %Qore 3.0; see @ref sandbox_registered_objects)
+    @throw SANDBOX-ISOLATION-ERROR this Program or the one that the breakpoint is assigned to is another tenant's in a
+        trusted build that a tenant called (since %Qore 3.0; see @ref sandbox_isolation_domains)
  */
 nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   if (!p->checkAllowDebugging(xsink))
-      return QoreValue();
-   p->assignBreakpoint(*breakpoint, xsink);
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(p, "assign a breakpoint to", xsink)) {
+        return QoreValue();
+    }
+    // the breakpoint is first unassigned from the Program that it is assigned to, which is checked as by
+    // Breakpoint::unassignProgram() (qore#6536, qore#6948); the assignment is made only if the breakpoint is still
+    // assigned to the Program checked, else that of another thread is checked in turn (qore#9569)
+    for (unsigned tries = 0; ; ++tries) {
+        ReferenceHolder<QoreProgram> old_pgm(qore_breakpoint_ops(*breakpoint).getReferencedProgram(), xsink);
+        if (*old_pgm && *old_pgm != p) {
+            if (qore_sandbox_check_program_isolation(*old_pgm, xsink, "accessing a Program")
+                    || qore_program_control_check_change(*old_pgm, "unassign a breakpoint from", xsink)) {
+                return QoreValue();
+            }
+        }
+        int rc = qore_program_private::get(*p)->assignBreakpointIf(*breakpoint,
+            *old_pgm ? qore_program_private::get(**old_pgm) : nullptr, xsink);
+        if (rc <= 0) {
+            return QoreValue();
+        }
+        if (tries == 1000) {
+            xsink->raiseException("BREAKPOINT-ERROR", "the breakpoint was assigned to another Program by another "
+                "thread %d times while it was assigned to this one; it was not assigned", tries + 1);
+            return QoreValue();
+        }
+    }
 }
 
 //! delete all breakpoints from instance
 /**
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
+        Program that no sandbox governs through the debugging API (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::deleteAllBreakpoints() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // the debugging API changes no Program of the host for governed code (qore#6948)
+    if (qore_program_control_check_change(p, "delete the breakpoints of", xsink)) {
         return QoreValue();
     }
    if (!p->checkAllowDebugging(xsink))

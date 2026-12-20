@@ -288,6 +288,21 @@ public:
     //! returns a new unique transaction identity for this context
     DLLLOCAL void getNewTransactionId(std::string& tx_id);
 
+    //! appends the observer callback and argument (if any) to \a rv for sandbox registration checks (qore#6948)
+    /** @return true on success
+    */
+    DLLLOCAL bool appendValuesForCheck(QoreListNode& rv) const {
+        // Leaf lock, never held while invoking observer callbacks; wait on it so concurrent queries do not refuse.
+        AutoLocker al(m);
+        if (observer) {
+            rv.push(observer->refRefSelf(), nullptr);
+        }
+        if (observer_arg) {
+            rv.push(observer_arg.refSelf(), nullptr);
+        }
+        return true;
+    }
+
 #ifdef DEBUG
     //! arms a one-shot connection abort for the operation with the given \c "op_id"
     /** Debug builds only; exposed to %Qore as dbg_ds_arm_connection_abort() so that a test can

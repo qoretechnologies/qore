@@ -308,6 +308,9 @@ class HttpClientH3ClosedDuringSubmissionTest inherits QUnit::Test {
         on_exit call_function("dbg_http_hold_clear");
 
         bool hooked = False;
+        # the hook is process-wide: it calls the server and the connection through call references bound to them,
+        # as the registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code stop_server = \server.stopImmediate();
         call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
             sub (Http3ClientPollOperation op) {
                 if (hooked) {
@@ -315,7 +318,7 @@ class HttpClientH3ClosedDuringSubmissionTest inherits QUnit::Test {
                 }
                 hooked = True;
                 call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release, op);
-                background server.stopImmediate();
+                background stop_server();
                 io_reached.waitForZero(30s);
                 release(io_release);
             });
@@ -395,6 +398,10 @@ class HttpClientH3ClosedDuringSubmissionTest inherits QUnit::Test {
             }
         }
 
+        # the hook is process-wide: it calls the server and the connection through call references bound to them,
+        # as the registration check refuses a closure that captures an object with builtin private data (qore#6948)
+        code stop_server = \server.stopImmediate();
+        code close_conn = \h3conn.close();
         call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
             sub (Http3ClientPollOperation op) {
                 if (hooked) {
@@ -402,7 +409,7 @@ class HttpClientH3ClosedDuringSubmissionTest inherits QUnit::Test {
                 }
                 hooked = True;
                 call_function("dbg_http_hold_at", "h3-read-closed", io_reached, io_release, op);
-                background server.stopImmediate();
+                background stop_server();
                 io_reached.waitForZero(30s);
                 # Arm sync-exec-submitted (targeted to h3sock) before returning to
                 # submitQuicRequestWithStreamCredit(); background closer waits for SubmitOp in
@@ -420,7 +427,7 @@ class HttpClientH3ClosedDuringSubmissionTest inherits QUnit::Test {
                         Counter bg_close_done(1);
                         background sub () {
                             on_exit release(bg_close_done);
-                            try { h3conn.close(); } catch () {}
+                            try { close_conn(); } catch () {}
                         }();
                         cancel_queued.waitForZero(30s);
                         release(io_release);

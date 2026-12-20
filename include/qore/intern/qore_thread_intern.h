@@ -3838,6 +3838,20 @@ private:
 */
 DLLLOCAL bool qore_program_is_sandboxed(const QoreProgram* pgm);
 
+//! Refuses a change of a Program that no sandbox governs through the debugging API (ProgramControl, Breakpoint,
+//! DebugProgram) to code that a sandbox governs or that may not read external information (qore#6948)
+/** The objects of the debugging API are not the Program object that a process-wide registration may have accepted,
+    so the registered-object check of that object cannot run for them: the change is refused to such code whatever
+    the Program's registration.  Fails closed.
+
+    @param p the Program changed; nullptr for none (nothing is checked)
+    @param what the change, phrased for a Program (ex: \c "assign a breakpoint to")
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the change is refused
+
+    @return 0 if the change is allowed, -1 if an exception was raised
+*/
+DLLLOCAL int qore_program_control_check_change(const QoreProgram* p, const char* what, ExceptionSink* xsink);
+
 //! Returns a new context of the sandbox that governs the code of a Program, or nullptr if no manager governs it
 /** The context records the sandbox that governs the Program's code whoever calls it (its own manager combined with
     the sandbox of the code that created it, see qore_program_private::getSandboxManagerRef()), as the provenance of
@@ -4062,6 +4076,10 @@ DLLLOCAL int qore_sandbox_manager_check_change(const QoreSandboxManager* sm, con
     Fails closed: true if the governing sandbox cannot be resolved for lack of memory.
 */
 DLLLOCAL bool qore_caller_is_sandboxed(qore_program_id_t* pgm_id = nullptr);
+//! Returns true if the calling code may change a process-wide registry: the decision of
+//! qore_check_process_wide_registration() without the exception (code that is sandboxed, acts for sandboxed code, or
+//! may not read external information, PO_NO_EXTERNAL_INFO, may not; qore#6948); fails closed
+DLLLOCAL bool qore_process_wide_registration_allowed();
 
 class QoreFunction;
 

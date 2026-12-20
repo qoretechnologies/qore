@@ -1,0 +1,222 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires Logger
+%requires DataProvider
+%requires ConnectionProvider
+%requires ProviderIndexUtil
+%requires SqlUtil
+
+%exec-class SandboxHostRegistryMarksTest
+
+#! an object of a host class with a public member
+class HostHolder6948m {
+    public {
+        auto v;
+    }
+}
+
+#! a logger of the host with a public member
+class HostLogger6948m inherits Logger {
+    public {
+        auto v;
+    }
+}
+
+#! the object that the host lends the tenant
+our object lent;
+
+#! returns the object that the host lends the tenant
+object sub host_lent() {
+    return lent;
+}
+
+#! The process-wide registries of the qlib modules mark what code that no sandbox governs registers in them (qore#6948)
+/** The host (this Program, which no sandbox governs) registers code that captures an object of its own, or the
+    object itself; it then lends the object to a tenant (a Program that a trusted sandbox governs), which tries to give
+    it code of its own, which the registry would run.  Each write was accepted before the fix: the registries checked
+    what the host registered without marking it.
+*/
+class SandboxHostRegistryMarksTest inherits QUnit::Test {
+    private {
+        #! the tenant
+        Program pgm;
+
+        const TenantCode = "
+code sub tenant_code() { return string sub () { return 'tenant'; }; }
+code sub tenant_lookup() { return *hash<auto> sub (string scheme) {}; }
+
+string sub write_code() {
+    try {
+        object o = host_lent();
+        o.v = tenant_code();
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+bool sub registration_allowed(auto v) {
+    return SandboxManager::isProcessWideRegistrationAllowedFor(v);
+}
+
+string sub write_data() {
+    try {
+        object o = host_lent();
+        o.v = 'data';
+        return 'written';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxHostRegistryMarksTest", "1.0", \ARGV) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        pgm = new Program(PO_NEW_STYLE);
+        pgm.setSandboxManager(sm);
+        pgm.importFunction("host_lent");
+        pgm.parse(TenantCode, "tenant-6948m");
+
+        addTestCase("a static initializer of the catalog", \staticInitializerTest());
+        addTestCase("a table resolver of SqlUtil", \tableResolverTest());
+        addTestCase("a pending connection scheme", \pendingSchemeTest());
+        addTestCase("the scheme lookup callback of the action catalog", \schemeLookupTest());
+        addTestCase("a catalog change listener", \catalogListenerTest());
+        addTestCase("the logger of the provider index", \indexLoggerTest());
+        addTestCase("a scheme that a scheme loader returns", \schemeLoaderTest());
+        addTestCase("a host value that runs the code of a sandboxed Program", \sandboxedCodeTest());
+        addTestCase("a host value that holds a datasource creator proof", \creatorProofTest());
+        set_return_value(main());
+    }
+
+    #! the holder that \a reg registered is marked, and the tenant cannot give it code, only data
+    private checkLent(object h, string what) {
+        assertTrue(SandboxManager::isRegisteredObject(h), what + ": marked");
+        lent = h;
+        on_exit remove lent;
+        assertEq("SANDBOX-REGISTRATION-ERROR", pgm.callFunction("write_code"), what + ": code refused");
+        assertEq("written", pgm.callFunction("write_data"), what + ": data accepted");
+    }
+
+    staticInitializerTest() {
+        HostHolder6948m h();
+        DataProvider::registerStaticInitializer(sub () { remove h.v; });
+        checkLent(h, "static initializer");
+        # the initializer runs, and still designates the host's holder
+        DataProvider::checkStaticInit();
+        assertNothing(h.v);
+    }
+
+    tableResolverTest() {
+        *code old = sqlutil_get_table_resolver();
+        on_exit sqlutil_register_table_resolver(old);
+        HostHolder6948m h();
+        sqlutil_register_table_resolver(*AbstractTable sub (AbstractDatasource ds, string name) {
+            remove h.v;
+            return;
+        });
+        checkLent(h, "table resolver");
+    }
+
+    pendingSchemeTest() {
+        HostHolder6948m h();
+        ConnectionSchemeCache::registerPendingScheme(sprintf("q6948m%d", getpid()), sub () { remove h.v; });
+        checkLent(h, "pending scheme");
+    }
+
+    schemeLookupTest() {
+        HostHolder6948m h();
+        on_exit DataProviderActionCatalog::clearSchemeLookupCallback();
+        DataProviderActionCatalog::setSchemeLookupCallback(*hash<auto> sub (string scheme) { remove h.v; });
+        checkLent(h, "scheme lookup callback");
+    }
+
+    catalogListenerTest() {
+        HostHolder6948m h();
+        ListenerHost6948m l(h);
+        int id = DataProviderActionCatalog::addCatalogChangeListener(l);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        assertTrue(SandboxManager::isRegisteredObject(l), "listener: marked");
+        checkLent(h, "listener");
+    }
+
+    indexLoggerTest() {
+        *LoggerInterface old = ProviderIndexUtil::getGlobalLogger();
+        on_exit ProviderIndexUtil::setGlobalLogger(old);
+        HostLogger6948m logger("q6948m");
+        ProviderIndexUtil::setGlobalLogger(logger);
+        checkLent(logger, "logger");
+    }
+
+    schemeLoaderTest() {
+        HostHolder6948m h();
+        string scheme = sprintf("q6948ml%d", getpid());
+        *hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeImpl(scheme, False,
+            *hash<ConnectionSchemeInfo> sub (string s) {
+                return <ConnectionSchemeInfo>{
+                    "display_name": s,
+                    "short_desc": s,
+                    "desc": s,
+                    "schemes": {s: True},
+                    "base_scheme_map": {s: s},
+                    "cls": Class::forName("ConnectionProvider::HttpConnection"),
+                    "metadata": {"h": h},
+                };
+            });
+        assertEq(scheme, info.display_name);
+        checkLent(h, "scheme loader");
+    }
+
+    #! code of a sandboxed Program in a value of the host is refused, as in a value of a governed caller
+    sandboxedCodeTest() {
+        code tc = pgm.callFunction("tenant_code");
+        *code old = sqlutil_get_table_resolver();
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \sqlutil_register_table_resolver(), tc);
+        assertEq(old, sqlutil_get_table_resolver());
+        assertThrows("DATA-PROVIDER-CALLBACK-ERROR", \DataProviderActionCatalog::setSchemeLookupCallback(),
+            pgm.callFunction("tenant_lookup"));
+        assertFalse(DataProviderActionCatalog::hasSchemeLookupCallback());
+    }
+
+    #! a datasource lookup of the host that captures its own DatasourceCreatorProof is registered and marked; code
+    #! that a sandbox governs is refused a proof, a capability of the code that created it
+    creatorProofTest() {
+        DatasourceCreatorProof proof();
+        HostHolder6948m h();
+        code lookup = AbstractDatasource sub (string name) {
+            remove h.v;
+            return proof.newDatasource("sqlite3:x@" + name);
+        };
+        assertTrue(SandboxManager::isProcessWideRegistrationAllowedFor(lookup), "the host's lookup is allowed");
+        SandboxManager::checkProcessWideRegistrationOf("register a datasource lookup", lookup);
+        assertTrue(SandboxManager::isRegisteredObject(proof), "the proof is marked");
+        checkLent(h, "datasource lookup");
+        assertFalse(pgm.callFunction("registration_allowed", proof), "governed: the proof is refused");
+    }
+}
+
+#! a catalog change listener of the host that designates a holder of the host
+class ListenerHost6948m inherits DataProviderCatalogChangeListener {
+    public {
+        HostHolder6948m h;
+    }
+
+    constructor(HostHolder6948m h) {
+        self.h = h;
+    }
+
+    catalogChanged(int revision) {
+    }
+}

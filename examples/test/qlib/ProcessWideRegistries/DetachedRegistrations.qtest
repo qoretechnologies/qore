@@ -537,6 +537,9 @@ string sub controller_tenant_file(string path) {
         SandboxManager sm = manager(True);
         Program p = tenant(sm);
         assertEq("\"registered\"", p.callFunction("location_detached", scheme));
+        # the handler is marked as registered: a later change of it by the sandbox that created it is checked
+        # (qore#6948)
+        assertTrue(SandboxManager::isRegisteredObject(FileLocationHandler::getHandler(scheme)));
         # the handler reads without the sandbox's interrupts for its later users
         sm.requestInterrupt();
         assertEq("text:loc", FileLocationHandler::getTextFileFromLocation(scheme + "://loc"));
@@ -595,6 +598,9 @@ string sub controller_tenant_file(string path) {
             *LoggerInterfaceBase l = Qore::AsyncIoController::getLogger();
             assertFalse(l == sentinel, func + ": the controller's logger");
             assertEq("Logger", l.className(), func);
+            # the logger that the controller takes is marked as registered: a later change of it by the sandbox that
+            # created it is checked (qore#6948)
+            assertTrue(SandboxManager::isRegisteredObject(l), func + ": the logger is marked");
             Qore::AsyncIoController::setLogger(sentinel);
         };
         taken("controller_logger", True);

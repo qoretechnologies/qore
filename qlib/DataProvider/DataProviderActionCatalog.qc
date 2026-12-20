@@ -2525,7 +2525,11 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     static int addCatalogChangeListener(DataProviderCatalogChangeListener listener) [dom=PROCESS_CONTROL] {
         # a listener runs on the threads that change the catalog, of other tenants and of trusted code; decided as
         # for every process-wide registry (see Qore::SandboxManager::checkProcessWideRegistrationOf(); qore#7745)
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(listener)) {
+        # a listener of code that is not restricted, governed or not, is checked and marked (qore#6948)
+        if (DataProviderSandboxState::marksSharedValue(listener)) {
+            DataProviderSandboxState::markSharedValue("DATA-PROVIDER-LISTENER-ERROR", "add a catalog change listener",
+                listener);
+        } else if (!SandboxManager::isProcessWideRegistrationAllowedFor(listener)) {
             throw "DATA-PROVIDER-LISTENER-ERROR", "code that is restricted or acts for restricted code cannot add a "
                 "catalog change listener, nor code that a sandbox governs one that records the provenance of a "
                 "sandbox: it would run on the threads of other code that changes the catalog";
@@ -4014,9 +4018,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
-        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
-        would run on the threads of other tenants and of trusted code
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or @p builder records
+        the provenance of a sandbox, runs code of a sandboxed %Program or cannot be checked (see
+        @ref dataprovider_lazy_actions): the callback would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
@@ -4104,9 +4108,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the callback was successfully set (first call) or if the same callback
         is being re-registered; @ref False if a different callback is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
-        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
-        would run on the threads of other tenants and of trusted code
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or @p callback records
+        the provenance of a sandbox, runs code of a sandboxed %Program or cannot be checked (see
+        @ref dataprovider_lazy_actions): the callback would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
@@ -4162,6 +4166,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @param value the callback set; @ref nothing for a removal
     */
     private:internal static checkProcessWideCallback(string what, auto value) {
+        # the callback of code that is not restricted is checked and marked: code that a sandbox governs that the host
+        # lends an object of it cannot change it unchecked (qore#6948)
+        if (DataProviderSandboxState::marksSharedValue(value)) {
+            DataProviderSandboxState::markSharedValue("DATA-PROVIDER-CALLBACK-ERROR", what, value);
+            return;
+        }
         if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
             throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
                 "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "

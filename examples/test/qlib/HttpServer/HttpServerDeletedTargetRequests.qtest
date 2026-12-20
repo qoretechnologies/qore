@@ -880,9 +880,11 @@ class HttpServerDeletedTargetRequestsTest inherits QUnit::Test {
         # the hook only exists in a debug build of the library, so it's called dynamically; the lingering close is
         # checked only there
         if (Option::HAVE_LIBRARY_DEBUGGING) {
+            string io_hash = io.uniqueHash();
+            # the hook is a process-wide registration: it captures the identity of the controller, not it (qore#6948)
             call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetLingeringCloseHook",
                 sub (HttpAsyncSocketIoController c, string uh) {
-                    if (c == io) {
+                    if (c.uniqueHash() == io_hash) {
                         lingering_closed.push(uh);
                     }
                 });

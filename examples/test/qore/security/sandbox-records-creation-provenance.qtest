@@ -84,7 +84,9 @@ class SandboxRecordsCreationProvenanceTest inherits QUnit::Test {
         assertEq(!direct.records, direct.allowed, "created directly");
         hash<auto> detached = tenant.callFunction("check_registration_detached");
         assertFalse(detached.records);
-        assertEq(!detached.records, detached.allowed, "created in callDetached()");
+        # the check marks nothing, so it refuses an object that the code of a sandbox created, also in callDetached()
+        # (checkProcessWideRegistrationOf() accepts and marks it for code that no sandbox governs; qore#6948)
+        assertFalse(detached.allowed, "created in callDetached()");
     }
 
     #! Returns a manager that governs trusted code: it allows uncontrolled APIs

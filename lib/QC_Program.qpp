@@ -1861,7 +1861,7 @@ const WARN_NONEXHAUSTIVE_SWITCH = QP_WARN_NONEXHAUSTIVE_SWITCH;
     data that other code could set chooses (an environment variable, a path in a registry), as the module would be
     loaded with no restrictions of that code.
  */
-qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
+qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC; values_visitor=qore_program_check_values];
 
 //! Creates the program object and optionally sets program capabilities (@ref parse_options "parse options")
 /** Note that if @ref PO_NO_CHILD_PO_RESTRICTIONS is not set in the parent Program when the new Program object is
@@ -2133,6 +2133,11 @@ while (wh) {
  */
 *hash<ExceptionInfo> Program::parse(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredAttach ra(self, "parse code into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
     if (program_check_parse_caller(p, "parse code", xsink)) {
         return QoreValue();
@@ -2209,6 +2214,11 @@ pgm.parseCommit();
  */
 *hash<ExceptionInfo> Program::parsePending(string code, string label, *softint warning_mask, *string source,
         *softint offset, softbool[doc] format_label = True) [dom=EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredAttach ra(self, "parse code into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // the checks of the calling code of every parse action (qore#6536, qore#7693, qore#9301)
     if (program_check_parse_caller(p, "parse code", xsink)) {
         return QoreValue();
@@ -2260,10 +2270,18 @@ pgm.parseCommit();
     @since
     - %Qore 0.9 parsing can only be executed once per %Program object
     - %Qore 3.0 the calling code is checked as for Program::parse()
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::parseCommit() {
     // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
     if (program_check_parse_caller(p, "commit code", xsink)) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "commit code into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     p->parseCommit(xsink);
@@ -2302,10 +2320,18 @@ while (exists wh) {
     @since
     - %Qore 0.9 parsing can only be executed once per %Program object
     - %Qore 3.0 the calling code is checked as for Program::parse()
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 *hash<ExceptionInfo> Program::parseCommit(int warning_mask) [flags=NAMED_ARGS] {
     // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
     if (program_check_parse_caller(p, "commit code", xsink)) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "commit code into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     ExceptionSink wsink;
@@ -2436,10 +2462,17 @@ pgm.parseCommit();
 
     @since %Qore 3.0 This method has been un-deprecated and now provides atomic rollback preserving
     committed state when used with @ref PO_ALLOW_REPARSE; the calling code is checked as for Program::parse()
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::parseRollback() {
     // the checks of the calling code of every parse action, as for Program::parse() (qore#9301)
     if (program_check_parse_caller(p, "roll back code", xsink)) {
+        return QoreValue();
+    }
+    // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
+    QoreRegisteredAttach ra(self, "roll back the pending code of", xsink, false);
+    if (ra.check()) {
         return QoreValue();
     }
     p->parseRollback(xsink);
@@ -2762,10 +2795,17 @@ try {
     wait would close a cycle of threads waiting for the parse locks of Programs (see @ref Qore::Program "Program")
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 int Program::skipPendingStatements() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
+    QoreRegisteredAttach ra(self, "skip the pending statements of", xsink, false);
+    if (ra.check()) {
         return QoreValue();
     }
     return qore_program_private::skipPendingStatements(*p, xsink);
@@ -2793,10 +2833,18 @@ pgm.importFunction("log");
     it in any case.  A call after the Program it is imported from has been deleted raises \c PROGRAM-ERROR
 
     @since %Qore 0.8.4 the function name can include a namespace path (ex \c "Namespace::func")
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importFunction(string function_name) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "import a function into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another function
@@ -2843,10 +2891,18 @@ pgm.importFunction("service_log", "log");
     @since
     - %Qore 0.8.4 the function name can include a namespace path (ex \c "Namespace::func")
     - %Qore 0.8.12 added the \a inject parameter
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importFunction(string function_name, string import_as, *softbool inject) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "import a function into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the names are looked up and created as C strings, which would be cut at a NUL character and name another
@@ -2888,10 +2944,18 @@ pgm.importGlobalVariable("var");
     target variable already exists, or the variable name contains a NUL character (since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR the global variablt name could not be converted to the
     @ref default_encoding "default character encoding"
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importGlobalVariable(string variable_name, bool readonly = False) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "import a global variable into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the name is looked up as a C string, which would be cut at a NUL character and name another variable
@@ -2923,11 +2987,19 @@ pgm.importGlobalVariable("var", "another_var");
     target variable already exists
     @throw ENCODING-CONVERSION-ERROR the global variablt name could not be converted to the
     @ref default_encoding "default character encoding"
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importGlobalVariable(
         string variable_name, string import_as, bool readonly = False) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "import a global variable into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     TempEncodingHelper tmp(variable_name, QCS_DEFAULT, xsink);
@@ -2985,11 +3057,19 @@ pgm.importClass("MyNamespace::MyClass");
     - %Qore 0.8.12 added the \a import_as and \a inject parameters
     - %Qore 0.9.3 added the \a module_visibility parameter
     - %Qore 3.0 added the \a reexport parameter
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importClass(string class_name, *string import_as, *softbool inject,
         int module_visibility = CSP_UNCHANGED, bool reexport = False) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "import a class into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the names are looked up and created as C strings, which would be cut at a NUL character and name another class
@@ -3046,10 +3126,18 @@ pgm.importHashDecl("MyNamespace::MyHash");
     @since
     - %Qore 0.8.13
     - %Qore 3.0 added the \a reexport parameter
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing Program::importHashDecl(string hashdecl_name, *string import_as, bool reexport = False) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // a Program that a process-wide registration accepted gets no code or storage of code that a sandbox governs, by
+    // name either (qore#6948)
+    QoreRegisteredAttach ra(self, "import a hashdecl into", xsink);
+    if (ra.check()) {
         return QoreValue();
     }
     // the names are looked up and created as C strings, which would be cut at a NUL character and name another
@@ -3220,11 +3308,17 @@ pgm.setParseOptions(opts);
     parser resolved; see @ref function_domains
 */
 nothing Program::setParseOptions(ParseOptions[QoreParseOptionsData] parse_options) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the parse options of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
     p->setParseOptions(parse_options->get(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Applies the parse options that the interpreter gives a source file by its name
@@ -3579,11 +3673,17 @@ pgm.setTimeZone(tz);
     @see TimeZone::set()
  */
 nothing Program::setTimeZone(TimeZone[TimeZoneData] zone) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the time zone of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
    p->setTZ(zone->get());
+    rs.recheck(args, xsink);
 }
 
 //! Returns the default local time zone for the object
@@ -4125,6 +4225,11 @@ pgm.define("PRODUCTION", True);
     @throw PROGRAM-ERROR the define name contains a NUL character (since %Qore 3.0)
  */
 nothing Program::define(string parse_define, auto value) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "define a parse define in", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4136,6 +4241,7 @@ nothing Program::define(string parse_define, auto value) [flags=NAMED_ARGS] {
    TempEncodingHelper t(parse_define, QCS_DEFAULT, xsink);
    if (t)
       qore_program_private::runTimeDefine(p, t->c_str(), value.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! Unsets a @ref conditional_parsing "parse define" for the current Program
@@ -4316,8 +4422,16 @@ pgm.loadModule("mysql");
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the module's code would be compiled with this %Program's options (see
     @ref sandbox_lent_program_information)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 Program::loadModule(string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4367,9 +4481,17 @@ pgm.loadModule("mysql");
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the module's code would be compiled with this %Program's options (see
     @ref sandbox_lent_program_information)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 *hash<ExceptionInfo> Program::loadModuleWarn(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4432,6 +4554,11 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 */
 Program::loadUserModuleWithProgram(string module_name, Qore::Program[QoreProgram] program,
         int warning_mask = WARN_MODULES) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4498,6 +4625,11 @@ pgm.loadUserModuleWithProgram("MyModule", p);
 *hash<ExceptionInfo> Program::loadUserModuleWithProgramWarn(string module_name,
         Qore::Program[QoreProgram] program, int warning_mask = WARN_MODULES)
         [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4561,9 +4693,17 @@ pgm.loadUserModuleWithProgram("MyModule", p);
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the module's code would be compiled with this %Program's options (see
     @ref sandbox_lent_program_information)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 Program::loadApplyToUserModule(string module_name, *softbool reinject,
         int warning_mask = WARN_MODULES, bool reexport = False) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4631,9 +4771,17 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the module's code would be compiled with this %Program's options (see
     @ref sandbox_lent_program_information)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 *hash<ExceptionInfo> Program::loadApplyToUserModuleWarn(string module_name, *softbool reinject,
         int warning_mask = WARN_MODULES, bool reexport = False) [dom=MODULES,INJECTION; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4699,9 +4847,17 @@ Program::loadApplyToUserModule(string module_name, *softbool reinject,
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the module's code would be compiled with this %Program's options (see
     @ref sandbox_lent_program_information)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 Program::loadApplyToPrivateUserModule(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4764,9 +4920,17 @@ Program::loadApplyToPrivateUserModule(
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and this %Program is not, and is
     not the calling code's own: the module's code would be compiled with this %Program's options (see
     @ref sandbox_lent_program_information)
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 *hash<ExceptionInfo> Program::loadApplyToPrivateUserModuleWarn(
         string module_name, int warning_mask = WARN_MODULES) [dom=MODULES; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "load a module in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4827,8 +4991,16 @@ pgm.importSystemClasses();
     @since
     - %Qore 0.8.12
     - %Qore 3.0 honours the lock of the parse options
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 Program::importSystemClasses() {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "import system classes into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4859,8 +5031,16 @@ pgm.importSystemHashDecls();
     @since
     - %Qore 0.8.13
     - %Qore 3.0 honours the lock of the parse options
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 Program::importSystemHashDecls() {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "import system hashdecls into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4891,8 +5071,16 @@ pgm.importSystemConstants();
     @since
     - %Qore 0.8.12
     - %Qore 3.0 honours the lock of the parse options
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 Program::importSystemConstants() {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "import system constants into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4924,8 +5112,16 @@ pgm.importSystemFunctions();
     - %Qore 3.0 refuses the import as @ref Qore::Program::disableParseOptions() "disableParseOptions()" refuses to
       lift the option: only a restriction that the lock keeps refuses it, not every lock, so an option that the
       Program has but that the lock does not keep may be lifted
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 Program::importSystemFunctions() {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "import system functions into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -4962,8 +5158,16 @@ pgm.importSystemApi();
     @since
     - %Qore 0.8.12
     - %Qore 3.0 honours the lock of the parse options and checks every option before it imports anything
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 Program::importSystemApi() {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "import the system API into", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5002,11 +5206,18 @@ pgm.setThreadInit(sub () { var = 123; });
     @since %Qore 0.8.13
 */
 bool Program::setThreadInit(*code callback) [dom=THREAD_CONTROL; flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the thread initialization code of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-    return qore_program_private::setThreadInit(*p, callback, xsink);
+    bool rv = qore_program_private::setThreadInit(*p, callback, xsink);
+    rs.recheck(args, xsink);
+    return rv;
 }
 
 //! Sets, replaces or clears the code that runs every time a thread enters and leaves this Program
@@ -5099,6 +5310,11 @@ pgm.setThreadEntryHandler(
 */
 bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
         [dom=THREAD_CONTROL,EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the thread entry handlers of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5110,7 +5326,9 @@ bool Program::setThreadEntryHandler(*code on_enter, *code on_exit)
             "Program it runs in");
         return QoreValue();
     }
-    return qore_program_private::setThreadEntryHandler(*p, on_enter, on_exit, xsink);
+    bool rv = qore_program_private::setThreadEntryHandler(*p, on_enter, on_exit, xsink);
+    rs.recheck(args, xsink);
+    return rv;
 }
 
 //! Subscribes a @ref Qore::Thread::Queue "Queue" to the lifecycle events of the background threads of this Program
@@ -5183,6 +5401,11 @@ pgm.unsubscribeThreadEvents(sub.id);
 */
 hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Queue[Queue] queue,
         *hash<ProgramThreadEventOptions> opts) [dom=THREAD_CONTROL,EMBEDDED_LOGIC; flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "subscribe to the thread events of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5205,7 +5428,9 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
         }
     }
     // the hub takes the reference, also on error
-    return qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
+    QoreValue rv = qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
+    rs.recheck(args, xsink);
+    return rv;
 }
 
 //! Directs standard output and error to a queue owned by the creator
@@ -5222,14 +5447,22 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
     @throw PROGRAM-OUTPUT-ERROR invalid owner, repeated assignment or bounded queue. Writes also raise this
     exception for invalid UTF-8, more than 65536 bytes per write, 256 pending queue entries or an unavailable
     queue. A refused write never reaches the process descriptors.
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+    governs gave a queue that no registration accepted (see @ref sandbox_registered_objects)
  */
 nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the output queue of", xsink)) {
+        return QoreValue();
+    }
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
     if (qore_program_private::get(*p)->setOutput(getProgram(), *queue, xsink)) {
         queue.release();
     }
+    rs.recheck(args, xsink);
 }
 
 //! Removes a subscription made with @ref Qore::Program::subscribeThreadEvents() "subscribeThreadEvents()"
@@ -5248,10 +5481,17 @@ pgm.unsubscribeThreadEvents(sub.id);
     @throw PROGRAM-THREAD-EVENT-ERROR the calling code runs in this Program
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 bool Program::unsubscribeThreadEvents(int id) [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // removing a queue that a Program that a process-wide registration accepted uses is a change of it (qore#6948)
+    QoreRegisteredAttach ra(self, "remove a thread event subscription from", xsink, false);
+    if (ra.check()) {
         return QoreValue();
     }
     if (getProgram() == p) {
@@ -5315,6 +5555,11 @@ pgm.setGlobalVarValue("a", 1);
     @since %Qore 0.8.13
  */
 nothing Program::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set a global variable of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5324,6 +5569,7 @@ nothing Program::setGlobalVarValue(string variable_name, auto value) [flags=NAME
         return QoreValue();
     }
    p->setGlobalVarValue(variable_name->c_str(), value.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! returns the variables of the %Program that have a value for each thread, with the current thread's values
@@ -5384,6 +5630,11 @@ pgm.setThreadVarValue("counter", 1);
     @since %Qore 3.0
  */
 nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGGER;flags=NAMED_ARGS] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set a thread-local variable of", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5397,6 +5648,7 @@ nothing Program::setThreadVarValue(string variable_name, auto value) [dom=DEBUGG
         return QoreValue();
     }
     qore_program_private::get(*p)->setThreadVarValue(variable_name->c_str(), value.refSelf(), xsink);
+    rs.recheck(args, xsink);
 }
 
 //! finds all variants of a function or class method and returns a list of the results
@@ -5593,8 +5845,16 @@ pgm.issueModuleCmd("jni", "define-class " + java_class_path_name + " " + byte_co
     can refuse the command with an exception of its own
 
     @since %Qore 0.9
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 nothing Program::issueModuleCmd(string module_name, string command) [dom=MODULES; flags=NAMED_ARGS] {
+    // a Program that a process-wide registration accepted gets no code loaded into it by code that a sandbox
+    // governs (qore#6948)
+    QoreRegisteredAttach ra(self, "issue a module command in", xsink);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -5838,6 +6098,8 @@ Program::issueModuleCmd("jni", "define-class " + java_class_path_name + " " + by
     can refuse the command with an exception of its own
 
     @since %Qore 2.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot attach code or storage to it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 static nothing Program::issueModuleCmd(string module_name, string command)
         [dom=MODULES; flags=NAMED_ARGS; dom_exempt=EMBEDDED_LOGIC: the current Program, no Program object] {
@@ -6003,11 +6265,17 @@ static nothing Program::setJitOptimizationLevel(softint level)
     @since %Qore 3.0
 */
 nothing Program::saveObject(object obj) {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "save an object in", xsink)) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
     qore_program_private::get(*p)->saveObject(const_cast<QoreObject*>(obj));
+    rs.recheck(args, xsink);
 }
 
 //! Removes an object from the %Program's object cache and dereferences it
@@ -6020,6 +6288,11 @@ nothing Program::saveObject(object obj) {
     @since %Qore 3.0
 */
 bool Program::clearObject(object obj) {
+    // a change of an object that a process-wide registration accepted is checked (qore#6948)
+    QoreRegisteredAttach ra(self, "clear a saved object of", xsink, false);
+    if (ra.check()) {
+        return QoreValue();
+    }
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
@@ -6049,10 +6322,17 @@ bool Program::clearObject(object obj) {
 /** @return the number of objects cleared from the cache
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 int Program::clearObjectCache() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
+    QoreRegisteredAttach ra(self, "clear the object cache of", xsink, false);
+    if (ra.check()) {
         return QoreValue();
     }
     return qore_program_private::get(*p)->clearSavedObjects(xsink);
@@ -6064,10 +6344,17 @@ int Program::clearObjectCache() {
     @return the number of objects cleared from the cache
 
     @since %Qore 3.0
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+        governs cannot remove code, objects or queues from it (since %Qore 3.0; see @ref sandbox_registered_objects)
 */
 int Program::clearObjectCache(date cutoff) {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
+    QoreRegisteredAttach ra(self, "clear the object cache of", xsink, false);
+    if (ra.check()) {
         return QoreValue();
     }
     // the stored timestamps are UTC epochs (q_epoch()); compare against the cutoff's UTC epoch

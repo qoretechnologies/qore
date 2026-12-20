@@ -325,6 +325,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()"
       calls the new \c checkUpdateOptionsCaller() before it changes the callback, which a class whose callback
       persists those options overrides to refuse code that was lent the object
+    - a connection scheme that a scheme loader returns is checked and marked as registered when it is cached, so that
+      sandboxed code cannot change it unchecked (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section connectionprovider_3_8 ConnectionProvider 3.8
     - security fix: a callback of restricted or sandboxed code given to

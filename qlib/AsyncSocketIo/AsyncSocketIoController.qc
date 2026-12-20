@@ -156,8 +156,10 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @since AsyncSocketIo 3.0
     */
     static *string trySetControllerLogger(LoggerInterface logger) [dom=PROCESS_CONTROL] {
-        # decided without an exception for code that may not register the logger (qore#7745)
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
+        # decided without an exception for code that may not register the logger (qore#7745); checked and marked as
+        # registered: a logger that trusted sandboxed code created in Qore::SandboxManager::callDetached() is set if it
+        # holds nothing that a sandbox governs (qore#6948)
+        if (!SandboxManager::markProcessWideRegistrationOf("set the logger of the async I/O controller", logger)) {
             return "the calling code may not register it process-wide";
         }
         # the setter decides whether the logger can be published: no separate check, which another thread could make
