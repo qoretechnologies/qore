@@ -32,13 +32,13 @@
 %strict-args
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires(reexport) Util
 
 module KatanaRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "Katana MRP REST API client module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "http://qoretechnologies.com";
@@ -94,6 +94,10 @@ printf("Tax rates: %N\n", result.body);
     @endcode
 
     @section katanarestclientrelnotes Release Notes
+
+    @subsection katanarestclientv1_1 KatanaRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection katanarestclientv1_0 KatanaRestClient v1.0
     - initial release
@@ -392,12 +396,12 @@ public class KatanaRestConnection inherits RestClient::RestConnection {
         @return a @ref KatanaRestClient object
     */
     private KatanaRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KatanaRestClient(getConnectionOptions(rtopts), !connect);
+        return new KatanaRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KatanaRestClientIo(getConnectionOptions(rtopts));
+        return new KatanaRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

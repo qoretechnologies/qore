@@ -2276,9 +2276,9 @@ void QoreAbstractModule::setChildModules(const std::vector<std::string>& specs) 
 }
 
 QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     // the paths of the module are external information
     if (with_filename) {
@@ -2294,26 +2294,26 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
     if (!license.empty())
         ph->setKeyValueIntern("license", new QoreStringNode(license));
     if (!rmod.empty()) {
-        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
         for (name_vec_t::const_iterator i = rmod.begin(), e = rmod.end(); i != e; ++i)
             l->push(new QoreStringNode(*i), nullptr);
-        ph->setKeyValueIntern("reexported-modules", l);
+        ph->setKeyValueIntern("reexported-modules", l.release());
     }
     if (!reqmod.empty()) {
         // the direct requirements of the module (#7796)
-        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
         for (const std::string& r : reqmod) {
             l->push(new QoreStringNode(r), nullptr);
         }
-        ph->setKeyValueIntern("required-modules", l);
+        ph->setKeyValueIntern("required-modules", l.release());
     }
     if (!children.empty()) {
         // child modules declared with %try-child-module, keyed by feature name in declaration order
-        QoreHashNode* ch = new QoreHashNode(autoTypeInfo);
-        qore_hash_private* pch = qore_hash_private::get(*ch);
+        ReferenceHolder<QoreHashNode> ch(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_hash_private* pch = qore_hash_private::get(**ch);
         for (const ChildModuleInfo& c : children) {
-            QoreHashNode* ci = new QoreHashNode(autoTypeInfo);
-            qore_hash_private* pci = qore_hash_private::get(*ci);
+            ReferenceHolder<QoreHashNode> ci(new QoreHashNode(autoTypeInfo), nullptr);
+            qore_hash_private* pci = qore_hash_private::get(**ci);
             pci->setKeyValueIntern("spec", new QoreStringNode(c.spec));
             pci->setKeyValueIntern("status", new QoreStringNode(qore_child_module_status_string(c.status)));
             if (!c.err.empty()) {
@@ -2326,16 +2326,16 @@ QoreHashNode* QoreAbstractModule::getHashIntern(bool with_filename) const {
                     : std::string("the child module failed to load; the description of the error names files of the "
                         "host, which code restricted from external information is not given")));
             }
-            pch->setKeyValueIntern(c.name.c_str(), ci);
+            pch->setKeyValueIntern(c.name.c_str(), ci.release());
         }
-        ph->setKeyValueIntern("child-modules", ch);
+        ph->setKeyValueIntern("child-modules", ch.release());
     }
     ph->setKeyValueIntern("injected", injected);
     ph->setKeyValueIntern("reinjected", reinjected);
     // whether the module is library code (qore#7860)
     ph->setKeyValueIntern("library", trusted);
 
-    return h;
+    return h.release();
 }
 
 void QoreAbstractModule::reexport(ExceptionSink& xsink, QoreProgram* pgm) const {
@@ -3024,9 +3024,9 @@ void QoreBuiltinModule::addToProgramImpl(QoreProgram* tpgm, ExceptionSink& xsink
 }
 
 QoreHashNode* QoreBuiltinModule::getHash(bool with_filename) const {
-    QoreHashNode* h = getHashIntern(with_filename);
+    ReferenceHolder<QoreHashNode> h(getHashIntern(with_filename), nullptr);
 
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     ph->setKeyValueIntern("user", false);
     ph->setKeyValueIntern("api_major", api_major);
@@ -3038,7 +3038,7 @@ QoreHashNode* QoreBuiltinModule::getHash(bool with_filename) const {
         ph->setKeyValueIntern("info", info->hashRefSelf());
     }
 
-    return h;
+    return h.release();
 }
 
 namespace {
@@ -4464,20 +4464,25 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
     bool has_po_mask = false;
     get_module_load_fail_thread_modifiers(ctx_pgm, dep_restrictions, relief_dom, has_po_mask);
 
-    bool cacheable = !had_exc && !has_po_mask && !src && !mpgm && !mod_desc_func
+    // A load with no target or path Program (ctx_pgm is null) is not cached: its search (the module path lists,
+    // including the QoreModulePathScope entries registered for no Program, the tenant and staleness checks, the
+    // Program passed to the loaders) uses ctx_pgm itself, while the loaders inherit options, reexports and module
+    // paths from getProgram().  No key describes both: one built from getProgram() is also the key of a load whose
+    // path Program is getProgram(), which searches other directories (qore#8988 fu9)
+    bool cacheable = !had_exc && !has_po_mask && !src && !mpgm && !mod_desc_func && ctx_pgm
         && !(load_opt & (QMLO_INJECT | QMLO_REINJECT))
         && (strchrs(name, "./\\") || strcmp(name, "qore") != 0);
 
     auto build_fail_key = [&]() -> ModuleLoadFailKey {
         ModuleLoadFailKey fail_key;
         fail_key.spec = name;
-        // Match loadUserModuleFromPath() and the raw-path loader (cacheable implies !mpgm): when both pgm and
-        // path_pgm are null (e.g. findAvailableOptionalModule, attachChildModules, AOT dependency loads), the
-        // loaders inherit reexport imports, parse options, and module paths from getProgram() (qore#8988 fu8)
-        QoreProgram* eff_pgm = ctx_pgm ? ctx_pgm : getProgram();
+        // every field that describes the Program, and the relief of the AOT dependency load (relief_dom, from
+        // get_module_load_fail_thread_modifiers() with ctx_pgm), is that of ctx_pgm, which the search and the loaders
+        // use; cacheable implies ctx_pgm (qore#8988 fu9)
+        assert(ctx_pgm);
         if (strchrs(name, "./\\") && !q_absolute_path(name)) {
-            if (eff_pgm) {
-                const char* sd = qore_program_ops(eff_pgm).parseGetScriptDir();
+            if (ctx_pgm) {
+                const char* sd = qore_program_ops(ctx_pgm).parseGetScriptDir();
                 if (sd) {
                     fail_key.script_dir = sd;
                 }
@@ -4490,8 +4495,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.dep_restrictions = dep_restrictions;
         fail_key.aot_relief_dom = relief_dom;
         fail_key.has_target_pgm = (pgm != nullptr);
-        if (eff_pgm) {
-            QoreParseOptions cpo = eff_pgm->getParseOptions();
+        if (ctx_pgm) {
+            QoreParseOptions cpo = ctx_pgm->getParseOptions();
             fail_key.po_restrictions = get_inherited_module_parse_options(cpo,
                 PO_REQUIRE_TYPES | PO_NO_GLOBAL_VARS | PO_ENABLE_DEBUG)
                 | (cpo & (PO_NO_MODULES | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO));
@@ -4500,10 +4505,10 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             if ((cpo & PO_ENABLE_DEBUG) && !(cpo & PO_NO_PROCESS_CONTROL)) {
                 fail_key.po_restrictions |= PO_ENABLE_DEBUG;
             }
-            fail_key.target_sandboxed = qore_program_private::isSandboxed(eff_pgm);
+            fail_key.target_sandboxed = qore_program_private::isSandboxed(ctx_pgm);
             QoreSandboxManager* own_sm = nullptr;
             QoreSandboxManager* creator_sm = nullptr;
-            qore_program_private::get(*eff_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
+            qore_program_private::get(*ctx_pgm)->getSandboxManagerRefs(own_sm, creator_sm);
             fail_key.own_sm_id = qore_sandbox_manager_ops::getIdImpl(own_sm);
             fail_key.creator_sm_id = qore_sandbox_manager_ops::getIdImpl(creator_sm);
             if (own_sm) {
@@ -4512,14 +4517,14 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             if (creator_sm) {
                 creator_sm->deref();
             }
-            qore_program_private::getEffectiveModulePathLists(eff_pgm, fail_key.prepended_paths,
+            qore_program_private::getEffectiveModulePathLists(ctx_pgm, fail_key.prepended_paths,
                 fail_key.appended_paths);
-            qore_program_private::getReexportImportSignature(eff_pgm, fail_key.reexport_imports);
+            qore_program_private::getReexportImportSignature(ctx_pgm, fail_key.reexport_imports);
             qore_exec_mode_t em = QEM_AST;
-            if (qore_program_private::get(*eff_pgm)->getInheritableExecMode(em)) {
+            if (qore_program_private::get(*ctx_pgm)->getInheritableExecMode(em)) {
                 fail_key.target_exec_mode = static_cast<int>(em);
             }
-            fail_key.target_library_module = qore_program_private::get(*eff_pgm)->library_module;
+            fail_key.target_library_module = qore_program_private::get(*ctx_pgm)->library_module;
         }
         // Key by the calling code's sandbox identity as well as the target Program's (qore#8988 fu1 B1)
         qore_program_id_t caller_sb_pgm_id = 0;
@@ -4549,7 +4554,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.caller_may_load_native = qore_caller_may_load_native_code();
         fail_key.load_opt = load_opt;
         fail_key.warning_mask = warning_mask;
-        fail_key.msg_restricted = qore_caller_no_external_info(eff_pgm);
+        fail_key.msg_restricted = qore_caller_no_external_info(ctx_pgm);
         return fail_key;
     };
 
@@ -10808,14 +10813,14 @@ QoreHashNode* QoreModuleManager::getModuleHash() {
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
-    QoreHashNode* h = new QoreHashNode(hashTypeInfo);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashTypeInfo), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
         if (!i->second->isPrivate())
             ph->setKeyValueIntern(i->second->getName(), i->second->getHash(with_filename));
     }
-    return h;
+    return h.release();
 }
 
 QoreListNode* ModuleManager::getModuleList() {
@@ -10826,13 +10831,13 @@ QoreListNode* QoreModuleManager::getModuleList() {
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
-    QoreListNode* l = new QoreListNode(hashTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(hashTypeInfo), nullptr);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
         if (!i->second->isPrivate())
             l->push(i->second->getHash(with_filename), nullptr);
     }
-    return l;
+    return l.release();
 }
 
 char version_list_t::set(const char* v) {

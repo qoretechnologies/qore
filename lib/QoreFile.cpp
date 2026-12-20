@@ -1527,7 +1527,10 @@ static int qore_open_access_mode(int flags) {
         access_mode = QSEC_READ;
     } else if ((flags & QORE_OPEN_ACCESS_MODE) == O_WRONLY) {
         access_mode = QSEC_WRITE;
-    } else if ((flags & QORE_OPEN_ACCESS_MODE) == O_RDWR) {
+    } else {
+        // O_RDWR; also the access mode 3 (O_WRONLY|O_RDWR), which is not one that open(2) is given by the library
+        // under a policy (openFdIntern() refuses it), but that must never be classified as needing less access than
+        // it gets (qore#8865)
         access_mode = QSEC_READ | QSEC_WRITE;
     }
     // O_TRUNC changes the file also with O_RDONLY
@@ -2453,9 +2456,21 @@ int qore_qf_private::openFd(const char* fn, int flags, int mode, ExceptionSink* 
 int qore_qf_private::openFdIntern(const char* fn, int flags, int mode, ExceptionSink* xsink) {
     // the policy checked the name before the open; the file actually opened is checked after it
     QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
+    // the access mode 3 (O_WRONLY|O_RDWR) is not one of the three access modes: the descriptor that the system gives
+    // for it has neither read nor write access, which the policy cannot classify, so a file is not opened with it
+    // under a policy, as qore_pinned_path_open() does not (qore#8865)
+    if (smh && (flags & QORE_OPEN_ACCESS_MODE) == QORE_OPEN_ACCESS_MODE) {
+        errno = EINVAL;
+        return -1;
+    }
     // a file is truncated only once it is known to be the one the policy allows: O_TRUNC is never given to the open
-    // under a policy, also with O_RDONLY, with which an open truncates the file on some systems (ex: Linux)
+    // under a policy, also with O_RDONLY, with which an open truncates the file on some systems (ex: Linux); the
+    // system ignores O_TRUNC with O_PATH, and so does a file opened under a policy
+#ifdef O_PATH
+    bool trunc = smh && (flags & O_TRUNC) && !(flags & O_PATH);
+#else
     bool trunc = smh && (flags & O_TRUNC);
+#endif
     int oflags = trunc ? (flags & ~O_TRUNC) : flags;
 #ifdef O_NOCTTY
     // under a policy, a file opened never becomes the controlling terminal of the process (qore#7498)

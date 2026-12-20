@@ -52,8 +52,9 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
 
     private:internal {
         # the ID of the Program whose code created the object (SandboxManager::getCallerProgramId()), or nothing if it
-        # is unknown, which getDatasource() needs to refuse the connection to restricted code that was only lent the
-        # object (qore#8977); it is never taken from serialized data: the code that deserializes an object owns it
+        # is unknown, which getDatasource() needs to refuse the connection to code restricted from database access that
+        # did not create the object; it is never taken from serialized data: the code that deserializes an object owns
+        # it
         transient *int ds_owner = SandboxManager::getCallerProgramId();
 
         # the ID of the Program whose code created the object, or nothing if it is unknown: it decides whether the
@@ -680,25 +681,18 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     }
 
     #! gets the underlying AbstractDatasource
-    /** Restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), and code of a
-        tenant, that did not create this object gets no connection from it unless its sandbox created the datasource
-        (see getCallerConnectionOwner() and @ref sqlutil_sandbox_connection_owner): the connection runs any SQL, so a
-        table, database or schema object on another datasource that the host lent it gives it no more than the
-        object's own methods, which the policy of the sandbox governs.  The same holds for code restricted from
-        external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), with or without a sandbox, and
-        for other code that a sandbox at the enforcement level of tenant isolation governs: the datasource holds the
-        host's credentials (see @ref sqlutil_sandbox_connection_host_secrets; since %SqlUtil 3.12.0, qore#9322).  The
-        code of the library that acts for its caller, and other trusted code, get it as before
+    /** The code that holds this object gets its connection, whether it created the object or the host lent it to it
+        (see @ref sqlutil_sandbox_connection_owner): lending an object of the library lends its connection.  Code that
+        is restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") gets the connection only of an
+        object that it created; the code of the library that acts for its caller gets it.  What the code does with the
+        connection is decided by its own policy: the functional domains of its %Program and the sandbox's policy of SQL
+        text (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), which the core
+        enforces on the connection
 
         @return the underlying datasource
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), did not create
-        this object or its datasource and is not library code (see
-        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()"); code that only
-        sandboxes at the enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern is refused only if it
-        is restricted from external information (\c PO_NO_EXTERNAL_INFO or \c PO_LOCKDOWN) or is the code of a
-        tenant, also one that a trusted build hides
+        @throw PERMISSION-DENIED the calling code is restricted from database access, did not create this object and is
+        not library code
 
         @since %SqlUtil 3.12.0 the restriction
     */
@@ -706,7 +700,6 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         # the decision reads the frame of this method: the check is not in a helper (qore#8977); the immediate caller
         # is read only for code that is restricted from database access, as the check needs it only then
         *int owner = sqlutil_connection_owner(ds_owner, ds);
-        SandboxManager::checkSecretAccess(owner, "datasource");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -715,15 +708,13 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     }
 
     #! Returns the owner of the object's connection for the calling code
-    /** The calling code owns the connection if its sandbox created the object's datasource, whoever created the
-        object; otherwise the object's owner does (see getDatasourceOwner() and @ref sqlutil_sandbox_connection_owner).
-        The library's methods that give the connection, or run SQL that the caller gives on it, decide with it
+    /** The calling code owns the connection unless it is restricted from database access; for such code, the object's
+        owner does (see getDatasourceOwner() and @ref sqlutil_sandbox_connection_owner).  The library's methods that
+        give the connection, or run SQL that the caller gives on it, decide the rule of database access with it
 
-        @return the ID of the Program of the calling code if its sandbox created the datasource (or it is trusted code
-        that may take the connection of an object that it does not own, see
-        @ref sqlutil_sandbox_connection_host_secrets) or the host lent it the datasource, and it is not restricted from
-        database access (see @ref SqlUtil::sqlutil_connection_owner()
-        "sqlutil_connection_owner()"), otherwise the ID of the owner's Program, or @ref nothing if it is unknown
+        @return the ID of the Program of the calling code if it is not restricted from database access (see
+        @ref SqlUtil::sqlutil_connection_owner() "sqlutil_connection_owner()"), otherwise the ID of the owner's
+        Program, or @ref nothing if it is unknown
 
         @since %SqlUtil 3.12.0
     */
@@ -733,8 +724,8 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
 
     #! Returns @ref True if the given datasource is this object's datasource
     /** It gives nothing that the caller does not have: the caller has the datasource that it compares.  Library code
-        that decides whether two objects use the same connection uses it instead of getDatasource(), which restricted
-        code that did not create the object may not call
+        that decides whether two objects use the same connection uses it instead of getDatasource(), which code
+        restricted from database access that did not create the object may not call
 
         @param other the datasource to compare with
 
@@ -754,7 +745,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         another object (a table of a database object, for example), the owner of that object.  The ID tells nothing
         more than which code the object belongs to; the library's objects that use the connection of an object that
         they are given (the mappers of @ref TableMapper, for example) take it as their own owner, so that they give
-        the connection to no other code than the object does
+        code restricted from database access the connection only as the object does
 
         @return the ID of the owner's Program (see
         @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"), or @ref nothing if it
@@ -770,28 +761,28 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     /** The library calls it before it runs SQL that its caller gives on this object's connection, or calls code of its
         caller with the connection, where the code of the library, not the caller, calls the methods that give the
         connection (as getDatasource() does when the caller calls it, the decision is about the code that the
-        library acts for, the first caller outside the modules): such code may use the connection if it owns this
-        object (see getDatasourceOwner()), if its sandbox created the connection, or if it may take the connection of
-        an object that it does not own (see @ref sqlutil_sandbox_connection_host_secrets): it is neither restricted
-        (also from database access or from external information) nor code of a tenant, and no sandbox at the
-        enforcement level of tenant isolation governs it (since %SqlUtil 3.12.0, qore#9322).  It tells the caller
-        nothing but whether it may use the connection
+        library acts for, the first caller outside the modules): such code may use the connection unless it is
+        restricted from database access (see sqlutil_caller_owns_connection()); code restricted from database access
+        may use it if it owns this object (see getDatasourceOwner()).  It tells the caller nothing but whether it may
+        use the connection
 
         @return @ref True if the calling code may use this object's connection itself
 
         @since %SqlUtil 3.12.0
     */
     final bool callerMayUseConnection() {
-        # the owner of this object or of its connection (qore#8977)
+        # the owner of this object or of its connection
         return sqlutil_caller_owns_object_connection(ds_owner, ds) || callerMayUseConnectionNotOwner();
     }
 
-    # returns True if code that does not own this object or its connection may use the connection: code with access of
-    # its own to the application's data (sqlutil_caller_lacks_host_data_access() is True for restricted code, code that
-    # may not access a database and the code of a tenant, code that mixes the code of several tenants included, see
-    # sqlutil_caller_is_tenant(); qore#8947) that may take the connection of an object that it does not own, as
-    # getDatasource() gives it (sqlutil_caller_may_take_unowned_connection(), the one rule for it: not code restricted
-    # from external information, nor code of a sandbox at the level of tenant isolation; qore#9322)
+    # returns True if code that does not own this object or its connection may use the connection, which decides only
+    # where the object has no datasource (sqlutil_caller_owns_connection() is True for every other caller that is not
+    # restricted from database access): code with access of its own to the application's data
+    # (sqlutil_caller_lacks_host_data_access() is True for restricted code, code that may not access a database and the
+    # code of a tenant, code that mixes the code of several tenants included, see sqlutil_caller_is_tenant();
+    # qore#8947) that may use the connection of an object that it does not own
+    # (sqlutil_caller_may_take_unowned_connection(): not code restricted from external information, nor code of a
+    # sandbox at the level of tenant isolation; qore#9322)
     private:internal bool callerMayUseConnectionNotOwner() {
         return !sqlutil_caller_lacks_host_data_access() && sqlutil_caller_may_take_unowned_connection();
     }
@@ -799,9 +790,9 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     #! Returns @ref True if the code that the library acts for may give SQL text to run on this object's connection
     /** Decides as @ref SqlUtil::sqlutil_caller_may_give_sql() "sqlutil_caller_may_give_sql()" does for this object's
         owner and connection (see @ref sqlutil_sandbox_sql_text): code of a tenant gives SQL text through an object
-        that it may use the connection of (one that it created, on a datasource that it was given, or one on a
-        connection that it owns), never through an object that it was only lent.  It tells the caller nothing but
-        whether it may give SQL text through this object
+        that it may use the connection of (any object on a known connection, whether it created it or the host lent it
+        to it, unless it is restricted from database access, in which case only one that it created).  It tells the
+        caller nothing but whether it may give SQL text through this object
 
         @return @ref True if the calling code may give SQL text to run on this object's connection
 
@@ -829,13 +820,12 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     #! Throws \c DB-SANDBOX-ERROR if the code that the library acts for may not give SQL text to run on this object's
     #! connection, and returns whether it may use the connection itself (for the library)
     /** Decides as checkCallerSql() and then callerMayUseConnection() do, with one test of the owner of the connection
-        for both, and none for code that may use the connection of an object that it does not own (the host's code):
-        the library calls it before it runs SQL text that its caller gives on this object's connection (a request of
-        @ref DbDataProvider::DbExecSqlDataProvider "DbExecSqlDataProvider", for example).  Code that no sandbox
-        governs passes checkCallerSql(), but uses the connection, as callerMayUseConnection() decides, only if it owns
-        this object or its connection or it is restricted neither from external information nor from database access
-        (since %SqlUtil 3.12.0, qore#9322).  It tells the caller nothing but whether it may give SQL text and use the
-        connection
+        for both, and none for code that may use the connection of an object that it does not own (the host's code): the
+        library calls it before it runs SQL text that its caller gives on this object's connection (a request of
+        @ref DbDataProvider::DbExecSqlDataProvider "DbExecSqlDataProvider", for example).  Code that no sandbox governs
+        passes checkCallerSql(), and uses the connection as callerMayUseConnection() decides: unless it is restricted
+        from database access, in which case only if it owns this object.  It tells the caller nothing but whether it may
+        give SQL text and use the connection
 
         @param what what the caller gives, for the error message
 
@@ -851,8 +841,7 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         if (!SandboxManager::isSandboxed()) {
             # code that no sandbox governs (qore#9135): checkCallerSql() passes; callerMayUseConnection() decides, by
             # the rule of code that does not own the object first, which passes for the host's code without the owner
-            # test; code restricted from external information or from database access uses only a connection that it
-            # owns (qore#9322)
+            # test; code restricted from database access uses only the connection of an object that it owns
             if (callerMayUseConnectionNotOwner()) {
                 return True;
             }
@@ -867,52 +856,19 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
         return owns || callerMayUseConnectionNotOwner();
     }
 
-    #! Gives this object, which the calling code owns, another owner (for the library)
-    /** An object gets the code that creates it as its owner.  An object that the library creates on the connection of
-        another object, which the calling code may only have been lent (a table of a database object, for example),
-        belongs to the owner of that object instead, so that its getDatasource() gives the connection to no other code
-        than that object's does (qore#8977): the library gives it that owner with this method.  The owner of an object
-        that the calling code does not own is not changed, so that the call can give other code only the connection
-        of an object that the calling code could give it itself; an application does not call it
-
-        A table whose description objects are shared with another table (see
-        @ref sqlutil_sandbox_object_changes) keeps its owner; a table that has description objects gets the new owner,
-        but shares none of them with another table afterwards (qore#8947)
-
-        @param owner the ID of the Program of the new owner (see getDatasourceOwner())
-
-        @return @ref True if the owner was changed, @ref False if the calling code does not own the object
-
-        @throw PERMISSION-DENIED the object is a table that shares description objects with another table (a table of
-        the same connection and owner in a table cache that recorded a foreign constraint between them, or a table and
-        its copy made while the table had an index or a foreign constraint, or a key that recorded a foreign
-        constraint of another table; see @ref sqlutil_sandbox_object_changes)
-
-        @since %SqlUtil 3.12.0
-    */
-    final bool setDatasourceOwner(*int owner) {
-        # an object whose owner is unknown is not given one by code whose Program is unknown as well
-        if (!exists ds_owner || ds_owner != SandboxManager::getCallerProgramId()) {
-            return False;
-        }
-        if (owner !== ds_owner) {
-            ownerChanging("setDatasourceOwner");
-        }
-        ds_owner = owner;
-        return True;
-    }
-
     # called before the owner of this object changes (qore#8947): AbstractTable refuses the change of a table that
     # shares description objects with another table, and shares none afterwards if it has description objects; other
     # objects have no description objects
     private ownerChanging(string meth) {
     }
 
-    # gives an object that the library created on this object's connection this object's owner (qore#8977): the
-    # library calls it on an object that it has just created on this object's connection, before the object is put in
-    # a table cache or reaches any other code.  A subclass can call it, also one that restricted code declared, so it
-    # changes only the owner of an object of this object's own connection: such a subclass is created on a connection
-    # that its code holds, and gives an object of that connection only an owner that it could give it itself
+    # gives an object that the library created on this object's connection this object's owner: the library calls it
+    # on an object that it has just created on this object's connection, before the object is put in a table cache or
+    # reaches any other code, so that code restricted from database access gets the connection of the new object only
+    # if it owns this object (sqlutil_check_database_restricted_access()).  A subclass can call it, also one that
+    # restricted code declared, so it changes only the owner of an object of this object's own connection: such a
+    # subclass is created on a connection that its code holds, and gives an object of that connection only an owner
+    # that it could give it itself
     final private passDatasourceOwner(AbstractSqlUtilBase obj) {
         if (obj.ds != ds) {
             throw "PERMISSION-DENIED", sprintf("the owner of an object of connection %y is not given to an object of "
@@ -925,8 +881,8 @@ string id = AbstractSqlUtilBase::getDelimitedIdentifier("a\"b", "\"", "\"", "pgs
     }
 
     # gives this object, which the library has just created on the connection of the given object, that object's owner
-    # (qore#8977; see AbstractTable::getTable()); as passDatasourceOwner(), only from an object of this object's own
-    # connection
+    # (see AbstractTable::getTable() and passDatasourceOwner()); as passDatasourceOwner(), only from an object of this
+    # object's own connection
     final private takeDatasourceOwnerOf(AbstractSqlUtilBase src) {
         if (src.ds != ds) {
             throw "PERMISSION-DENIED", sprintf("the owner of an object of connection %y is not taken by an object of "

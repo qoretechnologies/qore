@@ -1100,12 +1100,12 @@ public:
                 case QuicSendResult::Backoff: {
                     // no event reports when the datagrams can be sent, and a UDP socket is writable all the while:
                     // the operation waits for no event, only for the time to send them again
-                    QoreHashNode* poll_info = getSocketPollInfoHash(xsink, 0);
+                    ReferenceHolder<QoreHashNode> poll_info(getSocketPollInfoHash(xsink, 0), xsink);
                     if (poll_info) {
                         poll_info->setKeyValue("poll_timeout_ms",
                             qore_quic_poll_timeout_ms(session->getSendRetryAt(), QuicSession::timestamp()), xsink);
                     }
-                    return poll_info;
+                    return poll_info.release();
                 }
                 case QuicSendResult::Error:
                     xsink->raiseErrnoException("QUIC-SEND-ERROR", errno, "sendto/sendmmsg() failed");
@@ -1837,10 +1837,10 @@ static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, c
 
 static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
         const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    BinaryNode* b = new BinaryNode();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+    SimpleRefHolder<BinaryNode> b(new BinaryNode());
     b->append(&addr, sizeof(addr));
-    h->setKeyValue("addr", b, nullptr);
+    h->setKeyValue("addr", b.release(), nullptr);
     h->setKeyValue("len", static_cast<int64>(len), nullptr);
     if (!socketname.empty()) {
         h->setKeyValue("socketname", new QoreStringNode(socketname), nullptr);
@@ -1851,7 +1851,7 @@ static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockad
     if (v6only >= 0) {
         h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
-    return h;
+    return h.release();
 }
 
 class QoreSocketObjectHttp2EnqueuePollOperation : public SocketPollOperationBase {
@@ -2707,13 +2707,13 @@ private:
     DLLLOCAL QoreHashNode* getResolverPollInfo(ExceptionSink* xsink) const {
         std::vector<std::pair<int, int>> extra_fds;
         resolver->getExtraFds(extra_fds);
-        QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+        ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
         if (*xsink) {
             return nullptr;
         }
         int poll_timeout_ms = resolver->getPollTimeoutMs();
         rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-        return rv;
+        return rv.release();
     }
 
     QoreSocketObject* sock;
@@ -3589,11 +3589,16 @@ static int qore_socket_object_exec_setup(QoreSocketObject* s, SocketSetupPollOpe
 */
 static int qore_socket_object_exec_setup_no_exception(QoreSocketObject* s, SocketSetupPollOperation* setup_poller,
         const char* owner_name, const char* goal, ExceptionSink& xsink) {
-    // keep the operation to read its error number after it has run
+    // keep the operation to read its error number after it has run; held, so that it is released also when memory
+    // cannot be allocated while it runs (std::bad_alloc, qore#8772)
     setup_poller->ref();
-    int rc = qore_socket_object_exec_setup(s, setup_poller, owner_name, goal, &xsink);
-    int err = setup_poller->getErrorCode();
-    setup_poller->deref(&xsink);
+    int rc;
+    int err;
+    {
+        ReferenceHolder<SocketSetupPollOperation> keep(setup_poller, &xsink);
+        rc = qore_socket_object_exec_setup(s, setup_poller, owner_name, goal, &xsink);
+        err = setup_poller->getErrorCode();
+    }
     if (xsink || rc < 0) {
         bool failed = xsink;
         xsink.clear();

@@ -71,12 +71,9 @@ public const string CCS_CUSTOMIZED = "customized";
     and code restricted from external information) gets connection objects from lookup functions such as
     @ref ConnectionProvider::get_connection() "get_connection()" only from modules that resolve names for it (see
     @ref connectionprovider_caller_scoped), and other connection objects only when trusted code lends or grants them or
-    when it creates them itself.  A host that wants restricted code to use a connection without its credentials lends it
-    a data provider or a client created from the connection instead: a data provider does not give restricted code that
-    it is lent the connection object that it was created from, nor credentials that it keeps itself, while restricted
-    code that created the data provider itself gets them (see checkCallerMayReceiveConnection()), and a client, also
-    the client that a data provider uses and returns, keeps its credentials from restricted code only where its class
-    documents it.
+    when it creates them itself.  Lending an object that holds a connection (a client or a data provider created from
+    it) lends the connection with it in the same way: the code that holds the object can take the connection, its
+    client and the credentials that the object holds.
 
     @deprecated use AbstractConnectionWithInfo instead
 */
@@ -127,8 +124,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             reader can tell a connection that was never checked from one that is down).
 
             It is set to @ref True "True" by a successful ping (@ref handlePingSuccessIntern(), called by @ref ping()
-            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or the
-            connection's owner), by a successful connection made with @ref get() with \a connect
+            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or
+            other code that holds the connection), by a successful connection made with @ref get() with \a connect
             @ref True "True", and by the first connection that an async HTTP or REST client acquired with
             @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
             \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
@@ -446,10 +443,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         */
         transient *HttpClientIo::HttpClientCreatorProof creator_proof;
 
-        #! The program id of the code that created the connection, for owner checks (qore#9213)
+        #! The program id of the code that created the connection (qore#9213)
         /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
-            @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections);
-            this member tracks ownership for all @ref AbstractConnection subclasses.
+            @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections),
+            so that a serialized value is never taken over; see callerMayUpdateStoredOptions()
         */
         transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
@@ -481,6 +478,10 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! The forms of the sensitive values of the connection for header redaction, with the values they were built
         #! from (see getHeaderRedactionContext())
         transient *hash<auto> redaction_cache;
+
+        #! The unrestricted forms of the sensitive values of the connection for identifying credential-derived header
+        #! values (see getCredentialValueContext())
+        transient *hash<auto> credential_redaction_cache;
 
 %ifdef QoreDebug
         #! The bytes of the forms built for header redaction (see dbgTakeHeaderRedactionBuildWork())
@@ -756,92 +757,6 @@ conn.checkSandboxAccess(True);
             return;
         }
         return default_post_processing;
-    }
-
-    #! Checks if the calling code may receive a connection or its credentials from an object holding it
-    /** A client or data provider that holds a connection, or credentials taken from one, calls this method in each
-        public method that returns them, with the program id of the code that created the object (its owner, recorded
-        with @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()" when the object is
-        created), and if it returns @ref True, calls
-        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" with the owner too: a host
-        that lends restricted code such an object grants it the use of the connection, but not the connection object
-        itself, which would lend it the connection's configuration and credentials as well (see
-        @ref sandbox_lent_connections), while restricted code that created the object itself, from a connection of its
-        own or one that it was lent, reads what the object holds.
-
-        The calling code is restricted here if it may not receive the host's secrets
-        (@ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()":
-        code that a sandbox governs, or code restricted from external information), or if it is restricted from a
-        functional domain of connections (\c NETWORK, \c FILESYSTEM or \c DATABASE), as
-        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it: in a method
-        of an object that the host lent, the code that the object was lent to counts, and the methods of an object
-        that restricted code created run as that code's, so unrestricted code that did not create such an object is
-        refused as well.  Code that is not restricted is not checked, and the method returns @ref False for it.  The
-        host's own code that restricted code calls answers for itself: a host that hands restricted code such a
-        function or method of its own grants what it returns.
-
-        For restricted code, the method returns @ref True after refusing non-owners that
-        @ref Qore::SandboxManager::isRestricted() "isRestricted()" does not catch (code that parse options restrict,
-        such as \c PO_NO_NETWORK, \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, or \c PO_NO_EXTERNAL_INFO, and code governed
-        by a sandbox that trusts it with uncontrolled APIs) itself, before
-        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" is reached; it fails closed: an object
-        whose owner is unknown refuses such code.  The @ref Qore::SandboxManager::checkSecretAccess()
-        "checkSecretAccess()" call that follows decides for sandboxed callers and tenants (also for the library code
-        that acts for them, and for a class that they declared, which it refuses): it must be made by the method that
-        returns the secret itself, as its decision reads the frame of the method that calls it, so this method cannot
-        make it.
-
-        A copy of the object keeps the owner of the object that it copies, a deserialized object is owned by the code
-        that deserializes it (which holds what was serialized), and an object that the object creates to share what it
-        holds (a child data provider) is given its owner where the class says so; a class whose child takes a secret
-        from a client, which can be lent, gives the child no owner, so that it refuses all restricted code.
-
-        @param owner the program id of the code that created the object, or @ref nothing if it is unknown
-        @param what what the method returns, for the exception's message (ex: \c "connection")
-
-        @return @ref True if the calling code is restricted, and the method that returns the secret must call
-        @ref Qore::SandboxManager::checkSecretAccess() "SandboxManager::checkSecretAccess()" itself; @ref False if
-        the calling code is not restricted
-
-        @throw PERMISSION-DENIED the calling code is restricted, a sandbox does not restrict it, and its program is not
-        \a owner
-
-        @par Example:
-        @code{.py}
-class MyDataProvider inherits AbstractDataProvider {
-    private:internal {
-        transient *int owner = SandboxManager::getCallerProgramId();
-    }
-
-    ...
-
-    *MyRestConnection getConnection() {
-        if (AbstractConnection::checkCallerMayReceiveConnection(owner, "connection")) {
-            SandboxManager::checkSecretAccess(owner, "connection");
-        }
-        return conn;
-    }
-}
-        @endcode
-
-        @since ConnectionProvider 3.1
-    */
-    static bool checkCallerMayReceiveConnection(*int owner, string what) {
-        if (SandboxManager::callerMayReceiveHostSecrets()
-            && !SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE)) {
-            return False;
-        }
-        # code that a sandbox restricts is checked by SandboxManager::checkSecretAccess() in the method that returns
-        # the secret, which lets other code through; such code gets the secret only from an object that it created
-        if (!SandboxManager::isRestricted()) {
-            *int caller = SandboxManager::getCallerProgramId();
-            if (!exists owner || !exists caller || caller != owner) {
-                throw "PERMISSION-DENIED", sprintf("restricted code cannot take the %s of an object that it does not "
-                    "own: a client or data provider that is lent grants the use of its connection, but not the "
-                    "connection object or its credentials", what);
-            }
-        }
-        return True;
     }
 
     #! Refuses credentials that the user information of a file location cannot carry (qore#8931)
@@ -1183,9 +1098,22 @@ class MyDataProvider inherits AbstractDataProvider {
     #! @cond nodoc
     #! Returns the work that the redaction of header values took since the last call, and resets the count
     /** A debug build only.  For tests: the count is process-wide; it counts the units of
-        @ref MaximumHeaderRedactionWork that the checks took and the steps of the searches of their texts
+        @ref MaximumHeaderRedactionWork that the checks took and the steps of the searches of their texts, so only
+        trusted code with process control can call it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static int dbgTakeHeaderRedactionOps() {
+    static int dbgTakeHeaderRedactionOps() [dom=PROCESS_CONTROL] {
+        # the method's functional domain refuses a caller restricted with PO_NO_PROCESS_CONTROL; restricted Programs
+        # load this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        SandboxManager::checkProcessWideRegistration("read and reset the header redaction operation count of "
+            "connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read and reset the header redaction operation count of connections "
+                "from a context with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_ops;
         dbg_redaction_ops = 0;
@@ -1193,18 +1121,38 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Makes the building of the forms of the sensitive values for header redaction fail, or succeed again
-    /** A debug build only.  For tests: the header options are then redacted as a whole (see redactHeaderOptions())
+    /** A debug build only.  For tests: the fault is process-wide; the header options are then redacted as a whole
+        (see redactHeaderOptions()), so only trusted code with process control can set it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static dbgSetHeaderRedactionContextFault(bool fault) {
+    static dbgSetHeaderRedactionContextFault(bool fault) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the header redaction context fault of connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the header redaction context fault of connections from a context "
+                "with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         dbg_redaction_context_fault = fault;
     }
 
     #! Returns the bytes of the forms built for header redaction since the last call, and resets the count
     /** A debug build only.  For tests: the count is process-wide; the forms of a connection are built only when its
-        sensitive values change (see getHeaderRedactionContext())
+        sensitive values change (see getHeaderRedactionContext()), so only trusted code with process control can call it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static int dbgTakeHeaderRedactionBuildWork() {
+    static int dbgTakeHeaderRedactionBuildWork() [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("read and reset the header redaction build work count of "
+            "connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read and reset the header redaction build work count of connections "
+                "from a context with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_build_work;
         dbg_redaction_build_work = 0;
@@ -1212,20 +1160,40 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Makes the next builds of the forms of the sensitive values fail with an unexpected error
-    /** A debug build only.  For tests: an unexpected error is not kept with the connection, unlike the limit of the
-        forms and a sensitive value of a type that has none (see getHeaderRedactionContext())
+    /** A debug build only.  For tests: the fault is process-wide; an unexpected error is not kept with the connection,
+        unlike the limit of the forms and a sensitive value of a type that has none (see getHeaderRedactionContext()),
+        so only trusted code with process control can set it
 
         @param count the number of builds that fail
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static dbgSetHeaderRedactionBuildFault(int count) {
+    static dbgSetHeaderRedactionBuildFault(int count) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the header redaction build fault of connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the header redaction build fault of connections from a context "
+                "with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         dbg_redaction_build_fault = count;
     }
 
     #! Returns the number of builds of the forms of the sensitive values started since the last call, and resets it
-    /** A debug build only.  For tests: the count is process-wide; it includes the builds that fail
+    /** A debug build only.  For tests: the count is process-wide; it includes the builds that fail, so only trusted
+        code with process control can call it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static int dbgTakeHeaderRedactionBuilds() {
+    static int dbgTakeHeaderRedactionBuilds() [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("read and reset the header redaction build count of connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read and reset the header redaction build count of connections from a "
+                "context with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_builds;
         dbg_redaction_builds = 0;
@@ -2056,6 +2024,403 @@ class MyDataProvider inherits AbstractDataProvider {
         return rv ? keys rv : NOTHING;
     }
 
+    #! Builds all forms of the sensitive values of a connection for credential-derived header detection (qore#9536)
+    /** Unlike collectHeaderRedactionContext(), forms with characters outside the safe set (such as \c '+', \c '%',
+        \c '=', or non-ASCII bytes) are kept, and percent-encoded forms are included directly, so that a header value
+        carrying a credential in any of those encodings is distinguished from a non-credential header value that was
+        redacted only for a character outside the safe set (such as \c "application/vnd.test+json").
+
+        @param sources the sensitive values (see collectHeaderRedactionSources())
+
+        @return a hash with \c secrets, \c eq, \c re, \c long, and \c extra_headers
+    */
+    private:internal static hash<auto> collectCredentialValueContext(hash<auto> sources) {
+        hash<string, bool> eq = {};
+        hash<string, bool> found = {};
+        int form_bytes = 0;
+        code charge = sub (int n) {
+            form_bytes += n;
+            if (form_bytes > MaximumHeaderRedactionFormBytes) {
+                throw "HEADER-REDACTION-FORM-LIMIT", sprintf("the forms of the sensitive values take more than %d "
+                    "bytes", MaximumHeaderRedactionFormBytes);
+            }
+        };
+        code add_text = sub (string t, bool sub_ok) {
+            # Qore hash keys (and HTTP header values) cannot contain NUL bytes (e.g. raw UTF-16 bytes)
+            if (!t.size() || t.find("\0") >= 0) {
+                return;
+            }
+            string l = t.lwr();
+            if (!eq{l}) {
+                charge(l.size());
+                eq{l} = True;
+            }
+            if (sub_ok && t.size() >= MinimumRedactedSecretLength) {
+                found{l} = True;
+            }
+        };
+        code add_b64 = sub (binary b, bool sub_ok) {
+            string padded = make_base64_string(b);
+            string unpadded = regex_subst(padded, "=+$", "");
+            add_text(unpadded, sub_ok);
+            add_text(replace(replace(unpadded, "+", "-"), "/", "_"), sub_ok);
+            if (!sub_ok) {
+                if (padded != unpadded) {
+                    add_text(padded, False);
+                    add_text(replace(replace(padded, "+", "-"), "/", "_"), False);
+                }
+                return;
+            }
+            foreach int off in (xrange(3)) {
+                binary pb = off ? (off == 1 ? <00> : <0000>) + b : b;
+                string enc = regex_subst(make_base64_string(pb), "=+$", "");
+                int full = (8 * pb.size()) / 6;
+                int start = (0, 2, 3)[off];
+                if (full - start >= MinimumRedactedSecretLength) {
+                    string t = enc.substr(start, full - start);
+                    add_text(t, True);
+                    add_text(replace(replace(t, "+", "-"), "/", "_"), True);
+                }
+            }
+        };
+        code add_bytes = sub (binary b) {
+            if (!b.size()) {
+                return;
+            }
+            bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+            charge(b.size());
+            add_text(byteString(b), sub_ok);
+            add_b64(b, sub_ok);
+            add_text(make_hex_string(b), sub_ok);
+        };
+        code add_canonical = sub (hash<auto> cf) {
+            foreach binary b in (cf.eight) {
+                add_bytes(b);
+                bool sub_ok = b.size() >= MinimumRedactedSecretLength;
+                string b64 = make_base64_string(b);
+                string unpadded = regex_subst(b64, "=+$", "");
+                foreach string t in ((percentForm(b), percentForm(b, True), percentForm(b, False, True))) {
+                    add_text(t, sub_ok);
+                    charge(t.size());
+                    add_b64(binary(t), sub_ok);
+                }
+                foreach string t in ((b64, unpadded, replace(replace(unpadded, "+", "-"), "/", "_"))) {
+                    charge(t.size());
+                    add_b64(binary(t), sub_ok);
+                }
+            }
+            foreach string k in (("le", "be", "bom_le", "bom_be")) {
+                if (exists cf{k}) {
+                    add_bytes(cf{k});
+                }
+            }
+        };
+        code distinct_forms = list<hash<auto>> sub (list<auto> values) {
+            list<hash<auto>> rv = ();
+            hash<string, bool> seen = {};
+            foreach auto v in (values) {
+                *hash<auto> cf = AbstractConnection::headerRedactionSecretForms(v);
+                if (!cf) {
+                    continue;
+                }
+                string k = make_base64_string(cf.eight[0]);
+                if (!seen{k}) {
+                    seen{k} = True;
+                    push rv, cf;
+                }
+            }
+            return rv;
+        };
+        code url_values = list<hash<auto>> sub (auto v) {
+            if (v.typeCode() != NT_STRING || !v.val()) {
+                return ();
+            }
+            list<hash<auto>> rv = (canonicalForms(v),);
+            try {
+                string d = decode_url(v);
+                if (d.val()) {
+                    push rv, canonicalForms(d);
+                }
+            } catch () {
+                push rv, canonicalBytesForms(percentDecodeOnce(v));
+            }
+            return rv;
+        };
+
+        foreach hash<auto> cf in (distinct_forms(sources.secrets)) {
+            add_canonical(cf);
+        }
+        list<hash<auto>> passwords = distinct_forms(sources.passwords) + url_values(sources.url_password);
+        foreach hash<auto> cf in (passwords) {
+            add_canonical(cf);
+        }
+
+        hash<string, bool> seen_pair = {};
+        code add_pair = sub (binary pair) {
+            string k = make_base64_string(pair);
+            if (!seen_pair{k}) {
+                seen_pair{k} = True;
+                add_bytes(pair);
+            }
+        };
+        code add_pairs = sub (list<hash<auto>> users, list<hash<auto>> pws, bool pct) {
+            foreach hash<auto> u in (users) {
+                foreach hash<auto> pw in (pws) {
+                    foreach binary ub in (u.eight) {
+                        foreach binary pb in (pw.eight) {
+                            add_pair(ub + <3a> + pb);
+                            if (pct) {
+                                add_pair(binary(percentForm(ub) + ":" + percentForm(pb)));
+                            }
+                        }
+                    }
+                    if (exists u.le && exists pw.le) {
+                        add_pair(u.le + <3a00> + pw.le);
+                    }
+                    if (exists u.be && exists pw.be) {
+                        add_pair(u.be + <003a> + pw.be);
+                    }
+                }
+            }
+        };
+        if (passwords) {
+            add_pairs(distinct_forms(sources.usernames) + url_values(sources.url_username), passwords, False);
+        }
+        if (sources.client_secrets) {
+            add_pairs(distinct_forms(sources.client_ids), distinct_forms(sources.client_secrets), True);
+        }
+
+        hash<string, bool> extra_headers = {};
+        foreach auto h in (sources.extra) {
+            if (h.typeCode() == NT_STRING && h.val()) {
+                extra_headers{h.lwr()} = True;
+            }
+        }
+
+        list<string> forms = sort(keys found, int sub (string a, string b) { return a.size() <=> b.size(); });
+        list<string> in_re = ();
+        int pattern_size = 0;
+        list<string> long = ();
+        foreach string f in (forms) {
+            # keep any form with a backslash or non-printable-ASCII byte in long so \Q...\E is safe
+            if (f =~ /^[\x20-\x5b\x5d-\x7e]+\z/ && f.size() <= MaximumRedactionRegexFormLength
+                    && pattern_size + f.size() + 5 <= MaximumRedactionRegexPatternSize) {
+                push in_re, "\\Q" + f + "\\E";
+                pattern_size += f.size() + 5;
+            } else {
+                push long, f;
+            }
+        }
+        return {
+            "secrets": eq.size() > 0,
+            "eq": eq,
+            "re": in_re ? new Regex(in_re.join("|"), RE_Caseless) : NOTHING,
+            "long": long,
+            "extra_headers": extra_headers,
+        };
+    }
+
+    #! Returns the cached unrestricted credential-matching context for this connection (see getCredentialHeaderNames())
+    private:internal hash<auto> getCredentialValueContext(list<string> sensitive, *hash<auto> opts) {
+        hash<auto> sources = AbstractConnection::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
+            urlh);
+        {
+            AutoLock al(redaction_cache_lock);
+            if (credential_redaction_cache && credential_redaction_cache.sources === sources) {
+                if (credential_redaction_cache.failed) {
+                    throw "HEADER-REDACTION-FORM-ERROR", "the forms of the sensitive values could not be built";
+                }
+                return credential_redaction_cache.ctx;
+            }
+        }
+        hash<auto> ctx;
+        try {
+            ctx = AbstractConnection::collectCredentialValueContext(sources);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HEADER-REDACTION-FORM-LIMIT" || ex.err == "HEADER-REDACTION-UNSUPPORTED-VALUE") {
+                AutoLock al(redaction_cache_lock);
+                credential_redaction_cache = {"sources": sources, "failed": True};
+            }
+            rethrow;
+        }
+        AutoLock al(redaction_cache_lock);
+        credential_redaction_cache = {"sources": sources, "ctx": ctx};
+        return ctx;
+    }
+
+    #! Returns @ref True if a header text holds a form of a sensitive value (fail-closed on budget or encoding errors)
+    private:internal static bool headerTextHoldsCredential(string s, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, s.size() + 1)) {
+            return True;
+        }
+        try {
+            string u = s.encoding() == "UTF-8" ? s : convert_encoding(s, "UTF-8");
+            if (AbstractConnection::textHoldsForm(u, ctx, \budget, \work)) {
+                return True;
+            }
+            # post-scheme credential (e.g. "Key <short-secret>") for secrets shorter than MinimumRedactedSecretLength
+            if (u =~ /^\S+\s+\S/) {
+                string cred = regex_subst(u, "^\\S+\\s+", "");
+                if (ctx.eq{cred.lwr()}) {
+                    return True;
+                }
+            }
+            *string joined = AbstractConnection::joinedHexText(u);
+            if (joined && (!AbstractConnection::chargeRedactionWork(\budget, \work, joined.size() + 1)
+                    || AbstractConnection::textHoldsForm(joined, ctx, \budget, \work))) {
+                return True;
+            }
+            # percent-decoded form catches any percent-encoding variant (e.g. encode_url(s, True) encoding '~')
+            if (u =~ /%[0-9a-fA-F]{2}/) {
+                string decoded = AbstractConnection::byteString(AbstractConnection::percentDecodeOnce(u));
+                if (decoded != u && (!AbstractConnection::chargeRedactionWork(\budget, \work, decoded.size() + 1)
+                        || AbstractConnection::textHoldsForm(decoded, ctx, \budget, \work))) {
+                    return True;
+                }
+            }
+            return False;
+        } catch () {
+            # fail closed
+        }
+        return True;
+    }
+
+    #! Returns @ref True if a scalar header value holds a credential form (fail-closed for unsupported types)
+    private:internal static bool headerScalarHoldsCredential(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        switch (v.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return !AbstractConnection::chargeRedactionWork(\budget, \work, 1);
+            case NT_STRING:
+                return AbstractConnection::headerTextHoldsCredential(v, ctx, \budget, \work);
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_DATE:
+                try {
+                    return AbstractConnection::headerTextHoldsCredential(string(v), ctx, \budget, \work);
+                } catch () {
+                    # fail closed
+                }
+                return True;
+        }
+        return True;
+    }
+
+    #! Returns @ref True if a header value (scalar or list) holds a credential form
+    private:internal static bool headerValueHoldsCredential(auto v, hash<auto> ctx, reference<int> budget,
+            reference<int> work) {
+        if (v.typeCode() != NT_LIST) {
+            return AbstractConnection::headerScalarHoldsCredential(v, ctx, \budget, \work);
+        }
+        if (!AbstractConnection::chargeRedactionWork(\budget, \work, v.size() + 1)) {
+            return True;
+        }
+        budget += v.size();
+        work -= v.size();
+        foreach auto elem in (v) {
+            if (AbstractConnection::headerScalarHoldsCredential(elem, ctx, \budget, \work)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the names of the headers of the header options whose values are credential-derived
+    /** A subset of @ref getRedactedHeaderNames(): includes every redacted header whose name is sensitive, whose
+        value carries a URL password, or whose value matches a form of a sensitive option of the connection (in raw,
+        base64, hex, percent-encoded, or user:password form), while excluding headers that were redacted only because
+        their value contains a character outside the safe set (such as \c "application/vnd.test+json").
+
+        Clients use this list to scrub echoed credential-derived header values from error messages, exception bodies,
+        and logs (qore#9536).
+
+        Fails closed: if @ref getSafeOptions() or form construction fails, or if the work budget is exhausted, the
+        affected headers are included.
+
+        @return the lower-case names of the headers whose values are credential-derived, or @ref nothing if there are
+        none
+
+        @since ConnectionProvider 3.8
+    */
+    private *list<string> getCredentialHeaderNames() {
+        bool present;
+        foreach string hdr_opt in (HeaderOptionNames) {
+            if (opts{hdr_opt}.typeCode() == NT_HASH && opts{hdr_opt}) {
+                present = True;
+                break;
+            }
+        }
+        if (!present) {
+            return;
+        }
+        *hash<auto> safe;
+        bool safe_failed = False;
+        try {
+            safe = getSafeOptions(opts);
+        } catch () {
+            # fail closed: every header of the header options is treated as credential-derived
+            safe_failed = True;
+        }
+        list<hash<auto>> candidates = ();
+        foreach string hdr_opt in (HeaderOptionNames) {
+            auto val = opts{hdr_opt};
+            if (val.typeCode() != NT_HASH) {
+                continue;
+            }
+            auto shown = safe{hdr_opt};
+            bool whole = safe_failed || shown.typeCode() != NT_HASH;
+            foreach hash<auto> i in (val.pairIterator()) {
+                if (!i.key.val() || i.key =~ /[[:cntrl:]]/) {
+                    continue;
+                }
+                if (whole || !shown.hasKey(i.key) || shown{i.key} !== i.value) {
+                    push candidates, {"key": i.key, "lkey": i.key.lwr(), "value": i.value};
+                }
+            }
+        }
+        if (!candidates) {
+            return;
+        }
+        if (safe_failed) {
+            hash<string, bool> rv = {};
+            foreach hash<auto> c in (candidates) {
+                rv{c.lkey} = True;
+            }
+            return keys rv;
+        }
+        hash<ConnectionSchemeInfo> scheme = getConnectionSchemeInfo();
+        list<string> sensitive = (select keys scheme.options, scheme.options{$1}.sensitive) ?? ();
+        *hash<auto> cred_ctx;
+        try {
+            cred_ctx = getCredentialValueContext(sensitive, opts);
+        } catch () {
+            # fail closed: cannot build forms, treat all redacted headers as credential-derived
+            hash<string, bool> rv = {};
+            foreach hash<auto> c in (candidates) {
+                rv{c.lkey} = True;
+            }
+            return keys rv;
+        }
+        int budget = MaximumHeaderRedactionWork;
+        int work = 0;
+        hash<string, bool> rv = {};
+        foreach hash<auto> c in (candidates) {
+            if (rv{c.lkey}) {
+                continue;
+            }
+            if (isSensitiveHeader(c.key, cred_ctx.extra_headers)
+                    || AbstractConnection::maskUrlUserInfo(c.value, 0) !== c.value
+                    || (cred_ctx.secrets
+                        && AbstractConnection::headerValueHoldsCredential(c.value, cred_ctx, \budget, \work))) {
+                rv{c.lkey} = True;
+            }
+        }
+        return rv ? keys rv : NOTHING;
+    }
+
     #! Returns the options given with the password of every URL in their values masked
     /** A string that can be a URL with a password (one with a \c ":" before an \c "@", as
         \c "scheme://user:password@host..." and \c "user:password@host..." have) is returned as
@@ -2315,8 +2680,8 @@ class MyDataProvider inherits AbstractDataProvider {
         # domains itself, or that the connection was lent to (qore#6954)
         checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
-        # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
-        # restricted code that runs while it calls (a callback, for example) can take the connection's
+        # creator's, bound to its target (qore#7262); a caller that is not restricted from NETWORK takes a proof of its
+        # own, so no restricted code that runs while it calls (a callback, for example) can take the connection's
         *HttpClientIo::HttpClientCreatorProofGrant grant;
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             # a client that the connection's code creates from its members, which the restricted code can change,
@@ -2365,12 +2730,10 @@ class MyDataProvider inherits AbstractDataProvider {
         (the base class implementation throws this; subclasses override @ref getAsyncImpl()
         to provide the async variant)
         @throw PERMISSION-DENIED the async client is, or creates, an \c HttpClientIo connection manager (the async
-        clients of HTTP and REST connections, for example), and the calling code is a restricted borrower of the
-        connection -- that is, it is restricted from the \c NETWORK functional domain, or it is sandboxed, a tenant, or
-        restricted from external information (\c PO_NO_EXTERNAL_INFO) and is not the program of the connection's
-        creator (see @ref isRestrictedBorrower()): the manager is the creator's, bound to the creator's target, so the
-        borrower never owns what the connection's options give it (the proxy credentials, the cookies, the client's
-        options), and the connection's current target and proxy must be the creator's (qore#7262, qore#7862, qore#9224)
+        clients of HTTP and REST connections, for example), the calling code was lent the connection and is
+        restricted from the \c NETWORK functional domain (see @ref isRestrictedBorrower()), and the connection's
+        current target or proxy is not the creator's: the manager is the creator's, bound to the creator's target
+        (qore#7262, qore#7862)
         @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
         @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
@@ -2389,8 +2752,8 @@ class MyDataProvider inherits AbstractDataProvider {
         # domains itself, or that the connection was lent to, as get() (qore#6954)
         checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
-        # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
-        # restricted code that runs while it calls (a callback, for example) can take the connection's
+        # creator's, bound to its target (qore#7262); a caller that is not restricted from NETWORK takes a proof of its
+        # own, so no restricted code that runs while it calls (a callback, for example) can take the connection's
         *HttpClientIo::HttpClientCreatorProofGrant grant;
         if (isRestrictedBorrower()) {
             # the connection's members, which the borrower can change, name the target that the async client is created
@@ -2652,21 +3015,8 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
 
-        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
-        does not own (qore#9213)
     */
     handlePingSuccess(date delta) {
-        if (checkPingStateOwner()) {
-            try {
-                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "PERMISSION-DENIED") {
-                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
-                        "that it does not own";
-                }
-                rethrow;
-            }
-        }
         handlePingSuccessIntern(delta);
     }
 
@@ -2676,21 +3026,8 @@ class MyDataProvider inherits AbstractDataProvider {
         @param delta the duration of the ping
         @param ex the exception that the ping raised
 
-        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
-        does not own (qore#9213)
     */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        if (checkPingStateOwner()) {
-            try {
-                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-            } catch (hash<ExceptionInfo> ex1) {
-                if (ex1.err == "PERMISSION-DENIED") {
-                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
-                        "that it does not own";
-                }
-                rethrow;
-            }
-        }
         handlePingFailedIntern(delta, ex);
     }
 
@@ -2700,28 +3037,13 @@ class MyDataProvider inherits AbstractDataProvider {
         @param delta the duration of the ping
         @param err the error string
 
-        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
-        does not own (qore#9213)
     */
     handlePingFailed(date delta, string err) {
-        if (checkPingStateOwner()) {
-            try {
-                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "PERMISSION-DENIED") {
-                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
-                        "that it does not own";
-                }
-                rethrow;
-            }
-        }
         handlePingFailedIntern(delta, err);
     }
 
     #! Internal ping-success state update for ping() and subclass pingIntern() overrides (qore#9213)
-    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingSuccess()
-        so pings initiated by restricted or tenant borrowers update connection state without bypassing the owner check
-        on public @ref handlePingSuccess().
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingSuccess().
     */
     private:hierarchy handlePingSuccessIntern(date delta) {
         setState(True, "OK", False);
@@ -2848,38 +3170,39 @@ class MyDataProvider inherits AbstractDataProvider {
         return hasCreatorBoundClients() && SandboxManager::isLentToRestricted(DOM_FILESYSTEM | DOM_NETWORK);
     }
 
-    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862, qore#9224)
-    /** That is if it is restricted from the \c NETWORK functional domain, or if it is sandboxed (including a
-        trusting sandbox), a tenant, or restricted from external information (\c PO_NO_EXTERNAL_INFO) -- i.e.
-        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" is @ref True or
-        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" is
-        @ref False -- and it is not the program of the connection's creator: restricted code that created the
-        connection uses it as its own.  The client or the connection manager that the connection creates for a
-        restricted borrower is the creator's, bound to the creator's target (see getAsync() and
-        HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the owner of the connection's secrets
-        (the options of its client, the proxy credentials and the cookies of its manager).
+    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862)
+    /** That is if it was lent the connection and is restricted from the \c NETWORK functional domain, as
+        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it.  The client
+        or the connection manager that the connection creates for a restricted borrower is the creator's, bound to the
+        creator's target (see getAsync() and HttpClientIo::HttpClientCreatorProof).
 
         @since %ConnectionProvider 3.1
     */
     final private bool isRestrictedBorrower() {
-        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            return True;
-        }
-        if (!SandboxManager::isRestricted() && SandboxManager::callerMayReceiveHostSecrets()) {
-            return False;
-        }
-        *int caller = SandboxManager::getCallerProgramId();
-        return !creator_proof || !exists caller || caller != creator_proof.getOwnerProgramId();
+        return SandboxManager::isLentToRestricted(DOM_NETWORK);
     }
 
-    #! Returns the program id of the code that created the connection, if known (qore#7864)
-    /** For the classes of the connection's own module family that hand the secrets of a client that they create for a
-        restricted borrower to the creator (see isRestrictedBorrower())
+    #! Returns @ref True if the calling code may change the options of the connection that its creator stores
+    /** Lending a connection authorizes the borrower to what it holds, but not to change the connection's options that
+        the host persists (with the \c update_options callback) and that the host's later clients use: that is a
+        mutation of the host's object.  The code of the %Program that created the connection may change them, also
+        through library code that acts for it (library code is not a %Program of its own for
+        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"), as may other code that
+        may receive the host's secrets (neither sandboxed nor restricted from external information), unless it was
+        lent the connection and is restricted from the \c NETWORK functional domain (see isRestrictedBorrower()): such
+        code reaches only the target that the creator gave, and it may not choose the target of the host's later
+        clients either; other code may not, and an unknown caller may not either
 
-        @since %ConnectionProvider 3.1
+        @return @ref True if the calling code may change the stored options of the connection
+
+        @since ConnectionProvider 3.6
     */
-    final private:hierarchy *int getCreatorProgramId() {
-        return creator_proof ? creator_proof.getOwnerProgramId() : NOTHING;
+    final private:hierarchy bool callerMayUpdateStoredOptions() {
+        *int caller = SandboxManager::getCallerProgramId();
+        if (exists caller && exists creator_program_id && caller == creator_program_id) {
+            return True;
+        }
+        return SandboxManager::callerMayReceiveHostSecrets() && !isRestrictedBorrower();
     }
 
     #! Returns the functional domains that the code that is lent the connection is confined for
@@ -3281,10 +3604,16 @@ class MyDataProvider inherits AbstractDataProvider {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetLentTargetHook(*code<nothing(AbstractConnection)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control
         SandboxManager::checkProcessWideRegistrationOf("set the lent-target hook of connections", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the lent-target hook of connections from a context with restricted "
+                "process control";
+        }
         dbg_lent_target_hook = hook;
     }
     #! @endcond
@@ -3318,8 +3647,7 @@ class MyDataProvider inherits AbstractDataProvider {
 
     #! Raises an exception if the target or the proxy is not the one that the connection's creator gave (qore#7862)
     /** For the code that checks the target that a client is created for for a restricted borrower of the connection
-        (see isRestrictedBorrower() and checkLentAsyncTarget()); checkLentNetworkTarget() does it for code restricted
-        from the \c NETWORK domain
+        (see isRestrictedBorrower(), checkLentAsyncTarget() and checkLentNetworkTarget())
 
         @param url the URL that the client connects to (an \c http or \c https URL)
         @param proxy_url the URL of the client's proxy, if any
@@ -3332,13 +3660,9 @@ class MyDataProvider inherits AbstractDataProvider {
         # the origin (TLS or not, canonical host, port; the schemes that are mapped to HTTP, such as ws and rest, as
         # their clients map them) and the proxy are derived as for the proof itself; an invalid URL allows nothing
         if (!creator_proof || !creator_proof.allowsUrl(url, proxy_url)) {
-            if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-                throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
-                    "functional domain and may connect only to the target of a connection that unrestricted code "
-                    "created and lent to it", name);
-            }
-            throw "PERMISSION-DENIED", sprintf("connection %y: a restricted borrower may connect only to the target "
-                "of a connection that its creator created and lent to it", name);
+            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
+                "functional domain and may connect only to the target of a connection that unrestricted code "
+                "created and lent to it", name);
         }
     }
 
@@ -3396,22 +3720,6 @@ class MyDataProvider inherits AbstractDataProvider {
             up = True;
             status = "OK";
         }
-    }
-
-    #! Checks non-sandboxed parse-option-restricted callers; returns @ref True when the public caller must also run
-    #! @ref Qore::SandboxManager::checkSecretAccess() directly in its own frame (qore#9213)
-    private:internal bool checkPingStateOwner() {
-        if (!SandboxManager::isRestricted()
-            && (!SandboxManager::callerMayReceiveHostSecrets()
-                || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE))) {
-            *int caller = SandboxManager::getCallerProgramId();
-            if (!exists creator_program_id || !exists caller || caller != creator_program_id) {
-                throw "PERMISSION-DENIED", "restricted code cannot change the state of a connection that it does "
-                    "not own";
-            }
-            return False;
-        }
-        return True;
     }
 
     #! Sets the state of the connection atomically

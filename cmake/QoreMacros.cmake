@@ -2252,6 +2252,10 @@ ENDMACRO (QORE_BINARY_MODULE_INTERN)
 
 MACRO (QORE_BINARY_MODULE_QORE _module_name _version _install_suffix)
     QORE_BINARY_MODULE_INTERN2(${_module_name} ${_version} "${_install_suffix}" 1 ${ARGN})
+    # Fail the build on missing returns in non-void C++ functions (including typed/auto qpp bodies; qore#9319)
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${_module_name} PRIVATE -Werror=return-type)
+    endif()
     # the in-tree binary modules, which the qore-bootstrap component builds and installs: the top-level CMakeLists.txt
     # makes the qore-bootstrap target's module list and the module path of the metadata extraction from them
     set_property(GLOBAL APPEND PROPERTY QORE_INTREE_BINARY_MODULE_TARGETS ${_module_name})

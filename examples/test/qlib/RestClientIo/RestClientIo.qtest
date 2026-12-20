@@ -1880,8 +1880,9 @@ class RestClientIoTest inherits QUnit::Test {
     }
 
     testOAuth2RefreshWithinWindow() {
-        # Test that a token expiring WITHIN the 10-minute window triggers proactive refresh
-        # This was the actual bug: (now - 10m > expiry) never triggered when expiry was in the future
+        # Test that a token whose renewal time has passed is renewed before the request; a token set with time left
+        # is renewed halfway through its remaining lifetime at the earliest (RestClient::getTokenRefreshTime()), so
+        # the token given here has just expired
         token_handler.resetRequestCount();
         token_handler.setReturnToken("initial-token");
         token_handler.setReturnRefreshToken("initial-refresh");
@@ -1891,9 +1892,9 @@ class RestClientIoTest inherits QUnit::Test {
 
         assertEq(1, token_handler.getRequestCount(), "initial login");
 
-        # Set token to expire in 5 minutes (within the 10-minute refresh window)
+        # Set a token that has just expired
         rest.setToken("Bearer", "soon-expiring-token", "refresh-token-window",
-            now_us() + 5m);
+            now_us() - 1s);
 
         token_handler.setReturnToken("preemptive-refreshed-token");
         hash<RestClient::RestResponseInfo> resp = rest.restGet("/api/test");
@@ -3294,13 +3295,13 @@ class RestClientIoTest inherits QUnit::Test {
     }
 
     testPingPollOAuth2PreRefresh() {
-        # Token with very short expiry forces tokenRequiresRefresh() == True in constructor.
+        # A token that has expired forces tokenRequiresRefresh() == True in constructor.
         # The ping state machine must do: SPS_OAUTH2_REFRESH → (SPS_CONNECTING?) → SPS_IO_WAITING.
         token_handler.resetRequestCount();
         token_handler.setReturnToken("prerefresh-access-token");
         token_handler.setReturnRefreshToken("prerefresh-refresh-token");
-        # Expiry in 5s — well within the 10-minute Oauth2TokenRefreshWindow
-        date near_expiry = now_us() + 5s;
+        # Expired 1s ago: renewed at once (a token with time left is renewed halfway through it at the earliest)
+        date near_expiry = now_us() - 1s;
 
         # Seed an initial token so requiresRefresh() sees token_val + refresh_token + expiry
         RestConnection rc = createPingConnection("ping-oauth2-prerefresh", {
@@ -3380,7 +3381,8 @@ class RestClientIoTest inherits QUnit::Test {
             try {
                 for (int i = 0; i < iterations_per_thread; ++i) {
                     string label = sprintf("nodel-%d-%d", worker_id, i);
-                    date near_expiry = now_us() + 5s;
+                    # expired, so that the ping renews it first
+                    date near_expiry = now_us() - 1s;
                     RestConnection rc = createPingConnection("ping-oauth2-" + label, {
                         "oauth2_grant_type": "client_credentials",
                         "oauth2_client_id": "test-client-id",
@@ -3578,10 +3580,10 @@ class RestClientIoTest inherits QUnit::Test {
         exercises the defensive guard in startOAuth2PollRefreshToken().
     */
     testPingPollIncompleteOAuth2Refresh() {
-        # token + refresh token + expiry-in-window makes tokenRequiresRefresh() True, so
+        # token + refresh token + an expiry that has passed makes tokenRequiresRefresh() True, so
         # the ping operation constructor enters the proactive OAuth2 refresh path; the
         # missing token URL must produce a clear configuration error, not a type error.
-        date near_expiry = now_us() + 5s;
+        date near_expiry = now_us() - 1s;
         RestConnection rc = createPingConnection("ping-incomplete-oauth2", {
             "token": "incomplete-token",
             "token_type": "Bearer",

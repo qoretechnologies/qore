@@ -1,0 +1,233 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%prepend-module-path "${SCRIPT_DIR}/reflection-late-restriction"
+%requires LateRestrictionModule
+
+%exec-class ReflectionLateRestrictionTest
+
+#! The class of the host that the restricted Program imports
+class HostObj {
+    public {
+        string pub = "tok-pub";
+    }
+
+    private {
+        string secret = "tok-obj";
+        static string skey = "tok-static";
+    }
+
+    private string meth() {
+        return "tok-meth";
+    }
+
+    private static string smeth() {
+        return "tok-smeth";
+    }
+}
+
+HostObj sub host_new() {
+    return new HostObj();
+}
+
+#! Qore reflection from the code of a Program that is restricted before parsing or only later (qore#9366)
+/** Direct access and reflection must give the same answer for the same Program whether the restriction was given
+    when it was parsed or added afterwards with Program::setParseOptions()
+*/
+class ReflectionLateRestrictionTest inherits QUnit::Test {
+    constructor() : Test("ReflectionLateRestriction", "1.0") {
+        addTestCase("object member, method and static through reflection: restricted before parse", \early());
+        addTestCase("the same with the restriction added after parse", \late());
+        addTestCase("early and late restrictions agree", \agree());
+        addTestCase("a Program with no restriction still uses reflection", \unrestricted());
+        addTestCase("a restriction of another Program does not restrict this one", \otherProgram());
+        addTestCase("a restriction added later holds for a call made before it was added", \calledBefore());
+        addTestCase("a closure of the restricted Program that the host calls is restricted early and late", \closureCalledByHost());
+        addTestCase("a delete needing a domain is refused when the restriction is added after parsing", \deleteDomain());
+        addTestCase("library module code keeps the access that its own Program gives it", \libraryModule());
+        set_return_value(main());
+    }
+
+    #! The source that the restricted Program runs: each case in a class that inherits the host's class and in a
+    #! function that does not
+    private static string src() {
+        string cases = "
+            static auto d_meth(HostObj o) { try { return o.meth(); } catch (hash<ExceptionInfo> ex) { return ex.err; } }
+            static auto r_meth(HostObj o) {
+                try { return Class::forName('HostObj').getMethod('meth').callArgs(o, ()); }
+                catch (hash<ExceptionInfo> ex) { return ex.err; }
+            }
+            static auto r_obj(HostObj o) {
+                try { return Class::forName('HostObj').getMember('secret').getValue(o); }
+                catch (hash<ExceptionInfo> ex) { return ex.err; }
+            }
+            static auto r_pub(HostObj o) {
+                try { return Class::forName('HostObj').getMember('pub').getValue(o); }
+                catch (hash<ExceptionInfo> ex) { return ex.err; }
+            }
+            static auto r_static() {
+                try { return Class::forName('HostObj').getStaticMember('skey').getValue(); }
+                catch (hash<ExceptionInfo> ex) { return ex.err; }
+            }
+            static auto r_smeth() {
+                try { return Class::forName('HostObj').getStaticMethod('smeth').callArgs(); }
+                catch (hash<ExceptionInfo> ex) { return ex.err; }
+            }
+";
+        return "%modern\n%requires reflection\n"
+            "class DSub inherits HostObj {\n" + cases + "}\n"
+            "class Plain {\n" + cases + "}\n"
+            "code sub closure_for(HostObj o) {\n"
+            "    return auto sub () {\n"
+            "        try { return Class::forName('HostObj').getMember('secret').getValue(o); }\n"
+            "        catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "    };\n"
+            "}\n"
+            "hash<auto> sub run() {\n"
+            "    HostObj o = host_new();\n"
+            "    return {\n"
+            "        'sub': {'d_meth': DSub::d_meth(o), 'r_meth': DSub::r_meth(o), 'r_obj': DSub::r_obj(o),\n"
+            "            'r_pub': DSub::r_pub(o), 'r_static': DSub::r_static(), 'r_smeth': DSub::r_smeth()},\n"
+            "        'plain': {'r_meth': Plain::r_meth(o), 'r_obj': Plain::r_obj(o), 'r_pub': Plain::r_pub(o),\n"
+            "            'r_static': Plain::r_static(),\n"
+            "            'r_smeth': Plain::r_smeth()},\n"
+            "    };\n"
+            "}\n";
+    }
+
+    private static Program makeProgram(softbool restricted_at_parse) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (restricted_at_parse ? PO_NO_DATABASE : 0));
+        p.importClass("HostObj");
+        p.importFunction("host_new");
+        p.parse(src(), "late-restriction");
+        return p;
+    }
+
+    private static hash<auto> runIn(Program p) {
+        return p.callFunction("run");
+    }
+
+    private checkRestricted(hash<auto> r, string label) {
+        # the language lets a class that inherits the host's class call its private method, whether the restriction
+        # was given before or after parsing: the restriction changes nothing here
+        assertEq("tok-meth", r.sub.d_meth, label + " direct method");
+        # reflection refuses a restricted Program the object of another Program, also where the language allows the
+        # call
+        assertEq("REFLECTION-ACCESS-ERROR", r.sub.r_meth, label + " subclass method");
+        assertEq("REFLECTION-ACCESS-ERROR", r.sub.r_obj, label + " subclass member");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_meth, label + " plain method");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_obj, label + " plain member");
+        # reflection refuses a public member of an object that the restricted Program did not create as well
+        assertEq("REFLECTION-ACCESS-ERROR", r.sub.r_pub, label + " subclass public member");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_pub, label + " plain public member");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_static, label + " plain static member");
+        assertEq("REFLECTION-ACCESS-ERROR", r.plain.r_smeth, label + " plain static method");
+    }
+
+    early() {
+        hash<auto> r = runIn(makeProgram(True));
+        checkRestricted(r, "early");
+        # a class that inherits the host's class uses its private static declarations, as the language allows
+        assertEq("tok-static", r.sub.r_static, "early subclass static member");
+        assertEq("tok-smeth", r.sub.r_smeth, "early subclass static method");
+    }
+
+    late() {
+        Program p = makeProgram(False);
+        p.setParseOptions(PO_NO_DATABASE);
+        hash<auto> r = runIn(p);
+        checkRestricted(r, "late");
+        assertEq("tok-static", r.sub.r_static, "late subclass static member");
+        assertEq("tok-smeth", r.sub.r_smeth, "late subclass static method");
+    }
+
+    agree() {
+        Program early = makeProgram(True);
+        Program late = makeProgram(False);
+        late.setParseOptions(PO_NO_DATABASE);
+        assertEq(runIn(early), runIn(late), "an early and a late restriction give the same results");
+    }
+
+    unrestricted() {
+        hash<auto> r = runIn(makeProgram(False));
+        assertEq("tok-meth", r.sub.r_meth);
+        assertEq("tok-obj", r.sub.r_obj);
+        assertEq("tok-obj", r.plain.r_obj);
+        assertEq("tok-pub", r.sub.r_pub);
+        assertEq("tok-pub", r.plain.r_pub);
+        assertEq("tok-static", r.plain.r_static);
+        assertEq("tok-smeth", r.plain.r_smeth);
+    }
+
+    otherProgram() {
+        Program restricted = makeProgram(False);
+        Program p = makeProgram(False);
+        restricted.setParseOptions(PO_NO_DATABASE);
+        hash<auto> r = runIn(p);
+        assertEq("tok-obj", r.plain.r_obj);
+        assertEq("REFLECTION-ACCESS-ERROR", runIn(restricted).plain.r_obj);
+    }
+
+    calledBefore() {
+        Program p = makeProgram(False);
+        assertEq("tok-obj", runIn(p).plain.r_obj, "before the restriction");
+        p.setParseOptions(PO_NO_DATABASE);
+        assertEq("REFLECTION-ACCESS-ERROR", runIn(p).plain.r_obj, "after the restriction");
+    }
+
+    #! a closure that the restricted Program returns runs in that Program when the host calls it
+    closureCalledByHost() {
+        # the closures keep their Programs alive; a Program is kept here for each as well
+        list<Program> keep = ();
+        foreach bool late in ((False, True)) {
+            Program p = makeProgram(!late);
+            keep += p;
+            if (late) {
+                p.setParseOptions(PO_NO_DATABASE);
+            }
+            code c = p.callFunction("closure_for", host_new());
+            assertEq("REFLECTION-ACCESS-ERROR", c(), sprintf("restricted closure, late: %y", late));
+        }
+        Program po = makeProgram(False);
+        code open = po.callFunction("closure_for", host_new());
+        assertEq("tok-obj", open(), "an unrestricted closure reads it");
+    }
+
+    #! a delete of an object of a class that needs a domain is refused when the restriction was added after parsing
+    deleteDomain() {
+        string dsrc = "%modern\nauto sub rm(auto o) { try { delete o; return 'deleted'; } "
+            "catch (hash<ExceptionInfo> ex) { return ex.err; } }\n";
+        foreach int mode in (0, 1, 2) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (mode == 1 ? PO_NO_EMBEDDED_LOGIC : 0));
+            p.parse(dsrc, "late-delete");
+            if (mode == 2) {
+                p.setParseOptions(PO_NO_EMBEDDED_LOGIC);
+            }
+            Program target();
+            assertEq(mode ? "INVALID-FUNCTION-ACCESS" : "deleted", p.callFunction("rm", target),
+                sprintf("delete of a Program object, mode %d (0 unrestricted, 1 early, 2 late)", mode));
+        }
+    }
+
+    #! library module code is not restricted by what the importing Program restricts from the options that a module takes
+    #! from its own Program (the filesystem and the network), whether the restriction was given before or after parsing
+    libraryModule() {
+        foreach bool late in ((False, True)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (late ? 0 : PO_NO_FILESYSTEM));
+            p.parse("%modern\n%requires LateRestrictionModule\n"
+                "string sub run() { return LateRestrictionModule::run(); }\n", "late-restriction-module");
+            if (late) {
+                p.setParseOptions(PO_NO_FILESYSTEM);
+            }
+            assertEq("tok-mod", p.callFunction("run"), sprintf("late: %y", late));
+        }
+    }
+}

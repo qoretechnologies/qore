@@ -1698,7 +1698,9 @@ nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream
         if (*xsink) {
             return QoreValue();
         }
-        QoreHashNode* queue_objs;
+        // held until the object has it: memory that cannot be allocated for a member (std::bad_alloc) frees it
+        // (qore#8772)
+        ReferenceHolder<QoreHashNode> queue_objs(xsink);
         if (existing->getType() == NT_HASH) {
             // copy() ensures unique ownership (refcount == 1) before mutation
             queue_objs = existing->get<QoreHashNode>()->copy();
@@ -1710,7 +1712,7 @@ nothing Http3ServerPollOperation::registerStreamQueue(int session_id, int stream
                 const_cast<QoreObject*>(queue_arg.get<const QoreObject>())->refSelf(), xsink);
         }
         self->setMemberValue("stream_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
-            queue_objs, xsink);
+            queue_objs.release(), xsink);
         if (*xsink) {
             return QoreValue();
         }

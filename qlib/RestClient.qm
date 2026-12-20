@@ -360,6 +360,44 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       strings outside of message bodies, such as the values of custom headers
       (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
     - added @ref RestClient::RestConnection::endpointLabel() to check a host label before use in a URL (issue 9264)
+    - an OAuth2 token whose expiry is known is renewed before a request from
+      @ref RestClient::RestClient::Oauth2TokenRefreshWindow "10 minutes" before it expires, or halfway through its
+      remaining lifetime if that is shorter (see @ref RestClient::RestClient::getTokenRefreshTime()
+      "RestClient::getTokenRefreshTime()"), where it was renewed before every request in its last 10 minutes, so
+      that a token living 10 minutes or less was renewed before every request
+    - a token from a token response without \c expires_in, with no \c oauth2_token_expiry_hint, has no expiry, where
+      it kept the expiry of the token it replaced and was renewed before every request once that had passed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
+    - an \c oauth2_token_expiry or \c oauth2_token_expiry_hint given to
+      @ref RestClient::RestClient::setOAuth2Options() "RestClient::setOAuth2Options()" is applied, where it was
+      ignored (<a href="https://github.com/qoretechnologies/qore/issues/9555">issue 9555</a>)
+    - added the \c redacted_value_headers option, @ref RestClient::RestClient::getRedactedValueHeaders()
+      "RestClient::getRedactedValueHeaders()", the \a value_headers parameter of
+      @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()", and
+      @ref RestClient::RestRequestContext::signer_header "RestRequestContext::signer_header": echoed
+      credential-derived header values (including embedded, encoded, decoded, case-changed, JSON-escaped, and binary
+      UTF-8 forms) are scrubbed from failed-response exceptions, request information, and error/OAuth2 logs
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>); it requires ConnectionProvider
+      3.10
+    - removed \c AbstractRestClient::setSecretOwner() and \c getSecretOwner(): code that is lent a client or connection
+      now gets its URL, proxy URL, user name, password, options, OAuth2 options, default headers and tokens instead of
+      \c PERMISSION-DENIED, and the overrides of \c getURL(), \c getProxyURL(), \c getUsername() and \c getPassword()
+      were removed in favor of the inherited methods (see @ref sandbox_lent_ownership);
+      @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      "AbstractRestConnection::processOAuth2TokenResponse()", which changes the options that the creator of the
+      connection stores, still raises \c PERMISSION-DENIED for code that did not create the connection and that is
+      sandboxed, restricted from external information or was lent the connection while restricted from the
+      \c NETWORK functional domain, and so does \c setUpdateOptionsCode() of a REST connection and of a
+      @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces or
+      clears the callback that persists the stored options; requires ConnectionProvider 3.9
+    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
+      and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" no longer give
+      the \c logger and \c update_options options to code that was lent the object; the clients that a connection
+      creates get them from the new \c AbstractRestConnection::getClientCreationOptions(), which a subclass that
+      creates clients uses in place of \c getConnectionOptions()
+    - @ref RestClient::RestClient::setServerGivenURL() "setServerGivenURL()" now refuses server-supplied URLs that
+      contain user information, raising \c REST-URL-ERROR without exposing URL text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
 
     @section restclientv2_11 RestClient v2.11
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
@@ -1001,32 +1039,236 @@ public class RestDiagnostics {
     /** @param value diagnostic value, such as an exception hash or request information
         @param request_headers headers actually sent, used only to identify secrets
         @param extra lower-case names of further sensitive headers declared by a client
+        @param value_headers lower-case names of further headers whose request values are credential-derived and
+        must be replaced wherever echoed in strings or binary data, without redacting response keys of the same name
+        (qore#9536)
 
         @return sanitized diagnostic value, retaining HTTP status and structured metadata: the values of keys that
         are sensitive header names are replaced (outside of message bodies, also those matching
-        @ref SensitiveHeaderPattern), and the values of sensitive request headers are replaced in every string
+        @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers are replaced
+        in every string
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
+        @since RestClient 2.12 the \a value_headers parameter
     */
-    static auto redact(auto value, *hash<auto> request_headers, *hash<string, bool> extra) {
-        list<string> secrets = ();
+    static auto redact(auto value, *hash<auto> request_headers, *hash<string, bool> extra,
+            *hash<string, bool> value_headers) {
+        hash<string, bool> seen = {};
+        hash<string, bool> hex_seen = {};
         foreach hash<auto> item in (request_headers.pairIterator()) {
-            if (!RestDiagnostics::isSensitiveHeader(item.key, extra)) { continue; }
+            if (!RestDiagnostics::isSensitiveHeader(item.key, extra)
+                    && !(value_headers && value_headers{item.key.lwr()})) {
+                continue;
+            }
             softlist<auto> parts = item.value;
             foreach auto part in (parts) {
                 if (part.typeCode() != NT_STRING || part.length() < MinimumEchoedSecretLength) { continue; }
-                push secrets, part;
-                if (part =~ /^\S+\s+\S+/) {
-                    # the credential of a header given with a scheme, such as "Bearer <token>"
-                    string credential = part;
-                    credential =~ s/^\S+\s+//;
-                    if (credential.length() >= MinimumEchoedSecretLength) {
-                        push secrets, credential;
+                RestDiagnostics::collectEchoSecrets(\seen, \hex_seen, part);
+            }
+        }
+        list<string> secrets = keys seen;
+        # longest first so compound forms (e.g. "Bearer <token>") are replaced before their substrings
+        if (secrets.size() > 1) {
+            secrets = sort(secrets, int sub (string a, string b) {
+                return b.length() <=> a.length();
+            });
+        }
+        list<string> hex_secrets = keys hex_seen;
+        if (hex_secrets.size() > 1) {
+            hex_secrets = sort(hex_secrets, int sub (string a, string b) {
+                return b.length() <=> a.length();
+            });
+        }
+        return redactIntern(value, secrets, hex_secrets, 0, extra, False);
+    }
+
+    #! Collects raw, sub-token, and decoded echo variants of a credential header value (qore#9536)
+    private static collectEchoSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string raw_value) {
+        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, raw_value);
+        if (raw_value =~ /^\S+\s+\S+/) {
+            # the credential of a header given with a scheme, such as "Bearer <token>"
+            string credential = raw_value;
+            credential =~ s/^\S+\s+//;
+            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, credential);
+        }
+        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, raw_value);
+    }
+
+    #! Extracts embedded credential sub-values (e.g. "pw=<secret>", "user:<pass>") from a header value
+    private static collectEmbeddedSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string val) {
+        # key=value segments separated by whitespace, ';', ',', or '&'
+        foreach string tok in (val.split(" ")) {
+            foreach string seg in (regex_extract(tok, "([^;,&]+)", RE_Global) ?? ()) {
+                int eq = seg.find("=");
+                if (eq > 0 && eq < seg.length() - 1) {
+                    string rhs = seg.substr(eq + 1);
+                    if (rhs.length() >= 2 && ((rhs[0] == "\"" && rhs[rhs.length() - 1] == "\"")
+                            || (rhs[0] == "'" && rhs[rhs.length() - 1] == "'"))) {
+                        rhs = rhs.substr(1, rhs.length() - 2);
                     }
+                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, rhs);
                 }
             }
         }
-        return redactIntern(value, secrets, 0, extra, False);
+        # user:pass pairs
+        int colon = val.find(":");
+        if (colon > 0 && colon < val.length() - 1) {
+            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, val.substr(colon + 1));
+        }
+    }
+
+    #! Adds encoded forms (percent, base64/base64url, hex) and safe case variants of a secret (qore#9536)
+    private static addEncodedSecretForms(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string secret) {
+        if (secret.length() < MinimumEchoedSecretLength) {
+            return;
+        }
+        # case-changed echoes (e.g. upper-cased token) for secrets long enough to avoid false positives
+        if (secret.length() >= 8) {
+            seen{secret.upr()} = True;
+            seen{secret.lwr()} = True;
+        }
+        # percent-encoded forms (both upper-case %XX and lower-case %xx hex digits)
+        foreach string enc in ((encode_url(secret, True), encode_url(secret))) {
+            if (enc != secret && enc.length() >= MinimumEchoedSecretLength) {
+                seen{enc} = True;
+                if (enc =~ /%[0-9A-F]{2}/) {
+                    string enc_lwr = enc;
+                    int pos = 0;
+                    while ((pos = enc_lwr.find("%", pos)) >= 0 && pos + 2 < enc_lwr.length()) {
+                        enc_lwr = enc_lwr.substr(0, pos + 1) + enc_lwr.substr(pos + 1, 2).lwr()
+                            + enc_lwr.substr(pos + 3);
+                        pos += 3;
+                    }
+                    seen{enc_lwr} = True;
+                }
+            }
+        }
+        # base64 and base64url forms (padded and unpadded)
+        string b64 = make_base64_string(secret);
+        if (b64.length() >= MinimumEchoedSecretLength) {
+            seen{b64} = True;
+            string b64_nopad = b64;
+            b64_nopad =~ s/=+$//;
+            if (b64_nopad.length() >= MinimumEchoedSecretLength) {
+                seen{b64_nopad} = True;
+            }
+            string b64url = b64;
+            b64url =~ s/\+/-/g;
+            b64url =~ s/\//_/g;
+            seen{b64url} = True;
+            string b64url_nopad = b64url;
+            b64url_nopad =~ s/=+$//;
+            if (b64url_nopad.length() >= MinimumEchoedSecretLength) {
+                seen{b64url_nopad} = True;
+            }
+        }
+        # hex-encoded form (matched case-insensitively via hex_seen)
+        string hx = make_hex_string(secret).lwr();
+        if (hx.length() >= 8) {
+            hex_seen{hx} = True;
+        }
+    }
+
+    #! Adds a secret, its encoded forms, and its percent-, base64-, and hex-decoded forms when printable
+    private static addSecretWithDecoded(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
+            string secret) {
+        if (secret.length() < MinimumEchoedSecretLength) {
+            return;
+        }
+        if (seen{secret}) {
+            return;
+        }
+        seen{secret} = True;
+        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, secret);
+        # percent-decoded form
+        if (secret =~ /%[0-9a-fA-F]{2}/) {
+            try {
+                string dec = decode_url(secret);
+                if (dec != secret && dec.length() >= MinimumEchoedSecretLength
+                        && dec !~ /[\x00-\x08\x0b-\x1f\x7f]/) {
+                    if (!seen{dec}) {
+                        seen{dec} = True;
+                        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                    }
+                }
+            } catch () {
+            }
+        }
+        # hex-encoded form: case-insensitive match for hex itself, plus decoded UTF-8 text if printable
+        if (secret.length() >= 8 && (secret.length() % 2) == 0 && secret =~ /^[0-9a-fA-F]+$/) {
+            hex_seen{secret.lwr()} = True;
+            try {
+                binary b = parse_hex_string(secret);
+                string dec = b.toString("utf-8");
+                if (dec.length() >= MinimumEchoedSecretLength && dec !~ /[\x00-\x08\x0b-\x1f\x7f]/) {
+                    if (!seen{dec}) {
+                        seen{dec} = True;
+                        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                    }
+                }
+            } catch () {
+            }
+        }
+        # base64 / base64url decoded form
+        if (secret.length() >= 8 && secret =~ /^[A-Za-z0-9+\/_-]+={0,2}$/) {
+            try {
+                string b64 = secret;
+                b64 =~ s/-/+/g;
+                b64 =~ s/_/\//g;
+                int rem = b64.length() % 4;
+                if (rem == 2) {
+                    b64 += "==";
+                } else if (rem == 3) {
+                    b64 += "=";
+                } else if (rem == 1) {
+                    return;
+                }
+                string dec = parse_base64_string_to_string(b64, "utf-8");
+                if (dec != secret && dec.length() >= MinimumEchoedSecretLength
+                        && dec !~ /[\x00-\x08\x0b-\x1f\x7f]/) {
+                    if (!seen{dec}) {
+                        seen{dec} = True;
+                        RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                    }
+                }
+            } catch () {
+            }
+        }
+    }
+
+    #! Builds a regex matching a secret when JSON-escaped (e.g. '\/' for '/', '\u002b' for '+')
+    private static *string buildJsonEscapedSecretRegex(string secret) {
+        if (secret !~ /[\/+=\\"<>\&]/) {
+            return NOTHING;
+        }
+        string pat = "";
+        int len = secret.length();
+        for (int i = 0; i < len; ++i) {
+            string ch = secret[i];
+            switch (ch) {
+                case "/": pat += "(?:/|\\\\/|\\\\u002[fF])"; break;
+                case "+": pat += "(?:\\+|\\\\u002[bB])"; break;
+                case "=": pat += "(?:=|\\\\u003[dD])"; break;
+                case "\\": pat += "(?:\\\\|\\\\\\\\|\\\\u005[cC])"; break;
+                case "\"": pat += "(?:\"|\\\\\"|\\\\u0022)"; break;
+                case "<": pat += "(?:<|\\\\u003[cC])"; break;
+                case ">": pat += "(?:>|\\\\u003[eE])"; break;
+                case "&": pat += "(?:&|\\\\u0026)"; break;
+                default: {
+                    string esc = ch;
+                    esc =~ s/([.^$*+?()[\]{}|\\])/\\$1/g;
+                    pat += esc;
+                    break;
+                }
+            }
+        }
+        return pat;
     }
 
     # masks the value of a header that carries a URL (qore#8885): the user information of its URLs whole, and the
@@ -1044,8 +1286,8 @@ public class RestDiagnostics {
         return value;
     }
 
-    private static auto redactIntern(auto value, list<string> secrets, int depth, *hash<string, bool> extra,
-            bool in_body, bool in_fields = False) {
+    private static auto redactIntern(auto value, list<string> secrets, list<string> hex_secrets, int depth,
+            *hash<string, bool> extra, bool in_body, bool in_fields = False) {
         if (depth > 32) { return "<diagnostic nesting omitted>"; }
         switch (value.typeCode()) {
             case NT_HASH: {
@@ -1060,7 +1302,7 @@ public class RestDiagnostics {
                         continue;
                     }
                     # a body key is a header in a hash of headers or trailers ("Body: ..."; qore#9392)
-                    auto v = redactIntern(item.value, secrets, depth + 1, extra,
+                    auto v = redactIntern(item.value, secrets, hex_secrets, depth + 1, extra,
                         in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
@@ -1073,11 +1315,28 @@ public class RestDiagnostics {
                 }
                 return result;
             }
-            case NT_LIST: return map redactIntern($1, secrets, depth + 1, extra, in_body, in_fields), value;
+            case NT_LIST: return map redactIntern($1, secrets, hex_secrets, depth + 1, extra, in_body, in_fields), value;
             case NT_STRING: case NT_BINARY: {
                 bool binary_value = value.typeCode() == NT_BINARY;
                 string result = binary_value ? binary_to_string(value, "ISO-8859-1") : value;
-                foreach string secret in (secrets) { result = replace(result, secret, "<redacted>"); }
+                foreach string secret in (secrets) {
+                    result = replace(result, secret, "<redacted>");
+                    # a non-ASCII UTF-8 secret in a binary body read as ISO-8859-1 has raw UTF-8 byte values (qore#9536)
+                    if (binary_value && secret.size() != secret.length()) {
+                        result = replace(result, binary_to_string(binary(secret), "ISO-8859-1"), "<redacted>");
+                    }
+                }
+                foreach string hsecret in (hex_secrets) {
+                    result = regex_subst(result, hsecret, "<redacted>", RE_Caseless | RE_Global);
+                }
+                if (result.find("\\") >= 0) {
+                    foreach string secret in (secrets) {
+                        *string pat = RestDiagnostics::buildJsonEscapedSecretRegex(secret);
+                        if (pat) {
+                            result = regex_subst(result, pat, "<redacted>", RE_Global);
+                        }
+                    }
+                }
                 # outside of message bodies, which are the caller's data, the user information of a URL anywhere in a
                 # value, as in a header that is not a URL header (qore#9392)
                 if (!in_body) {
@@ -1278,6 +1537,15 @@ public hashdecl RestRequestContext {
         @since RestClient 2.7
     */
     bool path_is_encoded = False;
+    #! The name of the header that carries the signature of a signed request, if any
+    /** Set by @ref RestClientIo::RestClientIo "RestClientIo" for signed requests so that
+        @ref RestClientIo::RestClientIo::buildResponse() "RestClientIo::buildResponse()" redacts the
+        signature header even when a subclass overrides \c buildResponse() with the 8-parameter signature
+        (qore#9536).
+
+        @since RestClient 2.12
+    */
+    *string signer_header;
 }
 
 #! Composes an API endpoint or accepts an explicit origin-absolute target
@@ -2159,32 +2427,6 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     auto preprocessRequestBody(auto request_body) {
         return request_body;
     }
-
-    #! Returns @ref True if copyWithUrl() may give the owner of \a original to the copy that its class made (qore#8630)
-    /** The copy is made by the class of \a original (its copySelf(), copySelfWithTlsCredentials() and constructor),
-        whoever calls copyWithUrl().  copyWithUrl() may give it the owner of \a original if:
-        - it has that owner already, so its owner does not change; or
-        - no restricted %Program declared the class of \a original, so trusted code made the copy, and the code that
-          checks is not restricted (Qore::SandboxManager::isRestricted(); the check runs in a method of the copy, so
-          it is restricted also if a restricted sandbox governs the copy) or the caller of copyWithUrl() owns the copy
-
-        Code of a class that a restricted %Program declared can keep a reference to what it returns, so copyWithUrl()
-        never changes the owner of a copy that such code made, also when trusted code calls it: such code cannot get
-        a client of another owner, such as one that a host factory lent to it creates, relabelled to its own owner.
-
-        @param original the client that copyWithUrl() copies
-        @param copy_owner_pgm_id the owner of the copy (see Qore::SandboxManager::getCallerProgramId())
-        @param original_owner_pgm_id the owner of \a original
-        @param caller_pgm_id the %Program of the code that called copyWithUrl()
-
-        @return @ref True if the copy may be given the owner of \a original
-    */
-    private static bool copyOwnerAllowed(AbstractRestClient original, *int copy_owner_pgm_id,
-            *int original_owner_pgm_id, *int caller_pgm_id) {
-        return copy_owner_pgm_id == original_owner_pgm_id
-            || (!SandboxManager::isFromRestrictedProgram(original)
-                && (!SandboxManager::isRestricted() || copy_owner_pgm_id == caller_pgm_id));
-    }
 }
 
 #! Strips RestClient-level options before invoking the HTTPClient base constructor
@@ -3005,7 +3247,8 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         #! Minimum time between OAuth2 token requests
         const MinimumTokenRefresh = 1m;
 
-        #! Refresh a new token 10 minutes before it expires
+        #! A token is renewed 10 minutes before it expires, or halfway through its lifetime if that is shorter
+        /** see @ref getTokenRefreshTime() */
         const Oauth2TokenRefreshWindow = 10m;
 
         #! Custom token options; if at least one is set, they all must be set
@@ -3025,6 +3268,14 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
     }
 
     private:internal {
+        #! The time from which the token is renewed before a request; see @ref getTokenRefreshTime()
+        /** set with the token's expiry; with no value, a token is renewed in the
+            @ref Oauth2TokenRefreshWindow before it expires
+
+            @since %RestClient 2.12
+        */
+        date oauth2_token_refresh_time;
+
         #! TLS objects for same-origin siblings. Serializable omits transient members.
         transient *hash<RestConnectionTlsCredentials> connection_tls_credentials;
         #! The original native target of the connection-owned credentials
@@ -3040,12 +3291,9 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         */
         transient *SealedOAuth2Credentials sealed_creds;
 
-        #! The program of the code that the options, tokens and headers of the client are of (qore#7864)
-        /** The creator of the client, or for the client that a connection creates for a restricted borrower of it, the
-            creator of the connection (see setSecretOwner()); copies made with copyWithUrl() have the owner of the
-            original.  Code that a sandbox restricts, and tenants, that are not the owner are refused by the methods that
-            give the secrets of the client (see SandboxManager::checkSecretAccess()).  transient: a deserialized
-            client has none
+        #! The program of the code that created the client (qore#7864)
+        /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none;
+            see checkUpdateOptionsCaller()
         */
         transient *int owner_pgm_id;
     }
@@ -3091,6 +3339,12 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
             @since %RestClient 2.12
         */
         hash<string, bool> redacted_headers = {};
+
+        #! Lower-case names of headers whose values are credential-derived and are scrubbed wherever echoed in
+        #! diagnostic strings, error messages, and logs (see the \c redacted_value_headers option; qore#9536)
+        /** @since %RestClient 2.12
+        */
+        hash<string, bool> redacted_value_headers = {};
     }
 
     private {
@@ -3306,7 +3560,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c oauth2_token_args: Extra arguments for OAuth2 token requests to \c oauth2_token_url; if this option is
           set as well as \c oauth2_alt_token_url, then the \c oauth2_token_url value will be added to this as well
           when the request is made to the \c oauth2_alt_token_url
-        - \c oauth2_token_expiry: The expiry date of the token, if known
+        - \c oauth2_token_expiry: The expiry date of the token, if known; the token is renewed before a request from
+          the time that @ref getTokenRefreshTime() gives: @ref Oauth2TokenRefreshWindow before it expires, or halfway
+          through its remaining lifetime if that is shorter
         - \c oauth2_token_expiry_hint: A token expiry hint as a value in minutes
         - \c oauth2_token_url: The token URL OAuth2 flows; ignored if the \c token option is set
         - \c oauth2_token_auth_secret_only: Use HTTP basic authentication with the client_secret only when making
@@ -3327,6 +3583,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
           options whose values its information redacts (see @ref AbstractRestConnection::getConnectionOptions()); a
           name that is not a non-empty string or that contains a control character raises
           \c SENSITIVE-HEADER-ERROR, as for \c sensitive_headers (since %RestClient 2.12)
+        - \c redacted_value_headers: a list of names of further headers whose request values are credential-derived
+          and must be scrubbed wherever echoed in exception messages, arguments, response headers, response bodies,
+          and error logs, without redacting response keys of the same name or changing which headers are sent on the
+          wire; a REST connection supplies the subset of its redacted header options whose values are
+          credential-derived (see @ref ConnectionProvider::AbstractConnection::getCredentialHeaderNames()); a name
+          that is not a non-empty string or that contains a control character raises \c SENSITIVE-HEADER-ERROR
+          (since %RestClient 2.12)
         - \c rest_body_auth_error_check: A hash to check all deserialized bodies in 200 OK server responses for
           authentication errors
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without regard
@@ -3395,6 +3658,30 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             }
         }
         initRestClient(opts, do_not_connect);
+    }
+
+    #! Raises an exception if the calling code may not replace the callback that persists the client's options
+    /** The \c update_options callback of a client that a connection created persists the options that the creator of
+        the connection stores: code that did not create the client and that is sandboxed, restricted from external
+        information, or restricted from the \c NETWORK functional domain (as
+        @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it, which counts
+        the code that a lent object was lent to) cannot replace or clear it
+
+        @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the client, and it is
+        sandboxed, restricted from external information or restricted from the \c NETWORK functional domain
+
+        @since %RestClient 2.11
+    */
+    private checkUpdateOptionsCaller() {
+        *int caller = SandboxManager::getCallerProgramId();
+        if (exists caller && exists owner_pgm_id && caller == owner_pgm_id) {
+            return;
+        }
+        if (SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            return;
+        }
+        throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that persists its "
+            "stored options";
     }
 
     private:internal initRestClient(*hash<auto> opts, *softbool do_not_connect) {
@@ -3493,7 +3780,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             oauth2_token_auth_secret_only = parse_boolean(opts.oauth2_token_auth_secret_only);
         }
         if (opts.oauth2_token_expiry) {
-            oauth2_token_expiry = opts.oauth2_token_expiry;
+            setTokenExpiry(opts.oauth2_token_expiry);
         }
         if (opts.oauth2_token_expiry_hint) {
             oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint;
@@ -3512,6 +3799,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         }
         if (exists opts.redacted_headers) {
             redacted_headers = RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
+        }
+        if (exists opts.redacted_value_headers) {
+            redacted_value_headers = RestDiagnostics::normalizeHeaderNames(opts.redacted_value_headers);
         }
         if (opts.token_api_key_header) {
             # the header that carries the token is a credential; its name is checked as every declared name is
@@ -3612,6 +3902,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             setUserPassword(new_opts.username, new_opts.password ?? "");
         }
         checkOAuth2Options(new_opts);
+        # an expiry given here sets the time from which the token is renewed, as when the client is created
+        if (exists new_opts.oauth2_token_expiry_hint) {
+            oauth2_token_expiry_hint = new_opts.oauth2_token_expiry_hint.toInt();
+        }
+        if (new_opts.oauth2_token_expiry) {
+            setTokenExpiry(new_opts.oauth2_token_expiry);
+        }
     }
 
     #! Return OAuth2 options
@@ -3620,7 +3917,6 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.2
     */
     hash<auto> getOAuth2Options() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "OAuth2 options");
         # sealed credentials are given only when set: the object gives out no secret (qoretechnologies/qore#7248)
         return (sealed_creds ? {"oauth2_sealed_credentials": sealed_creds} : {}) + {
             "username": username,
@@ -3797,40 +4093,7 @@ hash<auto> h = rest.getDefaultHeaders();
         @since %RestClient 1.3
     */
     hash<auto> getDefaultHeaders() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "default headers");
         return headers;
-    }
-
-    #! Returns the owner of the client for the classes that override a getter that gives a secret (qore#7864)
-    /** An override of such a getter (getToken(), getDefaultHeaders(), getUrl(), getOAuth2Options()) checks the caller
-        itself with SandboxManager::checkSecretAccess() and this owner: a call of the base class's getter from the
-        override would see the override, which is library code, as its caller
-
-        @return the program id of the owner of the client, see SandboxManager::checkSecretAccess()
-
-        @since %RestClient 2.8
-    */
-    private:hierarchy *int getSecretOwner() {
-        return owner_pgm_id;
-    }
-
-    #! Hands the secrets of the client to another owner, for the client that a connection creates for a restricted borrower
-    /** Called by @ref RestClient::AbstractRestConnection "AbstractRestConnection" for the client that it creates for
-        code that is restricted: the client is the connection creator's, so the borrower never owns the connection's
-        tokens, headers and options.  Refused for code that does not own the client and is sandboxed, a tenant, or
-        \c PO_NO_EXTERNAL_INFO, as the getters are
-
-        @param owner the program id of the new owner, or @ref nothing for none (only code that is not restricted, and
-        library code, then use the secrets)
-
-        @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %RestClient 2.8
-    */
-    setSecretOwner(*int owner) {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "owner");
-        owner_pgm_id = owner;
     }
 
     #! Returns the options the object was created with
@@ -3843,13 +4106,25 @@ hash<auto> h = rest.getDefaultHeaders();
         those declared later with @ref addSensitiveHeaders(), so that a client created from the options strips them
         on a redirect to another origin
 
+        @note the \c logger and \c update_options options are given only to the code of a library module that is not
+        restricted (see @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which
+        creates clients from them, and to code that may receive the host's secrets and is not restricted from the
+        \c NETWORK functional domain (as @ref Qore::SandboxManager::isLentToRestricted()
+        "SandboxManager::isLentToRestricted()" judges it): the logger and the callback that persists the options that
+        the creator of a connection stores are not given to code that was lent the client
+
         @since %RestClient 2.7
     */
     hash<auto> getConstructorOptions() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "options");
         # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
         # values of other types to the returned hash, such as a token or flags, to create another client
         hash<auto!> rv = saved_opts;
+        # the immediate caller is read in this method, as the check needs the frame of its caller
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if ((!caller || !caller.library || caller.restricted)
+            && (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
+            rv -= ("logger", "update_options");
+        }
         if (sealed_creds) {
             rv.oauth2_sealed_credentials = sealed_creds;
         }
@@ -3915,12 +4190,29 @@ rest.addSensitiveHeaders("Qorus-Token");
         return keys redacted_headers;
     }
 
+    #! Returns the names of the headers declared with the \c redacted_value_headers option
+    /** @return the lower-case names of the headers declared with the \c redacted_value_headers constructor option
+
+        @since %RestClient 2.12
+    */
+    list<string> getRedactedValueHeaders() {
+        return keys redacted_value_headers;
+    }
+
     #! Returns the lower-case names of the headers whose values the diagnostics of this client redact in the request
     #! headers that they show
-    /** @return the headers declared sensitive and those declared with the \c redacted_headers option
+    /** @return the headers declared sensitive and those declared with the \c redacted_headers and
+        \c redacted_value_headers options
     */
     private:internal hash<string, bool> getRequestDiagnosticHeaders() {
-        return redacted_headers ? sensitive_headers + redacted_headers : sensitive_headers;
+        hash<string, bool> rv = sensitive_headers;
+        if (redacted_headers) {
+            rv += redacted_headers;
+        }
+        if (redacted_value_headers) {
+            rv += redacted_value_headers;
+        }
+        return rv;
     }
 
     #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
@@ -4100,7 +4392,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         @since %RestClient 2.7
     */
     auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
-        return RestDiagnostics::redact(value, request_headers, sensitive_headers);
+        return RestDiagnostics::redact(value, request_headers, sensitive_headers, redacted_value_headers);
     }
 
     #! replaces default headers
@@ -4611,24 +4903,6 @@ hash<auto> ans = rest.del("/orders/1");
         return new RestRequestPollOperation(self, method, path, body, hdr, True, info, negotiate_context);
     }
 
-    #! Returns the URL of the client; a URL with credentials is refused to restricted code that does not own the client
-    /** The builtin method of the base class gives the credentials of the URL to any caller (qore#7864); this override
-        checks the caller as the getters of the client do
-
-        @param code the URL format code, see @ref Qore::HTTPClient::getURL()
-
-        @throw PERMISSION-DENIED the URL has credentials and the calling code is sandboxed, a tenant, or
-        \c PO_NO_EXTERNAL_INFO and does not own the client
-        (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getURL(int code = URL_NORMAL) {
-        *string rv = HTTPClient::getURL(code);
-        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
-        }
-        return rv;
-    }
-
     #! Sets the URL of the client
     /** As @ref Qore::HTTPClient::setURL() "HTTPClient::setURL()"; the TLS settings of a client that a server gave a
         URL of another origin (see @ref setServerGivenURL()) follow the origin of the URL: on an origin that a server
@@ -4686,49 +4960,11 @@ hash<auto> ans = rest.del("/orders/1");
         useConfiguredOriginTls();
     }
 
-    #! Returns the URL of the proxy; a URL with credentials is refused to restricted code that does not own the client
-    /** @param code the URL format code, see @ref Qore::HTTPClient::getProxyURL()
-
-        @throw PERMISSION-DENIED the proxy URL has credentials and the calling code is sandboxed, a tenant, or
-        \c PO_NO_EXTERNAL_INFO and does not own the client
-        (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getProxyURL(int code = URL_NORMAL) {
-        *string rv = HTTPClient::getProxyURL(code);
-        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "proxy URL");
-        }
-        return rv;
-    }
-
-    #! Returns the user name of the client; refused to restricted code that does not own the client
-    /** @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getUsername() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "user name");
-        return HTTPClient::getUsername();
-    }
-
-    #! Returns the password of the client; refused to restricted code that does not own the client
-    /** @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getPassword() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "password");
-        return HTTPClient::getPassword();
-    }
-
     #! Returns the target URL for this client (lowercase name for @ref AbstractRestClient parity)
     /** @return the target URL (delegates to @ref Qore::HTTPClient::getURL())
     */
     string getUrl() {
-        # a URL with credentials is a secret of the client; the URL without them is not (see getSafeUrl())
-        string rv = getURL();
-        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
-        }
-        return rv;
+        return getURL();
     }
 
     #! Returns the target URL with any password masked for safe display/logging
@@ -4871,29 +5107,26 @@ hash<auto> ans = rest.del("/orders/1");
                 }
             }
             if (credentials) {
-                *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
                 int min_copy_seq = copy_seq.next();
-                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq, copy_caller_pgm_id);
+                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq);
             }
             # Serialization drops the TLS objects. The saved paths are informational and must not restore them.
             opts -= connection_tls_paths;
         }
-        *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
         int min_copy_seq = copy_seq.next();
-        return keepOwner(copySelf(opts), min_copy_seq, copy_caller_pgm_id);
+        return keepOwner(copySelf(opts), min_copy_seq);
     }
 
-    #! Gives a copy of this client the owner of this client (qore#7864)
-    /** The copy was constructed by the caller of copyWithUrl(), which would own it with the options and tokens of this
-        client otherwise; the copy also gets the URL path mask of this client (see setUrlPathMask())
+    #! Gives a copy of this client the owner and the URL path mask of this client (qore#7864)
+    /** The copy was constructed by the caller of copyWithUrl(); it gets the URL path mask of this client (see
+        setUrlPathMask())
     */
-    private:internal AbstractRestClient keepOwner(AbstractRestClient copy, int min_copy_seq,
-            *int expected_owner_pgm_id) {
+    private:internal AbstractRestClient keepOwner(AbstractRestClient copy, int min_copy_seq) {
         if (copy instanceof RestClient) {
             RestClient rc = cast<RestClient>(copy);
-            # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy owned by this caller
-            # before mutating owner_pgm_id or the URL path mask (qore#8630)
-            rc.claimFreshCopy(min_copy_seq, expected_owner_pgm_id, self);
+            # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy before mutating
+            # owner_pgm_id or the URL path mask (qore#8630)
+            rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
             # the copy masks as this client does (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
@@ -4905,12 +5138,9 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
-    private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClient original) {
-        # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the owner
-        # of the original (see AbstractRestClient::copyOwnerAllowed())
-        if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
-                || !AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id, original.owner_pgm_id,
-                    expected_owner_pgm_id)) {
+    private:internal nothing claimFreshCopy(int min_copy_seq, RestClient original) {
+        # the copy must be a new object of this call
+        if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed) {
             throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClient instance";
         }
         copy_owner_sealed = True;
@@ -4928,9 +5158,8 @@ hash<auto> ans = rest.del("/orders/1");
         distribution uses.  A subclass whose constructor does not take those arguments must
         override this method.
 
-        An override must return a client that it constructs in this call.  If a restricted %Program declares the
-        subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
-        has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
+        An override must return a client that it constructs in this call; copyWithUrl() raises \c REST-COPY-ERROR
+        otherwise (qore#8630).
 
         @param opts the resolved constructor options, including the new URL and any inherited
         OAuth2 token state
@@ -5090,13 +5319,57 @@ hash<auto> ans = rest.del("/orders/1");
         return oauth2_grant_type && oauth2_grant_type != "none" && !exists token;
     }
 
-    #! Returns True if the client requires a tokenm refresh
-    /** @since %RestClient 2.2
+    #! Returns True if the client requires a token refresh
+    /** A token is renewed before a request from the time that @ref getTokenRefreshTime() gives for its expiry
+
+        @since %RestClient 2.2
     */
     bool requiresRefresh() {
-        return token.val() && (refresh_token.val() || custom_token_auth
-            || oauth2_grant_type == "client_credentials") && oauth2_token_expiry
-            && ((now_us() + Oauth2TokenRefreshWindow) > oauth2_token_expiry);
+        if (!token.val() || !(refresh_token.val() || custom_token_auth || oauth2_grant_type == "client_credentials")
+            || !oauth2_token_expiry) {
+            return False;
+        }
+        date now = now_us();
+        if (oauth2_token_refresh_time) {
+            return now >= oauth2_token_refresh_time;
+        }
+        return (now + Oauth2TokenRefreshWindow) > oauth2_token_expiry;
+    }
+
+    #! Returns the time from which a token that expires at the given time is renewed before a request
+    /** @param now the time at which the expiry of the token is known, normally when the token is received
+        @param expiry the time at which the token expires
+
+        @return the time from which the token is renewed: @ref Oauth2TokenRefreshWindow before it expires, or, for
+        a token that has less than twice that time left at \a now, halfway between \a now and its expiry, so that a
+        token that lives for a short time is not renewed before every request; \a now for a token that has already
+        expired
+
+        @par Example:
+        @code{.py}
+# a token that expires in 5 minutes is renewed after 2.5 minutes
+date refresh = RestClient::RestClient::getTokenRefreshTime(now_us(), now_us() + 5m);
+        @endcode
+
+        @since %RestClient 2.12
+    */
+    static date getTokenRefreshTime(date now, date expiry) {
+        int remaining_us = get_duration_microseconds(expiry - now);
+        if (remaining_us <= 0) {
+            return now;
+        }
+        int window_us = min(get_duration_microseconds(Oauth2TokenRefreshWindow), remaining_us / 2);
+        return expiry - microseconds(window_us);
+    }
+
+    #! Sets the expiry of the token, and the time from which it is renewed before a request
+    /** @param expiry the time at which the token expires
+
+        @since %RestClient 2.12
+    */
+    private:internal setTokenExpiry(date expiry) {
+        oauth2_token_expiry = expiry;
+        oauth2_token_refresh_time = getTokenRefreshTime(now_us(), expiry);
     }
 
     #! Sets a token for authentication
@@ -5113,9 +5386,13 @@ hash<auto> ans = rest.del("/orders/1");
             self.refresh_token = refresh_token;
         }
         if (token_expiry) {
-            oauth2_token_expiry = token_expiry;
+            setTokenExpiry(token_expiry);
         } else if (oauth2_token_expiry_hint) {
-            oauth2_token_expiry = now_us() + minutes(oauth2_token_expiry_hint);
+            setTokenExpiry(now_us() + minutes(oauth2_token_expiry_hint));
+        } else {
+            # the lifetime of the new token is not known: the expiry of the token it replaces does not apply
+            remove oauth2_token_expiry;
+            remove oauth2_token_refresh_time;
         }
     }
 
@@ -5130,7 +5407,6 @@ hash<auto> ans = rest.del("/orders/1");
     /** @since %RestClient 2.0
     */
     *string getToken() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "token");
         return token;
     }
 
@@ -5429,7 +5705,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
         if (!oauth2_grant_type && !custom_token_auth) {
             throw "AUTH-CONFIG-ERROR", "Not all of 'oauth2_grant_type', 'oauth2_token_url', 'oauth2_client_id' are "
                 "set; also custom token refresh options are not set; cannot request a new token";
@@ -6417,6 +6692,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (redacted_headers) {
             opts.redacted_headers = keys redacted_headers;
         }
+        if (redacted_value_headers) {
+            opts.redacted_value_headers = keys redacted_value_headers;
+        }
         # the credentials of the connection that are bound to the origin of the token endpoint, which govern that
         # origin
         RestClient rv;
@@ -6523,6 +6801,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         @param url the URL that a server gave the client
 
+        @throw REST-URL-ERROR the server-supplied URL contains user information
         @throw REST-ORIGIN-TLS-ERROR the URL is on another origin and the client has a client certificate (given with
         \c ssl_cert_path or \c ssl_cert_data, or set with @ref Qore::Socket::setCertificate() "setCertificate()"; not
         part of the TLS credentials of a connection, which are bound to their origins), which a client cannot remove
@@ -6532,6 +6811,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private setServerGivenURL(string url) {
+        # refuse server-supplied URLs carrying userinfo or authority differentials before retargeting (qore#9545)
+        hash<UrlInfo> url_info = parse_url(url);
+        if (exists url_info.username || exists url_info.password) {
+            throw "REST-URL-ERROR", sprintf("%s: the server-supplied URL must not contain user information",
+                self.className());
+        }
         # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
         bool lck = !origin_tls_lock.lockOwner();
         if (lck) {
@@ -7226,17 +7511,25 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private:internal hash<auto> doOAuth2LoginRequestIntern(string url, hash<auto> login,
             *reference<hash<auto>> info, *string real_url, *RestClient token_client) {
         on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
-        # the request body (client secret, refresh token, password or authorization code) is not logged, and the
-        # request headers are logged with their credentials redacted
-        on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            maskDiagnosticUrl(real_url ?? url), $1.err, log_get_masked_exception_desc($1),
-            info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-            RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders()), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw", sensitive_headers),
-            http_get_masked_excerpt(info."response-body"));
-
         # get auth headers
         *hash<auto> hdr = getOAuth2AuthHeaders();
+        # the request body (client secret, refresh token, password or authorization code) is not logged, and the
+        # request headers, response headers, error description and body excerpt have credentials and echoed
+        # credential-derived header values redacted (qore#9272, qore#9536)
+        on_error {
+            *hash<auto> req_hdrs = info.headers ?? (headers + hdr);
+            debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
+                maskDiagnosticUrl(real_url ?? url), $1.err,
+                RestDiagnostics::redact(log_get_masked_exception_desc($1), req_hdrs, sensitive_headers,
+                    redacted_value_headers),
+                info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
+                RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders()),
+                RestDiagnostics::redact(info."response-uri", req_hdrs, sensitive_headers, redacted_value_headers),
+                RestDiagnostics::redact(info."response-headers-raw", req_hdrs, sensitive_headers,
+                    redacted_value_headers),
+                RestDiagnostics::redact(http_get_masked_excerpt(info."response-body"), req_hdrs, sensitive_headers,
+                    redacted_value_headers));
+        }
         # include signed request header if necessary
         *hash<auto> as;
         if (oauth2_alt_token_url) {
@@ -7508,11 +7801,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             diag{shdr.lwr()} = True;
         }
         on_error {
-            hash<auto> safe = RestDiagnostics::redact($1, hdr, sens);
-            info = RestDiagnostics::redact(info, hdr, sens);
+            hash<auto> safe = RestDiagnostics::redact($1, hdr, sens, redacted_value_headers);
+            info = RestDiagnostics::redact(info, hdr, sens, redacted_value_headers);
             # the request headers of the information also have the values of the headers declared with the
             # redacted_headers option redacted, which are redacted only there (qore#8748)
-            if (redacted_headers && info.headers) {
+            if ((redacted_headers || redacted_value_headers) && info.headers) {
                 info.headers = RestDiagnostics::headers(info.headers, diag);
             }
             # the shared send path of the request methods masks secret URL path segments (see setUrlPathMask())
@@ -7588,18 +7881,18 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                # the values of the sensitive request headers (including the redacted_headers of the connection) are
-                # removed, and the credentials of other shapes, such as tokens in a URL query or a response body, are
-                # masked (qore#9272)
+                # the values of the sensitive and credential-derived request headers are removed, and credentials
+                # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
                 string redacted_desc = log_get_masked_exception_desc({
-                    "desc": RestDiagnostics::redact(ex.desc, hdr, sens),
+                    "desc": RestDiagnostics::redact(ex.desc, hdr, sens, redacted_value_headers),
                 });
                 if (url_path_mask && redacted_desc.val()) {
                     redacted_desc = maskDiagnosticText(redacted_desc);
                 }
                 error("RestClient sent: %y received: %y err: %s: %s",
                     info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    info."response-uri", ex.err, redacted_desc);
+                    RestDiagnostics::redact(info."response-uri", hdr, sens, redacted_value_headers),
+                    ex.err, redacted_desc);
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
@@ -8836,37 +9129,36 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return "rest";
     }
 
-    #! Returns the owner of the connection for subclasses that override a getter that returns secrets (qore#9206)
-    /** An override of such a getter (@ref getOAuth2Options()) must check the caller itself with
-        @ref Qore::SandboxManager::checkSecretAccess() and this owner: overrides that do not delegate to the base
-        getter bypass the base check, and when loaded as a trusted library module a delegating override is seen by the
-        base getter as library code.
-
-        @return the program id of the owner of the connection, see @ref Qore::SandboxManager::checkSecretAccess()
-    */
-    private:hierarchy *int getSecretOwner() {
-        return getCreatorProgramId();
-    }
-
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %RestClient 2.0
+    /** @since %RestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 options");
         return real_opts{OAuth2Options};
     }
 
     #! Processes the OAuth2 token response
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
+    /** The token, refresh token, expiry and URL of the response become options of the connection, which are passed to
+        the \c update_options callback that its creator gave, if any, and which the host's later clients use
+
+        @param resp the token response
+
+        @return the options of the connection with the new options of the response
+
+        @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the connection, and it
+        is sandboxed, restricted from external information or was lent the connection while restricted from the
+        \c NETWORK functional domain: code that was lent a connection cannot update its stored options (see
+        @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()")
 
         @since %RestClient 2.0
     */
     hash<auto> processOAuth2TokenResponse(hash<auto> resp) {
-        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 token response");
+        # the options of the response change the host's connection and are persisted for it: a mutation of the lent
+        # object, not a read of what it holds
+        if (!callerMayUpdateStoredOptions()) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: code that was lent a connection cannot update its "
+                "stored options with an OAuth2 token response", name);
+        }
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
             doUpdateOptions(self, new_opts);
@@ -8875,6 +9167,25 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             remove needs_auth;
         }
         return (real_opts - "url") + new_opts;
+    }
+
+    #! Raises an exception if the calling code may not replace the callback that persists the connection's options
+    /** The \c update_options callback persists the options that the creator of the connection stores: code that was
+        lent the connection cannot replace or clear it (see
+        @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()")
+
+        @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the connection, and it
+        is sandboxed, restricted from external information or was lent the connection while restricted from the
+        \c NETWORK functional domain
+
+        @since %RestClient 2.11
+    */
+    private checkUpdateOptionsCaller() {
+        if (!callerMayUpdateStoredOptions()) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: code that was lent a connection cannot replace the "
+                "callback that persists its stored options", name);
+        }
     }
 
     #! Returns headers to use with OAuth2 authorization / token requests
@@ -9235,6 +9546,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         request debug log, its exceptions and its request information, show the request headers, as the information
         of the connection does; the headers are sent as before (qore#8748).
 
+        The options include the \c logger and \c update_options client options, with the logger of the connection
+        and the callback that persists the options that its creator stores, only for code that may change those options
+        (see @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()"), not for other code that was lent the connection; the
+        clients that the connection creates get them in any case (see getClientCreationOptions())
+
         @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
         @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
     */
@@ -9248,21 +9565,55 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             rv -= (select keys rv, $1 =~ /^oauth2_/);
         }
         # the client's diagnostics redact the values of the headers of the header options that the information of
-        # the connection redacts (qore#8748)
+        # the connection redacts (qore#8748), and scrub echoed credential-derived header values (qore#9536)
         *list<string> redacted_hdrs = getRedactedHeaderNames();
         if (redacted_hdrs) {
             rv.redacted_headers = redacted_hdrs;
         }
+        *list<string> cred_hdrs = getCredentialHeaderNames();
+        if (cred_hdrs) {
+            rv.redacted_value_headers = cred_hdrs;
+        }
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
         rv = getCaTrustClientOptions(rv);
+        # the logger and the callback that persists the stored options are not given to code that was lent the
+        # connection (getClientCreationOptions() gives them to the clients of the connection)
+        if (callerMayUpdateStoredOptions()) {
+            rv += {
+                "logger": logger,
+                "update_options": update_options,
+            };
+        }
         return rv + {
             # Always use the current real_url — real_opts.url is set at construction time
             # and becomes stale for auto_url connections when the URL is updated later
             "url": real_url,
-            "logger": logger,
-            "update_options": update_options,
         } + (rtopts.validator ? {"validator": rtopts.validator} : NOTHING)
           + (rtopts.skip_login ? {"skip_login": True} : NOTHING);
+    }
+
+    #! Returns the options of a client that this connection creates
+    /** The options of getConnectionOptions() (with the changes of a subclass that overrides it) and the \c logger and
+        \c update_options client options with the logger of the connection and the callback that persists its stored
+        options, which getConnectionOptions() does not give to code that was lent the connection; the methods that
+        create the clients of the connection (getImpl() and getAsyncImpl(), also of subclasses) create them with these
+        options, so that the clients that the connection creates for such code log with the connection's logger and
+        persist the options of their token refreshes for the connection's creator
+
+        @param rtopts the runtime options of the client
+
+        @return the options of a client of the connection
+
+        @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
+        @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
+
+        @since %RestClient 2.11
+    */
+    private:hierarchy hash<auto> getClientCreationOptions(*hash<auto> rtopts) {
+        return (getConnectionOptions(rtopts) ?? {}) + {
+            "logger": logger,
+            "update_options": update_options,
+        };
     }
 
     #! Sets alt token signer code and the header for it
@@ -9935,16 +10286,11 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         @return a @ref RestClient::RestClient "RestClient" object
     */
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
-        hash<auto> opts = getConnectionOptions(rtopts);
+        hash<auto> opts = getClientCreationOptions(rtopts);
         hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
         RestClient rc = credentials.cert || credentials.key
             ? new RestClient(opts, !connect, credentials)
             : new RestClient(opts, !connect);
-        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's
-        # (NETWORK-restricted, sandboxed, tenant, or PO_NO_EXTERNAL_INFO non-owner; qore#7864, qore#9224)
-        if (isRestrictedBorrower()) {
-            rc.setSecretOwner(getCreatorProgramId());
-        }
         return rc;
     }
 
@@ -9968,7 +10314,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
         load_module("RestClientIo");
         # RestClientIo supports the same options, including the URL encoding options
-        hash<auto> opts = getConnectionOptions(rtopts);
+        hash<auto> opts = getClientCreationOptions(rtopts);
         hash<RestConnectionTlsCredentials> credentials = readBoundCredentials(opts, rtopts);
         if (credentials.cert || credentials.key) {
             return create_object("RestClientIo::RestClientIo", opts, NOTHING, credentials);

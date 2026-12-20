@@ -26,14 +26,14 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires(reexport) GcpAuth
 %requires json
 
 module GoogleDocumentAiRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling Google Document AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -118,6 +118,10 @@ printf("Text: %s\n", resp.body.document.text);
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" and @ref gcpauthintro "GcpAuth").
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
+
+    @subsection GoogleDocumentAiRestClientv1_3 GoogleDocumentAiRestClient v1.3
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection GoogleDocumentAiRestClientv1_2 GoogleDocumentAiRestClient v1.2
     - the region of a connection must match the whole value, so a trailing line break is refused (<a
@@ -538,11 +542,11 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
     }
 
     private GoogleDocumentAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GoogleDocumentAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new GoogleDocumentAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new GoogleDocumentAiRestClientIo(getConnectionOptions(rtopts));
+        return new GoogleDocumentAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     private hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {

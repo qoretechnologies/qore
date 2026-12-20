@@ -43,7 +43,7 @@
 %requires json
 
 module QoreRagUtils {
-    version = "1.2.0";
+    version = "1.3.0";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing a composable RAG abstraction layer";
@@ -148,6 +148,12 @@ foreach hash<RetrievalHit> hit in (hits) {
     @endcode
 
     @section QoreRagUtilsRelnotes Release Notes
+
+    @subsection QoreRagUtilsv1_3_0 QoreRagUtils v1.3.0
+    - code that is lent a @ref QoreRagUtils::PgVectorRagProvider "PgVectorRagProvider" now gets its datasource instead
+      of \c PERMISSION-DENIED (see @ref sandbox_lent_ownership), unless it is restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), as before; the refusal of code restricted from the \c NETWORK or
+      \c FILESYSTEM domain was removed
 
     @subsection QoreRagUtilsv1_2 QoreRagUtils v1.2
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database

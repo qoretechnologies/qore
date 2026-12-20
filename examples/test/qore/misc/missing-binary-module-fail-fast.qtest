@@ -86,6 +86,10 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
             \classIdentityReexportKeyIsolationTest());
         addTestCase("S1 (fu8): deep diamond with reexport-imported hashdecl/class stays bounded by attempt count (p3_reexport_diamond)",
             \reexportTargetDiamondBoundedTest());
+        addTestCase("S1 (fu9): a load with no path Program does not share the cache key of a load with the current "
+            "Program as its path Program (p_nullctx)", \nullPathProgramNotCachedTest());
+        addTestCase("S1 (fu9): loads with path Programs other than the current Program are keyed by the path Program "
+            "(p_tgtcur)", \pathProgramNotCurrentKeyIsolationTest());
         set_return_value(main());
     }
 
@@ -1979,5 +1983,83 @@ class MissingBinaryModuleFailFastTest inherits QUnit::Test {
         assertEq(1, dbg_get_module_load_attempts("Flatreex_diam_6"),
             "p3_reexport_diamond: mid user module attempted exactly once");
 %endif
+    }
+    nullPathProgramNotCachedTest() {
+        # S1 (fu9, p_nullctx): a load with neither a target nor a path Program searches only the process-wide module
+        # path (loadModuleInternBody() uses ctx_pgm itself), while a load with the current Program P as its path
+        # Program also searches the module path of P.  The key of the first must not be the key of the second, or
+        # its "not found" is replayed into the load that finds the module in the directory of P (a masked success).
+        # Both loads are made by the code of P in one load session (the initialization of the module HoldNull8988).
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_load_provider_module() is only available in debug builds");
+            return;
+        }
+        string dir = tmp.path + "/pnullctx";
+        string dep_dir = dir + "/deps";
+        mkdir(dir);
+        mkdir(dep_dir);
+        writeFile(dep_dir + "/DepNull8988.qm",
+            "%modern\n"
+            "module DepNull8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub dep_null_val() { return 5; }\n");
+        writeFile(dir + "/HoldNull8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldNull8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM,PROCESS,UNCONTROLLED_API\";\n"
+            "    init = sub () {\n"
+            "        Program p(PO_NEW_STYLE);\n"
+            "        p.parse(\"%%append-module-path \\\"%s\\\"\\n\"\n"
+            "            \"hash<auto> sub load_both(Program pp) {\\n\"\n"
+            "            \"    return {\\n\"\n"
+            "            \"        'no_pgm': dbg_load_provider_module('DepNull8988', NOTHING),\\n\"\n"
+            "            \"        'this_pgm': dbg_load_provider_module('DepNull8988', pp),\\n\"\n"
+            "            \"    };\\n\"\n"
+            "            \"}\\n\", 'p');\n"
+            "        hash<auto> r = p.callFunction('load_both', p);\n"
+            "        if (r.no_pgm) { throw 'SETUP-ERR', 'the load with no Program found the module of the directory of p'; }\n"
+            "        if (!r.this_pgm) { throw 'CHECK-ERR', 'the load with p as its path Program replayed the failure of the load with no Program'; }\n"
+            "    };\n"
+            "}\n", dep_dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldNull8988.qm\nint sub ok() { return 5; }\n", dir), "pnullctx-main");
+        assertEq(5, main_p.callFunction("ok"), "p_nullctx: the load with the current Program as path Program found the module");
+    }
+
+    pathProgramNotCurrentKeyIsolationTest() {
+        # S1 (fu9, p_tgtcur, kills EFFCUR): the key describes the path Program of the load, not the current Program
+        # of the thread.  The module initialization (the current Program is the module's) loads DepTgt8988 with the
+        # path Program t1, which cannot find it (no module path), and then with the path Program t2, which finds it
+        # in its module path; the load with t2 must succeed.  A key from the current Program cannot tell t1 from t2.
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_load_provider_module() is only available in debug builds");
+            return;
+        }
+        string dir = tmp.path + "/ptgtcur";
+        string dep_dir = dir + "/deps";
+        mkdir(dir);
+        mkdir(dep_dir);
+        writeFile(dep_dir + "/DepTgt8988.qm",
+            "%modern\n"
+            "module DepTgt8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\"; }\n"
+            "public int sub dep_tgt_val() { return 6; }\n");
+        writeFile(dir + "/HoldTgtCur8988.qm", sprintf(
+            "%%modern\n"
+            "module HoldTgtCur8988 { version = \"1.0\"; desc = \"t\"; author = \"t\"; url = \"http://x\"; license = \"MIT\";\n"
+            "    domains = \"EMBEDDED_LOGIC,MODULES,FILESYSTEM,PROCESS,UNCONTROLLED_API\";\n"
+            "    init = sub () {\n"
+            "        Program t1(PO_NEW_STYLE);\n"
+            "        Program t2(PO_NEW_STYLE);\n"
+            "        t2.parse(\"%%append-module-path \\\"%s\\\"\", 't2');\n"
+            "        if (dbg_load_provider_module('DepTgt8988', t1)) {\n"
+            "            throw 'SETUP-ERR', 'the load with t1, which has no module path, found the module';\n"
+            "        }\n"
+            "        if (!dbg_load_provider_module('DepTgt8988', t2)) {\n"
+            "            throw 'CHECK-ERR', 'the load with t2 replayed the failure of the load with t1';\n"
+            "        }\n"
+            "    };\n"
+            "}\n", dep_dir));
+        Program main_p(PO_NEW_STYLE);
+        main_p.parse(sprintf("%%requires %s/HoldTgtCur8988.qm\nint sub ok() { return 6; }\n", dir), "ptgtcur-main");
+        assertEq(6, main_p.callFunction("ok"), "p_tgtcur: the load with t2 found the module after the load with t1 failed");
     }
 }

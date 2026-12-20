@@ -189,11 +189,18 @@ QORE_INTERN_ALWAYS_INLINE int QoreUnshiftOperatorNode::unshiftOn(LValueHelper& v
     }
     val.changedScannedValue(*res);
 
+    // a value added to a registered graph holds no container that a weak reference designates (qore#8936)
+    QoreValue added = res.takeReferencedValue();
+    if (val.needsRegisteredDetach() && val.detachRegisteredStore(added)) [[unlikely]] {
+        // released after the locks: it can be the last reference of a container that holds an object
+        val.saveTemp(added);
+        return -1;
+    }
     // the value is taken by the operation, also when it refuses it
     if constexpr (Lexical) {
-        qore_list_private::insert(*l, res.takeReferencedValue(), xsink, getSemanticPolicy());
+        qore_list_private::insert(*l, added, xsink, getSemanticPolicy());
     } else {
-        qore_list_private::insertCanonical(*l, res.takeReferencedValue(), xsink);
+        qore_list_private::insertCanonical(*l, added, xsink);
     }
     if (probe) [[unlikely]] {
         probe.reset();

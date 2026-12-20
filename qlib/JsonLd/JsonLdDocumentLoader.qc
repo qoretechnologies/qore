@@ -211,9 +211,24 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
                         throwJsonLdError(JSONLD_ERR_MULTIPLE_CONTEXT_LINK_HEADERS,
                             sprintf("multiple context Link headers found for %y", get_masked_url(url)));
                     }
-                    context_url = url_match[0];
+                    string raw_context_url = url_match[0];
+                    context_url = raw_context_url;
                     if (!isAbsoluteIri(context_url)) {
                         context_url = resolveIri(url, context_url);
+                    }
+                    if (context_url =~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\//) {
+                        hash<UrlInfo> ctx_info;
+                        try {
+                            ctx_info = parse_url(context_url);
+                        } catch (hash<ExceptionInfo> ex) {
+                            throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
+                                sprintf("invalid Link header context URL: %s", ex.desc));
+                        }
+                        if ((isAbsoluteIri(raw_context_url) || raw_context_url =~ /^\/\//)
+                                && (exists ctx_info.username || exists ctx_info.password)) {
+                            throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
+                                "Link header context URL must not contain user information");
+                        }
                     }
                 }
             }

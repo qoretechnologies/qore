@@ -375,6 +375,8 @@ static bool write_slot_PLUS(AOTExprSlotWriteCtx& ctx) {
     if (!op) {
         return false;
     }
+    // the timeout flags of the operator (qore#9000)
+    ctx.writer.writeU8(qore_aot_timeout_flags(*op));
     return classifyAndWriteExpr(ctx.writer, op->getLeft(),
             ctx.parent_locals, ctx.parent_globals, ctx.const_reverse_map)
         && classifyAndWriteExpr(ctx.writer, op->getRight(),
@@ -433,6 +435,8 @@ static bool write_slot_MINUS(AOTExprSlotWriteCtx& ctx) {
     if (!op) {
         return false;
     }
+    // the timeout flags of the operator (qore#9000)
+    ctx.writer.writeU8(qore_aot_timeout_flags(*op));
     return classifyAndWriteExpr(ctx.writer, op->getLeft(),
             ctx.parent_locals, ctx.parent_globals, ctx.const_reverse_map)
         && classifyAndWriteExpr(ctx.writer, op->getRight(),

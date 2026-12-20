@@ -1,0 +1,205 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The methods of HttpServer that its listeners call are public, and anyone can make an HttpListener with the ID of a
+# listener of a server; the server acts in them only for a listener that it created, which it knows by the engine's
+# identity of the object (qore#9539): a forged listener with the ID of a listener of the server ends, holds or
+# reserves no stop of that listener, releases none of the server's counts, has no connection kept or closed by the
+# server's controller, and none of its methods is called by the server
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerListenerIdentityTest
+
+#! A listener that the caller made with the ID of a listener of the server
+/** It records the calls of its methods that give the listener's identity, so that the test sees whether the server
+    called them
+*/
+class ForgedListener inherits HttpListener {
+    public {
+        #! the calls of getID(), getName() and getAddress()
+        Counter calls();
+    }
+
+    constructor(HttpServer server, int id) : HttpListener(server, sub () {}, id, new Sequence(),
+            <HttpListenerOptionInfo>{"name": "forged", "no_bind": True}) {
+    }
+
+    int getID() {
+        calls.inc();
+        return HttpListener::getID();
+    }
+
+    string getName() {
+        calls.inc();
+        return HttpListener::getName();
+    }
+
+    auto getAddress() {
+        calls.inc();
+        return HttpListener::getAddress();
+    }
+}
+
+#! Keeps the first listener so the test can finish its stop through both server callbacks
+class StopOnceServer inherits HttpServer {
+    public {
+        *HttpListener first;
+    }
+
+    constructor() : HttpServer(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())}) {
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        HttpListener l = HttpServer::getListener(server, id, info);
+        if (!first) {
+            first = l;
+        }
+        return l;
+    }
+}
+
+#! Answers every request with 200
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! Verifies that the methods that only the listeners of a server call act only for its own listeners (qore#9539)
+public class HttpServerListenerIdentityTest inherits QUnit::Test {
+    constructor() : Test("HttpServerListenerIdentityTest", "1.0", \ARGV) {
+        addTestCase("a forged listener with the ID of a listener changes nothing", \forgedListenerTest());
+        addTestCase("a connection given with a forged listener is not kept", \forgedConnectionTest());
+        addTestCase("two stops of one listener release only its own count", \stopOnceTest());
+        set_return_value(main());
+    }
+
+    #! returns the status code and the Connection header of a GET request to the listener on the given port
+    private hash<auto> get(int port) {
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "connect_timeout": 10s, "timeout": 10s});
+        on_exit hc.disconnect();
+        hash<auto> resp = hc.send(NOTHING, "GET", "/");
+        return {
+            "code": resp.status_code,
+            "body": resp.body,
+            # a listener that drains answers with "Connection: close"
+            "connection": resp.connection,
+        };
+    }
+
+    stopOnceTest() {
+        StopOnceServer server();
+        on_exit server.stop();
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        assertEq(2, server.getRunningListenerCount());
+
+        # The deleted listener callback runs after the identity check and before the count is released.
+        # Complete the regular stop there so both paths reach listenerStoppedIntern() in a fixed order.
+        HttpListener l = server.first;
+        bool stopped = False;
+        bool ended = server.endDeletedListenerStop(li.id, get_object_unique_hash(l), l.getAddress(), l.getName(),
+            sub () { server.stopListenerID(li.id); stopped = True; }, True);
+        assertTrue(ended);
+        assertTrue(stopped, "the regular stop completed inside the deleted listener callback");
+        assertEq(1, server.getListenerCount());
+        assertEq(1, server.getRunningListenerCount(), "the second stop leaves the other listener's count intact");
+    }
+
+    forgedListenerTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("default", new OkHandler());
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        int id = li.id;
+        int port = li.port;
+        assertEq(1, server.getListenerCount());
+        hash<auto> before = get(port);
+        assertEq(200, before.code);
+        assertEq(-1, (before.connection ?? "").lwr().find("close"), "the listener does not drain");
+
+        # the forged listener has the listener's ID
+        ForgedListener forged(server, id);
+        assertEq(id, forged.getID());
+        forged.calls.dec();
+
+        # each call alone would end or change the listener's stop; the stop of a deleted listener is tried first, while
+        # the listener is still listed
+        bool ended_threads = False;
+        bool ended = server.endDeletedListenerStop(id, get_object_unique_hash(forged), "127.0.0.1", "forged",
+            sub () { ended_threads = True; }, True);
+        assertFalse(ended, "the stop of the listener is not ended for another object");
+        assertFalse(ended_threads, "the caller's code is not run as the end of the listener's threads");
+        assertEq(1, server.getListenerCount(), "the listener is still listed after endDeletedListenerStop()");
+
+        server.stopListenerAccepting(forged);
+        # a listener whose stop started drains: it answers with "Connection: close"
+        assertEq(before, get(port), "the listener does not drain after stopListenerAccepting()");
+        server.startControllerStop(forged, "forged");
+        server.removeAsyncListener(forged);
+        assertEq(1, server.getListenerCount(), "the listener is still listed after the stop calls");
+        server.listenerStopped(forged);
+
+        # the listener is still the server's and serves requests as before
+        assertEq(1, server.getListenerCount(), "the listener is still listed");
+        assertEq(id, server.getListenerInfo(id).id, "the listener is still found by its ID");
+        assertEq(before, get(port), "the listener still serves requests and does not drain");
+        assertEq(before, get(port), "the listener still serves requests on a new connection");
+
+        # the server's own stop of the listener ends normally: it does not wait for a stop that another call reserved
+        # (a debug build of the library records such a wait, and the call returns at once, so that the test fails
+        # instead of hanging)
+        Queue waits();
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook",
+                *bool sub (HttpServer srv, int lid) {
+                if (srv == server && lid == id) {
+                    waits.push(lid);
+                    return True;
+                }
+            });
+        }
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_static_method("HttpServer::HttpServer", "dbgSetListenerStopWaitHook");
+        }
+        server.stopListenerID(id);
+        assertEq(0, waits.size(), "the server's own stop waits for no stop that another object reserved");
+        assertEq(0, server.getListenerCount(), "the server's own stop removes the listener");
+
+        # the server's stop waits for the threads that it started for a listener: none ran a method of the object
+        server.stop();
+        assertEq(0, forged.calls.getCount(), "the server called no method of the forged listener");
+    }
+
+    forgedConnectionTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("srv", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        server.setDefaultHandler("default", new OkHandler());
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        ForgedListener forged(server, li.id);
+
+        # a connection given with the forged listener is closed, not kept as a connection of the server
+        Socket keep();
+        keep.connect(sprintf("127.0.0.1:%d", li.port));
+        server.returnConnectionToAsyncIo(keep, {}, forged);
+        assertFalse(keep.isOpen(), "a connection returned with a forged listener is closed");
+
+        # so is one that the forged listener asks to close after its response
+        Socket close();
+        close.connect(sprintf("127.0.0.1:%d", li.port));
+        server.closeConnectionAfterResponse(close, {}, forged);
+        assertFalse(close.isOpen(), "a connection closed with a forged listener is closed at once");
+
+        # the listener still serves requests
+        assertEq(200, get(li.port).code, "the listener still serves requests");
+        server.stop();
+        assertEq(0, forged.calls.getCount(), "the server called no method of the forged listener");
+    }
+}

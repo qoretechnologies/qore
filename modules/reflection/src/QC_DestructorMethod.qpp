@@ -48,7 +48,7 @@ DestructorMethod m(cls);
 
     @param cls the class for the method
 
-    @throw UNKOWN-METHOD cannot find a destructor method for the class
+    @throw UNKNOWN-METHOD cannot find a destructor method for the class
  */
 DestructorMethod::constructor(Class[QoreReflectionClass] cls) {
     // get exclusive access to program object
@@ -77,7 +77,7 @@ DestructorMethod m("Thread::Mutex");
     @param class_name the class name or namespace path for the class
 
     @throw UNKNOWN-CLASS cannot find a class with the given name or path, or the class name contains a NUL character (since %Qore 3.0)
-    @throw UNKOWN-METHOD cannot find a destructor method for the class
+    @throw UNKNOWN-METHOD cannot find a destructor method for the class
  */
 DestructorMethod::constructor(string class_name) {
     // the name is looked up as a C string, which would be cut at a NUL character and name another class
@@ -145,4 +145,5 @@ auto DestructorMethod::call(object obj) {
         return QoreValue();
     }
     obj->doDelete(xsink);
+    return QoreValue();
 }

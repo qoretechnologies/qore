@@ -1115,10 +1115,10 @@ QoreHashNode* qore_quic_test_datagram_totals() {
             received->setKeyValue(addr.c_str(), n, nullptr);
         }
     }
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     h->setKeyValue("sent_to", sent.release(), nullptr);
     h->setKeyValue("received_from", received.release(), nullptr);
-    return h;
+    return h.release();
 }
 
 bool qore_quic_test_wait_received_from(const char* addr, int64_t count, int timeout_ms) {
@@ -5858,11 +5858,11 @@ QoreHashNode* QuicSession::getStreamTrailers(int64_t stream_id) const {
             rv->setKeyValue(i.first.c_str(), qore_http_field_value_string(i.second[0].data(), i.second[0].size()),
                 nullptr);
         } else {
-            QoreListNode* l = new QoreListNode(stringTypeInfo);
+            ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
             for (const auto& v : i.second) {
                 l->push(qore_http_field_value_string(v.data(), v.size()), nullptr);
             }
-            rv->setKeyValue(i.first.c_str(), l, nullptr);
+            rv->setKeyValue(i.first.c_str(), l.release(), nullptr);
         }
     }
     return rv.release();

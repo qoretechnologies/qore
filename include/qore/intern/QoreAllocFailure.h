@@ -36,6 +36,7 @@
 
 #include <cstdlib>
 #include <new>
+#include <string>
 
 class ExceptionSink;
 
@@ -60,6 +61,77 @@ DLLLOCAL void qore_dbg_fail_hash_member(int64 n);
 
 //! true if the debug hook armed with qore_dbg_fail_hash_member() makes this creation of a hash member fail
 DLLLOCAL bool qore_dbg_hash_member_fails();
+
+//! Makes the \a n th allocation of the given kind in the next call of ProgramThreadHub::threadFinished() fail, in the
+//! thread that ends (debug builds only; qore#8772)
+/** @param n the allocation that fails, counted from the start of the call; 0 disarms the hook
+    @param kind as the second argument of dbg_fail_allocation(): a negative value counts the creations of hash members,
+    0 or more the allocations of a string's or a list's storage of at least that size
+
+    @return the number of armed calls that have returned so far, for qore_dbg_wait_thread_finished()
+*/
+DLLLOCAL int64 qore_dbg_fail_next_thread_finished(int64 n, int64 kind);
+
+//! Waits until more than \a done armed calls of ProgramThreadHub::threadFinished() have returned (debug builds only;
+//! qore#8772)
+/** @return true if the call returned, false if \a timeout_ms milliseconds passed first
+*/
+DLLLOCAL bool qore_dbg_wait_thread_finished(int64 done, int64 timeout_ms);
+
+//! Returns the error that the last armed call of ProgramThreadHub::threadFinished() raised, or an empty string if it
+//! raised none (debug builds only; qore#8772)
+/** An armed call records its error here instead of reporting it as an unhandled exception of the thread that ends, so
+    that a test sees the error without the report
+*/
+DLLLOCAL std::string qore_dbg_thread_finished_error();
+
+//! Makes the next copy of an object in the current thread delete its source after the source has been checked and the
+//! copy has been created, before the members are copied, as another thread can (debug builds only; qore#8772)
+DLLLOCAL void qore_dbg_delete_next_copy_source();
+
+//! Returns true once if qore_dbg_delete_next_copy_source() armed the current copy, and disarms it (debug builds only)
+DLLLOCAL bool qore_dbg_copy_source_deleted_now();
+
+//! The points where qore_dbg_fail_next_program_construction() makes the construction of a Program fail (qore#8772)
+enum QoreDbgProgramConstructionFailure : int64 {
+    //! after the Program has been registered and its thread hub created
+    QDBG_PCF_REGISTERED = 0,
+    //! after the external data has been copied from the parent: the modules' copy() and init() have run
+    QDBG_PCF_EXTERNAL_DATA_COPIED = 1,
+    //! as a define is recorded as not set by a host (a Program created by restricted or untrusted code only), after
+    //! the external data has been copied
+    QDBG_PCF_SOURCE_DEFINE = 2,
+    //! as each copy of the external data is stored in the Program (copyExternalData())
+    QDBG_PCF_EXTERNAL_DATA_STORE = 3,
+    //! as the entry of each define is created, with its value made (newProgram() for a string value; setParent())
+    QDBG_PCF_DEFINE_ENTRY = 4,
+};
+
+//! Makes the next construction of a Program in the current thread fail with std::bad_alloc when it reaches the given
+//! point (a QoreDbgProgramConstructionFailure value) for the \a n th time (debug builds only; qore#8772); -1 disarms
+//! it
+/** No allocation that dbg_fail_allocation() can fail is made there, so a test of the release of what the construction
+    made when it fails there arms this instead
+*/
+DLLLOCAL void qore_dbg_fail_next_program_construction(int64 point, int64 n);
+
+class QoreProgram;
+//! Returns the number of members of the family of thread-local data whose root is the root of the family of \a pgm
+//! (debug builds only; qore#8772)
+/** A Program whose construction fails must leave the family of its parent, or the root uses it after it has been
+    freed
+*/
+DLLLOCAL int64 qore_dbg_program_family_members(QoreProgram* pgm);
+
+//! Makes the next batch of declarations (QoreTypeOwnerBatch) that is made in the current thread fail with
+//! std::bad_alloc after it has taken its references (debug builds only; qore#8772)
+/** For a test of the release of what a construction of a Program that fails has made, whose batch fails then
+*/
+DLLLOCAL void qore_dbg_fail_next_type_owner_batch();
+
+//! Returns true once if a batch failed as qore_dbg_fail_next_type_owner_batch() armed it since it was armed, and
+//! disarms the hook in any case (debug builds only; qore#8772)
+DLLLOCAL bool qore_dbg_type_owner_batch_failed();
 
 //! Makes the \a n th value that an lvalue helper saves to release after its lock (LValueHelper::saveTemp()) that
 //! follows in the current thread fail as if the vector that holds them could not grow (debug builds only; qore#8034);

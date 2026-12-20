@@ -486,8 +486,8 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
     }
 
     borrowerTest() {
-        # the providers take the credential options of a client that the host lends a sandboxed borrower, which may
-        # not take the client's constructor options
+        # the providers take the credential options of a client that the host lends a sandboxed borrower; lending the
+        # client authorizes the borrower to its constructor options as well
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(False);
@@ -497,20 +497,14 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
             "ssl_verify_cert": True, "token": "HOST-SECRET"});
         RestClientIo::RestClientIo vx({"url": "https://us-central1-aiplatform.googleapis.com", "no_connect": True,
             "ssl_ca_file": "/ca.pem", "ssl_verify_cert": True, "token": "HOST-SECRET"});
-        # the providers read the options as library code, which acts for its caller: a module is library code when it
-        # is loaded from a module directory of the process (QORE_MODULE_DIR or the system's module directories, as
-        # run_tests.sh gives qlib), not when it is found only in a directory that a Program prepends to its module
-        # path (as this test's %prepend-module-path does when qlib is not in QORE_MODULE_DIR); a module that is not
-        # library code acts as the code of the borrower, which is refused the options
-        hash<auto> mods = get_module_hash();
-        bool library = mods.RestClientIo.library && mods.GoogleCloudStorageDataProvider.library
-            && mods.VertexAiDataProvider.library;
-        string expected = library ? "^done$" : "^PERMISSION-DENIED: .*cannot take the options";
-        assertRegex(expected, p.callFunction("gcs", gcs), sprintf("Cloud Storage provider (library code: %y)",
-            library));
-        assertRegex(expected, p.callFunction("vertex", vx), sprintf("Vertex AI provider (library code: %y)", library));
-        # the borrower still cannot take the options
-        assertThrows("PERMISSION-DENIED", sub () { p.callFunction("gcsOptions", gcs); });
+        # the providers read the options whether their modules are library code or act as the code of the borrower
+        assertEq("done", p.callFunction("gcs", gcs), "Cloud Storage provider");
+        assertEq("done", p.callFunction("vertex", vx), "Vertex AI provider");
+        # the borrower takes the options of the lent client
+        hash<auto> opts = p.callFunction("gcsOptions", gcs);
+        assertEq("HOST-SECRET", opts.token, "the token in the options of the lent client");
+        assertEq("/ca.pem", opts.ssl_ca_file, "the trust options of the lent client");
+        assertEq(True, opts.ssl_verify_cert, "the verify-on setting of the lent client");
     }
 
     gcsVertexTest() {

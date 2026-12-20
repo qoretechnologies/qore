@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 # From the gated Qore source tree: run-with-gate-env.sh BUILD_DIR COMMAND [ARG...]
-# The build's own modules take precedence. External directories contribute only native modules for an API this
-# build accepts. Local gates allow API transitions by default; set QORE_CI_NATIVE_MODULE_API_TRANSITION=0 for
+# The build's own modules take precedence. External installations contribute compatible native modules
+# and their user-module sources. Local gates allow API transitions by default; set QORE_CI_NATIVE_MODULE_API_TRANSITION=0 for
 # CI's strict check. Only CI's native-module helper decides which database variables to unset.
 set -e
 if (( $# < 2 )); then

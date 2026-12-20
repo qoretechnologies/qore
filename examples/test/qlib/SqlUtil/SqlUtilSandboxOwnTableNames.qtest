@@ -2,11 +2,13 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Code that is confined to the tables that it is given (sandboxed code, and code that may not access a database) gets a
-# table from a name only for the table's own name: AbstractTable::getSubtableFromString() gives it the table for every
-# name that host code resolves to the same table (with or without a schema, and in the case that the database
-# resolves), and refuses every other name; checked on SQLite and on the PostgreSQL connection of the test, if any
-# (qore#8947).  A name with a schema gives the table on PostgreSQL; SQLite tables of SqlUtil have no schema.
+# Code that may not access a database (PO_NO_DATABASE) is confined to the tables that it is given: it gets a table
+# from a name only for the table's own name: AbstractTable::getSubtableFromString() gives it the table for every name
+# that host code resolves to the same table (with or without a schema, and in the case that the database resolves),
+# and refuses every other name (qore#8947).  Sandboxed code that may access the database holds the connection of a
+# table that the host lends it, so it gets the table itself for the same names and resolves every other name to the
+# table that host code resolves it to.  Checked on SQLite and on the PostgreSQL connection of the test, if any.  A name
+# with a schema gives the table on PostgreSQL; SQLite tables of SqlUtil have no schema.
 
 %modern
 
@@ -30,9 +32,12 @@
 
 class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
     public {
-        #! the function of the confined code: True if the name gives the table itself
+        #! the functions of the borrowers: True if the name gives the table itself; the tag of the table of a name
         const ConfinedSource = "bool sub is_self(object t, string name) {
     return t.getSubtableFromString(name) == t;
+}
+string sub tag_of(object t, string name) {
+    return t.getSubtableFromString(name).selectRow({\"columns\": \"tag\", \"limit\": 1}).tag;
 }
 ";
     }
@@ -73,7 +78,7 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
         remove_tree(dir);
     }
 
-    #! the Programs whose code is confined: sandboxed, and without database access (no sandbox)
+    #! the Programs that borrow a table: sandboxed, and without database access (no sandbox; the confined one)
     private static hash<string, Program> confinedPrograms() {
         Program sandboxed(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         sandboxed.parse(ConfinedSource, "sandboxed");
@@ -101,7 +106,9 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
         }
     }
 
-    #! checks that confined code gets the table for exactly the names that host code resolves to the table
+    #! checks that the borrowers get the table for exactly the names that host code resolves to the table, and that
+    #! the sandboxed borrower resolves the other names as host code does, while code without database access gets no
+    #! table from them
     /** @return the names that give the table
     */
     private list<string> checkNames(AbstractDatasource ds, string label, AbstractTable t, list<string> names) {
@@ -109,7 +116,8 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
         string own_tag = getTag(t);
         list<string> rv = ();
         foreach string name in (names) {
-            bool same = hostResolve(ds, t, name) == own_tag;
+            *string host_tag = hostResolve(ds, t, name);
+            bool same = host_tag == own_tag;
             if (same) {
                 rv += name;
             }
@@ -117,8 +125,11 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
                 string desc = sprintf("%s: %s: %y (host: %s)", label, i.key, name, same ? "the table" : "another");
                 if (same) {
                     assertTrue(i.value.callFunction("is_self", t, name), desc);
-                } else {
+                } else if (i.key == "no-database") {
                     assertThrows("TABLE-ACCESS-DENIED", \i.value.callFunction(), ("is_self", t, name), desc);
+                } else if (exists host_tag) {
+                    # the sandboxed borrower holds the connection: the name gives the table that the host gets
+                    assertEq(host_tag, i.value.callFunction("tag_of", t, name), desc);
                 }
             }
             ds.rollback();
@@ -174,13 +185,16 @@ class SqlUtilSandboxOwnTableNamesTest inherits QUnit::Test {
         SchemaTable none(ds, "pub_t");
         assertTrue(none.isOwnTableName("pub_t"));
         assertFalse(none.isOwnTableName("app.pub_t"));
-        # confined code gets the table itself from each of its own names, and no table from any other name
-        foreach hash<auto> i in (confinedPrograms().pairIterator()) {
+        # both borrowers get the table itself from each of its own names
+        hash<string, Program> pgms = confinedPrograms();
+        foreach hash<auto> i in (pgms.pairIterator()) {
             Program p = i.value;
             map assertTrue(p.callFunction("is_self", t, $1), i.key + ": " + $1), own;
-            foreach string name in (other) {
-                assertThrows("TABLE-ACCESS-DENIED", \p.callFunction(), ("is_self", t, name), i.key + ": " + name);
-            }
+        }
+        # code that may not access a database gets no table from any other name
+        Program no_db = pgms."no-database";
+        foreach string name in (other) {
+            assertThrows("TABLE-ACCESS-DENIED", \no_db.callFunction(), ("is_self", t, name), "no-database: " + name);
         }
 %endif
     }

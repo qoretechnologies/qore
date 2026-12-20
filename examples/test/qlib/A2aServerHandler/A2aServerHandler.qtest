@@ -132,6 +132,7 @@ class A2aServerHandlerTest inherits QUnit::Test {
         addTestCase("stream handler error test", \streamHandlerErrorTest());
         addTestCase("stream handler fallback test", \streamHandlerFallbackTest());
         addTestCase("stream handler with context test", \streamHandlerWithContextTest());
+        addTestCase("v1.0 stream status message test", \v10StreamStatusMessageTest());
         addTestCase("v1.0 agent card path test", \v10AgentCardPathTest());
         addTestCase("v1.0 method dispatch test", \v10MethodDispatchTest());
         addTestCase("v1.0 response format test", \v10ResponseFormatTest());
@@ -1512,6 +1513,46 @@ class A2aServerHandlerTest inherits QUnit::Test {
         assertEq(" Token3", agent_msg.parts[2].text, "Third token");
 
         client.close();
+    }
+
+    #! a v1.0 client gets the message of the final status event in the form of its other results (#9566)
+    v10StreamStatusMessageTest() {
+        handler.setStreamMessageHandler(
+            sub (hash<auto> task_info, hash<auto> msg, code token_callback) {
+                token_callback({"parts": ({"type": "text", "text": "Token1"},)});
+                token_callback({"parts": ({"type": "data", "data": {"n": 2}},)});
+            });
+        on_exit handler.setStreamMessageHandler(NOTHING);
+
+        A2aClient::A2aClient client(base_url);
+        on_exit client.close();
+        # the agent card selects the protocol version
+        client.getAgentCard();
+        assertEq(A2aVersionV10, client.getProtocolVersion());
+
+        list<hash<auto>> status_events = ();
+        list<hash<auto>> message_events = ();
+        client.sendMessageStream(
+            {"role": "user", "parts": ({"type": "text", "text": "v1.0 stream"},)},
+            sub (string event_type, hash<auto> event_data) {
+                if (event_type == "TaskStatusUpdateEvent") {
+                    status_events += event_data;
+                } else if (event_type == "TaskMessageUpdateEvent") {
+                    message_events += event_data;
+                }
+            },
+        );
+        assertEq((({"type": "text", "text": "Token1"},), ({"type": "data", "data": {"n": 2}},)),
+            (map $1.parts, message_events), "the streamed messages");
+        hash<auto> last_status = status_events.last();
+        assertEq("completed", last_status.state);
+        list<hash<auto>> parts = ({"type": "text", "text": "Token1"}, {"type": "data", "data": {"n": 2}});
+        assertEq("agent", last_status.message.role, "the role of the final message");
+        assertEq(parts, last_status.message.parts, "the parts of the final message");
+        # the same message as getTask() gives
+        hash<auto> task = client.getTask(last_status.id);
+        assertEq(task.status.message.role, last_status.message.role);
+        assertEq(task.status.message.parts, last_status.message.parts);
     }
 
     streamHandlerErrorTest() {

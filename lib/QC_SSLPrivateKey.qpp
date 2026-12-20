@@ -35,6 +35,18 @@
 
 #include <openssl/ssl.h>
 #include <openssl/pem.h>
+#include "qore/intern/QoreOpenSSLErrorScope.h"
+
+//! Options for SSLPrivateKey::generate()
+/** @since %Qore 3.0
+*/
+hashdecl Qore::SSLKeyOptions {
+    //! EC curve, P-256 (default) or P-384
+    *string curve;
+
+    //! RSA key size, 2048 (default), 3072 or 4096
+    *int bits;
+}
 
 static QoreHashNode* SSLPrivateKey_serializer(const QoreObject& self, const QoreSSLPrivateKey& pk, QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
     (void)rc;
@@ -150,7 +162,7 @@ hash<auto> SSLPrivateKey::getInfo() [flags=CONSTANT] {
 }
 
 //! Returns a string giving the algorithm used for the private key
-/** @return a string giving the algorithm used for the private key (ex: \c "RSA", \c "RSA2", \c "DSA", \c "DSA1", \c "DSA2", \c "DAS3", \c "DAS4", \c "DH", \c "unknown")
+/** @return a string giving the algorithm used for the private key (ex: \c "EC", \c "Ed25519", \c "RSA", \c "RSA2", \c "DSA", \c "DSA1", \c "DSA2", \c "DAS3", \c "DAS4", \c "DH", \c "unknown")
 
     @par Example:
     @code{.py}
@@ -216,4 +228,37 @@ binary der = key.getDER();
 */
 binary SSLPrivateKey::getDER() [flags=RET_VALUE_ONLY] {
     return pk->getDER(xsink);
+}
+
+//! Generates a private key in memory using the active OpenSSL provider
+/** @param type EC (default), RSA or Ed25519
+    @param opts algorithm-specific @ref SSLKeyOptions
+    @return a fresh private key
+    @throw SSLPRIVATEKEY-GENERATE-ERROR unsupported algorithm, invalid options or key generation failure
+    @since %Qore 3.0
+*/
+static SSLPrivateKey SSLPrivateKey::generate(string type = "EC", *hash<SSLKeyOptions> opts) [dom=EXTERNAL_INFO;flags=NAMED_ARGS] {
+    QoreOpenSSLErrorScope err_scope;
+    QoreStringDataHelper curve(opts ? opts->getKeyValue("curve") : QoreValue());
+    QoreValue bits = opts ? opts->getKeyValue("bits") : QoreValue();
+    std::string algorithm(type->c_str(), type->size());
+    std::string group = curve ? std::string(curve.c_str(), curve.size()) : "P-256";
+    EVP_PKEY* key = nullptr;
+    if (algorithm == "EC" && bits.isNothing() && (group == "P-256" || group == "P-384")) {
+        key = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", group.c_str());
+    } else if (algorithm == "RSA" && !curve && (bits.isNothing() || bits.getAsBigInt() == 2048
+            || bits.getAsBigInt() == 3072 || bits.getAsBigInt() == 4096)) {
+        key = EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", size_t(bits.isNothing() ? 2048 : bits.getAsBigInt()));
+    } else if (algorithm == "Ed25519" && !curve && bits.isNothing()) {
+        key = EVP_PKEY_Q_keygen(nullptr, nullptr, "ED25519");
+    } else {
+        xsink->raiseException("SSLPRIVATEKEY-GENERATE-ERROR", "expected EC (P-256 or P-384), RSA (2048, 3072 or "
+            "4096 bits), or Ed25519 without options");
+        return QoreValue();
+    }
+    if (!key) {
+        xsink->raiseException("SSLPRIVATEKEY-GENERATE-ERROR", "OpenSSL could not generate a %s key", type->c_str());
+        return QoreValue();
+    }
+    return new QoreObject(QC_SSLPRIVATEKEY, getProgram(), new QoreSSLPrivateKey(key));
 }

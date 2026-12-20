@@ -824,6 +824,67 @@ public class LlmBackend {
         return provider;
     }
 
+    #! Returns the retry record of an error that a call raised, or @ref nothing if it has none
+    /** A provider that retries a failed request (see @ref AbstractLlmProvider::withRetry()) gives the error that the
+        request ends with a record of the call's attempts, as @c retry in its argument; the provider raises that
+        error as the cause of its own (\c LLM-ERROR, whose argument is the cause's @ref Qore::ExceptionInfo
+        "ExceptionInfo").  This method returns the record from the error, or from the first error of its cause chain
+        that has one: the errors that are the arguments of the errors, and their chained errors
+        (\c next).
+
+        The record has the keys:
+
+        |!Key|!Type|!Description
+        |\c attempts|\c int|the number of requests made
+        |\c waits_ms|\c list<int>|each wait taken before a retry, in milliseconds
+        |\c failures|\c list<hash>|for each failed request: its \c status, the provider's \c provider_code, \
+            \c quota_detail and \c retry_after_ms (each only when present)
+        |\c stopped|\c string|why no further request was made: \c not_retryable, \c retries_spent, \
+            \c deadline or \c retry_after_too_long
+
+        A program can use it to fail over to another provider at once when the provider asks for a wait longer than
+        the request timeout (\c retry_after_too_long), and to wait itself when the retries were spent.
+
+        @param ex the error that a call of this class or of its provider raised
+
+        @return the retry record, or @ref nothing if neither the error nor its causes have one
+
+        @par Example
+        @code{.py}
+try {
+    hash<LlmCompletionResult> res = llm.complete(system_prompt, user_prompt);
+} catch (hash<ExceptionInfo> ex) {
+    *hash<auto> retry = LlmBackend::getRetryRecord(ex);
+    if (retry.stopped == "retry_after_too_long") {
+        # use another provider
+    }
+}
+        @endcode
+
+        @see @ref qorellmutils_retries
+    */
+    static *hash<auto> getRetryRecord(hash<ExceptionInfo> ex) {
+        # untyped copies of the errors, whose missing members can be read; the outermost error is searched first
+        list<hash<auto>> errors = ({} + ex,);
+        # a bound on the errors searched, as an argument can be any hash
+        for (int i = 0; i < errors.size() && i < 64; ++i) {
+            hash<auto> error = errors[i];
+            if (error.arg.typeCode() == NT_HASH) {
+                hash<auto> arg = {} + error.arg;
+                if (arg.retry.typeCode() == NT_HASH) {
+                    return arg.retry;
+                }
+                # an argument that is an error is the cause of the error
+                if (arg.err.typeCode() == NT_STRING && arg.hasKey("desc")) {
+                    push errors, arg;
+                }
+            }
+            if (error.next.typeCode() == NT_HASH) {
+                push errors, {} + error.next;
+            }
+        }
+    }
+
     #! Makes a single-turn completion call
     /** @param system_prompt the system prompt that defines the LLM's role
         @param user_prompt the user message / input text
@@ -845,7 +906,7 @@ public class LlmBackend {
         });
         try {
             hash<LlmCompletionResult> response = provider.complete(system_prompt,
-                user_prompt, output_schema, opts);
+                user_prompt, output_schema, withRetryTelemetry(observer, "complete", opts));
             notifyTelemetry(observer, "end", "complete", opts, {
                 "request": request,
                 "response": LlmTelemetry::completionResponseSummary(response),
@@ -907,7 +968,7 @@ public class LlmBackend {
             "request": request,
         });
         try {
-            hash<ChatResponse> response = provider.chat(messages, tools, opts);
+            hash<ChatResponse> response = provider.chat(messages, tools, withRetryTelemetry(observer, "chat", opts));
             notifyChatEnd(observer, opts, request, response, started);
             return response;
         } catch (hash<ExceptionInfo> ex) {
@@ -993,7 +1054,7 @@ llm.chatStream(
             provider.chatStream(messages, sub (hash<ChatStreamEvent> event) {
                 notifyStreamDelta(\telemetry, event);
                 callback(event);
-            }, tools, opts);
+            }, tools, withRetryTelemetry(telemetry.observer, "chat_stream", opts));
             notifyStreamEnd(telemetry);
         } catch (hash<ExceptionInfo> ex) {
             notifyStreamError(telemetry, ex);
@@ -1572,7 +1633,8 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         notifyTelemetry(observer, "start", "chat", opts, {
             "request": request,
         });
-        provider.startChatAsync(op, messages, tools, opts, sub (hash<ChatResponse> response) {
+        *hash<LlmRequestOptions> provider_opts = withRetryTelemetry(observer, "chat", opts);
+        provider.startChatAsync(op, messages, tools, provider_opts, sub (hash<ChatResponse> response) {
             notifyChatEnd(observer, opts, request, response, started);
             next(response);
         }, sub (hash<ExceptionInfo> ex) {
@@ -1597,7 +1659,7 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
         provider.startChatStreamAsync(op, messages, sub (hash<ChatStreamEvent> event) {
             notifyStreamDelta(\telemetry, event);
             callback(event);
-        }, tools, opts, sub () {
+        }, tools, withRetryTelemetry(telemetry.observer, "chat_stream", opts), sub () {
             notifyStreamEnd(telemetry);
             next();
         }, sub (hash<ExceptionInfo> ex) {
@@ -1713,6 +1775,34 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
     private *hash<LlmTelemetryObserver> getTelemetryObserver(
             *hash<LlmRequestOptions> opts) {
         return opts.telemetry_observer ?? config_h.telemetry_observer;
+    }
+
+    #! Returns the options that a call gives its provider, which reports its retries to the call's observer
+    /** The provider's \c "retry" events (see @ref AbstractLlmProvider::nextRetryDelay()) are reported to
+        \a observer, the observer of the call from @ref getTelemetryObserver(), whether it was given for the call or
+        for the backend, with the operation, model and telemetry context of the other events of the call.
+
+        @param observer the observer of the call
+        @param operation the operation of the call's telemetry events
+        @param opts the options of the call
+
+        @return \a opts unchanged if there is no observer, otherwise \a opts with an observer that reports the
+        provider's retry events
+    */
+    private *hash<LlmRequestOptions> withRetryTelemetry(*hash<LlmTelemetryObserver> observer, string operation,
+            *hash<LlmRequestOptions> opts) {
+        if (!observer) {
+            return opts;
+        }
+        hash<LlmRequestOptions> rv = opts ?? <LlmRequestOptions>{};
+        rv.telemetry_observer = <LlmTelemetryObserver>{
+            "retry_callback": sub (hash<LlmTelemetryEvent> event) {
+                notifyTelemetry(observer, "retry", operation, opts, {
+                    "attributes": event.attributes,
+                });
+            },
+        };
+        return rv;
     }
 
     private *hash<auto> getTelemetryContext(*hash<LlmRequestOptions> opts) {

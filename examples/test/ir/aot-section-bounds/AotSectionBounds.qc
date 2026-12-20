@@ -57,7 +57,7 @@ class AotSectionBoundsBase inherits QUnit::Test {
         #! the magic number of the metadata ("QORD")
         const Magic = binary("QORD");
         #! the size of the header of the metadata
-        const HeaderSize = 60;
+        const HeaderSize = 68;
         #! the size of an entry of the section directory
         const SectionEntrySize = 12;
         #! the section types of the hand-picked cases

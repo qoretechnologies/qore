@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.0";
+    version = "3.1";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,13 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_1 AsyncSocketIo 3.1
+    - the logger of the process-wide controller is frozen when it is set; a logger that cannot be published is used
+      only by the object that it is given to, and
+      @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger() "trySetControllerLogger()" sets a logger
+      that may be set there and gives the reason for one that may not
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection asyncsocketio_3_0 AsyncSocketIo 3.0
     - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs

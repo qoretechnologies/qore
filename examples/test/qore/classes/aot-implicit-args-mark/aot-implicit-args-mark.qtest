@@ -1,0 +1,258 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A user variant that reads the implicit arguments of its own call ($1, $$) - the body of a function, a method or a
+# closure, the base class arguments or the body of a constructor - is marked by the parse of its source, which keeps
+# it off the fast, inlined, native and direct call paths (qore#5805).  A variant compiled with qcc keeps the mark
+# (qore#8601), and so does a closure (qore#8613): the same program run from source in each execution mode, compiled
+# with qcc -O0 and -O3, and as a module compiled with qcc -m whose variants and closures code parsed from source
+# calls, gives the same marks, constructor calls on the same paths and the same values.  An image written without the
+# marks (a v58 image written without them with a debug switch of qcc; an image of an older format is refused by its
+# version) is still loaded, and its variants and closures have no mark, as before.
+#
+# The marks and the paths are read through the debug functions dbg_user_variant_reads_implicit_args(),
+# dbg_closure_reads_implicit_args() and dbg_direct_user_constructor_calls() (debug builds).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AotImplicitArgsMarkTest
+
+class AotImplicitArgsMarkTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the runs from source
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+
+        #! the results of the program parsed from source
+        const SourceResults = {
+            "mark-own": "True",
+            "mark-plainf": "False",
+            "mark-meth": "True",
+            "mark-bca": "True",
+            "mark-body": "True",
+            "mark-plain": "False",
+            # a marked constructor is not called on the direct path; the one without the mark is
+            "direct-bca": "0",
+            "direct-body": "0",
+            "direct-plain": "1",
+            # closures (qore#8613)
+            "mark-cl-varargs": "True",
+            "mark-cl-typed": "True",
+            "mark-cl-capture": "True",
+            "mark-cl-nested": "True",
+            "mark-cl-object": "True",
+            "mark-cl-plain": "False",
+            "mark-cl-member": "True",
+            "mark-cl-default-arg": "True",
+        };
+
+        #! the results of an image written without the mark: no variant has it
+        const UnmarkedResults = {
+            "mark-own": "False",
+            "mark-plainf": "False",
+            "mark-meth": "False",
+            "mark-bca": "False",
+            "mark-body": "False",
+            "mark-plain": "False",
+            "direct-bca": "1",
+            "direct-body": "1",
+            "direct-plain": "1",
+            # closures (qore#8613)
+            "mark-cl-varargs": "False",
+            "mark-cl-typed": "False",
+            "mark-cl-capture": "False",
+            "mark-cl-nested": "False",
+            "mark-cl-object": "False",
+            "mark-cl-plain": "False",
+            "mark-cl-member": "False",
+            "mark-cl-default-arg": "False",
+        };
+
+        #! the keys of the values that the variants and the closures return, which do not depend on the marks
+        const ValueKeys = ("value-bca", "value-body", "value-plain", "value-own", "value-plainf", "value-meth",
+            "value-cl-varargs", "value-cl-typed", "value-cl-capture", "value-cl-nested", "value-cl-object",
+            "value-cl-plain", "value-cl-member", "value-cl-default-arg", "value-cl-map");
+    }
+
+    private {
+        string qore_bin;
+        string lib_dir;
+        TmpDir dir("qore-aot-implicit-args-mark-");
+        string src_dir = get_script_dir();
+        #! the results of the program from source in the first execution mode, which every other run must give
+        hash<string, string> reference;
+    }
+
+    constructor() : QUnit::Test("AotImplicitArgsMarkTest", "1.0", \ARGV) {
+        addTestCase("the program from source", \sourceTest());
+        addTestCase("the program compiled with qcc", \executableTest());
+        addTestCase("a module compiled with qcc -m called from source", \moduleTest());
+        addTestCase("an image written without the mark", \unmarkedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the marks and the paths are read through debug functions");
+        }
+    }
+
+    sourceTest() {
+        foreach string mode in (ExecModes) {
+            hash<string, string> res = runProgram(sprintf("%s --exec-mode=%s %s", quote(qore_bin), mode,
+                quote(src_dir + "aot-implicit-args-mark-child.q")));
+            checkResults(SourceResults, res, mode);
+            if (!reference) {
+                reference = res;
+            } else {
+                assertEq(reference, res, mode + ": the same results in every execution mode");
+            }
+        }
+    }
+
+    executableTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = dir.path + "/child" + opt;
+            run(sprintf("%s %s -o %s %s", quote(qcc_bin), opt, quote(exe),
+                quote(src_dir + "aot-implicit-args-mark-child.q")));
+            hash<string, string> res = runProgram(quote(exe));
+            checkResults(SourceResults, res, "qcc " + opt);
+            assertEq(getReference(), res, "qcc " + opt + ": the results of the program from source");
+        }
+    }
+
+    moduleTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        # the module from source: its marks and the paths of its marked constructors are those of the program from
+        # source; a constructor of a class of another Program is not called on the direct path (Plain), so the
+        # results of the compiled module are compared with these
+        string user = quote(src_dir + "aot-implicit-args-mark-user.q");
+        hash<string, string> mref = runProgram(sprintf("%s --exec-mode=ast %s", quote(qore_bin), user), src_dir);
+        checkResults(SourceResults - "direct-plain", mref, "module from source");
+        assertEq(getReference() - "direct-plain", mref - "direct-plain",
+            "module from source: the results of the program from source");
+        hash<string, string> res;
+        foreach string opt in (("-O0", "-O3")) {
+            string mod_dir = dir.path + "/mod" + opt;
+            mkdir(mod_dir);
+            run(sprintf("%s %s -m -o %s %s", quote(qcc_bin), opt, quote(mod_dir + "/AotImplicitArgsMark.qmod"),
+                quote(src_dir + "AotImplicitArgsMark.qm")));
+            foreach string mode in (ExecModes) {
+                string what = sprintf("qcc -m %s, %s caller", opt, mode);
+                res = runProgram(sprintf("%s --exec-mode=%s %s", quote(qore_bin), mode, user), mod_dir);
+                checkResults(SourceResults - "direct-plain", res, what);
+                assertEq(mref, res, what + ": the results of the module from source");
+            }
+        }
+    }
+
+    unmarkedTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        string exe = dir.path + "/child-unmarked";
+        run(sprintf("env QORE_AOT_DBG_OMIT_READS_IMPLICIT_ARGS=1 %s -O0 -o %s %s", quote(qcc_bin), quote(exe),
+            quote(src_dir + "aot-implicit-args-mark-child.q")));
+        hash<string, string> res = runProgram(quote(exe));
+        checkResults(UnmarkedResults, res, "image without the mark");
+        # the values do not depend on the path
+        assertEq(getReference(){ValueKeys}, res{ValueKeys},
+            "image without the mark: the values of the program from source");
+
+        # a module written without the marks, called from code parsed from source in each execution mode; no
+        # constructor of a class of another Program is called on the direct path, so only the marks and the values
+        # are compared
+        string user = quote(src_dir + "aot-implicit-args-mark-user.q");
+        hash<string, string> mref = runProgram(sprintf("%s --exec-mode=ast %s", quote(qore_bin), user), src_dir);
+        string mod_dir = dir.path + "/mod-unmarked";
+        mkdir(mod_dir);
+        run(sprintf("env QORE_AOT_DBG_OMIT_READS_IMPLICIT_ARGS=1 %s -O0 -m -o %s %s", quote(qcc_bin),
+            quote(mod_dir + "/AotImplicitArgsMark.qmod"), quote(src_dir + "AotImplicitArgsMark.qm")));
+        foreach string mode in (ExecModes) {
+            string what = sprintf("module without the mark, %s caller", mode);
+            res = runProgram(sprintf("%s --exec-mode=%s %s", quote(qore_bin), mode, user), mod_dir);
+            checkResults(UnmarkedResults - ("direct-bca", "direct-body", "direct-plain"), res, what);
+            assertEq(mref{ValueKeys}, res{ValueKeys}, what + ": the values of the module from source");
+        }
+    }
+
+    #! checks the marks and the paths of a run
+    private checkResults(hash<string, string> expected, hash<string, string> res, string what) {
+        foreach hash<auto> i in (expected.pairIterator()) {
+            assertEq(i.value, res{i.key}, sprintf("%s: %s", what, i.key));
+        }
+        # every value is printed
+        foreach string k in (ValueKeys) {
+            assertTrue(exists res{k}, sprintf("%s: %s is printed", what, k));
+        }
+    }
+
+    #! returns the results of the program from source in the first execution mode
+    private hash<string, string> getReference() {
+        if (!reference) {
+            reference = runProgram(sprintf("%s --exec-mode=%s %s", quote(qore_bin), ExecModes[0],
+                quote(src_dir + "aot-implicit-args-mark-child.q")));
+        }
+        return reference;
+    }
+
+    #! runs a program and returns its "<key>=<value>" lines
+    private hash<string, string> runProgram(string command, *string module_dir) {
+        string out = run(command, module_dir);
+        hash<string, string> rv = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> kv = (line =~ x/^([a-z-]+)=(.*)$/);
+            if (kv) {
+                rv{kv[0]} = kv[1];
+            }
+        }
+        return rv;
+    }
+
+    #! runs a command with the library of the build and returns its output on stdout
+    /** Fails the test if the command fails or writes to stderr; the warnings of the module loader on stderr are not
+        its output (see ExecModeHarness::run_command())
+    */
+    private string run(string command, *string module_dir) {
+        string env = "env LD_LIBRARY_PATH=" + quote(lib_dir) + " QORE_LIBDIR=" + quote(lib_dir);
+        if (module_dir) {
+            env += " QORE_MODULE_DIR=" + quote(module_dir + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : ""));
+        }
+        hash<ModeRunResult> res = run_command(env + " " + command);
+        assertEq(0, res.rc, command + ": " + res.out);
+        assertEq("", res.stderr, command);
+        return res.stdout;
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+}

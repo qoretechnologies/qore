@@ -738,7 +738,7 @@ int sub main() {
     hash<string, string> missing_string_hash = {};
     CrossSpeculativeLeaf exact_receiver();
     CrossSpeculativeLeaf overridden_receiver = new CrossSpeculativeOverride();
-    printf(\"%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%g:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d\\n\",
+    printf(\"%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%y:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d:%s:%d\\n\",
         global_assigned, global_absent,
         cross_leaf(4), cross_affine(4),
         cross_affine_scaled(4), cross_string(\"ok\"), cross_caught(5),

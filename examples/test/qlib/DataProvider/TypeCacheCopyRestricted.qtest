@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DataProviderTypeCacheCopyRestrictedTest
+
+#! The copy of the process-wide type cache and of its entries (qore#8950)
+/** Restricted code, also code that restricted code committed into a Program (qore#7737), cannot copy the
+    process-wide type cache or an entry of it; code that a trusted sandbox governs and code that no sandbox governs get
+    a copy, which is a separate cache or entry that the code can change, and the process-wide cache does not change
+*/
+class DataProviderTypeCacheCopyRestrictedTest inherits Test {
+    public {
+        const TenantSource = "
+object sub copy_of(object o) {
+    return o.copy();
+}
+
+nothing sub set_child_type(DataProvider::DataProviderTypeEntry e, string name) {
+    e.getCreateChild(name).setType(new DataProvider::HashDataType(name));
+}
+";
+
+        const CopySource = "%modern
+%requires DataProvider
+%requires FsUtil
+object sub copy_of(object o) {
+    return o.copy();
+}
+string sub classify() {
+    return sprintf('restricted=%y shared=%y', SandboxManager::isRestricted(), SandboxManager::createsSharedObjects());
+}
+";
+
+        const RunSource = "%modern
+string sub run(code c, Program p) {
+    return c(p);
+}
+code sub get_parse_into() {
+    return \\parse_into();
+}
+string sub parse_into(Program p) {
+    try {
+        p.parsePending(\"%modern\\nint sub added() { return 1; }\\n\", \"added\");
+        p.parseCommit();
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : Test("DataProviderTypeCacheCopyRestricted", "1.0") {
+        addTestCase("a copy of the type cache or an entry is refused only to restricted code", \typeCacheCopyTest());
+        addTestCase("a Program that restricted code committed code into cannot copy the type cache or an entry",
+            \typeCacheCopyMarkedTest());
+        set_return_value(main());
+    }
+
+    #! returns a name that no other test of the run uses
+    private static string new_name(string prefix) {
+        return sprintf("%s-%d-%d", prefix, getpid(), clock_getmicros() % 1000000);
+    }
+
+    #! a hash type with a field whose type is a hash type with a field, so that the entry of a type has children
+    private static AbstractDataProviderType hostType(string name) {
+        HashDataType inner(name + "-inner");
+        inner.addField(new QoreDataField("leaf", "a leaf", AbstractDataProviderTypeMap."string"));
+        HashDataType outer(name);
+        outer.addField(new QoreDataField("inner", "an inner hash", inner));
+        return outer;
+    }
+
+    private static SandboxManager manager(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    private static hash<string, object> copyObjects(DataProviderTypeCache cache, DataProviderTypeEntry entry) {
+        return {
+            "DataProviderTypeCache": cache,
+            "DataProviderTypeEntry": DataProvider::getTypeRoot(),
+            "entry": entry,
+            "field entry": entry.getChildEx("inner"),
+        };
+    }
+
+    typeCacheCopyTest() {
+        string path = "/qore/test/" + DataProviderTypeCacheCopyRestrictedTest::new_name("q8950-copy");
+        DataProvider::registerType(path, DataProviderTypeCacheCopyRestrictedTest::hostType("q8950"));
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        DataProviderTypeEntry entry = cache.lookupTypeEntryFromPathEx(path);
+        hash<string, object> objects = copyObjects(cache, entry);
+
+        # code that a trusted (governed) sandbox governs gets a copy
+        Program trusted = tenant(manager("trusted"));
+        foreach hash<auto> i in (objects.pairIterator()) {
+            object c = trusted.callFunction("copy_of", i.value);
+            assertTrue(c != i.value, i.key + ": a copy");
+            assertEq(get_class_name(i.value), get_class_name(c), i.key + ": its class");
+        }
+
+        # restricted code is refused, by the class that it copies
+        Program restricted = tenant(manager("restricting"));
+        foreach hash<auto> i in (objects.pairIterator()) {
+            string cls = (i.key == "DataProviderTypeCache") ? "DataProviderTypeCache" : "DataProviderTypeEntry";
+            assertThrows("SHARED-OBJECT-ERROR", "restricted.*class \"" + cls + "\"",
+                \restricted.callFunction(), ("copy_of", i.value), i.key + ": restricted");
+        }
+
+        # a copy that trusted code makes is not the process-wide cache: restricted code changes it, and the
+        # process-wide cache does not change
+        DataProviderTypeCache copy = cache.copy();
+        int n = cache.size();
+        assertEq(n, copy.size());
+        string name = DataProviderTypeCacheCopyRestrictedTest::new_name("q8950-child");
+        restricted.callFunction("set_child_type", copy.getRoot(), name);
+        assertEq(n + 1, copy.size());
+        assertEq(n, cache.size());
+        assertNothing(cache.getRoot().getChild(name));
+        DataProviderTypeEntry entry_copy = entry.copy();
+        restricted.callFunction("set_child_type", entry_copy, name);
+        assertEq(name, entry_copy.getChildEx(name).getType().getName());
+        assertNothing(entry.getChild(name));
+    }
+
+    #! A Program that restricted code committed code into is restricted for good with no restricting sandbox
+    #! (qore#7737): SandboxManager::isRestricted() is False in it, and the copy is refused all the same
+    typeCacheCopyMarkedTest() {
+        string path = "/qore/test/" + DataProviderTypeCacheCopyRestrictedTest::new_name("q8950-marked");
+        DataProvider::registerType(path, DataProviderTypeCacheCopyRestrictedTest::hostType("q8950"));
+        DataProviderTypeCache cache = DataProvider::getTypeCache();
+        DataProviderTypeEntry entry = cache.lookupTypeEntryFromPathEx(path);
+        hash<string, object> objects = copyObjects(cache, entry);
+
+        Program t(PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+        t.parse(CopySource, "q8950-marked");
+        # before it is marked, the Program is trusted code: it copies
+        assertEq("restricted=False shared=True", t.callFunction("classify"));
+        object c = t.callFunction("copy_of", cache);
+        assertTrue(c != cache);
+
+        # code of a sandbox that trusts its code commits code into the Program for restricted code (qore#7737)
+        Program s(PO_NO_CHILD_PO_RESTRICTIONS);
+        s.setSandboxManager(manager("trusted"));
+        s.parse(RunSource, "q8950-trusting");
+        Program r(PO_NO_CHILD_PO_RESTRICTIONS);
+        r.setSandboxManager(manager("restricting"));
+        r.parse(RunSource, "q8950-restricting");
+        assertEq("OK", r.callFunction("run", s.callFunction("get_parse_into"), t));
+        # no restricting sandbox governs it, but the library classifies its code as restricted
+        assertEq("restricted=False shared=False", t.callFunction("classify"));
+
+        foreach hash<auto> i in (objects.pairIterator()) {
+            string cls = (i.key == "DataProviderTypeCache") ? "DataProviderTypeCache" : "DataProviderTypeEntry";
+            assertThrows("SHARED-OBJECT-ERROR", "restricted.*class \"" + cls + "\"",
+                \t.callFunction(), ("copy_of", i.value), i.key);
+        }
+    }
+}

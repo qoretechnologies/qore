@@ -4,10 +4,11 @@
 give an OAuth2 client secret to clients that other code uses, without that code being able to read the secret
 (qoretechnologies/qore#7248).
 
-## Owner model
+## Readers
 
-A connection's own options (what its owner entered) stay readable by its owner. Secrets that trusted code supplies are
-sealed: used for the client's token requests, never returned to any caller.
+A connection's own options (what its creator entered) are readable by any code that holds the connection, also code
+that it is lent to (lending an object authorizes the borrower to everything it holds; `sandbox_lent_ownership`).
+Secrets that trusted code supplies are sealed: used for the client's token requests, never returned to any caller.
 
 ## Object
 
@@ -48,8 +49,9 @@ sealed: used for the client's token requests, never returned to any caller.
 
 ## Connections
 
-A connection class gives the object to its clients from `getConnectionOptions()`, which both `get()` and `getAsync()`
-use; it is not a connection option, so a connection's stored options never hold it.
+A connection class gives the object to its clients from `getConnectionOptions()`, which `getClientCreationOptions()`,
+and so both `get()` and `getAsync()`, use; it is not a connection option, so a connection's stored options never hold
+it.
 
 ## Tests
 

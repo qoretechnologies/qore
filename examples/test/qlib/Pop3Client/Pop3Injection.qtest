@@ -188,8 +188,17 @@ class Pop3InjectionTest inherits QUnit::Test {
                 sub () { Pop3Client pop3(server.getUrl(), {"username": "user\r\nDELE 1", "password": "password"}); });
             # the user information of a URL is checked when it is decoded (qore#9290)
             assertThrows("POP3-URL-ERROR", "^invalid URL password: it has a control character", sub () {
-                Pop3Client pop3(sprintf("pop3://user:pass\nDELE 1@127.0.0.1:%d", server.getPort()));
+                Pop3Client pop3(sprintf("pop3://user:pass%%0ADELE%%201@127.0.0.1:%d", server.getPort()));
             });
+            # a raw control character in the user information is refused by the URL parser, with no text of the URL
+            # (qore#9545)
+            try {
+                Pop3Client pop3(sprintf("pop3://user:pass\nDELE 1@127.0.0.1:%d", server.getPort()));
+                fail("expected PARSE-URL-ERROR");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-URL-ERROR", ex.err, ex.desc);
+                assertEq(-1, ex.desc.find("DELE"), "the password is not given: " + ex.desc);
+            }
             # a ^A character would end a field of the XOAUTH2 message
             assertThrows("POP3-CONFIG-ERROR", "bearer token contains a NUL or \\^A character", sub () {
                 Pop3Client pop3(server.getUrl(), {"username": "user", "token": "token\x01\x01"});

@@ -321,6 +321,16 @@ if (laq.isFull()) {
       information of every URL in a string, also in free text, and the masking functions mask the user information
       of URLs in the values of all headers and in all strings, and in the forms of URL header values that are not
       parsed as URLs (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+    - the appenders that write to files and streams refuse restricted code (\c SHARED-OBJECT-ERROR) and code of an
+      isolation domain (\c SANDBOX-REGISTRATION-ERROR) for an appender that is shared, such as an appender of a
+      published logger (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"): such code
+      cannot process an event of the appender itself, rotate, reopen or archive its file, nor get its file or stream
+      writer (\c LoggerAppenderFile::getFile() and \c LoggerAppenderStream::getStreamWriter()); the appender's own
+      processing of the events that restricted code logs runs in an update scope for the appender; the changes of a
+      @ref Qore::Logger::Logger "Logger" (its level, additivity, appenders and parent) and the processing of the
+      events of an appender queue refuse restricted code also for an object that only
+      @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" shared
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section logger_v1_2 v1.2
     - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal
@@ -2080,7 +2090,15 @@ public class LoggerAppenderStream inherits LoggerAppenderWithLayout {
     }
 
     #! Returns the stream writer object
+    /** @throw SHARED-OBJECT-ERROR the appender is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), such as an appender of a published logger, and the calling code is restricted
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     public StreamWriter getStreamWriter() {
+        # whoever has the writer can write to the stream or close it (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "get the stream writer of");
         return writer;
     }
 
@@ -2090,7 +2108,17 @@ public class LoggerAppenderStream inherits LoggerAppenderWithLayout {
     }
 
     #! Processes open, log, and close events with the output stream; all other events are ignored
+    /** @throw SHARED-OBJECT-ERROR the appender is shared (see @ref Qore::SandboxManager::shareObject()
+        "SandboxManager::shareObject()"), such as an appender of a published logger, and restricted code calls the
+        method itself
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     public processEventImpl(int type, auto params) {
+        # writes to or closes the stream: only the appender's own processing of an event that it accepted, for
+        # restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         if (type == EVENT_OPEN) {
             if (closed) {
                 # OutputStream does not provide open method
@@ -2364,8 +2392,17 @@ public class LoggerAppenderFileRotate inherits public AbstractLoggerAppenderFile
 
         @param type the event type
         @param params event parameters
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
     */
     public processEventImpl(int type, auto params) {
+        # renames, opens or truncates the host's files: only the appender's own processing of an event that it
+        # accepted, for restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case EVENT_ROTATE:
                 if (count > 0 && is_file(getFileName())) {
@@ -2532,8 +2569,17 @@ public class LoggerAppenderFileRing inherits public AbstractLoggerAppenderFileRo
     /**
         @param type the event type
         @param params event parameters
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
     */
     public processEventImpl(int type, auto params) {
+        # renames, opens or truncates the host's files: only the appender's own processing of an event that it
+        # accepted, for restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case EVENT_OPEN:
                 # find newest file
@@ -2731,8 +2777,17 @@ public class LoggerAppenderFileArchive inherits public LoggerAppenderFile, priva
     /**
         @param type the event code
         @param params event parameters
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
     */
     public processEventImpl(int type, auto params) {
+        # renames, opens or truncates the host's files: only the appender's own processing of an event that it
+        # accepted, for restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case EVENT_ARCHIVE:
                 takeArchiveName(params);

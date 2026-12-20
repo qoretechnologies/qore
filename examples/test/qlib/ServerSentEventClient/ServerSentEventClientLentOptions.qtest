@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientLentOptionsTest
+
+#! A borrower of a ServerSentEventClient reads its constructor options but not the host's logger
+/** A sandboxed borrower, a borrower that the parse options restrict from external information, a tenant and a
+    borrower that the parse options restrict from the \c NETWORK domain get the URL and the token of a lent
+    @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" from \c getConstructorOptions(), but not
+    the \c logger option, which the host gets; the asynchronous client that
+    @ref ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient() "getAsyncClient()" creates
+    from it has its data serialization.
+*/
+
+#! the token of the host's client
+const Token = "LENT-SSE-TOKEN";
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+# returns the constructor options of a lent client
+hash<auto> sub readOptions(object c) {
+    return c.getConstructorOptions();
+}
+";
+
+class ServerSentEventClientLentOptionsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ServerSentEventClientLentOptions", "1.0", \ARGV) {
+        addTestCase("a borrower gets the constructor options of a lent client without its logger", \optionsTest());
+        addTestCase("the asynchronous client of a client has its options", \asyncClientTest());
+        set_return_value(main());
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "sandboxed": getBorrower(0, sub (SandboxManager sm) {
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "sse-borrower-sandboxed"),
+            "PO_NO_EXTERNAL_INFO": getBorrower(PO_NO_EXTERNAL_INFO, NOTHING, "sse-borrower-noext"),
+            "tenant": getBorrower(0, sub (SandboxManager sm) {
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("sse-tenant-lending");
+            }, "sse-borrower-tenant"),
+            "PO_NO_NETWORK": getBorrower(PO_NO_NETWORK, NOTHING, "sse-borrower-nonet"),
+        };
+    }
+
+    #! returns a borrower with the given parse options and sandbox settings
+    private Program getBorrower(int po, *code setup, string label) {
+        Program p(po | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        if (setup) {
+            setup(sm);
+        }
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! returns the host's client, with a logger
+    private ServerSentEventClient getClient(Logger logger) {
+        return new ServerSentEventClient({
+            "url": "sse://127.0.0.1:1/events",
+            "token": Token,
+            "data": "json",
+            "logger": logger,
+        });
+    }
+
+    optionsTest() {
+        Logger logger("lent-sse-logger", LoggerLevel::getLevelFatal());
+        ServerSentEventClient client = getClient(logger);
+        # the host, which created the client, gets the logger
+        hash<auto> host_opts = client.getConstructorOptions();
+        assertTrue(host_opts.logger == logger, "the host gets the logger");
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            hash<auto> opts = i.value.callFunction("readOptions", client);
+            assertFalse(opts.hasKey("logger"), i.key + ": no logger");
+            # what the client holds is still given
+            assertEq("sse://127.0.0.1:1/events", opts.url, i.key + ": URL");
+            assertEq(Token, opts.token, i.key + ": token");
+            assertEq("json", opts."data", i.key + ": data serialization");
+        }
+        # the host's client keeps its logger
+        assertTrue(client.getConstructorOptions().logger == logger, "the host's client keeps the logger");
+    }
+
+    asyncClientTest() {
+        Logger logger("lent-sse-async-logger", LoggerLevel::getLevelFatal());
+        ServerSentEventClient client = getClient(logger);
+        ServerSentEventClientIo async_client = ServerSentEventClientDataProviderBase::getAsyncClient(client);
+        assertEq("json", async_client.getSerialization(), "the serialization of the asynchronous client");
+        ServerSentEventClientIo direct = client.createAsyncClient();
+        assertEq("json", direct.getSerialization(), "the serialization of createAsyncClient()");
+    }
+}

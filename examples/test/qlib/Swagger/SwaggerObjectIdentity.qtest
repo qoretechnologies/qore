@@ -1,0 +1,70 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A shared Swagger document keeps the response type that it makes for a type of the caller under the engine's identity
+# of the type (get_object_unique_hash()), not under a uniqueHash() method that the class of the type can declare
+# (qore#9539): a type whose class returns the identity of another type from uniqueHash() gets a response type of its
+# own, not the one made for the other type
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Swagger
+%requires json
+
+%exec-class SwaggerObjectIdentityTest
+
+#! a hash type that claims the identity of another object with its uniqueHash() method
+class ClaimingType inherits HashDataType {
+    public {
+        #! the number of calls of uniqueHash()
+        static int calls = 0;
+    }
+
+    private {
+        string claimed;
+    }
+
+    constructor(string name, string claimed) : HashDataType(name) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        ++ClaimingType::calls;
+        return claimed;
+    }
+}
+
+class SwaggerObjectIdentityTest inherits QUnit::Test {
+    constructor() : Test("SwaggerObjectIdentityTest", "1.0") {
+        addTestCase("a type that claims the identity of another gets a response type of its own", \responseTypeTest());
+        set_return_value(main());
+    }
+
+    responseTypeTest() {
+        # a shared document with a read-only property, whose response types are copies of the request types
+        SwaggerSchema doc = SwaggerLoader::fromString(make_json({
+            "swagger": "2.0", "info": {"title": "x", "version": "1"}, "paths": {},
+            "definitions": {"Tag": {"type": "object", "properties": {
+                "id": {"type": "integer", "readOnly": True},
+                "label": {"type": "string"},
+            }}},
+        }), True);
+        assertTrue(SandboxManager::isSharedObject(doc), "the document is shared");
+
+        HashDataType first("first");
+        first.addField(new QoreDataField("a", NOTHING, AutoType));
+        AbstractDataProviderType first_response = doc.getResponseDataType(first);
+        assertEq(("a",), keys first_response.getFields());
+
+        ClaimingType::calls = 0;
+        ClaimingType second("second", get_object_unique_hash(first));
+        second.addField(new QoreDataField("b", NOTHING, AutoType));
+        AbstractDataProviderType second_response = doc.getResponseDataType(second);
+        assertFalse(second_response === first_response, "the second type does not get the first type's response type");
+        assertEq(("b",), keys second_response.getFields(), "the second type's response type has its own fields");
+        assertEq(0, ClaimingType::calls, "the type's uniqueHash() is not called");
+    }
+}

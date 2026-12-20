@@ -29,7 +29,7 @@
 %modern
 
 module Qorize {
-    version = "0.1.2";
+    version = "0.1.3";
     desc = "Create Qore source code from data structures";
     author = "Petr Vanek";
     url = "http://qore.org";
@@ -37,6 +37,11 @@ module Qorize {
 }
 
 /*  Version History
+    * 2026-12-19 v 0.1.3
+      + the table of the objects already written is keyed by the engine's identity of an object
+        (get_object_unique_hash()), so that an object whose class declares uniqueHash() is not written as a reference
+        to another (issue #9539)
+
     * 2016-28-11 v 0.1.2 Tomas Mandys
       + open parenthesis at the same line
       + more compact output
@@ -692,11 +697,11 @@ class QorizeHelper {
     }
 
     private processNamed(object val, string prefixName) {
-        if (objectSignatures{val.uniqueHash()}) {
-            code += sprintf("%s = %s;\n", prefixName, objectSignatures{val.uniqueHash()});
+        if (objectSignatures{get_object_unique_hash(val)}) {
+            code += sprintf("%s = %s;\n", prefixName, objectSignatures{get_object_unique_hash(val)});
             return;
         }
-        objectSignatures{val.uniqueHash()} = prefixName;
+        objectSignatures{get_object_unique_hash(val)} = prefixName;
         code += sprintf("%s = %s;\n", prefixName, QorizeHelper::escape(val));
         AbstractIterator it2 = val.iterator();
         if (it2 instanceof HashIterator) {

@@ -543,7 +543,12 @@ class RestIoSupport {
             return;
         }
         # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
-        object rest = RestIoSupport::createClient(client.getConstructorOptions() + {"url_path_mask_source": client});
+        hash<auto> opts = client.getConstructorOptions() + {"url_path_mask_source": client};
+        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            opts -= ("logger", "update_options");
+        }
+        object rest = RestIoSupport::createClient(opts);
         rest.setConnectionPath(client.getConnectionPath());
         return rest;
     }

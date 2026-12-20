@@ -120,6 +120,10 @@ BinaryNode* QoreSSLPrivateKey::getDER(ExceptionSink* xsink) const {
 
 const char* QoreSSLPrivateKey::getType() const {
     switch (EVP_PKEY_base_id(priv->pk)) {
+        case EVP_PKEY_EC:
+            return "EC";
+        case EVP_PKEY_ED25519:
+            return "Ed25519";
         case EVP_PKEY_RSA:
             return "RSA";
         case EVP_PKEY_RSA2:
@@ -155,11 +159,11 @@ int64 QoreSSLPrivateKey::getBitLength() const {
 }
 
 QoreHashNode* QoreSSLPrivateKey::getInfo() const {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     h->setKeyValue("type", new QoreStringNode(getType()), 0);
     h->setKeyValue("version", getVersion(), 0);
     h->setKeyValue("bitLength", getBitLength(), 0);
-    return h;
+    return h.release();
 }
 
 QoreSSLPrivateKey* QoreSSLPrivateKey::pkRefSelf() const {

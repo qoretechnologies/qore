@@ -699,9 +699,8 @@ printf("find('%s::%s()': found '%s::%s()'; class access %y, variants: %d\n", cls
     here and the access value of the variant must be taken.
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR unknown method
+    @throw UNKNOWN-METHOD unknown method, or the method name contains a NUL character (since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string argument is not in the
-    @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
     @ref default_encoding "default character encoding" and an error occurs during encoding conversion
 
     @note Methods group variants with the same name; see
@@ -738,9 +737,8 @@ printf("find('%s::%s()': found '%s::%s()'; class access %y, variants: %d\n", cls
     here and the access value of the variant must be taken.
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR unknown method
+    @throw UNKNOWN-METHOD unknown normal method, or the method name contains a NUL character (since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string argument is not in the
-    @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
     @ref default_encoding "default character encoding" and an error occurs during encoding conversion
 
     @note Methods group variants with the same name; see
@@ -777,9 +775,8 @@ printf("find('%s::%s()': found '%s::%s()'; class access %y, variants: %d\n", cls
     here and the access value of the variant must be taken.
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR unknown method
+    @throw UNKNOWN-METHOD unknown static method, or the method name contains a NUL character (since %Qore 3.0)
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string argument is not in the
-    @throw UNKNOWN-METHOD the method name contains a NUL character (since %Qore 3.0)
     @ref default_encoding "default character encoding" and an error occurs during encoding conversion
 
     @note Methods group variants with the same name; see
@@ -1183,7 +1180,7 @@ ConstructorMethod m = cls.getConstructorMethod();
     @return the given constructor method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR the class does not implement a constructor method
+    @throw UNKNOWN-METHOD the class does not implement a constructor method
 
     @see
     - getMethod()
@@ -1219,7 +1216,7 @@ DestructorMethod m = cls.getDestructorMethod();
     @return the given destructor method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR the class does not implement a destructor method
+    @throw UNKNOWN-METHOD the class does not implement a destructor method
 
     @see
     - getMethod()
@@ -1255,7 +1252,7 @@ CopyMethod m = cls.getCopyMethod();
     @return the given copy method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR the class does not implement a copy method
+    @throw UNKNOWN-METHOD the class does not implement a copy method
 
     @see
     - getMethod()

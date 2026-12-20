@@ -574,7 +574,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 "spop": self,
                 # the operation raises its own timeout errors first; a negative value means no timeout
                 "to": getDeadlineUs() ? getDeadlineWaitMs() + PollTimeoutMs : -1,
-                "owner": "httpclient-request:" + self.uniqueHash(),
+                "owner": "httpclient-request:" + get_object_unique_hash(self),
                 "has_on_complete": True,
             });
         }
@@ -704,7 +704,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     #! Returns the redirect follower, creating it with the first request if necessary
     private HttpRedirectFollower getFollower() {
         if (!rf) {
-            auth = mgr.getRequestAuthenticator(url, opts.credentials);
+            auth = HttpClientIoSocketAccess::getRequestAuthenticator(mgr, url, opts.credentials);
             auth_state = mgr.newRequestState(<HttpClientRequestOptions>{
                 "cookie_jar": opts.cookie_jar,
                 "cookies": opts.cookies,

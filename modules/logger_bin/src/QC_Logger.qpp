@@ -292,7 +292,7 @@ Logger::setParent(*Logger[QoreLogger] parent) {
     // the parent of a logger that a process-wide registration accepted: a registered logger only, for code that a
     // sandbox governs (qore#7882)
     QoreValue pv(const_cast<QoreObject*>(obj_parent));
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, obj_parent ? &pv : nullptr, obj_parent ? 1 : 0,
+    if (qore_logger_check_change(self, QRCK_ATTACH, obj_parent ? &pv : nullptr, obj_parent ? 1 : 0,
             "change the parent logger of", xsink)) {
         return QoreValue();
     }
@@ -316,7 +316,7 @@ Logger::setParent(*Logger[QoreLogger] parent) {
 Logger::setLevel(*LoggerLevel[QoreLoggerLevel] level) {
     // a level of the module is a constant of the whole process; another level object must be registered (qore#7882)
     QoreValue lv(const_cast<QoreObject*>(obj_level));
-    if (qore_check_registered_object_change(self, QRCK_DATA, &lv, 1, "change the level of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_DATA, &lv, 1, "change the level of", xsink)) {
         return QoreValue();
     }
     ReferenceHolder<QoreObject> level_holder(obj_level ? obj_level->objectRefSelf() : nullptr, xsink);
@@ -330,7 +330,7 @@ Logger::setLevel(*LoggerLevel[QoreLoggerLevel] level) {
 Logger::setLevel(string level) {
     // a data change of a logger that a process-wide registration accepted (qore#7882)
     QoreValue lv(level);
-    if (qore_check_registered_object_change(self, QRCK_DATA, &lv, 1, "change the level of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_DATA, &lv, 1, "change the level of", xsink)) {
         return QoreValue();
     }
     QoreStringNodeValueHelper lstr(level, QCS_DEFAULT, xsink);
@@ -356,7 +356,7 @@ Logger::setLevel(int level) {
     // a data change of a logger that a process-wide registration accepted (qore#7882); an integer that a value cannot
     // hold inline (LoggerLevel::ALL, LoggerLevel::OFF) is held by a node, which the holder releases
     ValueHolder lv(level, xsink);
-    if (qore_check_registered_object_change(self, QRCK_DATA, &*lv, 1, "change the level of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_DATA, &*lv, 1, "change the level of", xsink)) {
         return QoreValue();
     }
     ReferenceHolder<QoreObject> lvl(QoreLoggerLevel::getLevel(xsink, level, nullptr), xsink);
@@ -376,7 +376,8 @@ Logger::setLevel(int level) {
 */
 *LoggerLevel Logger::decLevel() {
     // a data change of a logger that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "change the level of", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_DATA, nullptr, 0, "change the level of", xsink)) {
         return QoreValue();
     }
     return l->decLevel(xsink);
@@ -388,7 +389,8 @@ Logger::setLevel(int level) {
 */
 *LoggerLevel Logger::incLevel() {
     // a data change of a logger that a process-wide registration accepted (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_DATA, nullptr, 0, "change the level of", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_DATA, nullptr, 0, "change the level of", xsink)) {
         return QoreValue();
     }
     return l->incLevel(xsink);
@@ -401,7 +403,7 @@ Logger::setLevel(int level) {
 Logger::setAdditivity(bool enable) {
     // a data change of a logger that a process-wide registration accepted (qore#7882)
     QoreValue ev(enable);
-    if (qore_check_registered_object_change(self, QRCK_DATA, &ev, 1, "change the additivity of", xsink)) {
+    if (qore_logger_check_change(self, QRCK_DATA, &ev, 1, "change the additivity of", xsink)) {
         return QoreValue();
     }
     l->setAdditivity(enable);
@@ -431,7 +433,7 @@ Logger::addAppender(LoggerAppender[QoreLoggerAppender] appender) {
     // an appender of a logger that a process-wide registration accepted: a registered appender only, for code that a
     // sandbox governs; one that host code adds is marked (qore#7882)
     QoreValue av(const_cast<QoreObject*>(obj_appender));
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, &av, 1, "add an appender to", xsink)) {
+    if (qore_logger_check_change(self, QRCK_ATTACH, &av, 1, "add an appender to", xsink)) {
         return QoreValue();
     }
     l->addAppender(xsink, obj_appender, appender);
@@ -444,7 +446,8 @@ Logger::addAppender(LoggerAppender[QoreLoggerAppender] appender) {
 Logger::removeAppender(LoggerAppender[QoreLoggerAppender] appender) {
     // what a logger that a process-wide registration accepted uses is not removed by code that a sandbox governs
     // (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "remove an appender from", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_ATTACH, nullptr, 0, "remove an appender from", xsink)) {
         return QoreValue();
     }
     l->removeAppender(xsink, obj_appender);
@@ -455,7 +458,8 @@ Logger::removeAppender(LoggerAppender[QoreLoggerAppender] appender) {
 */
 Logger::removeAllAppenders() {
     // as removeAppender() (qore#7882)
-    if (qore_check_registered_object_change(self, QRCK_ATTACH, nullptr, 0, "remove the appenders from", xsink)) {
+    // (and any change of it while it is shared, outside its own update scope: qore#8245)
+    if (qore_logger_check_change(self, QRCK_ATTACH, nullptr, 0, "remove the appenders from", xsink)) {
         return QoreValue();
     }
     l->removeAllAppenders(xsink);
@@ -838,5 +842,5 @@ bool Logger::isFatalEnabled() {
 /**
 */
 private static hash<CallStackInfo> Logger::getLocation() {
-    QoreLogger::getLocation();
+    return QoreLogger::getLocation();
 }

@@ -229,12 +229,13 @@ void GlobalVariableList::reset() {
 }
 
 QoreListNode* GlobalVariableList::getVarList() const {
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
 
-    for (map_var_t::const_iterator i = vmap.begin(); i != vmap.end(); i++)
+    for (map_var_t::const_iterator i = vmap.begin(); i != vmap.end(); i++) {
         l->push(new QoreStringNode(i->first), nullptr);
+    }
 
-    return l;
+    return l.release();
 }
 
 void GlobalVariableList::parseAdd(Var* v) {

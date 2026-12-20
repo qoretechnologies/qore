@@ -1,0 +1,155 @@
+#!/usr/bin/env qore
+# test-platform: macos - OpenSSL key generation and TLS peer verification over loopback
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%exec-class GenerationTest
+
+class GenerationHandler inherits AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+    }
+}
+
+class GenerationTest inherits QUnit::Test {
+    private {
+        SSLPrivateKey root_key = SSLPrivateKey::generate();
+        SSLCertificate root = SSLCertificate::createSelfSigned(root_key, <SSLCertificateOptions>{
+            "subject": {"CN": "Test CA"}, "ca": True, "key_usage": ("keyCertSign", "cRLSign"),
+        });
+        SSLTrustStore store(root);
+        SSLPrivateKey server_key = SSLPrivateKey::generate("EC", <SSLKeyOptions>{"curve": "P-384"});
+        SSLPrivateKey client_key = SSLPrivateKey::generate("RSA", <SSLKeyOptions>{"bits": 2048});
+    }
+
+    constructor() : QUnit::Test("GenerationTest", "1.0") {
+        addTestCase("keys and certificates", \generation());
+        addTestCase("reject invalid options", \invalid());
+        addTestCase("sandbox", \sandbox());
+        addTestCase("mutual TLS", \mutual());
+        addTestCase("HTTP and extended key usage", \http());
+        set_return_value(main());
+    }
+
+    SSLCertificate leaf(SSLPrivateKey key, string purpose) {
+        return SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "Test leaf", "O": "Example"},
+            "issuer_key": root_key, "issuer_cert": root, "validity_days": 2,
+            "dns": ("localhost",), "ip": ("127.0.0.1", "::1"),
+            "key_usage": ("digitalSignature",), "extended_key_usage": (purpose,),
+        });
+    }
+
+    generation() {
+        assertEq("EC", root_key.getType());
+        assertEq(256, root_key.getBitLength());
+        assertEq(384, server_key.getBitLength());
+        assertEq("RSA", client_key.getType());
+        assertEq(2048, client_key.getBitLength());
+        # An RSA key restricted to key transport cannot authenticate a TLS client.
+        SSLCertificate transport = SSLCertificate::createSelfSigned(client_key, <SSLCertificateOptions>{
+            "subject": {"CN": "transport"}, "key_usage": ("keyEncipherment",),
+        });
+        assertFalse(transport.getPurposeHash().SSLclient);
+        assertTrue(transport.getPurposeHash().SSLserver);
+        assertTrue(root.getPurposeHash().SSLserverCA);
+        SSLCertificate cert = leaf(server_key, "serverAuth");
+        assertEq(root.getSubjectHash(), cert.getIssuerHash());
+        assertTrue(cert.getPurposeHash().SSLserver);
+        assertFalse(cert.getPurposeHash().SSLclient);
+        assertFalse(cert.getPurposeHash().SSLserverCA);
+        assertEq(root.getIssuerHash(), root.getSubjectHash());
+        assertEq(2D, cert.getNotAfterDate() - cert.getNotBeforeDate());
+        assertNeq(cert.getSerialNumberHex(), leaf(server_key, "serverAuth").getSerialNumberHex());
+        assertEq(cert.getDER(), new SSLCertificate(cert.getDER()).getDER());
+        *SSLPrivateKey ed;
+        try {
+            ed = SSLPrivateKey::generate("Ed25519");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SSLPRIVATEKEY-GENERATE-ERROR", ex.err);
+            return;
+        }
+        assertEq("Ed25519", ed.getType());
+        SSLCertificate signed = SSLCertificate::createSelfSigned(ed, <SSLCertificateOptions>{"subject": {"CN": "Ed"}});
+        assertEq(signed.getSubjectHash(), signed.getIssuerHash());
+    }
+
+    invalid() {
+        foreach list<auto> args in (("bad", {}), ("EC", {"curve": "bad"}), ("RSA", {"bits": 512}),
+                ("RSA", {"curve": "P-256"}), ("EC", {"bits": 2048}), ("Ed25519", {"bits": 2048})) {
+            assertThrows("SSLPRIVATEKEY-GENERATE-ERROR", sub () { SSLPrivateKey::generate(args[0], cast<hash<SSLKeyOptions>>(args[1])); });
+        }
+        foreach hash<auto> opts in ({"subject": {}}, {"subject": {"CN": ""}}, {"subject": {"bad": "x"}},
+                {"validity_days": 0}, {"validity_days": 3651}, {"dns": ("bad,IP:127.0.0.1",)},
+                {"ip": ("999.0.0.1",)}, {"ip": ("127.0.0.1.",)}, {"key_usage": ("keyCertSign",)}, {"key_usage": ("keyEncipherment",)},
+                {"ca": True, "key_usage": ("digitalSignature",)}, {"extended_key_usage": ("bad",)},
+                {"issuer_key": root_key}, {"issuer_cert": root}, {"issuer_cert": root, "issuer_key": server_key},
+                {"issuer_cert": leaf(server_key, "serverAuth"), "issuer_key": server_key}) {
+            assertThrows("SSLCERTIFICATE-CREATE-ERROR", sub () {
+                SSLCertificate::createSelfSigned(server_key, cast<hash<SSLCertificateOptions>>({"subject": {"CN": "leaf"}} + opts));
+            });
+        }
+    }
+
+    sandbox() {
+        foreach string expr in ("SSLPrivateKey::generate()", "SSLCertificate::createSelfSigned(k, <SSLCertificateOptions>{\"subject\": {\"CN\": \"test\"}})") {
+            Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+            assertThrows("PARSE-EXCEPTION", \p.parse(), ("sub f(SSLPrivateKey k) { " + expr + "; }", "test"));
+        }
+    }
+
+    mutual() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        SSLCertificate server_cert = leaf(server_key, "serverAuth");
+        Queue accepted();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                Socket conn = listener.accept(10s);
+                conn.setCertificateAndPrivateKey(server_cert, server_key);
+                conn.setSslTrustStore(store);
+                conn.setSslVerifyMode(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+                conn.upgradeServerToSSL(10s);
+                accepted.push(conn);
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex.err);
+            }
+        }();
+        on_exit done.waitForZero(15s);
+        Socket client();
+        client.setCertificateAndPrivateKey(leaf(client_key, "clientAuth"), client_key);
+        client.setSslTrustStore(store);
+        client.setSslVerifyMode(SSL_VERIFY_PEER);
+        client.connectSSL(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), 10s);
+        auto peer = accepted.get(15s);
+        assertEq(NT_OBJECT, peer.typeCode());
+    }
+
+    http() {
+        foreach string purpose in ("serverAuth", "clientAuth") {
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
+            on_exit delete server;
+            server.setHandler("ok", "/ok", NOTHING, new GenerationHandler());
+            server.waitForAsyncIo();
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+                "cert": leaf(server_key, purpose), "key": server_key}).port;
+            server.waitForAsyncIo();
+            HTTPClient hc({"url": sprintf("https://127.0.0.1:%d", port), "ssl_verify_cert": True,
+                "ssl_trust_store": store, "connect_timeout": 60s, "timeout": 60s});
+            if (purpose == "serverAuth") {
+                assertEq("ok", hc.get("/ok"));
+            } else {
+                assertThrows("SOCKET-SSL-ERROR", \hc.get(), "/ok");
+            }
+        }
+    }
+}

@@ -1,0 +1,79 @@
+# Mirrors modules/astparser/grammars/tree-sitter-qore/ to the standalone read-only repository
+# https://github.com/qoretechnologies/tree-sitter-qore so editors (Neovim, Emacs, Helix, Zed) and
+# tree-sitter tooling can clone only the grammar without fetching the full qore repository.
+#
+# Needs the Actions secret TREE_SITTER_QORE_DEPLOY_KEY (the private half of a write-enabled deploy key
+# registered on qoretechnologies/tree-sitter-qore).
+
+name: Sync tree-sitter-qore mirror
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - 'modules/astparser/grammars/tree-sitter-qore/**'
+
+concurrency:
+  group: sync-tree-sitter-qore
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout qore
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 1
+
+      - name: Sync grammar to qoretechnologies/tree-sitter-qore
+        env:
+          DEPLOY_KEY: ${{ secrets.TREE_SITTER_QORE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DEPLOY_KEY}" ]; then
+            echo "::error::the TREE_SITTER_QORE_DEPLOY_KEY Actions secret is not set"
+            exit 1
+          fi
+
+          # Set up isolated SSH config for the deploy key
+          ssh_dir="$(mktemp -d)"
+          mirror_dir="$(mktemp -d)"
+          trap 'rm -rf "${ssh_dir}" "${mirror_dir}"' EXIT
+
+          printf '%s\n' "${DEPLOY_KEY}" > "${ssh_dir}/id_ed25519"
+          chmod 600 "${ssh_dir}/id_ed25519"
+          ssh-keyscan -t ed25519,rsa github.com > "${ssh_dir}/known_hosts" 2>/dev/null
+
+          export GIT_SSH_COMMAND="ssh -i ${ssh_dir}/id_ed25519 -o UserKnownHostsFile=${ssh_dir}/known_hosts -o IdentitiesOnly=yes"
+
+          qore_full_sha="$(git rev-parse HEAD)"
+          qore_short_sha="$(git rev-parse --short HEAD)"
+          qore_subject="$(git log -1 --pretty=%s)"
+
+          git clone --depth 1 --branch main git@github.com:qoretechnologies/tree-sitter-qore.git "${mirror_dir}"
+
+          rsync -a --delete --exclude='.git' --exclude='node_modules' \
+            modules/astparser/grammars/tree-sitter-qore/ "${mirror_dir}/"
+
+          cd "${mirror_dir}"
+          git config user.name "qore-mirror-bot"
+          git config user.email "noreply@qore.org"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -m "Sync from qoretechnologies/qore@${qore_short_sha}: ${qore_subject}" \
+                       -m "Source commit: https://github.com/qoretechnologies/qore/commit/${qore_full_sha}"
+            git push origin main
+            echo "Pushed updated grammar to qoretechnologies/tree-sitter-qore"
+          else
+            echo "No grammar changes to sync"
+          fi

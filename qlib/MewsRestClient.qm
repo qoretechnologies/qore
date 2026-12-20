@@ -35,13 +35,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires Swagger
 
 module MewsRestClient {
-    version = "1.0.1";
+    version = "1.1.0";
     desc = "User module for calling Mews REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -88,6 +88,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section Mewsrestclientrelnotes Release Notes
+
+    @subsection Mewsrestclientv1_1_0 MewsRestClient v1.1.0
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection Mewsrestclientv1_0_1 MewsRestClient v1.0.1
     - polling pings are made with a @ref MewsRestClient::MewsRestClientIo "MewsRestClientIo" (HTTP/1.1, HTTP/2, and
@@ -454,14 +458,14 @@ public class MewsRestConnection inherits RestClient::RestConnection {
         @return a @ref MewsRestClient object
     */
     private MewsRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MewsRestClient(getConnectionOptions(rtopts), !connect);
+        return new MewsRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since MewsRestClient 1.0.1
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new MewsRestClientIo(getConnectionOptions(rtopts));
+        return new MewsRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

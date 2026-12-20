@@ -1518,8 +1518,9 @@ public:
     /** QoreProgram::priv is published, and the Program's namespace tree is created and owned by the
         new Program, from qore_program_private_base's constructor - before any member of the derived
         qore_program_private exists.  Code running from there can therefore reach a Program that
-        cannot yet be used as a runtime context: setParent() runs the external-data copy hooks of
-        every module attached to the parent, and such a hook may execute Qore code.
+        cannot yet be used as a runtime context: the derived constructor runs the external-data copy
+        hooks of every module attached to the parent (copyExternalData(); setParent() only records the
+        parent for it), and such a hook may execute Qore code.
 
         This member lives in the base class so that it is false for the whole of that window, and it
         is declared with a default initializer rather than being set in the constructor body, so it
@@ -1906,6 +1907,34 @@ public:
     //! Removes this Program from the family of its root and releases its dependency reference on the root
     DLLLOCAL void leaveThreadDataFamily();
 
+    //! Releases the data that the construction of a Program that fails has made: the values of its defines, the data
+    //! of its namespaces (the process-information variables) and its constants, and its namespaces
+    /** The Program's destructor does not run, or runs without the data being released, as only clearing a Program
+        releases them (qore#8772).  No code of the Program has run, but module code can have: the external data that
+        the Program copied from its parent (copy() and init(), see copyExternalData()), which the derived constructor
+        releases before this is called, as del() does.  The registered cleanup callbacks are called first, as by
+        clearNamespaceData().
+
+        Nothing is thrown: the caller leaves the thread-local data family of the parent afterwards in any case
+        (leaveThreadDataFamily()), or the family's root would use the Program after it has been freed.  The release
+        makes no allocation but that of the batch that decides the fate of the namespace's declarations
+        (QoreTypeOwnerBatch); its exceptions go to failed_construction_xsink, made with the Program; a step that fails
+        does not keep the others from releasing their data, and the namespace tree is deleted without the batch if
+        the batch cannot be made, as a copy of a namespace tree that fails frees what it copied.
+    */
+    DLLLOCAL void releaseFailedConstructionData() noexcept;
+
+    //! Takes the external data that the Program copied from its parent and releases it, for a construction that fails
+    /** Nothing is thrown; the errors of the modules' callbacks go to failed_construction_xsink (qore#8772)
+    */
+    DLLLOCAL void releaseFailedConstructionExternalData() noexcept;
+
+    //! The sink of the exceptions that the release of what a construction that fails has made raises (qore#8772)
+    /** Made with the Program, so that the release needs no memory for it; the exceptions are not the caller's, whose
+        construction failed, and are discarded
+    */
+    ExceptionSink failed_construction_xsink;
+
     mutable QoreThreadLock tlock;  // thread variable data lock, for accessing the thread variable data map and the thr_init variable
     mutable QoreCondition tcond;   // cond variable for tclear to become false, used only with tlock
     mutable unsigned twaiting = 0; // threads waiting on tclear to become false
@@ -2243,47 +2272,59 @@ public:
         // must set priv before calling setParent()
         pgm->priv = (qore_program_private*)this;
 
-        if (p_pgm) {
-            setParent(p_pgm, n_parse_options, p_parse_options);
-        } else {
-            TZ.store(QTZM.getLocalZoneInfo(), std::memory_order_release);
-            newProgram();
-            // a Program without a parent takes the execution mode requested for the process, if any
-            // (qore_set_default_exec_mode())
-            inheritExecMode(nullptr);
-        }
-        // Narrow positive options before applyParseOptionImplications() and setDefines(), so that a child
-        // created during a lent call (e.g. a child of a module Program) neither keeps the parent's positive
-        // options nor retains copied %ifdef PO_ALLOW_* defines for stripped options (qore#9559)
-        if (positive_mask) {
-            QoreParseOptions keep = *positive_mask | ~QoreParseOptions::POSITIVE_OPTIONS
-                | QoreParseOptions(PO_ALLOW_REPARSE);
-            QoreParseOptions stripped = pwo.parse_options & ~keep;
-            pwo.parse_options &= keep;
-            if (p_pgm && stripped) {
-                clearStrippedDefines(stripped);
+        // a child that cannot be constructed (std::bad_alloc) leaves the thread-local data family of its parent,
+        // which it joined in setParent(): its destructor does not run, and the family's root would otherwise use it
+        // after it has been freed (qore#8772)
+        try {
+            if (p_pgm) {
+                setParent(p_pgm, n_parse_options, p_parse_options);
+            } else {
+                TZ.store(QTZM.getLocalZoneInfo(), std::memory_order_release);
+                newProgram();
+                // a Program without a parent takes the execution mode requested for the process, if any
+                // (qore_set_default_exec_mode())
+                inheritExecMode(nullptr);
             }
+            // Narrow positive options before applyParseOptionImplications() and setDefines(), so that a child
+            // created during a lent call (e.g. a child of a module Program) neither keeps the parent's positive
+            // options nor retains copied %ifdef PO_ALLOW_* defines for stripped options (qore#9559)
+            if (positive_mask) {
+                QoreParseOptions keep = *positive_mask | ~QoreParseOptions::POSITIVE_OPTIONS
+                    | QoreParseOptions(PO_ALLOW_REPARSE);
+                QoreParseOptions stripped = pwo.parse_options & ~keep;
+                pwo.parse_options &= keep;
+                if (p_pgm && stripped) {
+                    clearStrippedDefines(stripped);
+                }
+            }
+            // Apply parse-option implications once pwo.parse_options is fully populated
+            // (setParent may OR in inherited restrictions from the parent Program).
+            applyParseOptionImplications();
+            syncExecModeWithParseOptions();
+
+            // initialize global vars
+            // the process-information variables are empty in a Program restricted from external information: the
+            // Program's own options decide, with the restrictions that it inherits from its parent or creator (a
+            // child of restricted code is restricted although the options it was created with are not)
+            bool no_external_info = static_cast<bool>(pwo.parse_options.loadShared() & PO_NO_EXTERNAL_INFO);
+
+            initProcessInfoVars(no_external_info);
+            setDefines();
+        } catch (...) {
+            // the release throws nothing, so the Program always leaves the family, last, as del() does: the release
+            // of the dependency reference on the family's root can delete the root (qore#8772)
+            releaseFailedConstructionData();
+            leaveThreadDataFamily();
+            throw;
         }
-        // Apply parse-option implications once pwo.parse_options is fully populated
-        // (setParent may OR in inherited restrictions from the parent Program).
-        applyParseOptionImplications();
-        syncExecModeWithParseOptions();
-
-        // initialize global vars
-        // the process-information variables are empty in a Program restricted from external information: the
-        // Program's own options decide, with the restrictions that it inherits from its parent or creator (a child
-        // of restricted code is restricted although the options it was created with are not)
-        bool no_external_info = static_cast<bool>(pwo.parse_options.loadShared() & PO_NO_EXTERNAL_INFO);
-
-        initProcessInfoVars(no_external_info);
-        setDefines();
     }
 
-#ifdef DEBUG
     DLLLOCAL ~qore_program_private_base() {
         printd(QPP_DBG_LVL, "qore_program_private_base::~qore_program_private_base() this: %p pgm: %p\n", this, pgm);
+        // the destructor of qore_program_private has left the family already, unless the construction of the
+        // Program failed after this base was constructed (qore#8772)
+        leaveThreadDataFamily();
     }
-#endif
 
     DLLLOCAL const QoreProgramLocation* getLocation(int sline, int eline);
 
@@ -2870,13 +2911,20 @@ protected:
     std::vector<qore_program_id_t> creator_ids;
 
     //! true if the code of a user module created this Program, or a Program that module code created did (qore#8703)
-    /** Set once, with creator_ids, before the Program is shared.  A Program that module code creates does not inherit
+    /** Set with creator_ids, before the Program is shared (setCreatorChain() when it is created, addCreatorChain() for
+        a child that ProgramControl::createEvalProgram() makes, before the object that holds the child is returned);
+        it is atomic, with relaxed accesses, so that no reader of a Program that is reachable by other means (reflection,
+        a listing of the Programs) can race with it.  A Program that module code creates does not inherit
         PO_IN_MODULE (qore#7067), so the module's privileges do not follow it; the flag instead marks it as a Program
         that the module keeps for all of its callers: the objects, closures and destructors of its code run for the
         caller that uses them, as the borrower of a lent Program (see ProgramThreadCountContextHelper::setOtherProgram()
         and QoreLentProgramInfoHelper).  Read when the thread switches to the Program, never in a call within it.
+
+        A child that host code creates from such a Program (with its createEvalProgram() or with <tt>new Program</tt>
+        in its code) is marked too, as the Program that creates it is the module's: it only adds restrictions (the
+        child is the module's for the callers that use it).
     */
-    bool module_created = false;
+    std::atomic<bool> module_created{false};
 
     //! Returns true if the Program with the given ID created this Program, directly or through Programs it created
     DLLLOCAL bool isCreatedBy(qore_program_id_t pgm_id) const {
@@ -3467,6 +3515,9 @@ public:
     DLLLOCAL static void deleteFailedChild(QoreProgram* pgm, ExceptionSink* xsink);
 
     DLLLOCAL void registerProgram();
+
+    //! Removes a Program whose construction failed after registerProgram() from the registry (qore#8772)
+    DLLLOCAL void unregisterFailedProgram();
 
     //! Registers a user variant of the Program's code; see UserVariantBase::setProgram()
     DLLLOCAL void registerUserVariant(const UserVariantBase* v);
@@ -5275,7 +5326,7 @@ public:
     }
 
     DLLLOCAL QoreListNode* getFeatureList() const {
-        QoreListNode* l = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
         // a module being loaded into this Program in another thread adds to both lists
         QoreSafeRWReadLocker rl(featureLock);
         for (auto& i : featureList) {
@@ -5284,7 +5335,7 @@ public:
         for (auto& i : userFeatureList) {
             l->push(new QoreStringNode(i), nullptr);
         }
-        return l;
+        return l.release();
     }
 
     DLLLOCAL void internParseRollback(ExceptionSink* xsink);
@@ -8263,7 +8314,7 @@ public:
     /** see module_created
     */
     DLLLOCAL bool isModuleCreated() const {
-        return module_created;
+        return module_created.load(std::memory_order_relaxed);
     }
 
     DLLLOCAL bool setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink);
@@ -9974,7 +10025,8 @@ public:
 
 private:
     static qore_program_id_t programIdCounter;   // to generate programId
-    qore_program_id_t programId;
+    //! set by registerProgram(); 0 before (unregisterFailedProgram() removes only an entry of this Program; qore#8772)
+    qore_program_id_t programId = 0;
 };
 
 //! returns true if the Program holds the code of a user module; see qore_program_is_module()

@@ -10,3 +10,4 @@ the host's code logs for the tenant: messages: 0
 the host logs through the wrapper: messages: 1, uses its logger: True
 the wrapper that the tenant gets: the host's: False, shared: True, set: SHARED-OBJECT-ERROR, own logger: False
 trusted code sets and clears the logger: set: True, cleared: True
+trusted code sets the tenant's logger: SANDBOX-REGISTRATION-ERROR, the previous logger is kept: True, by the controller: True

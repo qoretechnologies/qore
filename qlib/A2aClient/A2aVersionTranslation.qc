@@ -453,7 +453,8 @@ public hash<auto> sub a2aTranslateAgentCardToV03(hash<auto> card) {
 #! Translate an SSE event from v0.3 format (JSON-RPC wrapped) to v1.0 format (plain discriminated)
 /** @param event_type v0.3 event type (e.g., \c "TaskStatusUpdateEvent")
     @param data event data (the params from the JSON-RPC wrapper, including \c "id" for task ID)
-    @return v1.0 format event hash with discriminator field
+    @return v1.0 format event hash with discriminator field; the message, status and artifact that the event
+    carries are translated too
 */
 public hash<auto> sub a2aTranslateSseEventToV10(string event_type, hash<auto> data) {
     *string disc_field = A2aSseEventMapV03toV10{event_type};
@@ -476,12 +477,35 @@ public hash<auto> sub a2aTranslateSseEventToV10(string event_type, hash<auto> da
     if (event_data.parts) {
         event_data.parts = a2aTranslatePartsToV10(event_data.parts);
     }
+    a2aTranslateSseEventContentToV10(\event_data);
     return {disc_field: event_data};
+}
+
+#! Translates the message, status and artifact that an SSE event carries to v1.0 format
+/** A status event carries its message at the top level (this module's form) or in its \c status (the protocol's
+    form), and an artifact event its parts at the top level or in its \c artifact; each is translated wherever it is
+*/
+sub a2aTranslateSseEventContentToV10(reference<hash<auto>> event_data) {
+    if (event_data.message.typeCode() == NT_HASH) {
+        event_data.message = a2aTranslateMessageToV10(event_data.message);
+    }
+    if (event_data.status.typeCode() == NT_HASH) {
+        if (event_data.status.state) {
+            event_data.status.state = a2aTranslateTaskStateToV10(event_data.status.state);
+        }
+        if (event_data.status.message.typeCode() == NT_HASH) {
+            event_data.status.message = a2aTranslateMessageToV10(event_data.status.message);
+        }
+    }
+    if (event_data.artifact.typeCode() == NT_HASH) {
+        event_data.artifact = a2aTranslateArtifactToV10(event_data.artifact);
+    }
 }
 
 #! Translate an SSE event from v1.0 format (plain discriminated) to v0.3 format (JSON-RPC wrapped)
 /** @param event v1.0 format event hash with discriminator field
-    @return a hash with \c event_type (string) and \c data (hash) for the v0.3 JSON-RPC wrapper
+    @return a hash with \c event_type (string) and \c data (hash) for the v0.3 JSON-RPC wrapper; the message, status
+    and artifact that the event carries are translated too
 */
 public hash<auto> sub a2aTranslateSseEventToV03(hash<auto> event) {
     foreach string disc_field in (keys A2aSseEventMapV10toV03) {
@@ -503,11 +527,32 @@ public hash<auto> sub a2aTranslateSseEventToV03(hash<auto> event) {
             if (event_data.parts) {
                 event_data.parts = a2aTranslatePartsToV03(event_data.parts);
             }
+            a2aTranslateSseEventContentToV03(\event_data);
             return {"event_type": v03_event_type, "data": event_data};
         }
     }
     # Unknown format — return as-is
     return {"event_type": "unknown", "data": event};
+}
+
+#! Translates the message, status and artifact that an SSE event carries to v0.3 format
+/** The counterpart of a2aTranslateSseEventContentToV10()
+*/
+sub a2aTranslateSseEventContentToV03(reference<hash<auto>> event_data) {
+    if (event_data.message.typeCode() == NT_HASH) {
+        event_data.message = a2aTranslateMessageToV03(event_data.message);
+    }
+    if (event_data.status.typeCode() == NT_HASH) {
+        if (event_data.status.state) {
+            event_data.status.state = a2aTranslateTaskStateToV03(event_data.status.state);
+        }
+        if (event_data.status.message.typeCode() == NT_HASH) {
+            event_data.status.message = a2aTranslateMessageToV03(event_data.status.message);
+        }
+    }
+    if (event_data.artifact.typeCode() == NT_HASH) {
+        event_data.artifact = a2aTranslateArtifactToV03(event_data.artifact);
+    }
 }
 
 #! Translate SendMessage params from v0.3 to v1.0 format

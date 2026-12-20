@@ -51,7 +51,7 @@ list<*int> sub lateOptionalPair(*int value) {
 }
 
 string sub lateAggregateAnchor() {
-    return sprintf(\"%d:%g:%g:%d\", int(lateIntPair(1)[0]),
+    return sprintf(\"%d:%y:%y:%d\", int(lateIntPair(1)[0]),
         float(lateFloatPair(1.0)[0]),
         lateSignedZeros()[0], int(lateOptionalPair(1)[0]));
 }
@@ -73,7 +73,7 @@ string sub intResults(int value) {
 }
 
 string sub floatResults(float value) {
-    return sprintf(\"%g:%g:%g:%y:%y:%y:%y:%y:%y\",
+    return sprintf(\"%y:%y:%y:%y:%y:%y:%y:%y:%y\",
         lateFloatPair(value)[0] + lateFloatPair(value)[1],
         lateFloatPair(value)[0] - lateFloatPair(value)[1],
         lateFloatPair(value)[0] * lateFloatPair(value)[1],
@@ -86,7 +86,7 @@ string sub floatResults(float value) {
 }
 
 string sub mixedResults(int left, float right) {
-    return sprintf(\"%g:%g:%g:%y:%y:%y:%y:%y:%y\",
+    return sprintf(\"%y:%y:%y:%y:%y:%y:%y:%y:%y\",
         lateIntPair(left)[0] + lateFloatPair(right)[0],
         lateIntPair(left)[0] - lateFloatPair(right)[0],
         lateIntPair(left)[0] * lateFloatPair(right)[0],
@@ -99,7 +99,7 @@ string sub mixedResults(int left, float right) {
 }
 
 string sub signedZeroResults() {
-    return sprintf(\"%g:%g:%y:%y\",
+    return sprintf(\"%y:%y:%y:%y\",
         lateSignedZeros()[0] + lateSignedZeros()[1],
         lateSignedZeros()[0] * 2.0,
         lateSignedZeros()[0] == lateSignedZeros()[1],
@@ -212,7 +212,7 @@ combined_file.close();
 
 string expected = "281474976710660:-2:562949953421315:False:True:True:True:False:False\n"
     + "-3.0:-0.5:2.1875:False:True:True:True:False:False\n"
-    + "1.80144e+16:2.0:8.11296e+31:False:True:False:False:True:True\n"
+    + "1.80143985e+16:2.0:8.11296384e+31:False:True:False:False:True:True\n"
     + "0.0:-0.0:True:False\n"
     + "False:True:False:False:False:False\n"
     + "2:-2:0:False:True:True:True:False:False\n"

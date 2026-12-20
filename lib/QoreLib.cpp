@@ -2284,14 +2284,14 @@ void qore_setup_argv(int pos, int argc, char* argv[]) {
 // QoreStringDataHelper, which reads both of its representations, as one of up to QoreValue::SHORTSTR_MAX_BYTES bytes
 // can be held inline, with no QoreStringNode to change (qore#7038)
 static QoreListNode* qore_argv_in_default_encoding(const QoreListNode* l) {
-    QoreListNode* rv = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
     ConstListIterator li(l);
     while (li.next()) {
         QoreStringDataHelper str(li.getValue());
         assert(str);
         rv->push(new QoreStringNode(str.c_str(), str.size(), QCS_DEFAULT), nullptr);
     }
-    return rv;
+    return rv.release();
 }
 
 void qore_tag_argv_encoding() {
@@ -2541,16 +2541,16 @@ static inline void assign_hv(QoreHashNode* h, const char* key, int val) {
 
 #ifdef HAVE_PWD_H
 static QoreHashNode* pwd2hash(const struct passwd& pw) {
-   QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+   ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
    // assign values
-   assign_hv(h, "pw_name", pw.pw_name);
-   assign_hv(h, "pw_passwd", pw.pw_passwd);
-   assign_hv(h, "pw_gecos", pw.pw_gecos);
-   assign_hv(h, "pw_dir", pw.pw_dir);
-   assign_hv(h, "pw_shell", pw.pw_shell);
-   assign_hv(h, "pw_uid", pw.pw_uid);
-   assign_hv(h, "pw_gid", pw.pw_gid);
-   return h;
+   assign_hv(*h, "pw_name", pw.pw_name);
+   assign_hv(*h, "pw_passwd", pw.pw_passwd);
+   assign_hv(*h, "pw_gecos", pw.pw_gecos);
+   assign_hv(*h, "pw_dir", pw.pw_dir);
+   assign_hv(*h, "pw_shell", pw.pw_shell);
+   assign_hv(*h, "pw_uid", pw.pw_uid);
+   assign_hv(*h, "pw_gid", pw.pw_gid);
+   return h.release();
 }
 
 QoreHashNode* q_getpwuid(uid_t uid) {
@@ -2606,18 +2606,18 @@ int q_uname2uid(const char* name, uid_t& uid) {
 }
 
 static QoreHashNode* gr2hash(struct group& gr) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     // assign values
-    assign_hv(h, "gr_name", gr.gr_name);
-    assign_hv(h, "gr_passwd", gr.gr_passwd);
-    assign_hv(h, "gr_gid", gr.gr_gid);
+    assign_hv(*h, "gr_name", gr.gr_name);
+    assign_hv(*h, "gr_passwd", gr.gr_passwd);
+    assign_hv(*h, "gr_gid", gr.gr_gid);
 
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
     for (char* *p = gr.gr_mem; *p; ++p)
         l->push(new QoreStringNode(*p), nullptr);
 
-    h->setKeyValue("gr_mem", l, 0);
-    return h;
+    h->setKeyValue("gr_mem", l.release(), 0);
+    return h.release();
 }
 
 QoreHashNode* q_getgrgid(gid_t gid) {
@@ -4053,7 +4053,7 @@ static void stat_get_microseconds(const struct stat& sbuf, int& atime_us,
 }
 
 QoreListNode* stat_to_list(const struct stat& sbuf) {
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
 
     // note that dev_t on Linux is an unsigned 64-bit integer, so we could lose precision here
     l->push(((int64)sbuf.st_dev), nullptr);
@@ -4077,7 +4077,7 @@ QoreListNode* stat_to_list(const struct stat& sbuf) {
     l->push(blksize, nullptr);
     l->push(blocks, nullptr);
 
-    return l;
+    return l.release();
 }
 
 TypedHashDecl* qore_get_hashdecl(const char* name) {
@@ -4087,10 +4087,10 @@ TypedHashDecl* qore_get_hashdecl(const char* name) {
 }
 
 QoreHashNode* stat_to_hash(const struct stat& sbuf, const TypedHashDecl* hd) {
-    QoreHashNode* h = new QoreHashNode(hd, nullptr);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hd, nullptr), nullptr);
 
     // note that dev_t on Linux is an unsigned 64-bit integer, so we could lose precision here
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("dev",     (int64)sbuf.st_dev);
     ph->setKeyValueIntern("inode",   (int64)sbuf.st_ino);
     ph->setKeyValueIntern("mode",    (int64)sbuf.st_mode);
@@ -4116,19 +4116,21 @@ QoreHashNode* stat_to_hash(const struct stat& sbuf, const TypedHashDecl* hd) {
     ph->setKeyValueIntern("blocks",  (int64)blocks);
 
     // process permissions
-    QoreStringNode* perm = new QoreStringNode;
-    const char* type = q_mode_to_perm(sbuf.st_mode, *perm);
+    // held until it is stored: memory that cannot be allocated for it or for the type (std::bad_alloc) frees it
+    // (qore#8772)
+    SimpleRefHolder<QoreStringNode> perm(new QoreStringNode);
+    const char* type = q_mode_to_perm(sbuf.st_mode, **perm);
 
     ph->setKeyValueIntern("type", new QoreStringNode(type));
-    ph->setKeyValueIntern("perm", perm);
+    ph->setKeyValueIntern("perm", perm.release());
 
-    return h;
+    return h.release();
 }
 
 #ifdef Q_HAVE_STATVFS
 QoreHashNode* statvfs_to_hash(const struct statvfs& vfs) {
-    QoreHashNode* h = new QoreHashNode(hashdeclFilesystemInfo, nullptr);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclFilesystemInfo, nullptr), nullptr);
+    qore_hash_private* ph = qore_hash_private::get(**h);
 
     ph->setKeyValueIntern("namemax", vfs.f_namemax);
     ph->setKeyValueIntern("fsid", vfs.f_fsid);
@@ -4142,7 +4144,7 @@ QoreHashNode* statvfs_to_hash(const struct statvfs& vfs) {
     ph->setKeyValueIntern("ffree", vfs.f_ffree);
     ph->setKeyValueIntern("favail", vfs.f_favail);
 
-    return h;
+    return h.release();
 }
 #endif
 

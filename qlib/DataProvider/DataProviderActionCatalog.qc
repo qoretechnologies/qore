@@ -897,10 +897,20 @@ public hashdecl DataProviderActionInfo inherits DataProviderActionBaseInfo {
     #! In case the output type is expensive to acquire or requires I/O, this closure can be used to set it
     /** The closure is called when a getter returning the action needs the output type, and the result is published
         as \c output_type; see @ref dataprovider_deferred_output_types
+
+        A reader that may not publish what it builds gets a closure of the catalog that acts for it in place of the
+        registered one; see @ref dataprovider_reader_callbacks
     */
     *code get_output_type;
 
     #! For the case when options should be generated dynamically
+    /** The closure is called with a reference to the action, which it completes; see
+        DataProviderActionCatalog::checkAppActionOptions()
+
+        A reader that may not publish what it builds gets a closure of the catalog that acts for it in place of the
+        registered one; that closure replaces the referenced action with the catalog's built action and ignores what
+        the caller put in it; see @ref dataprovider_reader_callbacks
+    */
     *code get_dynamic_options;
 }
 
@@ -1273,18 +1283,30 @@ hashdecl DataProviderDiscoveryStateInfo {
     the same action can both call its callback; the first result is published, and both threads return it.
 
     Code that a sandbox governs, also a trusted (governed) sandbox, builds the output type of an action that it
-    registers when it registers it.  A reader that a sandbox governs, or that may not change a process-wide registry
+    registers when it registers it.  Code restricted only with
+    @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", which no sandbox governs, registers as any code that
+    no sandbox governs does, so its callback stays deferred; the callback is a closure of its own %Program, which runs
+    restricted there on whichever thread calls it, so the type that it builds records the restrictions of its
+    registrar, as a type that the registrar registers directly does.  The rules for the readers below decide only
+    which thread calls a callback, not whose the type is (qore#8853).  A reader that a sandbox governs, or that may
+    not change a process-wide registry
     (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which also fails closed), calls no callback that other
     code registered: the catalog worker, a thread that no sandbox governs, builds and publishes the output types for
     it while it waits, as it runs deferred registrations (an interrupt or limit of the reader ends only its wait), so
     that the type that every reader of the catalog gets records no reader's sandbox.  The worker attempts a callback
     once for such readers, and a reader whose callback a job attempts already waits for that job instead of queuing
-    another one; a getter that returns the actions of an application or one action throws the retained failure of a
-    callback that failed, and only a reader that may publish what it builds attempts it again, so that sandboxed
-    readers cannot keep the shared worker busy with a callback.  Such a reader that is loading a module cannot wait
-    for the worker, which could need that module: the getters that return the actions of an application or one
-    action throw \c DATA-PROVIDER-LAZY-INIT-ERROR for an output type that has not been built, as for a deferred
-    registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
+    another one.  A getter that returns the actions of an application or one action throws the retained failure of a
+    callback that failed, and has the worker attempt the callback again only when its retry is due: the first retry
+    is due one second after the failure, and each failure doubles the time, up to one minute, so that the callback
+    is attempted at most once in that time, however many readers there are and in whichever threads they run, and
+    no sandboxed reader can keep the shared worker busy with a callback; a process whose readers are all sandboxed
+    recovers from a callback that failed for a transient reason (an unavailable connection, for example) when a
+    reader asks after the retry is due.  There is no timer: only a reader asks the worker to attempt a callback, and
+    getAllActions(), searchActionRegex() and searchActionSubstr() never ask it for one that failed.  A reader that
+    may publish what it builds attempts a callback that failed at every call, as before.  Such a reader that is
+    loading a module cannot wait for the worker, which could need that module: the getters that return the actions of
+    an application or one action throw \c DATA-PROVIDER-LAZY-INIT-ERROR for an output type that has not been built, as
+    for a deferred registration (see @ref dataprovider_lazy_actions), and getAllActions(), searchActionRegex() and
     searchActionSubstr() return such actions with \c get_output_type and no \c output_type.  Like for a deferred
     registration, a reader waiting for the worker can get \c DATA-PROVIDER-LAZY-INIT-ERROR (no worker),
     \c DATA-PROVIDER-LAZY-WORKER-STOPPED or \c SHARED-INIT-CYCLE.
@@ -1295,6 +1317,32 @@ hashdecl DataProviderDiscoveryStateInfo {
 hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("stripe", "create-customer");
 AbstractDataProviderType output_type = action.output_type;
     @endcode
+
+    @anchor dataprovider_reader_callbacks
+    @par Callbacks Given to Readers That May Not Publish
+
+    The getters that return actions (getAppAction(), getAppActionEx(), getActions(), getActionsEx(),
+    getActionsNoInit(), getActionHash(), getActionHashEx(), getActionsForScheme(), getAllActions(), the
+    \c search*Action*() methods, checkAppActionOptions() and the \c actions of
+    getPresentationContributionsForModule()) give a reader that may not publish what it builds (a
+    reader that a sandbox governs, that may not change a process-wide registry, or whose creations record
+    restrictions, also the host's code that a restricted %Program calls; see @ref dataprovider_deferred_output_types)
+    no \c get_output_type or \c get_dynamic_options callback that a registration gave: such a callback is code of the
+    registering module, which runs with that code's rights wherever it is called.  The reader gets a copy of the
+    action whose callbacks are closures of the catalog that act for their caller, under its own restrictions, when it
+    calls them (qore#8882):
+    - \c get_output_type returns the output type that getAppActionEx() resolves for its caller: the catalog worker
+      builds it for a caller that may not publish what it builds, and a failure retained for the action is thrown
+    - \c get_dynamic_options sets its argument to the action that checkAppActionOptions() returns for its caller,
+      with the options that the catalog worker built for a caller that may not publish what it builds
+
+    A closure that the catalog creates for such a reader records the reader's restrictions, as anything created for
+    it does, so it keeps acting under them when other code, also trusted code, calls it later.  A reader that may
+    publish what it builds gets the callbacks that the registration gave.  A key is present in the copy only when the
+    registered action has the callback, so a reader that checks for them, for example to know whether the options of
+    an action must still be built, sees the same as before.  Each call of a getter creates new closures, so two copies
+    of the same action that such a reader gets are not equal (compareActions() reports them as different), and a
+    copy that such a reader registers again is not the registered action's duplicate.
 
     @anchor dataprovider_lazy_actions
     @par Lazy Action Registration
@@ -1341,8 +1389,10 @@ AbstractDataProviderType output_type = action.output_type;
     when it is made, on the registering thread, as before registrations were
     deferred, and so do the callbacks of an action that it registers (\c get_output_type, \c get_dynamic_options):
     no code registered under a sandbox runs later on another thread, where it could block other tenants or trusted
-    code.  For the same reason, sandboxed code cannot add a catalog change listener or set a process-wide callback
-    (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and the listeners, which belong to trusted code,
+    code.  For the same reason, sandboxed code cannot add a catalog change listener, restricted code cannot set a
+    process-wide callback (setSchemeLookupCallback(), setGenericApiCallActionBuilder()), and code that a trusted
+    (governed) sandbox governs sets only one that records no sandbox (one that it created in
+    Qore::SandboxManager::callDetached()), and the listeners, which belong to trusted code,
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
@@ -1489,6 +1539,15 @@ public class DataProviderActionCatalog {
             "short_desc": True,
             "desc": True,
         };
+
+        #! The shortest time, in microseconds, after which the catalog worker attempts an output-type callback that
+        #! failed again for a reader that may not publish what it builds; it doubles with each failure up to
+        #! @ref OutputTypeRetryMaxUs (see @ref dataprovider_deferred_output_types)
+        const OutputTypeRetryBaseUs = 1000000;
+
+        #! The longest time, in microseconds, between two attempts of an output-type callback that failed by the
+        #! catalog worker for readers that may not publish what they build
+        const OutputTypeRetryMaxUs = 60000000;
     }
 
     private:internal static reportModuleDiagnostic(LoggerLevel level, string fmt, ...) {
@@ -1601,6 +1660,14 @@ public class DataProviderActionCatalog {
             and failed; an action leaves the map when its output type is resolved
         */
         static hash<string, hash<string, bool>> resolve_output_types = {};
+
+        #! The retries of the output-type callbacks that failed: app -> action -> \c attempts and \c due_us
+        /** \c attempts is the number of failures since the callback was registered or last resolved, and \c due_us is
+            the time on the monotonic clock, in microseconds, from which the catalog worker attempts the callback
+            again for a reader that may not publish what it builds (see resolveOutputTypes()); set and removed with the
+            failure that is retained (see recordOutputTypeFailure()), under the catalog lock
+        */
+        static hash<string, hash<string, hash<auto>>> output_type_retry = {};
 
         #! The callbacks that resolved output types: app -> action -> callback
         /** A registration of an action carrying the callback that resolved its output type is the same action
@@ -1791,6 +1858,10 @@ public class DataProviderActionCatalog {
 
         #! Signalled when a job is queued for the catalog worker; for tests (debug builds only)
         static Condition lazy_queue_cond();
+
+        #! Replaces the clock that retries of output-type callbacks are measured by, in microseconds; for tests (debug
+        #! builds only)
+        static *code retry_clock;
 
         #! The number of waits of readers for output types that another job attempts, since the process started; for
         #! tests (debug builds only)
@@ -2517,12 +2588,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Runs code while this thread holds the catalog lock (debug builds only)
     /** For tests: catalog code that the catalog runs under its lock can register (see checkNotPending())
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is governed by a
+        sandbox
     */
-    static auto runWithCatalogLock(code c) {
+    static auto runWithCatalogLock(code c) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot hold the catalog lock from a context with restricted process control";
@@ -2535,6 +2608,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         on_exit DataProviderActionCatalog::unlockCatalog();
         return c();
     }
+    #! @endcond
 %endif
 
     #! Throws \c APP-ERROR if an app, or an action of it, is registered or pending already
@@ -2700,23 +2774,24 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Sets code that runs when a thread that a sandbox governs requests a delivery, before it is queued
     /** For tests (debug builds only): the code can interrupt the thread's sandbox at that point
 
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
     static setDeliveryTestHook(*code hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the delivery test hook of DataProviderActionCatalog", hook);
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set a catalog test hook from a context with restricted process control";
         }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
-        }
         delivery_test_hook = hook;
     }
-
+    #! @endcond
 %endif
 
     #! Records the start of a listener call unless the listener was removed; never throws
@@ -3939,14 +4014,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the builder was successfully set (first call) or if the same builder is being
         re-registered; @ref False if a different builder is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
+        would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setGenericApiCallActionBuilder(
             code<hash<DataProviderActionInfo>(hash<DataProviderAppInfo>)> builder) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the generic API call action builder");
+        DataProviderActionCatalog::checkProcessWideCallback("set the generic API call action builder", builder);
         list<hash<DataProviderAppInfo>> to_register;
         {
             bool needs_lock = !lck.lockOwner();
@@ -3982,13 +4059,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Clears the registered generic API call action builder
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (see
+        @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static clearGenericApiCallActionBuilder() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the generic API call action builder");
+        DataProviderActionCatalog::checkProcessWideCallback("clear the generic API call action builder", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -4026,13 +4104,15 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @return @ref True if the callback was successfully set (first call) or if the same callback
         is being re-registered; @ref False if a different callback is already registered
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code, or a sandbox governs
+        it and the callback records the provenance of a sandbox (see @ref dataprovider_lazy_actions): the callback
+        would run on the threads of other tenants and of trusted code
 
         @since DataProvider 3.5
     */
     static bool setSchemeLookupCallback(code<*hash<auto>(string)> cb) [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("set the scheme lookup callback");
+        DataProviderActionCatalog::checkProcessWideCallback("set the scheme lookup callback", cb);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -4051,13 +4131,14 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Clears the registered scheme-lookup callback
     /** This method is primarily for testing purposes.
 
-        @throw DATA-PROVIDER-CALLBACK-ERROR a sandbox governs the caller (see @ref dataprovider_lazy_actions)
+        @throw DATA-PROVIDER-CALLBACK-ERROR the caller is restricted or acts for restricted code (see
+        @ref dataprovider_lazy_actions)
 
         @since DataProvider 3.5
     */
     static clearSchemeLookupCallback() [dom=PROCESS_CONTROL] {
         # a process-wide callback runs on the threads of every caller, of other tenants and of trusted code
-        DataProviderActionCatalog::checkNotGoverned("clear the scheme lookup callback");
+        DataProviderActionCatalog::checkProcessWideCallback("clear the scheme lookup callback", NOTHING);
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -4069,15 +4150,23 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         delete cb_lookup_scheme;
     }
 
-    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if a sandbox governs the caller, who cannot change a process-wide callback
-    /** Such a callback runs on the threads of every caller of the catalog, of other tenants and of trusted code; a
-        module that sandboxed code loads by path cannot set it either (a module from the module path is initialized
-        with no sandbox provenance, and can)
+    #! Throws \c DATA-PROVIDER-CALLBACK-ERROR if the caller cannot change a process-wide callback with the given value
+    /** Such a callback runs on the threads of every caller of the catalog, of other tenants and of trusted code: code
+        that is restricted or acts for restricted code cannot change it, also under a policy barrier, and code that a
+        trusted (governed) sandbox governs cannot set a callback that records the provenance of a sandbox or runs the
+        code of a sandboxed Program (Qore::SandboxManager::isProcessWideRegistrationAllowedFor(); qore#7939,
+        qore#8245), so a module that sandboxed code loads by path cannot set it (a module from the module path is
+        initialized with no sandbox provenance, and can).  Fails closed.
+
+        @param what what the caller tried to do, for the error
+        @param value the callback set; @ref nothing for a removal
     */
-    private:internal static checkNotGoverned(string what) {
-        if (DataProviderActionCatalog::isGoverned()) {
-            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that a sandbox governs cannot %s: it would run on the "
-                "threads of other tenants and of trusted code", what);
+    private:internal static checkProcessWideCallback(string what, auto value) {
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(value)) {
+            throw "DATA-PROVIDER-CALLBACK-ERROR", sprintf("code that is restricted or acts for restricted code cannot "
+                "%s, nor code that a sandbox governs with a callback that records the provenance of a sandbox or runs "
+                "the code of a sandboxed Program: it would run on the threads of other tenants and of trusted code",
+                what);
         }
     }
 
@@ -4142,7 +4231,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 rv += {
                     "app": app,
                     "include_app": include_app,
-                    "actions": actions,
+                    # a reader that may not publish what it builds gets the actions' callbacks as the other getters
+                    # give them (qore#8882)
+                    "actions": DataProviderActionCatalog::readerActions(actions) ?? actions,
                 };
             }
         }
@@ -4192,6 +4283,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         remove initmap{name};
         DataProviderSandboxState::clearAppPending(name);
         remove initialization_failure_map{name};
+        remove output_type_retry{name};
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         # remove the app's actions from both maps together; removing app_actionmap{name} on its
@@ -5462,7 +5554,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 && exists resolve_output_types{$1.name})) {
             DataProviderActionCatalog::resolveOutputTypes(apps, NOTHING, True);
         }
-        return smap{scheme};
+        return DataProviderActionCatalog::readerActions(smap{scheme});
     }
 
     # process-wide registry getter (qore#8245)
@@ -5494,7 +5586,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
-        return app_actionmap{app};
+        return DataProviderActionCatalog::readerActionHash(app_actionmap{app});
     }
 
     # process-wide registry getter (qore#8245)
@@ -5529,7 +5621,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
         if (*hash<string, hash<DataProviderActionInfo>> rv = app_actionmap{app}) {
-            return rv;
+            return DataProviderActionCatalog::readerActionHash(rv);
         }
         throw "APP-ERROR", sprintf("application %y is not registered", app);
     }
@@ -5617,7 +5709,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
-        return app_actionmap{app}.values();
+        return DataProviderActionCatalog::readerActions(app_actionmap{app}.values());
     }
 
     # process-wide registry getter (qore#8245)
@@ -5637,7 +5729,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @since %DataProvider 3.7
     */
     static *list<hash<DataProviderActionInfo>> getActionsNoInit(string app) {
-        return app_actionmap{app}.values();
+        return DataProviderActionCatalog::readerActions(app_actionmap{app}.values());
     }
 
     # process-wide registry getter (qore#8245)
@@ -5672,7 +5764,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
         if (*list<hash<DataProviderActionInfo>> rv = app_actionmap{app}.values()) {
-            return rv;
+            return DataProviderActionCatalog::readerActions(rv);
         }
         throw "APP-ERROR", sprintf("application %y is not registered", app);
     }
@@ -5689,7 +5781,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (resolve_output_types) {
             DataProviderActionCatalog::resolveOutputTypes();
         }
-        return top_actionmap.values();
+        return DataProviderActionCatalog::readerActions(top_actionmap.values());
     }
 
     # process-wide registry getter (qore#8245)
@@ -5723,7 +5815,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (resolve_output_type && exists resolve_output_types{app}{action}) {
             DataProviderActionCatalog::resolveOutputTypes(app, action, True);
         }
-        return app_actionmap{app}{action};
+        return DataProviderActionCatalog::readerAction(app_actionmap{app}{action});
     }
 
     # process-wide registry getter (qore#8245)
@@ -5770,7 +5862,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             throw "APP-ACTION-ERROR", sprintf("application %y is not registered", app);
         }
         if (*hash<DataProviderActionInfo> rv = actionmap{action}) {
-            return rv;
+            return DataProviderActionCatalog::readerAction(rv);
         }
         throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
             keys actionmap);
@@ -5991,8 +6083,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (exists resolve_output_types{app}) {
             DataProviderActionCatalog::resolveOutputTypes(app, NOTHING, True);
         }
-        return map $1, app_actionmap{app}.values(),
-            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
+        return DataProviderActionCatalog::readerActions(map $1, app_actionmap{app}.values(),
+            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6026,10 +6118,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (ignore_case) {
             substr = substr.upr();
-            return map $1, app_actionmap{app}.values(),
-                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0);
+            return DataProviderActionCatalog::readerActions(map $1, app_actionmap{app}.values(),
+                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0));
         }
-        return map $1, app_actionmap{app}.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
+        return DataProviderActionCatalog::readerActions(map $1, app_actionmap{app}.values(),
+            ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6069,8 +6162,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (!appmap) {
             throw "APP-ERROR", sprintf("application %y is not registered", app);
         }
-        return map $1, appmap.values(),
-            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
+        return DataProviderActionCatalog::readerActions(map $1, appmap.values(),
+            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6111,10 +6204,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (ignore_case) {
             substr = substr.upr();
-            return map $1, appmap.values(),
-                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0);
+            return DataProviderActionCatalog::readerActions(map $1, appmap.values(),
+                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0));
         }
-        return map $1, appmap.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
+        return DataProviderActionCatalog::readerActions(map $1, appmap.values(),
+            ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6133,8 +6227,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (resolve_output_types) {
             DataProviderActionCatalog::resolveOutputTypes();
         }
-        return map $1, top_actionmap.values(),
-            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
+        return DataProviderActionCatalog::readerActions(map $1, top_actionmap.values(),
+            regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options));
     }
 
     # process-wide registry getter (qore#8245)
@@ -6154,10 +6248,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         if (ignore_case) {
             substr = substr.upr();
-            return map $1, top_actionmap.values(),
-                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0);
+            return DataProviderActionCatalog::readerActions(map $1, top_actionmap.values(),
+                ($1.short_desc.upr().find(substr) >= 0) || ($1.desc.upr().find(substr) >= 0));
         }
-        return map $1, top_actionmap.values(), ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0);
+        return DataProviderActionCatalog::readerActions(map $1, top_actionmap.values(),
+            ($1.short_desc.find(substr) >= 0) || ($1.desc.find(substr) >= 0));
     }
 
     #! Converts field definitions into option descriptions
@@ -6466,7 +6561,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # queues a job unless another job builds the options already (see runOnWorker())
                 auto rv = DataProviderActionCatalog::runOnWorker(job);
                 if (rv.typeCode() == NT_HASH) {
-                    return rv;
+                    # the worker's action, as the getters give it to this caller
+                    return DataProviderActionCatalog::readerAction(rv);
                 }
                 # another job builds them: this caller waits for it, and reads the action again
                 DataProviderActionCatalog::waitForKeyJobs(job_keys, job);
@@ -6721,10 +6817,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         on the reader's thread would record the reader's sandbox (qore#7745) or restrictions, and be published for
         every reader of the catalog (qore#8804).
         The catalog worker resolves and publishes the output types for it, as it runs deferred registrations (see
-        initPending()), and the reader waits for it.  The worker attempts only callbacks that have not been attempted
-        yet: such a reader gets the retained failure of a callback that failed, which only a reader that no sandbox
-        governs attempts again, and a callback that a job attempts already is waited for, not attempted again, so that
-        no sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
+        initPending()), and the reader waits for it.  The worker attempts the callbacks that have not been attempted
+        yet, and, if @p scoped, a callback that failed only when its retry is due (see isOutputTypeRetryDue(): the
+        first retry is due @ref OutputTypeRetryBaseUs microseconds after the failure, and each failure doubles the
+        time, up to @ref OutputTypeRetryMaxUs): such a reader gets the retained failure of a callback that failed
+        before then, and a callback that a job attempts already is waited for, not attempted again, so that no
+        sandboxed reader can keep the shared worker busy with a callback.  A reader that is loading a module cannot
         wait for the worker: if @p scoped, it is refused, otherwise the actions are returned without their output
         types.
 
@@ -6749,7 +6847,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             # each action is attempted once for this call, as by a reader that no sandbox governs
             hash<string, bool> attempted_keys = {};
             while (*list<string> unattempted = (map $1, DataProviderActionCatalog::getUnattemptedOutputTypes(
-                    scope_apps, scope_action), !attempted_keys{$1})) {
+                    scope_apps, scope_action, scoped), !attempted_keys{$1})) {
                 DataProviderActionCatalog::checkFork();
                 # the worker could need the module that this thread is loading (see initPending())
                 if (get_module_context_path()) {
@@ -6766,8 +6864,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 # attempting its keys (its worker ended), and they are attempted again in the next round
                 map attempted_keys{$1} = True, DataProviderActionCatalog::resolveOutputTypesOnWorker(unattempted);
             }
-            # a callback that failed is not attempted again for it: it gets the retained failure, also of a callback
-            # that failed for another reader while it waited
+            # a callback that failed is not attempted again for it before its retry is due: it gets the retained
+            # failure, also of a callback that failed for another reader while it waited
             if (scoped) {
                 if (list<hash<DataProviderInitializationFailureInfo>> failures
                         = DataProviderActionCatalog::getOutputTypeFailures(scope_apps, scope_action)) {
@@ -6795,6 +6893,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                         }
                         # a callback that failed is called again only for a caller that asked for its action
                         if (!j.value && !retry) {
+                            continue;
+                        }
+                        # the worker attempts one that failed for a reader only when its retry is due, however many
+                        # readers ask: the attempt of another job moved the time of the next one
+                        if (!j.value && key_filter && !DataProviderActionCatalog::isOutputTypeRetryDue(i.key, j.key)) {
                             continue;
                         }
                         string key = i.key + "/" + j.key;
@@ -6989,9 +7092,12 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 : ""), failures;
     }
 
-    #! Returns the \c "app/action" keys of the actions in scope whose output-type callbacks have not been attempted
+    #! Returns the \c "app/action" keys of the actions in scope whose output-type callbacks the catalog worker attempts
+    /** The callbacks that have not been attempted, and, if @p scoped, those that failed whose retry is due (see
+        isOutputTypeRetryDue())
+    */
     private:internal static *list<string> getUnattemptedOutputTypes(*softlist<string> scope_apps,
-            *string scope_action) {
+            *string scope_action, bool scoped = False) {
         list<string> rv = ();
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
         foreach hash<auto> i in (resolve_output_types.pairIterator()) {
@@ -7003,12 +7109,35 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     continue;
                 }
                 string key = i.key + "/" + j.key;
-                if (j.value && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
+                if ((j.value || (scoped && DataProviderActionCatalog::isOutputTypeRetryDue(i.key, j.key)))
+                        && app_actionmap{i.key}{j.key}.get_output_type && top_actionmap{key}) {
                     rv += key;
                 }
             }
         }
         return rv;
+    }
+
+    #! Returns @ref True if the catalog worker attempts an output-type callback that failed again for a reader that
+    #! may not publish what it builds; the catalog lock must be held
+    /** The retry is due when the time that follows its last failure has passed (see @ref output_type_retry): the time
+        doubles with each failure, from @ref OutputTypeRetryBaseUs to @ref OutputTypeRetryMaxUs, so the callback is
+        attempted at most once in that time, however many readers there are and whichever threads they run in.  A
+        failure with no retry state is due.
+    */
+    private:internal static bool isOutputTypeRetryDue(string app, string action) {
+        *int due_us = output_type_retry{app}{action}.due_us;
+        return !exists due_us || DataProviderActionCatalog::getRetryClockUs() >= due_us;
+    }
+
+    #! Returns the time that retries of output-type callbacks are measured by: the monotonic clock, in microseconds
+    private:internal static int getRetryClockUs() {
+%ifdef QoreDebug
+        if (*code clock = retry_clock) {
+            return clock();
+        }
+%endif
+        return clock_get_monotonic_us();
     }
 
     #! Returns the retained failures of the output-type callbacks in scope that failed and have not been attempted
@@ -7139,6 +7268,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             "module_context": owners ? owners[0] : NOTHING,
         };
         resolve_output_types{app}{action} = False;
+        # the next attempt of the catalog worker for a reader that may not publish what it builds is due after a
+        # time that doubles with each failure, up to a maximum
+        int attempts = (output_type_retry{app}{action}.attempts ?? 0) + 1;
+        output_type_retry{app}{action} = {
+            "attempts": attempts,
+            "due_us": DataProviderActionCatalog::getRetryClockUs()
+                + min(OutputTypeRetryBaseUs << min(attempts - 1, 16), OutputTypeRetryMaxUs),
+        };
         # a retry that fails the same way changes nothing a discovery generation can observe
         if (initialization_failure_map{app}{action} != failure) {
             initialization_failure_map{app}{action} = failure;
@@ -7175,6 +7312,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         remove lazy_action_regs{name};
         remove app_serials{name};
         remove initialization_failure_map{name};
+        remove output_type_retry{name};
         remove expected_initialization_map{name};
         remove unregistered_init_map{name};
         remove resolve_output_types{name};
@@ -7298,6 +7436,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 remove initialization_failure_map{app};
             }
             changed = True;
+        }
+        # the retry state belongs to the failure that is retained
+        if (exists action) {
+            remove output_type_retry{app}{action};
+            if (!output_type_retry{app}) {
+                remove output_type_retry{app};
+            }
+        } else {
+            remove output_type_retry{app};
         }
         if (!changed) {
             return;
@@ -7809,6 +7956,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     }
 
 %ifdef QoreDebug
+    #! @cond nodoc
     #! Waits until a number of jobs have been queued for the catalog worker since the process started
     /** For tests of the readers that wait for the worker (debug builds only): a test makes the worker run a job that
         blocks, and then knows when another reader's job is queued behind it
@@ -7818,9 +7966,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @return @ref True if the number was reached, @ref False if the time ran out
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
     */
-    static bool waitForLazyInitsQueued(int count, timeout timeout_ms) {
+    static bool waitForLazyInitsQueued(int count, timeout timeout_ms) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot wait for the catalog worker from a context with restricted process "
@@ -7839,6 +7987,28 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return True;
     }
 
+    #! Replaces the clock that the retries of failed output-type callbacks are measured by (debug builds only)
+    /** For tests of the retry of the catalog worker (see @ref dataprovider_deferred_output_types): a test advances the
+        time without waiting
+
+        @param clock a call that returns the time in microseconds, or @ref nothing for the monotonic clock
+
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+    */
+    static setOutputTypeRetryClock(*code clock) {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot change the clock of the catalog's retries from a context with "
+                "restricted process control";
+        }
+        # test hooks are for trusted test code only
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
+        DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
+        retry_clock = clock;
+    }
+
     #! Waits until a thread waits for the initialization of an app (debug builds only)
     /** For tests of the cycles of waits: a test knows that a thread waits for an app that another thread initializes
 
@@ -7850,7 +8020,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
     */
-    static bool waitForInitWait(int tid, string app, timeout timeout_ms) {
+    static bool waitForInitWait(int tid, string app, timeout timeout_ms) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot wait for the catalog's initializations from a context with restricted "
@@ -7873,17 +8043,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Sets the most catalog workers that run at once, from 1 to @ref MaxLazyWorkers (debug builds only)
     /** For tests that need every worker busy: the workers running already are not stopped
 
-        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
         @throw DATA-PROVIDER-LAZY-WORKER-ERROR the number is out of range
     */
-    static setMaxLazyWorkers(int count) {
+    static setMaxLazyWorkers(int count) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the catalog workers of DataProviderActionCatalog");
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot set the catalog workers from a context with restricted process control";
-        }
-        # test hooks are for trusted test code only
-        if (SandboxManager::isSandboxed()) {
-            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
         }
         if (count < 1 || count > MaxLazyWorkers) {
             throw "DATA-PROVIDER-LAZY-WORKER-ERROR", sprintf("the number of catalog workers must be from 1 to %d; got %d",
@@ -7905,7 +8073,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
         @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL or is sandboxed
     */
-    static bool waitForOutputTypeWaits(int count, timeout timeout_ms) {
+    static bool waitForOutputTypeWaits(int count, timeout timeout_ms) [dom=PROCESS_CONTROL] {
         if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
                 || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
             throw "PERMISSION-DENIED", "cannot wait for the catalog worker from a context with restricted process "
@@ -7926,20 +8094,45 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns the number of waits of readers for output types that another job attempts, since the process started
     #! (debug builds only)
-    static int getOutputTypeWaits() {
+    static int getOutputTypeWaits() [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read the catalog worker wait count from a context with restricted "
+                "process control";
+        }
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
         return lazy_output_type_waits;
     }
 
     #! Returns the number of jobs queued for the catalog worker since the process started (debug builds only)
-    static int getLazyInitsQueued() {
+    static int getLazyInitsQueued() [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read the catalog worker queue count from a context with restricted "
+                "process control";
+        }
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
         return lazy_jobs_submitted;
     }
 
     #! Returns the TIDs of the catalog workers running (debug builds only)
-    static list<int> getLazyWorkers() {
+    static list<int> getLazyWorkers() [dom=PROCESS_CONTROL] {
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read the catalog worker thread IDs from a context with restricted "
+                "process control";
+        }
+        if (SandboxManager::isSandboxed()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot use the catalog's test hooks";
+        }
         AutoLock al(lazy_worker_lck);
         return map $1.toInt(), keys lazy_workers;
     }
+    #! @endcond
 %endif
 
     #! Creates the capability that starts the catalog worker, and the exit hook that stops it
@@ -8003,6 +8196,67 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static bool mayPublishBuiltValue() {
         return DataProviderSandboxState::mayPublishShared();
+    }
+
+    #! Returns @ref True if the getters give the current thread the actions with callables that act for it
+    /** A thread that may not publish what it builds (see mayPublishBuiltValue()) runs no callback that trusted code
+        registered: the getters give it no such callback, which it could call outside of the catalog's routing and run
+        with the rights of the code that registered it (qore#8882); see @ref dataprovider_reader_callbacks
+    */
+    private:internal static bool readsActingCallbacks() {
+        # the common case, a reader that may publish, does not look up the worker
+        return !DataProviderActionCatalog::mayPublishBuiltValue() && !DataProviderActionCatalog::isLazyWorker();
+    }
+
+    #! Returns an action as the getters give it to the current thread; see @ref dataprovider_reader_callbacks
+    private:internal static *hash<DataProviderActionInfo> readerAction(*hash<DataProviderActionInfo> action) {
+        if ((!action.get_output_type && !action.get_dynamic_options)
+                || !DataProviderActionCatalog::readsActingCallbacks()) {
+            return action;
+        }
+        return DataProviderActionCatalog::actingAction(action);
+    }
+
+    #! Returns actions as the getters give them to the current thread; see @ref dataprovider_reader_callbacks
+    private:internal static *list<hash<DataProviderActionInfo>> readerActions(
+            *list<hash<DataProviderActionInfo>> actions) {
+        if (!actions || !DataProviderActionCatalog::readsActingCallbacks()) {
+            return actions;
+        }
+        return map DataProviderActionCatalog::actingAction($1), actions;
+    }
+
+    #! Returns the actions of an application as the getters give them to the current thread; see
+    #! @ref dataprovider_reader_callbacks
+    private:internal static *hash<string, hash<DataProviderActionInfo>> readerActionHash(
+            *hash<string, hash<DataProviderActionInfo>> actions) {
+        if (!actions || !DataProviderActionCatalog::readsActingCallbacks()) {
+            return actions;
+        }
+        return map {$1.key: DataProviderActionCatalog::actingAction($1.value)}, actions.pairIterator();
+    }
+
+    #! Returns a copy of an action whose callbacks are replaced by closures of the catalog that act for their caller
+    /** The closures call no code that the action's registration gave: the \c get_output_type closure returns the
+        output type that getAppActionEx() resolves for its caller, and the \c get_dynamic_options closure sets its
+        argument to the action with the options that checkAppActionOptions() builds for its caller; both follow the
+        catalog's routing and the rules of the code that calls them, when it calls them, and the restrictions of the
+        reader that they were created for, which they record (qore#8882)
+    */
+    private:internal static hash<DataProviderActionInfo> actingAction(hash<DataProviderActionInfo> action) {
+        string app = action.app;
+        string name = action.action;
+        if (action.get_output_type) {
+            action.get_output_type = *AbstractDataProviderType sub () {
+                return DataProviderActionCatalog::getAppActionEx(app, name).output_type;
+            };
+        }
+        if (action.get_dynamic_options) {
+            action.get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) {
+                info = DataProviderActionCatalog::checkAppActionOptions(app, name);
+            };
+        }
+        return action;
     }
 
     #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held
@@ -8116,7 +8370,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             }
             try {
                 if (job.output_types) {
-                    DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, False, job.output_keys);
+                    # a callback that failed is attempted again if its retry is due (see resolveOutputTypes())
+                    DataProviderActionCatalog::resolveOutputTypes(NOTHING, NOTHING, False, True, job.output_keys);
                     result = {};
                 } else if (job.static_init) {
                     # on the worker, the initializers run on this thread (see runStaticInitOnWorker())

@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module WooCommerceRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling WooCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -91,6 +91,10 @@ printf("Status: %Y\n", result.body);
     @endcode
 
     @section woocommercerestclientrelnotes Release Notes
+
+    @subsection woocommercerestclientv1_1 WooCommerceRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection woocommercerestclientv1_0 WooCommerceRestClient v1.0
     - initial release
@@ -447,7 +451,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         @return a @ref WooCommerceRestClient object
     */
     private WooCommerceRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new WooCommerceRestClient(getConnectionOptions(rtopts), !connect);
+        return new WooCommerceRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an asynchronous WooCommerce REST client
@@ -460,7 +464,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         @since WooCommerceRestClient 1.0
     */
     private WooCommerceRestClientIo getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new WooCommerceRestClientIo(getConnectionOptions(rtopts));
+        return new WooCommerceRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

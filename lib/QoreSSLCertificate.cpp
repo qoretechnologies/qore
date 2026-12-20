@@ -35,6 +35,11 @@
 #include "qore/intern/QoreOpenSSLErrorScope.h"
 
 #include <memory>
+#include "qore/intern/QC_SSLPrivateKey.h"
+#include <openssl/x509v3.h>
+#include <set>
+#include <arpa/inet.h>
+#include <ctime>
 
 QoreSSLCertificate::~QoreSSLCertificate() {
     delete priv;
@@ -203,7 +208,7 @@ BinaryNode* QoreSSLCertificate::getPublicKey() const {
 }
 
 QoreHashNode* QoreSSLCertificate::getPurposeHash() const {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     QoreString tstr;
     for (int i = 0; i < X509_PURPOSE_get_count(); i++) {
         X509_PURPOSE* pt = X509_PURPOSE_get0(i);
@@ -257,7 +262,7 @@ QoreHashNode* QoreSSLCertificate::getPurposeHash() const {
         // get CA value
         h->setKeyValue(nameca, qore_ssl_certificate_ops(this).doPurposeValue(id, 1), nullptr);
     }
-    return h;
+    return h.release();
 }
 
 QoreHashNode* QoreSSLCertificate::getInfo() const {
@@ -297,4 +302,206 @@ QoreHashNode* QoreSSLCertificate::getInfo() const {
 QoreSSLCertificate* QoreSSLCertificate::certRefSelf() const {
     const_cast<QoreSSLCertificate*>(this)->ref();
     return const_cast<QoreSSLCertificate*>(this);
+}
+
+// Validate DNS labels before encoding them as IA5String. Allow a wildcard only as the first whole label.
+static bool ssl_valid_dns(const std::string& name) {
+    if (name.empty() || name.size() > 253 || name.back() == '.') {
+        return false;
+    }
+    for (size_t pos = name.compare(0, 2, "*.") ? 0 : 2; pos < name.size();) {
+        size_t end = std::min(name.find('.', pos), name.size());
+        if (pos == end || end - pos > 63 || name[pos] == '-' || name[end - 1] == '-'
+                || name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", pos) < end) {
+            return false;
+        }
+        pos = end + 1;
+    }
+    return true;
+}
+
+static bool ssl_add_names(X509* cert, const QoreHashNode& opts) {
+    std::unique_ptr<GENERAL_NAMES, decltype(&GENERAL_NAMES_free)> names(GENERAL_NAMES_new(), GENERAL_NAMES_free);
+    if (!names) {
+        return false;
+    }
+    for (bool ip : {false, true}) {
+        auto list = opts.getKeyValue(ip ? "ip" : "dns").get<const QoreListNode>();
+        if (!list) {
+            continue;
+        }
+        ConstListIterator it(list);
+        while (it.next()) {
+            QoreStringDataHelper str(it.getValue());
+            std::string value(str.c_str(), str.size());
+            std::unique_ptr<GENERAL_NAME, decltype(&GENERAL_NAME_free)> name(GENERAL_NAME_new(), GENERAL_NAME_free);
+            if (!name || value.empty() || value.find('\0') != std::string::npos) {
+                return false;
+            }
+            if (ip) {
+                unsigned char bytes[16];
+                int family = value.find(':') == std::string::npos ? AF_INET : AF_INET6;
+                if (inet_pton(family, value.c_str(), bytes) != 1) {
+                    return false;
+                }
+                auto address = ASN1_OCTET_STRING_new();
+                if (!address) {
+                    return false;
+                }
+                GENERAL_NAME_set0_value(name.get(), GEN_IPADD, address);
+                if (!ASN1_OCTET_STRING_set(address, bytes, family == AF_INET ? 4 : 16)) {
+                    return false;
+                }
+            } else {
+                if (!ssl_valid_dns(value)) {
+                    return false;
+                }
+                auto dns = ASN1_IA5STRING_new();
+                if (!dns) {
+                    return false;
+                }
+                GENERAL_NAME_set0_value(name.get(), GEN_DNS, dns);
+                if (!ASN1_STRING_set(dns, value.data(), value.size())) {
+                    return false;
+                }
+            }
+            if (!sk_GENERAL_NAME_push(names.get(), name.get())) {
+                return false;
+            }
+            name.release();
+        }
+    }
+    return !sk_GENERAL_NAME_num(names.get())
+        || X509_add1_ext_i2d(cert, NID_subject_alt_name, names.get(), 0, 0) == 1;
+}
+
+// Only fixed values and allowlisted usage names go through OpenSSL's extension configuration parser.
+static bool ssl_add_extension(X509* cert, int nid, const char* value, X509V3_CTX* ctx = nullptr) {
+    std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)> ext(
+        X509V3_EXT_nconf_nid(nullptr, ctx, nid, value), X509_EXTENSION_free);
+    return ext && X509_add_ext(cert, ext.get(), -1);
+}
+
+static bool ssl_add_usage(X509* cert, const QoreListNode* list, bool extended, bool ca, bool rsa) {
+    if (!list) {
+        return extended || ssl_add_extension(cert, NID_key_usage,
+            ca ? "critical,keyCertSign,cRLSign" : "critical,digitalSignature");
+    }
+    std::set<std::string> seen;
+    std::string value = extended ? "" : "critical";
+    ConstListIterator it(list);
+    while (it.next()) {
+        QoreStringDataHelper str(it.getValue());
+        std::string usage(str.c_str(), str.size());
+        bool valid = extended ? (usage == "serverAuth" || usage == "clientAuth")
+            : (usage == "digitalSignature" || (rsa && usage == "keyEncipherment")
+                || (ca && (usage == "keyCertSign" || usage == "cRLSign")));
+        if (!valid || !seen.insert(usage).second) {
+            return false;
+        }
+        if (!value.empty()) {
+            value += ',';
+        }
+        value += usage;
+    }
+    return !seen.empty() && (extended || !ca || seen.count("keyCertSign"))
+        && ssl_add_extension(cert, extended ? NID_ext_key_usage : NID_key_usage, value.c_str());
+}
+
+// The debugger's loopback peer passes no options and needs only a one-hour localhost certificate.
+X509* qore_create_certificate(EVP_PKEY* key, const QoreHashNode* opts, ExceptionSink* xsink) {
+    QoreOpenSSLErrorScope err_scope;
+    auto fail = [xsink](const char* reason) -> X509* {
+        if (xsink && !*xsink) {
+            xsink->raiseException("SSLCERTIFICATE-CREATE-ERROR", "%s", reason);
+        }
+        return nullptr;
+    };
+    bool ca = opts && opts->getKeyValue("ca").getAsBool();
+    QoreValue days = opts ? opts->getKeyValue("validity_days") : QoreValue();
+    int64 lifetime = days.isNothing() ? 30 : days.getAsBigInt();
+    if (lifetime < 1 || lifetime > 3650) {
+        return fail("validity_days must be between 1 and 3650");
+    }
+    auto ik = opts ? opts->getKeyValue("issuer_key").get<const QoreObject>() : nullptr;
+    auto ic = opts ? opts->getKeyValue("issuer_cert").get<const QoreObject>() : nullptr;
+    if (!!ik != !!ic || (ca && ik)) {
+        return fail("issuer_key and issuer_cert must be supplied together for a leaf");
+    }
+    SimpleRefHolder<QoreSSLPrivateKey> issuer_key(ik ? static_cast<QoreSSLPrivateKey*>(
+        const_cast<QoreObject*>(ik)->getReferencedPrivateData(CID_SSLPRIVATEKEY, xsink)) : nullptr);
+    SimpleRefHolder<QoreSSLCertificate> issuer_cert(ic ? static_cast<QoreSSLCertificate*>(
+        const_cast<QoreObject*>(ic)->getReferencedPrivateData(CID_SSLCERTIFICATE, xsink)) : nullptr);
+    if (ik && (!issuer_key || !issuer_cert)) {
+        return fail("invalid issuer objects");
+    }
+    EVP_PKEY* signer = ik ? issuer_key->getData() : key;
+    X509* issuer = ic ? issuer_cert->getData() : nullptr;
+    if (issuer && (X509_check_ca(issuer) != 1 || !X509_check_private_key(issuer, signer)
+            || !(X509_get_key_usage(issuer) & KU_KEY_CERT_SIGN))) {
+        return fail("issuer must be a CA with a matching signing key");
+    }
+    std::unique_ptr<X509, decltype(&X509_free)> cert(X509_new(), X509_free);
+    X509* x = cert.get();
+    time_t now = std::time(nullptr);
+    std::unique_ptr<BIGNUM, decltype(&BN_free)> serial(BN_new(), BN_free);
+    if (!x || !serial || !BN_rand(serial.get(), 159, BN_RAND_TOP_ONE, BN_RAND_BOTTOM_ANY)
+            || !BN_to_ASN1_INTEGER(serial.get(), X509_get_serialNumber(x))
+            || !X509_set_version(x, 2) || !X509_set_pubkey(x, key)
+            || !X509_time_adj_ex(X509_getm_notBefore(x), 0, 0, &now)
+            || !X509_time_adj_ex(X509_getm_notAfter(x), opts ? static_cast<int>(lifetime) : 0, opts ? 0 : 3600, &now)) {
+        return fail("cannot initialize certificate");
+    }
+    // OpenSSL 4 exposes the certificate's subject as read-only. Build our own name for both callers.
+    std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)> name(X509_NAME_new(), X509_NAME_free);
+    if (!name) {
+        return fail("cannot allocate subject name");
+    }
+    if (opts) {
+        auto subject = opts->getKeyValue("subject").get<const QoreHashNode>();
+        if (!subject || !subject->size()) {
+            return fail("subject must be a nonempty distinguished name");
+        }
+        ConstHashIterator it(subject);
+        while (it.next()) {
+            QoreStringValueHelper text(it.get(), QCS_UTF8, xsink);
+            int nid = OBJ_sn2nid(it.getKey());
+            if (!text || !text->size() || text->size() > INT_MAX || strlen(text->c_str()) != text->size()
+                    || nid == NID_undef || !X509_NAME_add_entry_by_NID(name.get(), nid, MBSTRING_UTF8,
+                        reinterpret_cast<const unsigned char*>(text->c_str()), text->size(), -1, 0)) {
+                return fail("invalid subject attribute or value");
+            }
+        }
+        if (!ssl_add_names(x, *opts)) {
+            return fail("invalid DNS or IP subject alternative name");
+        }
+    } else if (!X509_NAME_add_entry_by_NID(name.get(), NID_commonName, MBSTRING_ASC,
+            reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0)) {
+        return nullptr;
+    }
+    if (!X509_set_subject_name(x, name.get())) {
+        return fail("cannot set subject name");
+    }
+    if (!X509_set_issuer_name(x, issuer ? X509_get_subject_name(issuer) : name.get())
+            || !ssl_add_extension(x, NID_basic_constraints, ca ? "critical,CA:TRUE" : "critical,CA:FALSE")) {
+        return fail("cannot set issuer or basic constraints");
+    }
+    if (opts && (!ssl_add_usage(x, opts->getKeyValue("key_usage").get<const QoreListNode>(), false,
+                ca, EVP_PKEY_is_a(key, "RSA"))
+            || !ssl_add_usage(x, opts->getKeyValue("extended_key_usage").get<const QoreListNode>(), true,
+                ca, false))) {
+        return fail("invalid, duplicate or incompatible key_usage or extended_key_usage");
+    }
+    // A CA needs a subject key identifier. Select it on issued leaves, falling back to
+    // issuer name and serial when an imported CA has no subject key identifier.
+    X509V3_CTX ctx{};
+    X509V3_set_ctx(&ctx, issuer ? issuer : x, x, nullptr, nullptr, 0);
+    if ((ca && !ssl_add_extension(x, NID_subject_key_identifier, "hash", &ctx))
+            || (issuer && !ssl_add_extension(x, NID_authority_key_identifier, "keyid,issuer", &ctx))) {
+        return fail("cannot set certificate key identifiers");
+    }
+    if (!X509_sign(x, signer, EVP_PKEY_is_a(signer, "ED25519") ? nullptr : EVP_sha256())) {
+        return fail("cannot sign certificate");
+    }
+    return cert.release();
 }

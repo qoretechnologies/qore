@@ -1172,7 +1172,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         q = event_queue;
         if (!q)
             return nullptr;
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (!username.empty())
             h->setKeyValue("user", new QoreStringNode(username), 0);
         if (!dbname.empty())
@@ -1180,7 +1180,7 @@ struct qore_ds_private : public QoreDbiForkObject {
         h->setKeyValue("eventtype", event_code, 0);
         if (event_arg)
             h->setKeyValue("arg", event_arg.refSelf(), 0);
-        return h;
+        return h.release();
     }
 
     //! returns true if an observer is registered and wants events for the given mask bit

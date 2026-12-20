@@ -125,7 +125,7 @@ public class FhirRestConnection inherits RestClient::RestConnection {
         @return FHIR REST client implementation for this connection
     */
     private FhirRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FhirRestClient(getConnectionOptions(rtopts), !connect);
+        return new FhirRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! returns a @ref FhirRestClientIo object
@@ -134,7 +134,7 @@ public class FhirRestConnection inherits RestClient::RestConnection {
         @return asynchronous FHIR REST client implementation for this connection
     */
     private FhirRestClientIo getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new FhirRestClientIo(getConnectionOptions(rtopts));
+        return new FhirRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

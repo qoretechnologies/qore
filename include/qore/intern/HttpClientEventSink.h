@@ -260,7 +260,7 @@ public:
         if (once_flag && once_flag->exchange(true, std::memory_order_acq_rel)) {
             return;
         }
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         h->setKeyValue("type", new QoreStringNode("SOCKET-OPERATION-WARNING"), nullptr);
         h->setKeyValue("operation", new QoreStringNode(op), nullptr);
         h->setKeyValue("us", dt, nullptr);
@@ -268,7 +268,7 @@ public:
         if (warn_arg) {
             h->setKeyValue("arg", warn_arg.refSelf(), nullptr);
         }
-        warn_queue->pushAndTakeRef(h);
+        warn_queue->pushAndTakeRef(h.release());
     }
 
     //! Classifies a request wait timeout into "send" or "recv" using shared per-request phase timestamps
@@ -378,7 +378,7 @@ public:
         if (warning_bs <= 0.0 || dt < tp_us_min.load(std::memory_order_relaxed) || bs > warning_bs) {
             return;
         }
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         h->setKeyValue("type", new QoreStringNode("SOCKET-THROUGHPUT-WARNING"), nullptr);
         h->setKeyValue("dir", new QoreStringNode(send ? "send" : "recv"), nullptr);
         h->setKeyValue("bytes", bytes, nullptr);
@@ -388,7 +388,7 @@ public:
         if (warn_arg) {
             h->setKeyValue("arg", warn_arg.refSelf(), nullptr);
         }
-        warn_queue->pushAndTakeRef(h);
+        warn_queue->pushAndTakeRef(h.release());
     }
 
     //! Registers the per-request phase state keyed by the request's Future object
@@ -674,14 +674,14 @@ private:
 
     //! Returns a new event hash with the common keys set; @ref m must be held
     DLLLOCAL QoreHashNode* getEventIntern(int event) const {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         if (arg) {
             h->setKeyValue("arg", arg.refSelf(), nullptr);
         }
         h->setKeyValue("event", event, nullptr);
         h->setKeyValue("source", QORE_SOURCE_HTTPCLIENT, nullptr);
         h->setKeyValue("id", id, nullptr);
-        return h;
+        return h.release();
     }
 };
 

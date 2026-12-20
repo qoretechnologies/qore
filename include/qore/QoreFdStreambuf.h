@@ -81,7 +81,7 @@ public:
 
     //! Opens a file with O_CLOEXEC and moves the descriptor off 0-2 via q_move_from_standard_descriptor()
     /** @param path filesystem path to open (must not be nullptr)
-        @param flags open(2) flags; must have access mode (flags & O_ACCMODE) equal to O_RDONLY or O_WRONLY
+        @param flags open(2) flags; must have access mode (flags & (O_RDONLY | O_WRONLY | O_RDWR)) equal to O_RDONLY or O_WRONLY
         (O_RDWR and invalid access modes are rejected with EINVAL); O_CLOEXEC (POSIX) and _O_BINARY (Windows)
         are added automatically
         @param mode file creation mode used when O_CREAT is set (default 0666)

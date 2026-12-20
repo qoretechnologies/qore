@@ -1435,7 +1435,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             Mutex al = HttpClientDeferredLog::lock(manager_id_lock);
             on_exit HttpClientDeferredLog::unlock(al);
             owner_id = sprintf("HttpClientConnectionManager:%d:%s",
-                ++next_manager_id, self.uniqueHash());
+                ++next_manager_id, get_object_unique_hash(self));
         }
 
         # Parse proxy URL if provided
@@ -1722,9 +1722,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the new connection manager
 
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager, which has
-        secrets (proxy credentials, the client key), or this manager is bound to the target of its client for the
-        calling code; or the calling code may not create a connection manager (see
+        @throw PERMISSION-DENIED this manager is bound to the target of its client for the calling code; or the calling
+        code may not create a connection manager (see
         @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
         @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
 
@@ -1765,9 +1764,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Returns a new connection manager with other TLS options; see copyWithTlsOptions() and copyForOtherOrigin()
     private:internal HttpClientConnectionManager copyIntern(hash<auto> tls_opts, bool other_origin) {
-        # the copy has the secrets of the manager for other servers: restricted code that does not own the manager
-        # cannot copy it, also through library code that acts for it
-        checkStateCaller("copy");
         # a manager that is bound to the target of its client for the calling code creates connections only to that
         # target, which a copy for other servers would not be
         if (getBindingProof()) {
@@ -1826,11 +1822,21 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     }
 
     #! Returns the cookie jar (NOTHING if cookies are disabled)
-    /** @return the CookieJar instance, or NOTHING if \c enable_cookies is False
+    /** The jar's cookies are sent with the requests of every caller of the manager: code that a sandbox restricts and
+        that does not own the manager gets a copy of the jar, so that it reads the cookies but cannot change the jar
+        that the manager uses (see @ref storeResponseCookies(), which refuses such code)
+
+        @param proof the proof of the client that the host's connection created for the calling code, which gets the
+        manager's own jar when the manager is the host's (see HttpClientCreatorProof)
+
+        @return the CookieJar instance (for code that a sandbox restricts and that does not own the manager, a copy of
+        it), or NOTHING if \c enable_cookies is False
     */
     *CookieJar getCookieJar(*HttpClientCreatorProof proof) {
-        checkStateCaller("take the cookie jar of", proof);
-        return cookie_jar;
+        if (!cookie_jar || isStateCaller(proof)) {
+            return cookie_jar;
+        }
+        return cookie_jar.copy();
     }
 
     #! Leases an exclusive connection for a persistent (connection-scoped) session
@@ -1984,6 +1990,17 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     private:internal checkStateCaller(string what = "change the state of the connections of",
                                       *HttpClientCreatorProof proof) {
+        if (!isStateCaller(proof)) {
+            throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts cannot %s a connection manager that it does "
+                "not own", what);
+        }
+    }
+
+    #! Returns @ref True if the calling code may change the state that the callers of the manager share (qore#7828)
+    /** @return @ref True if the calling code is not restricted by a sandbox, owns the manager, or gives the proof of
+        the manager's owner; see checkStateCaller()
+    */
+    private:internal bool isStateCaller(*HttpClientCreatorProof proof) {
         bool restricted;
         try {
             restricted = SandboxManager::isRestricted();
@@ -1991,26 +2008,24 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             restricted = True;
         }
         if (!restricted) {
-            return;
+            return True;
         }
         # the proof that the host's connection or client holds is given by the module code that creates and watches the
         # client for the code that the connection is lent to; that code cannot take it, and a proof is the host's only
         # if its owner is the manager's (qore#7262)
         if (proof && exists owner_pgm_id && HttpClientCreatorProof::genuine(proof)
             && proof.getOwnerProgramId() == owner_pgm_id) {
-            return;
+            return True;
         }
         *int caller = SandboxManager::getCallerProgramId();
-        if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
-            throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts cannot %s a connection manager that it does "
-                "not own", what);
-        }
+        return exists caller && exists owner_pgm_id && caller == owner_pgm_id;
     }
 
     #! Raises an exception if the cookie jar is the manager's own and the calling code is restricted and does not own the manager
     /** A client that shares the cookie jar of its manager (see
-        @ref RestClientIo::RestClientIo::getCookieJar() "RestClientIo::getCookieJar()") asks before it gives the jar to
-        its caller; a jar of another kind is not checked
+        @ref RestClientIo::RestClientIo::storeClientCookies() "RestClientIo::storeClientCookies()") asks before its
+        caller stores cookies in the jar, which the requests of every caller of the manager send; a jar of another kind
+        is not checked
 
         @param jar the cookie jar
 
@@ -2021,26 +2036,35 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     checkCookieJar(*CookieJar jar) {
         if (isOwnJar(jar)) {
-            checkStateCaller("take the cookie jar of");
+            checkStateCaller("store cookies in the jar of");
         }
+    }
+
+    #! Returns a cookie jar of a client for the calling code: a copy of it for a non-owner if it is the manager's own
+    /** A client that shares the cookie jar of its manager (see
+        @ref RestClientIo::RestClientIo::getCookieJar() "RestClientIo::getCookieJar()") gives its caller the jar that
+        this method returns: the cookies of the manager's jar are sent with the requests of every caller of the
+        manager, so code that a sandbox restricts and that does not own the manager reads them in a copy and cannot
+        change the jar (as checkCookieJar() refuses it to store cookies in it); a jar of another kind is returned as
+        it is
+
+        @param jar the cookie jar
+
+        @return \a jar, or a copy of it if it is the manager's own jar and the calling code is restricted by a sandbox
+        and does not own the manager
+
+        @since HttpClientIo 1.3
+    */
+    *CookieJar getCallerCookieJar(*CookieJar jar) {
+        if (!isOwnJar(jar) || isStateCaller()) {
+            return jar;
+        }
+        return jar.copy();
     }
 
     #! Returns @ref True if the cookie jar is the manager's own, which holds the cookies of the host (qore#7837)
     private:internal bool isOwnJar(*CookieJar jar) {
-        return jar && cookie_jar && jar.uniqueHash() == cookie_jar.uniqueHash();
-    }
-
-    #! Raises an exception if restricted code that does not own the manager uses its secrets for a request (qore#7837)
-    /** The cookies of the manager's jar and the credentials of its proxy are sent for the requests of every caller; the
-        headers that prepareRequestHeaders() returns give them to the code that calls it, so code that a sandbox
-        restricts and that does not own the manager is refused when the request uses them
-
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
-    */
-    private:internal checkRequestSecretCaller(hash<auto> auth_state) {
-        if (proxy_auth || ((auth_state.cookies ?? True) && isOwnJar(auth_state.cookie_jar ?? cookie_jar))) {
-            checkStateCaller("use the cookies and the proxy credentials of");
-        }
+        return jar && cookie_jar && get_object_unique_hash(jar) == get_object_unique_hash(cookie_jar);
     }
 
     #! Raises an exception if restricted code that does not own the manager asks for a pooled connection (qore#7813)
@@ -3063,7 +3087,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         }
         HttpRedirectFollower rf = newRedirectFollower(url, path, method, headers, body, options.sensitive_headers,
             options.max_redirects);
-        *HttpAuthenticator auth = getRequestAuthenticator(url, options.credentials);
+        *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, options.credentials);
         hash<auto> auth_state = newRequestState(options);
         # the body of a redirect that is followed is discarded, and not limited, as by the poll operation
         *code discarded = exists options.max_response_body_size
@@ -3145,7 +3169,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
             path = "/" + path;
         }
         HttpRedirectFollower rf = newRedirectFollower(url, path, o.method, headers, o.body, o.sensitive_headers);
-        *HttpAuthenticator auth = getRequestAuthenticator(url, o.credentials);
+        *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, o.credentials);
         hash<auto> auth_state = newRequestState(<HttpClientRequestOptions>{
             "cookie_jar": o.cookie_jar,
             "cookies": o.cookies,
@@ -3260,18 +3284,28 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     #! Returns the authenticator for credentials for the origin of a URL
     /** Authenticators are kept for each origin and user name, so that a Digest challenge answered for one request
         authenticates the following requests to the origin without another challenge; see
-        @ref HttpUtil::HttpAuthenticator "HttpAuthenticator"
+        @ref HttpUtil::HttpAuthenticator "HttpAuthenticator".  The authenticator that the manager keeps answers the
+        challenges of the requests of every caller of the manager: code that a sandbox restricts and that does not own
+        the manager gets a copy of it, so that it cannot change the challenge state that the manager uses for the
+        requests of other callers, as for getProxyAuthenticator(); the requests that the module makes for such code use
+        the manager's own
 
         @param url the URL; only the scheme, host, and port are used
         @param credentials the credentials
 
-        @return the authenticator
+        @return the authenticator (for code that a sandbox restricts and that does not own the manager, a copy of it)
 
         @throw HTTP-CLIENT-URL-ERROR the URL is invalid or has no host
 
         @since HttpClientIo 1.0
     */
     HttpAuthenticator getAuthenticator(string url, hash<HttpClientCredentials> credentials) {
+        HttpAuthenticator auth = getAuthenticatorIntern(url, credentials);
+        return isStateCaller() ? auth : auth.copy();
+    }
+
+    #! The body of getAuthenticator(): returns the authenticator that the manager keeps, for its own requests
+    private:internal HttpAuthenticator getAuthenticatorIntern(string url, hash<HttpClientCredentials> credentials) {
         string key = HttpRedirectFollower::getOriginKey(HttpRedirectFollower::parseOrigin(url)) + "\n"
             + credentials.username;
         Mutex al = HttpClientDeferredLog::lock(auth_lock);
@@ -3284,14 +3318,21 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Returns the authenticator for the credentials in the proxy URL, if any
-    /** @since HttpClientIo 1.0
-    */
-    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7830):
-        the authenticator gives the credentials of the proxy
+    /** The authenticator answers the proxy challenges of the requests of every caller of the manager: code that a
+        sandbox restricts and that does not own the manager gets a copy of it, so that it reads the credentials but
+        cannot change the challenge state that the manager uses (see processProxyConnectFailure(), which refuses such
+        code)
+
+        @return the authenticator (for code that a sandbox restricts and that does not own the manager, a copy of it),
+        or NOTHING if the proxy URL has no credentials
+
+        @since HttpClientIo 1.0
     */
     *HttpAuthenticator getProxyAuthenticator() {
-        checkStateCaller("take the proxy credentials of");
-        return proxy_auth;
+        if (!proxy_auth || isStateCaller()) {
+            return proxy_auth;
+        }
+        return proxy_auth.copy();
     }
 
     #! Processes the error of a connection that failed because the proxy refused the \c CONNECT request
@@ -3386,19 +3427,49 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     }
 
     #! Returns the authenticator for a request: for the given credentials, else for the user information in the URL
-    /** @param url the URL of the request
+    /** Code that a sandbox restricts and that does not own the manager gets a copy of the authenticator that the
+        manager keeps, as from getAuthenticator(); the requests that the module makes for such code use the manager's
+        own (see HttpClientIoSocketAccess::getRequestAuthenticator())
+
+        @param url the URL of the request
         @param credentials the credentials of the request, if any
 
-        @return the authenticator, or @ref nothing if the request has no credentials
+        @return the authenticator (for code that a sandbox restricts and that does not own the manager, a copy of it),
+        or @ref nothing if the request has no credentials
 
         @since HttpClientIo 1.0
     */
     *HttpAuthenticator getRequestAuthenticator(string url, *hash<HttpClientCredentials> credentials) {
+        *HttpAuthenticator auth = getRequestAuthenticatorIntern(url, credentials);
+        return (!auth || isStateCaller()) ? auth : auth.copy();
+    }
+
+    #! Returns the authenticator that the manager keeps for a request, for the code of this module (qore#7837)
+    /** Reserved for the code of this module, which acts for the request that it makes (see
+        HttpClientIoSocketAccess::getRequestAuthenticator())
+
+        @param access the token of the module
+        @param url the URL of the request
+        @param credentials the credentials of the request, if any
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since HttpClientIo 1.3
+    */
+    final *HttpAuthenticator getRequestAuthenticatorFor(object access, string url,
+            *hash<HttpClientCredentials> credentials) {
+        HttpClientIoSocketAccess::check(access);
+        return getRequestAuthenticatorIntern(url, credentials);
+    }
+
+    #! The body of getRequestAuthenticator(): returns the authenticator that the manager keeps
+    private:internal *HttpAuthenticator getRequestAuthenticatorIntern(string url,
+            *hash<HttpClientCredentials> credentials) {
         if (!credentials) {
             credentials = getUrlCredentials(url);
         }
         if (credentials) {
-            return getAuthenticator(url, credentials);
+            return getAuthenticatorIntern(url, credentials);
         }
     }
 
@@ -3419,7 +3490,6 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     */
     hash<auto> prepareRequestHeaders(HttpRedirectFollower rf, *HttpAuthenticator auth,
             reference<hash<auto>> auth_state, bool decoded = True) {
-        checkRequestSecretCaller(auth_state);
         return prepareRequestHeadersIntern(rf, auth, \auth_state, decoded);
     }
 
@@ -3438,7 +3508,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         return prepareRequestHeadersIntern(rf, auth, \auth_state, decoded);
     }
 
-    #! The body of prepareRequestHeaders(), for the callers that were checked
+    #! The body of prepareRequestHeaders()
     private:internal hash<auto> prepareRequestHeadersIntern(HttpRedirectFollower rf, *HttpAuthenticator auth,
             reference<hash<auto>> auth_state, bool decoded = True) {
         string origin = rf.getOrigin();
@@ -3593,15 +3663,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
         @since HttpClientIo 1.0
     */
-    hash<auto> addCookieHeaders(string url, string path, *hash<auto> headers, *CookieJar jar,
-            *HttpClientCreatorProof proof) {
-        if (isOwnJar(jar ?? cookie_jar)) {
-            checkStateCaller("take the cookies of", proof);
-        }
+    hash<auto> addCookieHeaders(string url, string path, *hash<auto> headers, *CookieJar jar) {
         return addCookieHeadersIntern(url, path, headers, jar);
     }
 
-    #! The body of addCookieHeaders(), for the callers that were checked
+    #! The body of addCookieHeaders()
     private:internal hash<auto> addCookieHeadersIntern(string url, string path, *hash<auto> headers, *CookieJar jar) {
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Cookie header would throw
@@ -4310,12 +4376,18 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetAttemptFailedHook(*code<nothing(hash<ExceptionInfo>, *int)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control; restricted Programs load
         # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
         SandboxManager::checkProcessWideRegistrationOf("set the attempt-failed hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the attempt-failed hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_attempt_failed_hook = hook;
     }
 
@@ -4327,10 +4399,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         microseconds; none if none) in the calling thread before the deadline is checked, or @ref nothing to remove it
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetBeforeAcquireHook(*code<nothing(string, *int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-acquire hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the before-acquire hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_before_acquire_hook = hook;
     }
 
@@ -4341,6 +4419,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     static dbgSetCreationClaimedHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the creation-claimed hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the creation-claimed hook of HTTP client connection managers from "
+                "a context with restricted process control";
+        }
         dbg_creation_claimed_hook = hook;
     }
 
@@ -4360,10 +4442,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         exception of the hook ends the request with that error, and the request leaves the queue)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetSingleCreationHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the single-creation hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the single-creation hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_single_creation_hook = hook;
     }
 
@@ -4377,10 +4465,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         wait
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetSingleSlotWaitMs(*int ms) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the bound of the wait for a place of the limit of "
             "connections per host of HTTP client connection managers", ms);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the single-slot wait bound of HTTP client connection managers from "
+                "a context with restricted process control";
+        }
         dbg_single_slot_wait_ms = ms;
     }
 
@@ -4414,10 +4508,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         barrier)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetAsyncRaceStepHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the async race step hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the async race step hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_async_race_step_hook = hook;
     }
     #! @endcond

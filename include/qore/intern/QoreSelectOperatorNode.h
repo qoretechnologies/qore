@@ -66,7 +66,8 @@ public:
     DLLLOCAL static QoreSelectOperatorNode* create(LexicalSemanticPolicy policy, const QoreProgramLocation* loc,
             QoreValue left, QoreValue right);
     DLLLOCAL QoreSelectOperatorNode(const QoreProgramLocation* loc, QoreValue l, QoreValue r)
-            : QoreBinaryOperatorNode<>(loc, l, r), returnTypeInfo(nullptr), iterator_func(nullptr) {
+            : QoreBinaryOperatorNode<>(loc, l, r), returnTypeInfo(nullptr),
+              iterator_func(dynamic_cast<FunctionalOperator*>(l.getInternalNode())) {
     }
 
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;

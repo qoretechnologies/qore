@@ -421,6 +421,7 @@ class MyClass inherits Qore::Serializable {
     this method does (see @ref sandbox_shared_objects)
 */
 private:internal *hash<auto> Serializable::serializeMembers(*hash<auto>[doc] members) [flags=NAMED_ARGS] {
+    return QoreValue();
 }
 
 //! overrides the default automatic member assignment logic for user classes during data deserialization

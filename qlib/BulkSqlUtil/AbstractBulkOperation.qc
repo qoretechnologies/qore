@@ -898,21 +898,17 @@ on_error ds.rollback();
         }
 
         #! returns the @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object associated with this object
-        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), owns neither
-            the table of the object nor its datasource (see
-            @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
-            "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code: the connection is not given to
-            code that was only lent the object or its table (see
+        /** @throw PERMISSION-DENIED the calling code is restricted from database access, does not own the table of the
+            object (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+            "AbstractSqlUtilBase::getCallerConnectionOwner()") and is not library code (see
             @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
         */
         Qore::SQL::AbstractDatasource getDatasource() {
             # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
-            # the connection is the table's: it belongs to the table's owner, which is the code that created the table
-            # or the owner of the object that the table was created with, and to code whose sandbox created its
-            # datasource (see SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner())
+            # the connection is the table's: code restricted from database access gets it only if it owns the table,
+            # which is the code that created the table or the owner of the object that the table was created with
+            # (see SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner())
             *int owner = table.getCallerConnectionOwner();
-            SandboxManager::checkSecretAccess(owner, "datasource");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                     SandboxManager::getCallerProgramId());

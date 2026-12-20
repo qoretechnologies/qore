@@ -29,12 +29,21 @@ public namespace CdsRestDataProvider {
 */
 public class BcCompaniesDataProvider inherits CdsRestDataProviderBase {
     public {
+        #! Constructor options for standalone access to Business Central companies
+        /** @since CdsRestDataProvider 2.2
+        */
+        const ConstructorOptions = BcBaseConstructorOptions + {
+            "instance_type": cast<hash<DataProviderOptionInfo>>(BcRestDataProvider::ConstructorOptions.instance_type + {
+                "required": False,
+            }),
+        };
+
         #! Provider info
         const ProviderInfo = <DataProviderInfo>{
             "name": "companies",
             "type": "BcCompaniesDataProvider",
             "supports_children": True,
-            "constructor_options": BaseConstructorOptions,
+            "constructor_options": ConstructorOptions,
             "children_can_support_apis": False,
             "children_can_support_records": True,
             "children_can_support_observers": False,
@@ -74,17 +83,20 @@ public class BcCompaniesDataProvider inherits CdsRestDataProviderBase {
     }
 
     #! Creates the object from constructor options
+    /** Set \c instance_type to select the Business Central environment when creating a client. It can also be
+        supplied in \c cdsrestclient_options. An existing \c cdsrestclient needs no instance type option.
+    */
     constructor(*hash<auto> options) {
         bool auto_config = DataProvider::getAutoConfig();
         if (auto_config) {
             # "auto!": a caller's literal option hash may be narrowed, e.g. to hash<string, hash<string, string>>
             # for {"cdsrestclient_options": {...}}, and adding a string option would then raise RUNTIME-TYPE-ERROR
             *hash<auto!> opts = options;
-            map opts{$1.key} = ENV{$1.value}, EnvOptions.pairIterator(),
+            map opts{$1.key} = ENV{$1.value}, BcEnvOptions.pairIterator(),
                 exists ENV{$1.value} && !exists opts{$1.key};
             options = opts;
         }
-        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", BaseConstructorOptions, options);
+        *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (copts.cdsrestclient) {
             rest = CdsRestDataProviderBase::getClientFromOption(copts.cdsrestclient);
         } else {

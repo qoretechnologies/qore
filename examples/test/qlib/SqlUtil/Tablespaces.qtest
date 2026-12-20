@@ -359,10 +359,10 @@ class TablespacesTest inherits QUnit::Test {
         }
 
         # Restricted program (SandboxManager, database domain allowed) handed a host Database wrapper can call
-        # forwarded listTablespaces/tablespaceExists while getDatasource/unlisted methods remain blocked;
-        # a PO_NO_DATABASE program may call them on a lent Database wrapper as well: a lent database object reads its
-        # own datasource unrestricted (qore#8774; see SqlUtilLentTableCacheParity.qtest), while the program still
-        # cannot open a database itself (PO_NO_DATABASE above)
+        # forwarded listTablespaces/tablespaceExists and getDatasource (lending authorizes the borrower to what the
+        # wrapper holds); an unlisted method is not a method of the database object; a PO_NO_DATABASE program may call
+        # listTablespaces/tablespaceExists on a lent Database wrapper as well (qore#8774; see
+        # SqlUtilLentTableCacheParity.qtest), while it still cannot open a database itself (PO_NO_DATABASE above)
 %ifndef NoSqlite
         {
             Datasource sq_ds("sqlite3:test@:memory:");
@@ -393,8 +393,8 @@ hash<auto> sub probe(Database dw) {
             hash<auto> res = sbx.callFunction("probe", dw);
             assertEq(NOTHING, res.list, "sandboxed wrapper listTablespaces forwarded cleanly");
             assertEq(NOTHING, res.ex, "sandboxed wrapper tablespaceExists forwarded cleanly");
-            assertEq("PERMISSION-DENIED", res.ds, "sandboxed wrapper still blocks getDatasource");
-            assertEq("PERMISSION-DENIED", res.unlisted, "sandboxed wrapper still fails closed on unlisted method");
+            assertEq("ALLOWED", res.ds, "sandboxed wrapper gives the borrower getDatasource");
+            assertEq("METHOD-DOES-NOT-EXIST", res.unlisted, "sandboxed wrapper forwards an unlisted method");
 
             Program nodb_use(PO_NEW_STYLE | PO_NO_DATABASE);
             nodb_use.setSandboxManager(sm);
@@ -479,7 +479,7 @@ hash<auto> sub probe(Database dw) {
 %ifdef NoSqlite
             "SKIP"
 %else
-            "False:False:PERMISSION-DENIED:ALLOWED:ALLOWED"
+            "False:False:ALLOWED:ALLOWED:ALLOWED"
 %endif
         ) + ":True:True\n";
         assertEq(expected, out, "library-mode sandbox and Database forwarding verified");

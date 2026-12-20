@@ -319,8 +319,16 @@ private:
 
     //! publishes CLOSED and moves the subscriptions to the given list, whose queues must be released after the lock
     /** Must be called with the lock held.
+
+        @throw std::bad_alloc the event could not be built or published; the subscriptions are moved to the list in
+        any case
     */
     DLLLOCAL void publishClosedIntern(sub_list_t& released);
+
+    //! moves the subscriptions to the given list, whose queues must be released after the lock
+    /** Must be called with the lock held.
+    */
+    DLLLOCAL void removeSubscriptionsIntern(sub_list_t& released);
 
     //! releases the queues of removed subscriptions; called without the lock
     DLLLOCAL static void releaseQueues(sub_list_t& released, ExceptionSink* xsink);

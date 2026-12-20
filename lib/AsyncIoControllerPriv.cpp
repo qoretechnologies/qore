@@ -1282,9 +1282,79 @@ void AsyncIoDeferredRelease::release(ExceptionSink* xsink) {
     }
     udata.discard(xsink);
     udata = QoreValue();
+#ifdef DEBUG
+    // the references that a synchronous caller refused have been released: the controller is done with them
+    dbg_sync_pending.reset();
+#endif
 }
 
 #ifdef DEBUG
+// the synchronous operations that the controller is not done with, by the thread that made them, for
+// dbg_async_io_wait_sync_releases(); see qore_dbg_sync_release_controller_handle()
+namespace {
+struct AsyncIoDebugSyncReleases {
+    QoreThreadLock lock;
+    //! signalled when the controller is done with an operation
+    QoreCondition cond;
+    //! the operations that the controller is not done with, by the thread that made them
+    std::map<std::thread::id, int64> pending;
+
+    //! Returns the state, which is never destroyed: an I/O thread or a callback worker can still drop a handle at
+    //! process exit
+    /** No visibility attribute: the type has internal linkage (gcc ignores the attribute with a warning)
+    */
+    static AsyncIoDebugSyncReleases& get() {
+        static AsyncIoDebugSyncReleases* state = new AsyncIoDebugSyncReleases;
+        return *state;
+    }
+};
+}
+
+std::shared_ptr<AsyncIoSyncRelease> qore_dbg_sync_release_controller_handle(
+        const std::shared_ptr<AsyncIoSyncRelease>& sync_release) {
+    AsyncIoDebugSyncReleases& state = AsyncIoDebugSyncReleases::get();
+    std::thread::id tid = std::this_thread::get_id();
+    {
+        AutoLocker al(state.lock);
+        ++state.pending[tid];
+    }
+    // the deleter runs when the last copy is dropped, on any thread, and also when the handle cannot be made (the
+    // shared pointer calls it when it cannot allocate its control block); it takes no lock but the leaf lock of the
+    // state, and keeps the caller's object alive until then.  The deleter itself is destroyed with the control block,
+    // once no weak pointer refers to it either: the caller's object drops its weak pointer to the handle here, so
+    // that the reference to the object that the deleter holds is released then (no copy of the handle exists any
+    // more, so no thread reads the weak pointer)
+    std::shared_ptr<AsyncIoSyncRelease> rv(sync_release.get(),
+        [keep = sync_release, tid](AsyncIoSyncRelease*) noexcept {
+            keep->dbg_controller_handle.reset();
+            AsyncIoDebugSyncReleases& state = AsyncIoDebugSyncReleases::get();
+            AutoLocker al(state.lock);
+            auto i = state.pending.find(tid);
+            assert(i != state.pending.end() && i->second > 0);
+            if (!--i->second) {
+                state.pending.erase(i);
+            }
+            state.cond.broadcast();
+        });
+    sync_release->dbg_controller_handle = rv;
+    return rv;
+}
+
+int64 qore_dbg_wait_sync_releases() {
+    assert(!on_async_io_thread);
+    AsyncIoDebugSyncReleases& state = AsyncIoDebugSyncReleases::get();
+    std::thread::id tid = std::this_thread::get_id();
+    AutoLocker al(state.lock);
+    auto i = state.pending.find(tid);
+    int64 rv = i == state.pending.end() ? 0 : i->second;
+    // the controller drops each handle once it has handed over or released the references of the operation, which
+    // follows the delivery of its result: a wait that never ends would be an operation that the controller keeps
+    while (state.pending.find(tid) != state.pending.end()) {
+        state.cond.wait(state.lock);
+    }
+    return rv;
+}
+
 // the references held by the dbg_async_io_hold_releases() test hook; see dbgHoldOffIoThreadReleases()
 namespace {
 struct AsyncIoDebugHeldReleases {
@@ -2217,6 +2287,10 @@ void AsyncIoControllerPriv::releaseOffIoThread(AsyncIoDeferredRelease& refs, Exc
         }
 #ifdef DEBUG
         qore_dbg_sync_release_refused.fetch_add(1, std::memory_order_relaxed);
+        // the operation counts for its caller's thread until these references have been released (see
+        // qore_dbg_wait_sync_releases()); the controller still holds a copy of the handle, as the caller of this
+        // function holds the pointer
+        refs.dbg_sync_pending = sync_release->dbg_controller_handle.lock();
 #endif
     }
     releaseOffIoThread(refs, xsink);
@@ -6643,8 +6717,15 @@ QoreHashNode* AsyncIoControllerPriv::exec(QoreObject* self, QoreHashNode* info, 
     spop_obj->ref();
     ReferenceHolder<QoreObject> spop_holder(spop_obj, xsink);
     std::string key;
+#ifdef DEBUG
+    // the controller holds a handle of its own, so that a test can wait until it is done with the operation
+    // (dbg_async_io_wait_sync_releases())
+    std::shared_ptr<AsyncIoSyncRelease> controller_sync_release = qore_dbg_sync_release_controller_handle(sync_release);
+#else
+    const std::shared_ptr<AsyncIoSyncRelease>& controller_sync_release = sync_release;
+#endif
     ReferenceHolder<QoreObject> queue_obj(submit(self, info_holder.release(), replace, xsink, nullptr, &key,
-        sync_release), xsink);
+        controller_sync_release), xsink);
     if (*xsink) {
         return nullptr;
     }

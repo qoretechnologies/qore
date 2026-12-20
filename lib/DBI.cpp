@@ -626,13 +626,19 @@ int qore_dbi_private::close(Datasource* ds, ExceptionSink* xsink) const {
     return -1;
 }
 
-void qore_dbi_private::closeWithWarnings(Datasource* ds) const {
-    ExceptionSink xsink;
-    close(ds, &xsink);
-    reportCloseWarnings(ds, xsink);
+void qore_dbi_private::reportCloseWarnings(Datasource* ds, ExceptionSink& xsink) {
+    // the errors are reported only as events: they are discarded also when memory for an event cannot be allocated
+    // (std::bad_alloc), which is raised instead (qore#8772)
+    try {
+        reportCloseWarningsIntern(ds, xsink);
+    } catch (const std::bad_alloc&) {
+        xsink.clear();
+        throw;
+    }
+    xsink.clear();
 }
 
-void qore_dbi_private::reportCloseWarnings(Datasource* ds, ExceptionSink& xsink) {
+void qore_dbi_private::reportCloseWarningsIntern(Datasource* ds, ExceptionSink& xsink) {
     for (QoreException* e = qore_exception_sink_ops(xsink).getException(); e; e = e->next) {
         Queue* q;
         ReferenceHolder<QoreHashNode> h(ds->getEventQueueHash(q, QDBI_EVENT_WARNING), nullptr);
@@ -648,17 +654,16 @@ void qore_dbi_private::reportCloseWarnings(Datasource* ds, ExceptionSink& xsink)
         }
         q->pushAndTakeRef(h.release());
     }
-    xsink.clear();
 }
 
 QoreListNode* qore_dbi_private::getCapList() const {
-    QoreListNode* l = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), nullptr);
     for (unsigned i = 0; i < NUM_DBI_CAPS; ++i) {
         if (caps & dbi_cap_list[i].cap) {
             l->push(new QoreStringNode(dbi_cap_list[i].desc), nullptr);
         }
     }
-    return l;
+    return l.release();
 }
 
 DBIDriver::DBIDriver(qore_dbi_private* p) : priv(p) {
@@ -714,13 +719,13 @@ struct qore_dbi_dlist_private {
             return nullptr;
         }
 
-        QoreListNode* lst = new QoreListNode(stringTypeInfo);
+        ReferenceHolder<QoreListNode> lst(new QoreListNode(stringTypeInfo), nullptr);
 
         for (dbi_list_t::const_iterator i = l.begin(); i != l.end(); ++i) {
             lst->push(new QoreStringNode((*i)->getName()), nullptr);
         }
 
-        return lst;
+        return lst.release();
     }
 };
 
@@ -1314,9 +1319,9 @@ QoreHashNode* q_ds_masked_string_hash(const QoreString& ds, unsigned flags) {
     ExceptionSink xsink;
     ReferenceHolder<QoreHashNode> h(q_ds_parse_for_mask(ds, driver), &xsink);
     if (!h) {
-        QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
         rv->setKeyValue("type", new QoreStringNode(driver.empty() ? QORE_DS_MASK : driver.c_str()), nullptr);
-        return rv;
+        return rv.release();
     }
     return q_ds_masked_hash(*h, flags);
 }

@@ -766,12 +766,12 @@ list<Breakpoint> ProgramControl::getBreakpoints() {
         return QoreValue();
     QoreBreakpointList_t bl;
     p->getBreakpoints(bl);
-    QoreListNode *l = new QoreListNode(QC_BREAKPOINT->getTypeInfo());
+    ReferenceHolder<QoreListNode> l(new QoreListNode(QC_BREAKPOINT->getTypeInfo()), xsink);
     for (QoreBreakpointList_t::iterator it = bl.begin(); it != bl.end(); ++it) {
         // each object takes its own reference; the list releases the ones that getBreakpoints() took
         l->push((*it)->getQoreObject(), nullptr);
     }
-    return l;
+    return l.release();
 }
 
 //! Returns the top-level local variables of the Program in the current thread
@@ -845,8 +845,8 @@ hash<StatementInfo> ProgramControl::getStatementIdInfo(int statement_id, bool li
    if (!s) {
       return xsink->raiseException("PROGRAM-STATEMENT-ERROR", "cannot resolve statement id from (" QLLD ")", (int64)statement_id);
    }
-   QoreHashNode* h = new QoreHashNode(hashdeclStatementInfo, nullptr);
-   qore_hash_private* ph = qore_hash_private::get(*h);
+   ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclStatementInfo, nullptr), nullptr);
+   qore_hash_private* ph = qore_hash_private::get(**h);
    ph->setKeyValueIntern("file", new QoreStringNode(s->loc->getFile()));
    ph->setKeyValueIntern("source", new QoreStringNode(s->loc->getSource()));
    ph->setKeyValueIntern("offset", s->loc->offset);
@@ -871,14 +871,14 @@ hash<StatementInfo> ProgramControl::getStatementIdInfo(int statement_id, bool li
    if (list_breakpoints && p->checkAllowDebugging(xsink)) {
       QoreBreakpointList_t bl;
       p->getStatementBreakpoints(s, bl);
-      QoreListNode *l = new QoreListNode(QC_BREAKPOINT->getTypeInfo());
+      ReferenceHolder<QoreListNode> l(new QoreListNode(QC_BREAKPOINT->getTypeInfo()), xsink);
       for (QoreBreakpointList_t::iterator it = bl.begin(); it != bl.end(); ++it) {
          // each object takes its own reference; the list releases the ones that getStatementBreakpoints() took
          l->push((*it)->getQoreObject(), xsink);
       }
-      ph->setKeyValueIntern("breakpoints", l);
+      ph->setKeyValueIntern("breakpoints", l.release());
    }
-   return h;
+   return h.release();
 }
 
 //! Returns the stable statement IDs registered in this Program

@@ -117,10 +117,12 @@ class Http2SocketControllerPollable : public AsyncIoRoutedPollable {
 public:
     DLLLOCAL Http2SocketControllerPollable(qore_socket_private* sock)
             : sock(sock), close_lock(sock->outer_lock) {
-        sock->ref();
         QoreString tmp;
         qore_get_ptr_hash(tmp, sock);
         identity_hash = tmp.c_str();
+        // the reference is taken last: the destructor, which releases it, does not run when memory cannot be
+        // allocated in this constructor (std::bad_alloc, qore#8772)
+        sock->ref();
     }
 
     DLLLOCAL ~Http2SocketControllerPollable() {

@@ -744,10 +744,14 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
         return processRecordsBulkShape(records, DataProviderShape::HashOfLists);
     }
 
-    #! Processes DataFrame or BufferColumns input by reading configured top-level fields directly
-    private *auto processColumnarRecordsShape(auto records, DataProviderShape shape) {
+    #! Processes DataFrame, BufferColumns or hash-of-lists input by reading configured top-level fields directly
+    /** @return NOTHING if the block cannot be read by column, in which case the caller processes it row by row,
+        otherwise a hash with the key \c "result" holding the events of the block in its shape, or @ref nothing if
+        the block produced no event (the block's values were added to the windows: it must not be processed again)
+    */
+    private *hash<auto> processColumnarRecordsShape(auto records, DataProviderShape shape) {
         updatePendingOutputShape(shape);
-        hash<auto> columns = getAnalyticsFieldColumns(records, shape);
+        *hash<auto> columns = getAnalyticsFieldColumns(records, shape);
         if (!columns) {
             return;
         }
@@ -775,8 +779,10 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
                 }
             }
         }
-        return AbstractDataProcessor::convertHashListResultShape(
-            results ? AbstractDataProcessor::recordsToHashList(results) : NOTHING, shape);
+        return {
+            "result": AbstractDataProcessor::convertHashListResultShape(
+                results ? AbstractDataProcessor::recordsToHashList(results) : NOTHING, shape),
+        };
     }
 
     #! Returns selected top-level input columns for columnar analytics processing
@@ -807,17 +813,19 @@ public class AbstractAnalyticsProcessor inherits AbstractDataProvider {
     private *auto processRecordsShapeImpl(auto records, DataProviderShape shape) {
         switch (shape) {
             case DataProviderShape::HashOfLists: {
-                *auto shaped_result = processColumnarRecordsShape(records, shape);
+                # a block read by column is processed once, also when it produces no event
+                *hash<auto> shaped_result = processColumnarRecordsShape(records, shape);
                 if (exists shaped_result) {
-                    return shaped_result;
+                    return shaped_result.result;
                 }
                 return processRecordsBulkShape(records, shape);
             }
             case DataProviderShape::BufferColumns:
             case DataProviderShape::DataFrameBlock: {
-                *auto shaped_result = processColumnarRecordsShape(records, shape);
+                # a block read by column is processed once, also when it produces no event
+                *hash<auto> shaped_result = processColumnarRecordsShape(records, shape);
                 if (exists shaped_result) {
-                    return shaped_result;
+                    return shaped_result.result;
                 }
                 return AbstractDataProcessor::convertHashListResultShape(
                     processRecordsBulkShape(AbstractDataProcessor::convertShape(

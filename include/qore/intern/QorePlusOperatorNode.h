@@ -63,6 +63,22 @@ public:
         return check_timeout_date_variant || check_date_timeout_variant;
     }
 
+    //! returns True if the parser found a timeout on the left and a date on the right (issue #3157)
+    DLLLOCAL bool hasTimeoutDateVariant() const {
+        return check_timeout_date_variant;
+    }
+
+    //! returns True if the parser found a date on the left and a timeout on the right (issue #3157)
+    DLLLOCAL bool hasDateTimeoutVariant() const {
+        return check_date_timeout_variant;
+    }
+
+    //! sets the timeout flags of an operator that an AOT image rebuilds without parsing it (qore#9000)
+    DLLLOCAL void setTimeoutVariants(bool timeout_date, bool date_timeout) {
+        check_timeout_date_variant = timeout_date;
+        check_date_timeout_variant = date_timeout;
+    }
+
     DLLLOCAL virtual QoreOperatorNode* copyBackground(ExceptionSink* xsink) const {
         QorePlusOperatorNode* rv = copyBackgroundExplicit<QorePlusOperatorNode>(xsink);
         if (rv) {

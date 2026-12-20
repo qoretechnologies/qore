@@ -247,6 +247,14 @@ int qore_list_private::getLValue(size_t ind, LValueHelper& lvh, bool for_remove,
         if (ind > length && elementTypeRejectsNothing() && raiseAssignmentGapError(ind, xsink)) {
             return -1;
         }
+        if (ind >= MaxListEntries) {
+            return raiseGrowFailure(xsink);
+        }
+        // sink-aware reserve before tracking vivified size or resizing so allocation failure reaches xsink
+        // cleanly in every execution mode (qore#9538)
+        if (reserve(ind + 1, xsink)) {
+            return -1;
+        }
         // the elements are added for this assignment; a rejected assignment removes them again
         lvh.trackVivifiedListSize(this, length);
         resize(ind + 1);
@@ -762,17 +770,33 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
             val.discard(xsink);
             return -1;
         }
-        priv->resize(index + 1);
+        if (priv->reserve(index + 1, xsink)) {
+            val.discard(xsink);
+            return -1;
+        }
     }
     // a list whose element type does not take NOTHING holds no NOTHING element (qore#6435): the callers check the
     // value
     assert(val || !priv->elementTypeRejectsNothing());
+    // a weakly shared container is stored as a copy of its own (qore#7342); perform the copy BEFORE resizing or
+    // discarding the existing slot so an allocation failure leaves the list completely unchanged (qore#9538)
+    bool scan;
+    try {
+        scan = qore_store_needs_scan(val);
+    } catch (const std::bad_alloc&) {
+        if (!xsink) {
+            throw;
+        }
+        qore_raise_allocation_failure(xsink, "the growth of a list");
+        return -1;
+    }
+    if (index >= priv->length) {
+        priv->resize(index + 1);
+    }
     if (needs_scan(priv->entry[index])) {
         priv->incScanCount(-1);
     }
     priv->entry[index].discard(xsink);
-    // a weakly shared container is stored as a copy of its own (qore#7342)
-    bool scan = qore_store_needs_scan(val);
     priv->entry[index] = val;
 
     if (scan) {
@@ -823,6 +847,12 @@ int QoreListNode::insert(QoreValue val, ExceptionSink* xsink) {
     if (priv->checkValid(xsink) || priv->checkValNative(holder, xsink)) {
         return -1;
     }
+    if (priv->length >= qore_list_private::MaxListEntries) {
+        return qore_list_private::raiseGrowFailure(xsink);
+    }
+    if (priv->reserve(priv->length + 1, xsink)) {
+        return -1;
+    }
 
     priv->resize(priv->length + 1);
     if (priv->length - 1) {
@@ -844,18 +874,7 @@ int qore_list_private::insertCanonical(QoreListNode& list, QoreValue val, Except
     if (list.priv->checkValid(xsink) || list.priv->checkVal(holder, xsink)) {
         return -1;
     }
-
-    list.priv->resize(list.priv->length + 1);
-    if (list.priv->length - 1) {
-        memmove(static_cast<void*>(list.priv->entry + 1), list.priv->entry, sizeof(QoreValue) * (list.priv->length - 1));
-    }
-    // the value stored, not the argument: checkVal() can replace the argument with a converted value and release
-    // it, as when a string is converted for a list<softint>
-    list.priv->entry[0] = holder.release();
-    if (qore_store_needs_scan(list.priv->entry[0])) {
-        list.priv->incScanCount(1);
-    }
-    return 0;
+    return list.priv->insertHeld(holder, xsink);
 }
 
 int qore_list_private::push(QoreListNode& list, QoreValue val, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
@@ -867,6 +886,16 @@ int qore_list_private::push(QoreListNode& list, QoreValue val, ExceptionSink* xs
     return list.priv->push(val, xsink, policy);
 }
 
+int qore_list_private::pushRaising(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
+        LexicalSemanticPolicy policy) {
+    if (list.priv->checkValid(xsink)) {
+        // the value is owned by the list whatever the outcome, so a rejected value is released here
+        val.discard(xsink);
+        return -1;
+    }
+    return list.priv->pushRaising(val, xsink, policy);
+}
+
 int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
         LexicalSemanticPolicy policy) {
     assert(list.reference_count() == 1 || list.priv->weakChangeAllowed());
@@ -875,18 +904,7 @@ int qore_list_private::insert(QoreListNode& list, QoreValue val, ExceptionSink* 
     if (list.priv->checkValid(xsink) || list.priv->checkVal(holder, nullptr, xsink, policy)) {
         return -1;
     }
-
-    list.priv->resize(list.priv->length + 1);
-    if (list.priv->length - 1) {
-        memmove(static_cast<void*>(list.priv->entry + 1), list.priv->entry, sizeof(QoreValue) * (list.priv->length - 1));
-    }
-    // the value stored, not the argument: checkVal() can replace the argument with a converted value and release
-    // it, as when a string is converted for a list<softint>
-    list.priv->entry[0] = holder.release();
-    if (qore_store_needs_scan(list.priv->entry[0])) {
-        list.priv->incScanCount(1);
-    }
-    return 0;
+    return list.priv->insertHeld(holder, xsink);
 }
 
 QoreValue QoreListNode::shift() {
@@ -1638,13 +1656,13 @@ QoreValue QoreListNode::max(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 }
 
 QoreListNode* QoreListNode::reverse() const {
-    QoreListNode* l = priv->getCopy();
+    ReferenceHolder<QoreListNode> l(priv->getCopy(), nullptr);
     l->priv->resize(priv->length);
     l->priv->obj_count = priv->obj_count;
     for (size_t i = 0; i < priv->length; ++i) {
         l->priv->entry[i] = priv->entry[priv->length - i - 1].refSelf();
     }
-    return l;
+    return l.release();
 }
 
 int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) const {

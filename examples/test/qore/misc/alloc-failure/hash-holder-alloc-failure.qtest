@@ -1,0 +1,242 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A hash that the library builds member by member and cannot finish (std::bad_alloc while a member or its value is
+# created) is freed with the members that it has (qore#8772): each API below is run with each creation of a hash member,
+# and each allocation of a string's or a list's storage, failing in turn (dbg_fail_allocation(), debug builds; the test
+# is skipped in a release build), until it needs no more.  Each run must succeed or raise MEMORY-ALLOCATION-ERROR, and
+# leave no hash behind (dbg_live_hash_count()).  Before the fix, the hash was held in a raw pointer while its members
+# were set, and leaked with them; parse_url() released the values of the URL twice when a member of its hash could
+# not be created.  The constructor of a hashdecl hash whose member creation fails (qore#8743) is tested directly with
+# a hashdecl whose members have initial values: it aborted in a debug build before that fix.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../HashAllocFailureSweep.qm
+
+%exec-class HashHolderAllocFailureTest
+
+class HashHolderAllocFailureTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HashHolderAllocFailure", "1.0") {
+        addTestCase("the constructor of a hashdecl hash (qore#8743)", \hashDeclConstructorTest());
+        addTestCase("hstat(): stat_to_hash()", \hstatTest());
+        addTestCase("statvfs(): statvfs_to_hash()", \statvfsTest());
+        addTestCase("getpwuid() and getgrgid()", \pwdTest());
+        addTestCase("library information", \libraryInfoTest());
+        addTestCase("parse_url()", \urlTest());
+        addTestCase("date information", \dateTest());
+        addTestCase("GetOpt::parse()", \getOptTest());
+        addTestCase("module information", \moduleTest());
+        addTestCase("Program::getGlobalVars()", \globalVarsTest());
+        addTestCase("FtpClient::getUsageInfo()", \ftpUsageTest());
+        addTestCase("the snapshot of a Program's threads", \threadSnapshotTest());
+        addTestCase("the STARTED and CLOSED events of a Program's threads", \threadEventTest());
+        set_return_value(main());
+    }
+
+    setUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() makes allocations fail only in a debug build");
+        }
+    }
+
+    #! sweeps the code with each kind of allocation failing in turn; at least one run of each kind must fail
+    /** @param label the label of the assertions
+        @param source the source of the code, which defines <tt>sub op()</tt> and can define <tt>sub setup()</tt>,
+        run in a Program of its own (see HashAllocFailureSweep::SweptCode)
+        @param globals the values that the code uses, made before the sweep
+    */
+    private check(string label, string source, *hash<auto> globals) {
+        HashAllocFailureSweep::SweptCode code(source, globals, label);
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("%s (%s)", label, kind == HashAllocFailureSweep::HashMember ? "hash members"
+                : "storage");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code);
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash");
+            assertTrue(r.done, what + ": the code succeeds once no allocation fails");
+            # each hash has members, while not every one has storage of strings or lists to allocate
+            if (kind == HashAllocFailureSweep::HashMember) {
+                assertGt(0, r.failed, what + ": an allocation of the code failed");
+            }
+        }
+    }
+
+    #! QoreHashNode(const TypedHashDecl*, ExceptionSink*) with each creation of a member, and each allocation of the
+    #! values of the members, failing in turn: before the fix of qore#8743 the members already created were deleted
+    #! with the hash's private data, which a debug build aborts on (assert(member_list.empty()))
+    hashDeclConstructorTest() {
+%ifdef QoreDebug
+        HashAllocFailureSweep::SweptCode code("
+# a member value that counts its objects, so that one that a hash kept is found
+class Counted {
+    public {
+        static int created = 0;
+        static int destroyed = 0;
+    }
+
+    constructor() {
+        ++created;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+# a hashdecl whose members have initial values, which its constructor creates
+hashdecl WithDefaults {
+    int a = 1;
+    string b = \"a string\";
+    list<int> c = (1, 2, 3);
+    hash<auto> d = {\"k\": \"v\"};
+    Counted e = new Counted();
+    *string f;
+}
+
+our hash<WithDefaults> sample;
+
+sub init() {
+    sample = new hash<WithDefaults>();
+}
+
+sub op() {
+    hash<auto> h = dbg_new_hashdecl_hash_without_sink(sample);
+}
+
+list<int> sub counts() {
+    return (Counted::created, Counted::destroyed);
+}", NOTHING, "QoreHashNode(hd, nullptr)");
+        code.call("init");
+        foreach int kind in ((HashAllocFailureSweep::HashMember, HashAllocFailureSweep::Storage)) {
+            string what = sprintf("QoreHashNode(hd, nullptr) (%s)", kind == HashAllocFailureSweep::HashMember
+                ? "hash members" : "storage");
+            hash<HashAllocFailureSweep::SweepResult> r = HashAllocFailureSweep::sweep(kind, code);
+            assertEq((), r.problems, what + ": every run fails cleanly and leaves no hash");
+            assertTrue(r.done, what + ": the code succeeds once no allocation fails");
+            if (kind == HashAllocFailureSweep::HashMember) {
+                assertGt(0, r.failed, what + ": an allocation of the code failed");
+            }
+        }
+        list<int> counts = code.call("counts");
+        # the sample hash holds one
+        assertEq(counts[0] - 1, counts[1], "no hash keeps the value of a member");
+%else
+        testSkip("dbg_new_hashdecl_hash_without_sink() is in debug builds only");
+%endif
+    }
+
+    hstatTest() {
+        hash<auto> g = {"dir": get_script_dir()};
+        check("hstat()", "sub op() { hash<StatInfo> h = hstat(dir); }", g);
+        check("hlstat()", "sub op() { hash<StatInfo> h = hlstat(dir); }", g);
+    }
+
+    statvfsTest() {
+%ifdef HAVE_STATVFS
+        check("statvfs()", "sub op() { *hash<FilesystemInfo> h = statvfs(dir); }", {"dir": get_script_dir()});
+%else
+        testSkip("no statvfs() on this platform");
+%endif
+    }
+
+    pwdTest() {
+%ifdef Windows
+        testSkip("no getpwuid() on Windows");
+%else
+        check("getpwuid()", "sub op() { *hash<auto> h = getpwuid(uid); }", {"uid": getuid()});
+        check("getgrgid()", "sub op() { *hash<auto> h = getgrgid(gid); }", {"gid": getgid()});
+%endif
+    }
+
+    libraryInfoTest() {
+        check("get_qore_option_hash()", "sub op() { hash<string, hash<auto>> h = get_qore_option_hash(); }");
+        check("get_qore_option_list()", "sub op() { list<hash<auto>> l = get_qore_option_list(); }");
+        check("get_qore_library_info()", "sub op() { hash<auto> h = get_qore_library_info(); }");
+    }
+
+    urlTest() {
+        check("parse_url()", "sub op() { hash<UrlInfo> h = parse_url(url); }",
+            {"url": "https://user:pass@host.example:8443/path/to?x=1"});
+    }
+
+    dateTest() {
+        hash<auto> g = {"d": 2026-12-14T10:11:12.123456Z};
+        check("date_info()", "sub op() { hash<DateTimeInfo> h = date_info(d); }", g);
+        check("get_iso_week_hash()", "sub op() { hash<IsoWeekInfo> h = get_iso_week_hash(d); }", g);
+        check("<date>::isoWeekHash()", "sub op() { hash<IsoWeekInfo> h = d.isoWeekHash(); }", g);
+    }
+
+    getOptTest() {
+        check("GetOpt::parse()", "sub op() { hash<auto> h = g.parse(args); }", {
+            "g": new GetOpt({"a": "a,alpha", "b": "b,beta=s", "c": "c,count=i"}),
+            "args": ("-a", "--beta=x", "-c", "3", "rest"),
+        });
+    }
+
+    moduleTest() {
+        check("get_module_hash()", "sub op() { hash<auto> h = get_module_hash(); }");
+    }
+
+    globalVarsTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("our int a; our string b; our hash<auto> c;", "globals");
+        p.setGlobalVarValue("a", 1);
+        p.setGlobalVarValue("b", "x");
+        p.setGlobalVarValue("c", {"k": 1});
+        check("Program::getGlobalVars()", "sub op() { hash<auto> h = p.getGlobalVars(); }", {"p": p});
+    }
+
+    ftpUsageTest() {
+        check("FtpClient::getUsageInfo()", "sub op() { hash<auto> h = f.getUsageInfo(); }",
+            {"f": new FtpClient("ftp://localhost")});
+    }
+
+    threadSnapshotTest() {
+        Program p(PO_NEW_STYLE);
+        p.parse("sub start(Queue ready, Queue gate) { background sub () { ready.push(True); gate.get(); }(); }",
+            "threads");
+        Queue ready();
+        Queue gate();
+        on_exit {
+            gate.push(True);
+        }
+        p.callFunction("start", ready, gate);
+        ready.get();
+        # the subscription copies the record of the Program's running thread to a hash<ProgramThreadInfo>
+        check("Program::subscribeThreadEvents()", "sub op() {
+    Queue q();
+    hash<ProgramThreadSubscription> s = p.subscribeThreadEvents(q, opts);
+    p.unsubscribeThreadEvents(s.id);
+}", {"p": p, "opts": <ProgramThreadEventOptions>{"events": PTE_ALL}});
+    }
+
+    threadEventTest() {
+        # the Program is created and parsed before each run, where no allocation fails: these are not what is tested
+        # here, and a Program whose construction fails does not release what it allocated before the failure, which
+        # the count of hashes would report (see list-holder-alloc-failure.qtest); the run takes it, so the Program is
+        # destroyed in the run
+        check("thread events", "our *Program next;
+
+sub setup() {
+    next = new Program(PO_NEW_STYLE);
+    next.parse(src, \"threads\");
+}
+
+sub op() {
+    Program p = remove next;
+    Queue q();
+    p.subscribeThreadEvents(q, opts);
+    # the STARTED event is published by the thread that starts the thread
+    p.callFunction(start);
+    # the Program waits for its thread when it is destroyed, and publishes CLOSED
+    delete p;
+}", {
+            "opts": <ProgramThreadEventOptions>{"events": PTE_STARTED | PTE_FINISHED},
+            "start": "start",
+            "src": "sub start() { background sub () {}(); }",
+        });
+    }
+}

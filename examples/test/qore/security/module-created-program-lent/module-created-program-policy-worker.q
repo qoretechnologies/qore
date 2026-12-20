@@ -109,6 +109,25 @@ foreach string kind in (("file", "net")) {
     }
 }
 
+# a sandboxed caller that is not restricted from external information, with a manager of its own that is not additive
+# and trusts uncontrolled APIs (qore#8703: its sandbox governs the code that it calls, whatever the caller is): the
+# module's Program is refused what the caller's own policy refuses, although its manager allows it
+SandboxManager sm3();
+sm3.setUncontrolledApiPolicy(True);
+sm3.addFilesystemDeniedPath(dir);
+sm3.addNetworkDeniedIPRange("127.0.0.0/8");
+Program sb3(PO_MODERN);
+sb3.setSandboxManager(sm3);
+sb3.setExecMode(mode);
+sb3.parse(SandboxCode, "sandbox3");
+
+foreach string kind in (("file", "net")) {
+    string target = kind == "file" ? file : port;
+    foreach string fn in (("t_direct", "t_method", "t_closure", "t_dtor")) {
+        add("trusting-" + fn + "-" + kind, call(sb3, fn, kind, target));
+    }
+}
+
 # the restricted calls are over: the host's use is as before
 add("after-method-file", ModuleCreatedProgramProbe::Maker::policyMethod("file", file));
 add("after-method-net", ModuleCreatedProgramProbe::Maker::policyMethod("net", port));

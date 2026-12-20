@@ -804,6 +804,15 @@ public:
         the bit is set is judged by the data, attach and drop rules only (qore#8153).
     */
     static constexpr uint8_t WG_REGISTERED_PENDING = 16;
+    //! write_gate: the object is a logger that a setter of a process-wide async I/O logger published, with the classes
+    //! of the logger module, for code that no sandbox governs, and so froze (qore#8245); set once, never cleared
+    /** A setter that is given the logger again does not publish it again (see qore_publish_async_io_logger()): what
+        the logger reached when it was published stays frozen, as the marks are never cleared, and a logger with the bit
+        that a server restores on its cleanup path so cannot fail as busy (a logger that only code that a sandbox
+        governs set has no bit, and is published in full by the next set of other code, which can fail as busy).  Not
+        a bit of WG_MEMBER_WRITE: member writes do not test it
+    */
+    static constexpr uint8_t WG_LOGGER_PUBLISHED = 32;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
     //! the whole process is tested where its members are written (setValueIntern(), the lvalue paths)
     static constexpr uint8_t WG_MEMBER_WRITE = WG_SHARED | WG_WATCHED | WG_REGISTERED | WG_REGISTERED_PENDING;
@@ -813,9 +822,10 @@ public:
     // share the byte: each is a bit of its own, so that setting or clearing one never changes another (the sum of
     // the bits equals their union only if no two of them overlap)
     static_assert(WG_SHARED + WG_WATCHED + WG_PROCESS_CONSTANT + WG_REGISTERED + WG_REGISTERED_PENDING
-        == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING),
-        "the write_gate bits must not overlap");
-    static_assert((WG_MEMBER_WRITE & WG_PROCESS_CONSTANT) == 0 && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
+        + WG_LOGGER_PUBLISHED == (WG_SHARED | WG_WATCHED | WG_PROCESS_CONSTANT | WG_REGISTERED | WG_REGISTERED_PENDING
+        | WG_LOGGER_PUBLISHED), "the write_gate bits must not overlap");
+    static_assert((WG_MEMBER_WRITE & (WG_PROCESS_CONSTANT | WG_LOGGER_PUBLISHED)) == 0
+        && (WG_SHARE_BITS & ~WG_MEMBER_WRITE) == 0,
         "every share bit takes a member write off its fast path; a process constant is tested where it is written");
 
     QoreObject* obj;
@@ -881,6 +891,17 @@ public:
         return write_gate.load(std::memory_order_acquire) & WG_SHARE_BITS;
     }
 
+    //! Marks the object as a logger that a setter of a process-wide async I/O logger published; see
+    //! WG_LOGGER_PUBLISHED
+    DLLLOCAL void setLoggerPublished() {
+        write_gate.fetch_or(WG_LOGGER_PUBLISHED, std::memory_order_release);
+    }
+
+    //! Returns true if a setter of a process-wide async I/O logger published the object; see WG_LOGGER_PUBLISHED
+    DLLLOCAL bool isLoggerPublished() const {
+        return write_gate.load(std::memory_order_acquire) & WG_LOGGER_PUBLISHED;
+    }
+
     //! Returns true if a process-wide registration accepted the object; see WG_REGISTERED
     DLLLOCAL bool isRegistered() const {
         return write_gate.load(std::memory_order_acquire) & WG_REGISTERED;
@@ -933,16 +954,21 @@ public:
         @param count the number of values
         @param what what is changed, for the exception (ex: \c "add an appender to")
         @param xsink for the exception
+        @param submit true for a submission of work to the object (see registeredCallerDecision())
     */
     DLLLOCAL QORE_INTERN_NOINLINE int checkRegisteredChange(int kind, const QoreValue* values, size_t count,
-            const char* what, ExceptionSink* xsink) const;
+            const char* what, ExceptionSink* xsink, bool submit = false) const;
 
     //! Returns the decision of the registered-object rule for the calling code, for a change of a registered object
     /** 0: code that no sandbox governs (allowed), 1: trusted (governed) code (the change is value-checked), -1:
         refused (restricted code, code under an isolation domain, a sandbox that cannot be resolved; fails closed), 2:
         a change made in an update scope for the object by the code that opened it (allowed, as for a shared object)
+
+        @param submit true for a submission of work to the object (ThreadPool::submit()): the shared-object rule then
+        allows it in an update scope of the object's own Program (inProgramUpdateScope()), as
+        checkSharedSubmitChange() does; the registration rule itself is unchanged (qore#8245)
     */
-    DLLLOCAL int registeredCallerDecision() const;
+    DLLLOCAL int registeredCallerDecision(bool submit = false) const;
 
     //! For a governed check of the object \a o (this object) as a value of a change of another registered object
     //! (\a parent): if its contents are still to be read (WG_REGISTERED_PENDING), reads them with a checked walk that
@@ -1201,6 +1227,44 @@ public:
         @param xsink for the exception
     */
     DLLLOCAL int checkSharedMethodChange(const char* what, ExceptionSink* xsink) const;
+
+    //! Returns 0 if the calling code can change the object in a method, or raises SHARED-OBJECT-ERROR and returns -1
+    /** For qore_check_shared_object_update(): decides as checkSharedMethodChange(), except that a change in an update
+        scope for the object by the code of the Program that opened it is allowed, as a member write there is
+        (inOwnUpdateScope())
+
+        @param what what is changed, phrased for an object (ex: \c "process an event of"), for the exception
+        @param xsink for the exception
+    */
+    DLLLOCAL int checkSharedUpdateChange(const char* what, ExceptionSink* xsink) const;
+
+    //! Returns true if the calling code runs in an update scope for the object, as the code of the Program that opened
+    //! it, and no code that a sandbox governs was entered since the scope opened
+    /** @param governed true: also no code of a trusted (governed) sandbox was entered since; false: only no code of a
+        restricting sandbox (as qore_thread_sandboxed_entered_since())
+    */
+    DLLLOCAL bool inOwnUpdateScope(bool governed) const;
+
+    //! Returns true if the calling code runs in an update scope opened by the object's Program (for any object), as
+    //! that Program's code, and no restricted code was entered since the scope opened, also code that has returned
+    /** For ThreadPool::submit() (qore#8245): a host object that an update scope changes, such as a logger appender
+        that a tenant's event is given to, may hand work to an object of its own Program that the same publication
+        froze, such as its thread pool.  Only the innermost scope is looked at.  Restricted code entered since the
+        scope opened ends it for good (qore_thread_restricted_entered_since()), as does restricted code that runs now
+        (qore_thread_sandboxed_entered_since()).  The rule holds per scope: the logger opens a scope of its own for
+        each phase of an event (filters, serialization, layout, event processing), and restricted code that ran and
+        returned in an earlier scope ends no later one, which it can affect only through the data that it returned.
+        Any object of the Program may be submitted to, not only one that the scope's object reaches.  A call that
+        records a sandboxed caller in the scope (a module load or a Program call of the scope's code, which see the
+        restricted caller below the scope) counts as an entry of restricted code, which fails closed
+    */
+    DLLLOCAL bool inProgramUpdateScope() const;
+
+    //! Returns 0 if the calling code can submit work to the object, or raises SHARED-OBJECT-ERROR and returns -1
+    /** As checkSharedMethodChange(), except that the call is allowed in an update scope of the object's own Program
+        (inProgramUpdateScope(); qore#8245)
+    */
+    DLLLOCAL int checkSharedSubmitChange(const char* what, ExceptionSink* xsink) const;
 
     //! Returns 0 if the calling code can change the object as its owner, or raises SHARED-OBJECT-ERROR and returns -1
     /** For SandboxManager::checkObjectOwnedByCaller(), which checks it before the owner rule (qore#6842): decides as
@@ -2176,6 +2240,9 @@ public:
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
     //! Consume the failed construction's reference, including the usual cycle check.
+    /** The object is deleted by doDeleteIntern() without its destructor, which would use members that the failed
+        construction did not make; a copy whose members could not be copied can have no member hash (qore#8772)
+    */
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
         // Another owner of self can perform the eventual deletion, including an explicit delete.
         construction_failed.store(true, std::memory_order_release);

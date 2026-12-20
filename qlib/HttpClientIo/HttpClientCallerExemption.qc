@@ -90,6 +90,16 @@ class HttpClientIoSocketAccess {
         return mgr.acquireConnectionAsyncFor(token, url, \conn_out, verify_tls);
     }
 
+    #! Returns the authenticator that the manager keeps for a request, for the code that makes the request
+    /** The public getRequestAuthenticator() gives code that a sandbox restricts and that does not own the manager a
+        copy: this module's code acts for the request that such code makes with the manager, whose challenges the
+        manager's own authenticator answers
+    */
+    static *HttpAuthenticator getRequestAuthenticator(HttpClientConnectionManager mgr, string url,
+            *hash<HttpClientCredentials> credentials) {
+        return mgr.getRequestAuthenticatorFor(token, url, credentials);
+    }
+
     #! Processes the proxy challenge of a connection error for the code of this module (qore#7830)
     /** The public processProxyConnectFailure() refuses code that a sandbox restricts and that does not own the manager:
         this module's code acts for the request that such code makes with the manager

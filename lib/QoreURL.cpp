@@ -40,7 +40,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // returns true if the text has a digit followed by a '/' or by the end of the text: the text after a ':' is then taken
@@ -333,33 +335,32 @@ public:
 
     // destructive
     DLLLOCAL QoreHashNode* getHash() {
-        QoreHashNode* h = new QoreHashNode(hashdeclUrlInfo, nullptr);
-        qore_hash_private* ph = qore_hash_private::get(*h);
+        // held until it is returned: memory that cannot be allocated for a member (std::bad_alloc) frees it with
+        // the members that it has (qore#8772)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclUrlInfo, nullptr), nullptr);
+        qore_hash_private* ph = qore_hash_private::get(**h);
+        // each value is taken from the URL before it is stored: the hash releases a value whose member cannot be
+        // created, which must not be left in the URL too, which releases its values when it is destroyed (qore#8772)
         if (protocol) {
-            ph->setKeyValueIntern("protocol", protocol);
-            protocol = nullptr;
+            ph->setKeyValueIntern("protocol", std::exchange(protocol, nullptr));
         }
         if (path) {
-            ph->setKeyValueIntern("path", path);
-            path = nullptr;
+            ph->setKeyValueIntern("path", std::exchange(path, nullptr));
         }
         if (username) {
-            ph->setKeyValueIntern("username", username);
-            username = nullptr;
+            ph->setKeyValueIntern("username", std::exchange(username, nullptr));
         }
         if (password) {
-            ph->setKeyValueIntern("password", password);
-            password = nullptr;
+            ph->setKeyValueIntern("password", std::exchange(password, nullptr));
         }
         if (host) {
-            ph->setKeyValueIntern("host", host);
-            host = nullptr;
+            ph->setKeyValueIntern("host", std::exchange(host, nullptr));
         }
         if (port) {
             ph->setKeyValueIntern("port", port);
         }
 
-        return h;
+        return h.release();
     }
 
 private:
@@ -423,6 +424,19 @@ private:
                 } else {
                     decode_xsink.clear();
                 }
+                return;
+            }
+            // percent-decoding a host can reintroduce a backslash or ASCII control character (ex: "%5C", "%0D%0A");
+            // apply the same non-file, non-socket host check after decoding while keeping decoded userinfo allowed
+            // (qore#9545)
+            if (host && !socket_host && !ip_literal_host
+                    && ((protocol && qore_ascii_strcasecmp(protocol->c_str(), "file"))
+                        || username || password || port_given)
+                    && q_url_has_invalid_authority_char(host->c_str(), host->size())) {
+                if (xsink) {
+                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+                }
+                invalidate();
                 return;
             }
         }
@@ -545,6 +559,18 @@ private:
         // note that sbuf here has already had the path removed so we can safely do a reverse search for the '@' sign
         size_t username_end = sbuf.rfind('@');
         if (username_end != std::string::npos) {
+            // a raw '\' or ASCII control character in user information causes authority differentials with WHATWG and
+            // other URL parsers (ex: "https://u:p\@good/" is parsed as host "u:p" and path "/@good/" by WHATWG, while
+            // RFC 3986 / Qore took "good" as the host); refuse it with a fixed message that gives no text of the URL
+            // (qore#9545)
+            if (q_url_has_invalid_authority_char(sbuf.data(), username_end)) {
+                if (xsink) {
+                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_userinfo_text);
+                }
+                reset();
+                zero();
+                return -1;
+            }
             // see if there's a password
             size_t pw_start = sbuf.find(':');
             if (pw_start < username_end && pw_start != std::string::npos) {
@@ -734,6 +760,18 @@ private:
             } else if (!has_port && !protocol && !username && !password && path) {
                 path->replace(0, 0, sbuf.c_str());
             } else {
+                // a raw '\' or ASCII control character in a non-file host causes authority differentials with WHATWG
+                // and other URL parsers (ex: "https://evil\good/" is parsed as host "evil" and path "/good/" by
+                // WHATWG); preserve file:// paths and bare scheme-less strings without userinfo or a port (ex:
+                // "\hostname") (qore#9545)
+                if (((protocol_lwr && *protocol_lwr != "file") || username || password || has_port)
+                        && q_url_has_invalid_authority_char(sbuf.data(), sbuf.size())) {
+                    if (xsink) {
+                        xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+                    }
+                    invalidate();
+                    return -1;
+                }
                 // set hostname
                 //printd(5, "QoreURL::parse_intern host: %s\n", sbuf.c_str());
                 host = new QoreStringNode(sbuf.c_str());
@@ -1040,6 +1078,23 @@ static bool q_url_legacy_userinfo(const std::string& url, size_t& at, size_t& pw
 const char q_url_ambiguous_authority_text[] = "has an ambiguous authority: it ends at a raw '#', '?' or '/' before an "
     "'@' that can end user information; a '#', '?' or '/' in a user name or a password must be given as \"%23\", "
     "\"%3F\" or \"%2F\", and an '@' in a path, a query or a fragment as \"%40\"";
+
+bool q_url_has_invalid_authority_char(const char* str, size_t len) {
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = static_cast<unsigned char>(str[i]);
+        if (c == '\\' || c < 0x20 || c == 0x7f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// fixed error text for raw '\' or control characters in authority components; gives no text of the URL (qore#9545)
+const char q_url_invalid_userinfo_text[] = "has an invalid character in user information: '\\' and control characters "
+    "must be percent-encoded (ex: \"%5C\")";
+
+const char q_url_invalid_host_text[] = "has an invalid character in the host: '\\' and control characters are not "
+    "allowed";
 
 bool q_url_authority_is_ambiguous(const std::string& url, size_t authority_end) {
     size_t at, pw_pos, pw_len;
@@ -1385,47 +1440,80 @@ QoreURL::QoreURL() : priv(new qore_url_private) {
 }
 
 QoreURL::QoreURL(const char* url) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString* url) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url);
+    holder.release();
 }
 
 QoreURL::QoreURL(const char* url, bool keep_brackets) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, keep_brackets ? QURL_KEEP_BRACKETS : 0);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString* url, bool keep_brackets) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, keep_brackets);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString* url, bool keep_brackets, ExceptionSink* xsink) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, keep_brackets ? QURL_KEEP_BRACKETS : 0);
+    holder.release();
 }
 
 QoreURL::QoreURL(const char* url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(const QoreString& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(const std::string& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(ExceptionSink* xsink, const char* url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(ExceptionSink* xsink, const QoreString& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, options);
+    holder.release();
 }
 
 QoreURL::QoreURL(ExceptionSink* xsink, const std::string& url, int options) : priv(new qore_url_private) {
+    // the destructor does not run when the constructor fails (qore#8772)
+    std::unique_ptr<qore_url_private> holder(priv);
     parse(xsink, url, options);
+    holder.release();
 }
 
 QoreURL::~QoreURL() {

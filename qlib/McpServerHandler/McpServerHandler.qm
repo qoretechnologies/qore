@@ -422,6 +422,10 @@ hash<auto> sub myTool(*hash<auto> args) {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - an error without an error code that the handler logs is no longer taken for one that it logged already, and a
+      \c REST-RESPONSE-ERROR description that @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()"
+      keeps with its argument is summarized once, with the size of the response
+      (<a href="https://github.com/qoretechnologies/qore/issues/9390">issue 9390</a>)
 
     @subsection McpServerHandler_1_2 McpServerHandler v1.2
     - fixed giving credentials to the client: the error code, description and argument of the exception of a failed

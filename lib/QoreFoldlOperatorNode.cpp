@@ -249,10 +249,10 @@ QoreValue QoreFoldlOperatorNode::doFold(bool fwd, bool& needs_deref, ExceptionSi
             return QoreValue();
 
         // create argument list for fold expression
-        QoreListNode* args = new QoreListNode(autoTypeInfo);
+        ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
         args->push(result.release(), xsink);
         args->push(iv.takeReferencedValue(), xsink);
-        ArgvContextHelper argv_helper(args, xsink);
+        ArgvContextHelper argv_helper(args.release(), xsink);
         if (elementScope(0)) {
             // the temporaries of an element are released at its end, before the next element (qore#6288)
             QoreStatementTempScope element_temps(xsink);

@@ -848,6 +848,28 @@ constexpr uint16_t QORE_AOT_BATCH_AOT5_VERSION = 56;
 //!        (qore#8172)
 //! The shared format version for the changes of the AOT6 batch (see v57 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT6_VERSION = 57;
+//! v58 (the AOT7 batch; the reader refuses v57 and older images, also those that a qcc executable embeds):
+//!      - bit 5 (0x0020, QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS) of the closure flags of a CLOSURE_CREATE record
+//!        (in an expression and in a closure expression slot): the closure reads the implicit arguments of its own
+//!        call ($1, $$), and the reader marks its variant (UserVariantBase::readsImplicitArgs()), which keeps it off
+//!        the fast, inlined, native and direct call paths as the closure parsed from source is (qore#5805,
+//!        qore#8613); the record's layout is unchanged, but the readers of the closure flags refuse the bits that
+//!        they do not know, so a v57 reader would refuse a closure with the bit; it refuses a v58 image by its
+//!        version first
+//!      - the header is 68 bytes: a second word of required features, feature_flags2 (QORE_AOT_FEAT2_*), follows
+//!        feature_flags at bytes 60-67, as all 64 bits of the first word are used; an image that requires a feature
+//!        of either word that the reader does not know is refused; the reader checks the magic and the version before
+//!        the size of the rest of the header, so a v57 image is refused by its version (qore#8615,
+//!        design/aot-feature-words.md)
+//!      - a u8 of timeout flags (QORE_AOT_TIMEOUT_DATE_FLAG, QORE_AOT_DATE_TIMEOUT_FLAG) follows the kind of a PLUS
+//!        and a MINUS expression (AOTExprKind) and is the metadata of an EN_PLUS and an EN_MINUS node
+//!        (AOTExprNodeKind): the parser found a timeout on one side of the operator and a date on the other, so the
+//!        operator adds or subtracts the timeout as milliseconds (issue #3157); the readers refuse the bits that they
+//!        do not know (qore#9000)
+//! The shared format version for the changes of the AOT7 batch (see v58 above).
+constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
+//! First format version whose header has the second word of required features (see v58 above, qore#8615)
+constexpr uint16_t QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 //! First format version with the civil fields of an ambient date literal (VT_AMBIENT_DATE, see v56 above, qore#8045)
 constexpr uint16_t QORE_AOT_AMBIENT_DATE_VERSION = QORE_AOT_BATCH_AOT5_VERSION;
 //! First format version whose user variant signatures record that the variant is deprecated (see v55 above,
@@ -872,6 +894,31 @@ constexpr uint16_t QORE_AOT_PIN_CALL_TARGET_VERSION = QORE_AOT_BATCH_AOT6_VERSIO
 //! First format version whose CLOSURE_CREATE records preserve the closure's synchronized gate, deprecated flag,
 //! and deprecation message (see v57 above, qore#8236)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAGS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! First format version whose CLOSURE_CREATE records mark the closures that read the implicit arguments of their own
+//! call (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS, see v58 above, qore#8613)
+constexpr uint16_t QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
+//! First format version whose PLUS and MINUS expressions and EN_PLUS and EN_MINUS nodes have the timeout flags of
+//! their operator (see v58 above, qore#9000)
+constexpr uint16_t QORE_AOT_TIMEOUT_FLAGS_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
+//! Timeout flag of a PLUS or MINUS expression or an EN_PLUS or EN_MINUS node: the left operand is a timeout and the
+//! right one a date (qore#9000)
+constexpr uint8_t QORE_AOT_TIMEOUT_DATE_FLAG = 0x01;
+//! Timeout flag of a PLUS or MINUS expression or an EN_PLUS or EN_MINUS node: the left operand is a date and the
+//! right one a timeout (qore#9000)
+constexpr uint8_t QORE_AOT_DATE_TIMEOUT_FLAG = 0x02;
+//! The timeout flags that a reader knows; it refuses an expression with another bit (qore#9000)
+constexpr uint8_t QORE_AOT_TIMEOUT_FLAGS_KNOWN = QORE_AOT_TIMEOUT_DATE_FLAG | QORE_AOT_DATE_TIMEOUT_FLAG;
+//! Returns the timeout flags of a plus or minus operator as an AOT image stores them (qore#9000)
+template <typename T>
+DLLLOCAL inline uint8_t qore_aot_timeout_flags(const T& op) {
+    return (op.hasTimeoutDateVariant() ? QORE_AOT_TIMEOUT_DATE_FLAG : 0)
+        | (op.hasDateTimeoutVariant() ? QORE_AOT_DATE_TIMEOUT_FLAG : 0);
+}
+//! Sets the timeout flags that an AOT image stores on a plus or minus operator that it rebuilds (qore#9000)
+template <typename T>
+DLLLOCAL inline void qore_aot_set_timeout_flags(T& op, uint8_t flags) {
+    op.setTimeoutVariants((flags & QORE_AOT_TIMEOUT_DATE_FLAG) != 0, (flags & QORE_AOT_DATE_TIMEOUT_FLAG) != 0);
+}
 //! First format version whose CLASSES records record that a class is deprecated (QORE_AOT_CLASS_DEPRECATED, see v57
 //! above, qore#8172)
 constexpr uint16_t QORE_AOT_DEPRECATED_CLASS_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
@@ -932,7 +979,11 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! that pin the code of a call to a member holding code (qore#8409), its CLOSURE_CREATE records preserve the
 //! closure's synchronized gate, deprecated flag, and deprecation message (qore#8236), and its CLASSES records mark its
 //! deprecated classes (QORE_AOT_CLASS_DEPRECATED, qore#8172)
-constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+//! Old compiled artifacts must be rebuilt (see v58 above): the reader refuses v57 and older images the same way; the
+//! CLOSURE_CREATE records of a v58 image mark the closures that read the implicit arguments of their own call
+//! (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS, qore#8613), and its header has the second word of required features
+//! (qore#8615)
+constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
 //! QoreParseObjectUseRecorder, qore#8987)
@@ -954,18 +1005,30 @@ constexpr uint8_t QORE_AOT_VARIANT_FLAG_PUBLIC = 0x02;
 //! Signature-flags bit of a user variant's signature (writeVariantSignature(), see v55 above): the variant is declared
 //! deprecated (QCF_DEPRECATED), and a call to it gives a DEPRECATED warning as with its source (qore#7899)
 constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
+//! Signature-flags bit of a user variant's signature (writeVariantSignature()): the variant reads the implicit
+//! arguments of its own call ($1, $$) outside any operator that sets them - its body, or for a constructor also its
+//! base class constructor arguments - which the parse of its source notes and which keeps it off the fast, inlined,
+//! native and direct call paths (UserVariantBase::readsImplicitArgs(), qore#5805); the reader marks the variant, so
+//! that the variant read takes the call paths of the variant parsed from source (qore#8601).  It came with format v58,
+//! the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it where the parse of the
+//! source sets the mark
+constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
-//! qore#8236)
+//! qore#8236; bit 5 added in v58, qore#8613)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS     = 0x0001; //!< variant->hasVarargs() (QCF_USES_EXTRA_ARGS)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED        = 0x0002; //!< variant->isSynchronized() (per-closure VRMutex gate)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_SIG_VARARGS         = 0x0004; //!< sig->hasVarargs() (literal `...` in signature)
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_DEPRECATED          = 0x0008; //!< variant->getFlags() & QCF_DEPRECATED
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG = 0x0010; //!< u32 string ref deprecation message follows
+//! the closure reads the implicit arguments of its own call ($1, $$): the reader marks its variant
+//! (UserVariantBase::readsImplicitArgs(), see v58 above, qore#8613)
+constexpr uint16_t QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS = 0x0020;
 constexpr uint16_t QORE_AOT_CLOSURE_FLAG_VALID_MASK = QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     | QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
     | QORE_AOT_CLOSURE_FLAG_SIG_VARARGS
     | QORE_AOT_CLOSURE_FLAG_DEPRECATED
-    | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG;
+    | QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
+    | QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS;
 static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS & (QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED
@@ -975,7 +1038,9 @@ static_assert(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS
     && QORE_AOT_CLOSURE_FLAG_DEPRECATED
     && (QORE_AOT_CLOSURE_FLAG_DEPRECATED & (QORE_AOT_CLOSURE_FLAG_DEPRECATED - 1)) == 0
     && QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG
-    && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0,
+    && (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG & (QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG - 1)) == 0
+    && QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS
+    && (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS & (QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS - 1)) == 0,
     "closure flag constants must each be a single non-zero bit");
 static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
     == static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_USES_EXTRA_ARGS)
@@ -983,6 +1048,7 @@ static_assert(static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_SIG_VARARGS)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_DEPRECATED)
         + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_HAS_DEPRECATION_MSG)
+        + static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS)
     && static_cast<uint32_t>(QORE_AOT_CLOSURE_FLAG_VALID_MASK) <= 0xFFFFu,
     "closure flag constants must be pairwise distinct and fit in uint16_t");
 //! First format version with source locations of calls, members and default arguments (see v26 above).
@@ -1127,7 +1193,7 @@ static_assert(QORE_AOT_TEMP_SCOPES_VERSION == QORE_AOT_BATCH_AN_VERSION,
 constexpr uint16_t QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION = 51;
 static_assert(QORE_AOT_LOCAL_UNWIND_LOCATIONS_VERSION == QORE_AOT_BATCH_AO_VERSION,
     "the format changes of batch AO share one format version (v51)");
-constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT6_VERSION;
+constexpr uint16_t QORE_AOT_BINARY_VERSION = QORE_AOT_BATCH_AOT7_VERSION;
 static_assert(QORE_AOT_EXIT_RESTORE_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION
     && QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION == QORE_AOT_BATCH_AOT_IDENTITY2_VERSION,
     "the format changes of the second AOT-identity batch share one format version (v53)");
@@ -1144,10 +1210,14 @@ static_assert(QORE_AOT_AMBIENT_DATE_VERSION == QORE_AOT_BATCH_AOT5_VERSION
 static_assert(QORE_AOT_IMPLICIT_LOOP_CONTEXT_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_PIN_CALL_TARGET_VERSION == QORE_AOT_BATCH_AOT6_VERSION
     && QORE_AOT_CLOSURE_FLAGS_VERSION == QORE_AOT_BATCH_AOT6_VERSION
-    && QORE_AOT_DEPRECATED_CLASS_VERSION == QORE_AOT_BATCH_AOT6_VERSION
-    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT6_VERSION
-    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT6_VERSION,
-    "the format changes of the AOT6 batch share one format version (v57), which the reader requires");
+    && QORE_AOT_DEPRECATED_CLASS_VERSION == QORE_AOT_BATCH_AOT6_VERSION,
+    "the format changes of the AOT6 batch share one format version (v57)");
+static_assert(QORE_AOT_CLOSURE_IMPLICIT_ARGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
+    && QORE_AOT_TIMEOUT_FLAGS_VERSION == QORE_AOT_BATCH_AOT7_VERSION
+    && QORE_AOT_FEATURE_WORD2_VERSION == QORE_AOT_BATCH_AOT7_VERSION
+    && QORE_AOT_BINARY_MIN_VERSION == QORE_AOT_BATCH_AOT7_VERSION
+    && QORE_AOT_BINARY_VERSION == QORE_AOT_BATCH_AOT7_VERSION,
+    "the format changes of the AOT7 batch share one format version (v58), which the reader requires");
 
 //! The tag of the runtime location of a serialized IR instruction (QORE_AOT_STATEMENT_LOCATIONS_VERSION)
 enum class QoreAOTStmtLocTag : uint8_t {
@@ -1205,8 +1275,10 @@ constexpr const char* QORE_AOT_DEFERRED_CREATE_OBJECT_SLOT = "deferred-create-ob
 //! qore_aot_resolve_deferred_source_function_entry(), every other with qore_aot_resolve_function_entry_for_slot()
 constexpr const char* QORE_AOT_DEFERRED_SOURCE_CALL_SLOT = "deferred-source-call";
 
-//! On-disk header size (60 bytes)
-constexpr uint32_t QORE_AOT_HEADER_SIZE = 60;
+//! On-disk header size (68 bytes; 60 before QORE_AOT_FEATURE_WORD2_VERSION)
+constexpr uint32_t QORE_AOT_HEADER_SIZE = 68;
+//! The size of the start of the header that has the magic and the version, which the reader checks first
+constexpr uint32_t QORE_AOT_HEADER_VERSION_PREFIX_SIZE = 6;
 
 //! Binary header flags
 constexpr uint16_t QORE_AOT_FLAG_HAS_TOPLEVEL = 0x0001;
@@ -1317,6 +1389,14 @@ constexpr uint64_t QORE_AOT_FEAT_DOT_EVAL_PSEUDO_FLAGS = 1ULL << 62; //!< DotEva
 constexpr uint64_t QORE_AOT_FEAT_NATIVE_CLOSURE_BODY = 1ULL << 63; //!< Closure records carry an optional native AOT body key
 //! Mask of all currently supported features
 constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES   = 0xFFFFFFFFFFFFFFFFULL;
+
+//! Required features of the second feature word (QoreAOTBinaryHeader::feature_flags2, qore#8615)
+/** All 64 bits of the first word are used; a new feature that a reader must know to read an image takes the next
+    free bit here (see design/aot-feature-words.md for which changes use a feature bit and which a per-record flag).
+    No bit is assigned yet.
+*/
+//! Mask of all currently supported features of the second word
+constexpr uint64_t QORE_AOT_SUPPORTED_FEATURES2  = 0;
 
 //! Section type IDs
 enum class QoreAOTSectionType : uint16_t {
@@ -1771,7 +1851,7 @@ struct QoreAOTSectionHeader {
     uint32_t size;      //!< stored size on disk; exposed as decompressed size by the reader
 };
 
-//! Binary file header (60 bytes total, no version dispatch needed)
+//! Binary file header (68 bytes total, no version dispatch needed)
 struct QoreAOTBinaryHeader {
     uint32_t magic;              //!< QORE_AOT_BINARY_MAGIC
     uint16_t version;            //!< QORE_AOT_BINARY_VERSION
@@ -1789,7 +1869,20 @@ struct QoreAOTBinaryHeader {
     int64_t parse_options_hi;    //!< high 64 bits of parse options (64-127)
     uint64_t source_hash;        //!< xxHash64 of source file bytes (0 = not set)
     uint64_t feature_flags;      //!< QORE_AOT_FEAT_* bitset of required IR features
+    uint64_t feature_flags2;     //!< QORE_AOT_FEAT2_* bitset of required features (QORE_AOT_FEATURE_WORD2_VERSION)
 };
+
+//! Checks that the required features of an AOT image are known (qore#8615)
+/** @param header the header of the image
+    @param label the label of the image for the error, or nullptr
+    @param error the reason for the refusal
+    @param supported the known features of the first word
+    @param supported2 the known features of the second word
+
+    @return true if the image requires no feature of either word outside \a supported and \a supported2
+*/
+bool qore_aot_check_features(const QoreAOTBinaryHeader& header, const char* label, std::string& error,
+        uint64_t supported = QORE_AOT_SUPPORTED_FEATURES, uint64_t supported2 = QORE_AOT_SUPPORTED_FEATURES2);
 
 //! String pool with deduplication for efficient string storage
 class QoreAOTStringPool {
@@ -1903,6 +1996,10 @@ public:
     //! Header feature flags used by payload-level compatibility choices while
     //! section writers serialize values.
     uint64_t feature_flags = 0;
+
+    //! The second word of required features (QORE_AOT_FEAT2_*): a serializer that writes a record in a form that
+    //! needs one sets its bit here; finalize() writes them with those of the header it is given (qore#8615)
+    uint64_t feature_flags2 = 0;
 
     //! The function with the most slot map and debug IR metadata written by serializeSlotMaps() and the size of
     //! that metadata, to name it when the metadata exceeds QORE_AOT_MAX_DECOMPRESSED_METADATA_SIZE (qore#6127)
@@ -3395,12 +3492,12 @@ enum class AOTExprKind : uint8_t {
     SELF_METHOD_REF    = 39,  //!< Self method reference (\self.method): ref1=method_name
     OBJ_METHOD_REF_EXPR = 40, //!< Object method reference (\obj.method): ref1=method_name + inline child expr
     CONST_VALUE        = 41,  //!< Serialized QoreValue constant: QoreAOTValueTag payload
-    PLUS               = 42,  //!< Plus operator: left(AOTExprKind) + right(AOTExprKind)
+    PLUS               = 42,  //!< Plus operator: u8 timeout flags + left(AOTExprKind) + right(AOTExprKind)
     SQUARE_BRACKET     = 43,  //!< Square-bracket operator: left(AOTExprKind) + right(AOTExprKind)
     PARSE_HASH         = 44,  //!< Parse hash: count(u8) + [key(AOTExprKind) + value(AOTExprKind)] * N
     EXISTS             = 45,  //!< Exists operator: operand(AOTExprKind)
     IMPLICIT_ARG       = 46,  //!< Implicit argument reference: offset(i64), -1 for argv
-    MINUS              = 47,  //!< Minus operator: left(AOTExprKind) + right(AOTExprKind)
+    MINUS              = 47,  //!< Minus operator: u8 timeout flags + left(AOTExprKind) + right(AOTExprKind)
     KEYS               = 48,  //!< Keys operator: operand(AOTExprKind)
     MULTIPLY           = 49,  //!< Multiplication operator: left(AOTExprKind) + right(AOTExprKind)
     DIVIDE             = 50,  //!< Division operator: left(AOTExprKind) + right(AOTExprKind)
@@ -3570,8 +3667,8 @@ enum class AOTExprNodeKind : uint8_t {
     EN_PUSH          = 60,  //!< no metadata
     EN_UNSHIFT       = 61,  //!< no metadata
     EN_LIST_ASSIGN   = 62,  //!< no metadata
-    EN_PLUS          = 63,  //!< no metadata
-    EN_MINUS         = 64,  //!< no metadata
+    EN_PLUS          = 63,  //!< u8 timeout flags (QORE_AOT_TIMEOUT_DATE_FLAG etc.)
+    EN_MINUS         = 64,  //!< u8 timeout flags (QORE_AOT_TIMEOUT_DATE_FLAG etc.)
     EN_MULTIPLY      = 65,  //!< no metadata
     EN_DIVIDE        = 66,  //!< no metadata
     EN_MODULO        = 67,  //!< no metadata

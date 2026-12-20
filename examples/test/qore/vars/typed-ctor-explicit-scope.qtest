@@ -314,13 +314,17 @@ class TypedCtorExplicitScopeTest inherits QUnit::Test {
             assertErrorChainHas(rel, "PARSE-EXCEPTION", c.desc, c.label);
         }
 
-        # Discarded @debug { my (thread_local Foo x(1), int y); } parses cleanly in both modes without abort
-        foreach bool enable_debug in ((False, True)) {
-            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (enable_debug ? PO_ENABLE_DEBUG : 0));
-            p.parse(ClassDef + "int sub f() { @debug { my (thread_local Foo x(1), int y); y = 1; } return 7; }\n",
-                "debug-my-tl");
-            assertEq(7, p.callFunction("f"), sprintf("@debug my (thread_local Foo) clean in %s mode",
-                enable_debug ? "debug" : "release"));
+        # a thread_local declaration in a @debug list is a parse error in both modes, with the same error chain
+        # (qore#9359)
+        {
+            string label = "@debug { my (thread_local Foo x(1), int y); }";
+            string src = ClassDef + "int sub f() { @debug { my (thread_local Foo x(1), int y); y = 1; } return 7; }\n";
+            list<hash<auto>> rel = expectParseErrors(src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                label + " (release)");
+            list<hash<auto>> dbg = expectParseErrors(src, PO_NEW_STYLE | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
+                label + " (debug)");
+            assertEq(dbg, rel, label + ": identical error chain in debug and release modes");
+            assertErrorChainHas(rel, "PARSE-EXCEPTION", "cannot be declared in a @debug or @assert statement", label);
         }
     }
 

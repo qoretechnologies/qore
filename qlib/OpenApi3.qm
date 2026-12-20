@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -377,6 +377,12 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_3 OpenApi3 v1.3
+    - the type caches of a schema are keyed by the engine's identity of a schema object or type
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by a \c uniqueHash() method that a
+      subclass can declare, so that one object cannot take the cached type of another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @section openapi3_1_2 OpenApi3 v1.2
     - Generated OpenAPI specifications can describe each media type and body schema of an error response
@@ -958,41 +964,61 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
     #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
     private:internal static addExtRefs(auto v, reference<hash<string, bool>> refs) {
-        switch (v.typeCode()) {
-            case NT_HASH: {
-                auto node = v;
-                # An ordinary hash with no reference or discriminator only has children to visit. Walk them in
-                # document order without allocating a pair for every field. Strings cannot contain references.
-                if (node instanceof hash && !exists node."$ref" && !exists node.discriminator
-                        && !exists node.pairIterator) {
-                    foreach string key in (keys node) {
-                        if (!(node{key} instanceof string)) {
-                            OpenApi3Schema::addExtRefs(node{key}, \refs);
+        # Walk ordinary containers on a work list. Push in reverse so a nested reference is still
+        # recorded before its following siblings. A custom iterator must resume only after its child.
+        list<auto> pending();
+        push pending, v;
+        while (pending) {
+            auto node = pop pending;
+            switch (node.typeCode()) {
+                case NT_HASH: {
+                    # A lone string reference has no children or iterator override.
+                    if (node instanceof hash && elements node == 1 && node."$ref" instanceof string) {
+                        if (node."$ref" !~ /^#/) {
+                            refs{node."$ref"} = True;
+                        }
+                        break;
+                    }
+                    if (node instanceof hash && !exists node."$ref" && !exists node.discriminator
+                            && !exists node.pairIterator) {
+                        foreach string key in (reverse(keys node)) {
+                            auto child = node{key};
+                            if (child instanceof hash || child instanceof list || child instanceof object) {
+                                push pending, child;
+                            }
+                        }
+                        break;
+                    }
+                    foreach hash<auto> i in (node.pairIterator()) {
+                        if (i.key == "$ref") {
+                            if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
+                                refs{i.value} = True;
+                            }
+                        } else {
+                            # a mapping value that is a reference (a bare name is a schema of the document); the key may
+                            # also be the name of a property
+                            if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
+                                && i.value.mapping.typeCode() == NT_HASH) {
+                                map refs{$1} = True, i.value.mapping.iterator(),
+                                    $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
+                            }
+                            OpenApi3Schema::addExtRefs(i.value, \refs);
                         }
                     }
                     break;
                 }
-                foreach hash<auto> i in (node.pairIterator()) {
-                    if (i.key == "$ref") {
-                        if (i.value.typeCode() == NT_STRING && i.value !~ /^#/) {
-                            refs{i.value} = True;
+                case NT_LIST:
+                    if (node instanceof list) {
+                        foreach auto child in (reverse(node)) {
+                            if (child instanceof hash || child instanceof list || child instanceof object) {
+                                push pending, child;
+                            }
                         }
                     } else {
-                        # a mapping value that is a reference (a bare name is a schema of the document); the key may
-                        # also be the name of a property
-                        if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
-                            && i.value.mapping.typeCode() == NT_HASH) {
-                            map refs{$1} = True, i.value.mapping.iterator(),
-                                $1.typeCode() == NT_STRING && $1 =~ /[\/#:]/ && $1 !~ /^#/;
-                        }
-                        OpenApi3Schema::addExtRefs(i.value, \refs);
+                        map OpenApi3Schema::addExtRefs($1, \refs), node;
                     }
-                }
-                break;
+                    break;
             }
-            case NT_LIST:
-                map OpenApi3Schema::addExtRefs($1, \refs), v;
-                break;
         }
     }
 
@@ -2205,7 +2231,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     private AbstractDataProviderType getTenantType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required, *bool strict) {
         string key = getTenantCacheKey(sprintf("type-%s-%s-%s-%s-%s%s", required ? "Y" : "N", path, typestr,
-            format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x", strict ? "-strict" : ""));
+            format ?? "x", arrayItems ? get_object_unique_hash(arrayItems) : "x", strict ? "-strict" : ""));
         if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
             return rv;
         }
@@ -2228,7 +2254,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
                 return rv;
             }
         } else {
-            id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", arrayItems.uniqueHash(),
+            id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", get_object_unique_hash(arrayItems),
                 strict ? "-strict" : "");
         }
         # the per-Program cache can be the one of trusted code that called the code of a tenant, which reads it too:
@@ -2281,8 +2307,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     #! Checks the type cache
     private *AbstractDataProviderType checkType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required = True, reference<string> id, *bool strict) {
-        id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x",
-            strict ? "-strict" : "");
+        id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x",
+            arrayItems ? get_object_unique_hash(arrayItems) : "x", strict ? "-strict" : "");
         # a variant that is not cached is built from its specification and never derived from the other one: a
         # derived type is not the type the specification gives, so a type would depend on which variant was built
         # first
@@ -5344,7 +5370,7 @@ public class OpenApi3HashDataType inherits HashDataType {
 
     private static AbstractDataProviderType copyResponse(AbstractDataProviderType type,
             Priv::OpenApi3ResponseCopyContext copy_ctx) {
-        string id = type.uniqueHash();
+        string id = get_object_unique_hash(type);
         if (copy_ctx.copies{id}) { return copy_ctx.copies{id}; }
         AbstractDataProviderType result = type;
         if (type instanceof QoreUnionDataType) {
@@ -7541,7 +7567,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
     #! Retains declared examples through composition wrappers without constructing recursive field types
     private addDeclaredExampleCandidates(reference<hash<string, bool>> seen, reference<list<auto>> candidates) {
-        string key = self.uniqueHash();
+        string key = get_object_unique_hash(self);
         if (seen{key}) {
             return;
         }

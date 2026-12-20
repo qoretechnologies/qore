@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.11
+%requires(reexport) HttpServerUtil >= 1.13
 %requires FileLocationHandler
 %requires Logger >= 1.3
 %requires AsyncSocketIo
@@ -340,6 +340,15 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref Qore::Socket::getRemoteCertificate() "getRemoteCertificate()": the request context gives them, in
     \c cx."peer-info" and \c cx."client-cert" (see @ref httpserverutil_request_context).
 
+    The response that the handler of an HTTP/2 or HTTP/3 request started through the socket of its request (its header,
+    and the data that it sent) is the response of the request's stream, as that of an HTTP/1.x request is: the
+    response that the handler returns is not sent on the stream (a second response on it is a malformed message), and
+    the server ends the stream when the handler returns if the handler did not end it, so that the client does not wait
+    for a stream that is never ended (a handler whose response goes on after it returns, such as an event stream or an
+    interactive streaming handler, returns \c streaming set to @ref True "True" and ends the stream itself).  The error response of a request whose handler returned
+    \c reply_sent without having sent a response has the same body, \c "the handler sent no response", for HTTP/1.x,
+    HTTP/2 and HTTP/3 (the log names the handler).
+
     @section httpserver_listener_addresses The Addresses of a Listener
 
     The addresses of the Internet listeners that @ref HttpServer::addListeners() "addListeners()" adds for a bind
@@ -537,6 +546,35 @@ log("started listener on %s", lh.desc);
     - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
       are logged masked, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the HTTP/2 and HTTP/3 500 error response sent when a handler returns \c reply_sent without sending a response
+      now passes through the response filter set with setResponseFilter(), matching HTTP/1.x
+      (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
+    - a logger that the server sets on the process-wide async I/O controller is published (frozen) there (see
+      @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and a logger that cannot be
+      published is used only by the server, and the server cannot be created (\c SANDBOX-REGISTRATION-BUSY) while
+      another thread holds the lock of an object that the logger reaches; restricted code cannot process an event of
+      the server's callback appender itself (\c SHARED-OBJECT-ERROR, or \c SANDBOX-REGISTRATION-ERROR for code of an
+      isolation domain)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+    - the response that the handler of an HTTP/2 or HTTP/3 request started through the socket of its request is the
+      response of the stream: the response that the handler returns is not sent, and the server ends the stream when
+      the handler returns if the handler did not end it, instead of leaving the client to wait for its request
+      timeout; the error response of a handler that returns \c reply_sent without sending a response has the same
+      body for HTTP/1.x, HTTP/2 and HTTP/3 (see @ref httpserver_handler_socket;
+      <a href="https://github.com/qoretechnologies/qore/issues/9540">issue 9540</a>)
+    - the methods that the listeners of a server call (listenerStopped(), stopListenerAccepting(),
+      removeAsyncListener(), startControllerStop(), endDeletedListenerStop(), returnConnectionToAsyncIo() and
+      closeConnectionAfterResponse()) act only for a listener that the server created, by the identity of the object,
+      so that an @ref HttpServer::HttpListener "HttpListener" that other code makes with the ID of a listener of the
+      server cannot end or hold the stop of that listener, release the server's count of it or take over a
+      connection; the server's tables of listeners and connections use @ref Qore::get_object_unique_hash()
+      "get_object_unique_hash()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    - shutdown() and close() of the handler socket of an HTTP/2 or HTTP/3 request do not end the stream again, and do
+      not reset or cancel it when that fails, after its response was ended (by the handler through any view of its
+      socket, or by the server) (<a href="https://github.com/qoretechnologies/qore/issues/9561">issue 9561</a>)
+    - the server takes a digest of the credentials of a request when it receives it, before any code of the handler runs
+      for it, for @ref HttpServer::isServerAuthentication() "isServerAuthentication()" (requires HttpServerUtil 1.13)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -1302,7 +1340,18 @@ public hashdecl HttpServerOptionInfo {
         @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); when the server stops, the
         controller gets back the logger it had before, unless its logger has been replaced since.  The controller has
         one logger for the whole process: with more than one server running, it logs through the logger of the server
-        created last of those created with a logger.
+        created last of those created with a logger.  A logger that cannot be published (one that reaches an
+        object that sandboxed code, or code with restricting parse options, created) is used only by the server, not
+        set on the controller (see
+        @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger()).  Set on the controller, the logger and
+        the appenders, layouts and filters that it reaches are frozen for code that is restricted or acts for
+        restricted code (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"); the server
+        cannot be created
+        (\c SANDBOX-REGISTRATION-BUSY) if another thread holds the lock of an object that the logger reaches then, as
+        a logger written in %Qore that logs with its own lock held can: create the server before other code uses the
+        logger.  The logger that the server restores when it stops is published then if only code that a sandbox
+        governs set it before (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and
+        the stop can then fail as busy in the same way.
 
         Without a logger, the server logs through a logger that has no appender, which discards its messages, and the
         controller's logger is left as it is, so that the controller's messages, such as the exception of a callback,
@@ -2065,6 +2114,19 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! The IDs of the listeners whose stop has started (stopListenerAccepting()) and has not ended
         #! (listenerStopped()): listener ID -> True; protected by lm (qore#7692)
         hash<string, bool> draining_lids = {};
+
+        #! The listeners that this server created and whose stop has not ended: listener ID -> the engine's identity of
+        #! the listener (get_object_unique_hash()); written under lm (qore#9539)
+        /** The methods that only the listeners call (listenerStopped(), stopListenerAccepting(), removeAsyncListener(),
+            startControllerStop(), endDeletedListenerStop(), returnConnectionToAsyncIo(),
+            closeConnectionAfterResponse()) are public, as the listeners are objects of another class: they act only
+            for a listener of this table, so that another object, also an HttpListener made with the ID of a listener
+            of this server, changes nothing (see isOwnListener())
+        */
+        hash<string, string> own_listeners = {};
+
+        #! The reverse of #own_listeners: the engine's identity of a listener -> its ID; written under lm (qore#9539)
+        hash<string, string> own_listener_ids = {};
 
         #! True while #draining_lids has an entry; read on each reply before the listener is asked whether it drains
         bool listeners_draining = False;
@@ -3118,7 +3180,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # pinned for the scope: see @ref httpserver_lock_pin
         WaitGroup c_pin = c;
         c_pin.add();
-        on_error c_pin.done();
+        # the listener is the server's from here on; its count is released once: by its stop (listenerStopped()), or
+        # here if its setup fails before it stopped (qore#9539)
+        registerOwnListener(lid, http_listener);
+        on_error {
+            if (unregisterOwnListener(lid)) {
+                c_pin.done();
+            }
+        }
         http_listener.setServerStopWaitGroup(c_pin);
 
         # the fast routes of the server, if any, are answered for the HTTP/3 requests of the listener's sessions; the
@@ -3509,6 +3578,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         removeListener() gracefully.
     */
     removeAsyncListener(HttpListener l) {
+        # only a listener of this server (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
         if (asyncIo) {
             try {
                 asyncIo.removeListener(l);
@@ -3527,6 +3600,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (qore#7690)
     */
     stopListenerAccepting(HttpListener l) {
+        # only a listener of this server (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
         string lid = string(l.getID());
         *HttpListener quic_l;
         {
@@ -3590,7 +3667,53 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     # only called from the listeners - do not call externally
     listenerStopped(HttpListener l) {
-        listenerStoppedIntern(string(l.getID()), l.uniqueHash(), l.getAddress(), l.getName());
+        # only a listener of this server, once (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
+        listenerStoppedIntern(string(l.getID()), get_object_unique_hash(l), l.getAddress(), l.getName());
+    }
+
+    #! Registers a listener that this server created, once its count in the server's wait group was added (qore#9539)
+    private:internal registerOwnListener(softstring lid, HttpListener l) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+        string oid = get_object_unique_hash(l);
+        own_listeners{lid} = oid;
+        own_listener_ids{oid} = lid;
+    }
+
+    #! Removes a listener of this server from #own_listeners (qore#9539)
+    /** @return @ref True if it was there: the caller releases its count in the server's wait group then, as its stop
+        did not
+    */
+    private:internal bool unregisterOwnListener(softstring lid) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+        return removeOwnListenerUnlocked(lid);
+    }
+
+    #! Removes a listener of this server from #own_listeners and #own_listener_ids; lm must be held (qore#9539)
+    /** @return @ref True if it was there
+    */
+    private:internal bool removeOwnListenerUnlocked(string lid) {
+        *string oid = remove own_listeners{lid};
+        if (!oid) {
+            return False;
+        }
+        remove own_listener_ids{oid};
+        return True;
+    }
+
+    #! Returns @ref True if the given object is a listener that this server created and whose stop has not ended
+    /** By the engine's identity of the object, which no method of the object can change: an object that gives the ID
+        of a listener of this server is not that listener (qore#9539)
+    */
+    private:internal bool isOwnListener(HttpListener l) {
+        # one read of the member, which is atomic: the call is made for each keep-alive response, and does not take lm
+        return own_listener_ids.hasKey(get_object_unique_hash(l));
     }
 
     #! @cond nodoc
@@ -3623,7 +3746,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # pinned for the scope: see @ref httpserver_lock_pin
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
-            if (!listeners.hasKey(lid)) {
+            # only the listener of this server with the given ID, by its identity (qore#9539)
+            if (!listeners.hasKey(lid) || own_listeners{lid} != lhash) {
                 return False;
             }
             if (quic_listener_map.hasKey(lid)) {
@@ -3690,6 +3814,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @param reason why the controller stopped the listener's accepts, for the log
     */
     startControllerStop(HttpListener l, string reason) {
+        # only a listener of this server (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
         {
             # pinned for the scope: see @ref httpserver_lock_pin
             Mutex stop_m_pin = stop_m;
@@ -3767,7 +3895,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
             # a listener that has been stopped and removed already, or that is not this server's
-            if (!listeners{lid} || listeners{lid}.uniqueHash() != l.uniqueHash()) {
+            if (!listeners{lid} || listeners{lid} !== l) {
                 return;
             }
             controller_stopped{lid} = True;
@@ -3814,13 +3942,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     private:internal listenerStoppedIntern(string lid, string lhash, auto address, string name) {
         # pinned for the on_exit: see @ref httpserver_lock_pin
         WaitGroup c_pin = c;
+        # set below if this call ends the stop of a listener of this server: only then is its count released, once
+        # (qore#9539)
+        bool own;
         # decrement listener count (guard against double-call from async cleanup + stop)
         on_exit {
-            try {
-                c_pin.done();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "WAITGROUP-ERROR") {
-                    rethrow;
+            if (own) {
+                try {
+                    c_pin.done();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "WAITGROUP-ERROR") {
+                        rethrow;
+                    }
                 }
             }
         }
@@ -3832,6 +3965,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         on_exit {
             lm_pin.exit();
         }
+        # the stop of a listener is ended once, and only for a listener of this server (by the identity of the object
+        # that the callers checked): a second call, or one for another object, changes nothing (qore#9539)
+        if (!removeOwnListenerUnlocked(lid)) {
+            return;
+        }
+        own = True;
         # the reservation of the stop (see reserveListenerStopUnlocked()) ends, and the calls that wait for the stop
         # return, also when an exception is raised below; the listener no longer drains (qore#7692)
         on_exit {
@@ -5745,8 +5884,11 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         set and whose later send was refused is reset instead (\c RST_STREAM, or \c RESET_STREAM and
         \c STOP_SENDING for HTTP/3), whatever the handler returns or raises: another response cannot be sent on the
         stream, and the client gets an error instead of a stream that is never ended; the same applies to the stream
-        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.  Such a
-        handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
+        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started and before
+        it was ended (a complete response, whose end of the stream the handler queued, is sent).
+        After a refused send on a started stream, the request's \c send_stream_data callback raises
+        \c HTTP-STREAM-RESET instead of sending data or ending the stream ahead of the reset.
+        Such a handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
         @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "AbstractStreamRequest::wantsInteractiveStreaming()")
         while a filter is set.
 
@@ -6254,6 +6396,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @since HttpServer 1.5
     */
     returnConnectionToAsyncIo(Socket sock, hash<auto> cx, HttpListener listener) {
+        # the connections of the server are kept only for its own listeners, by their identity: a connection given with
+        # another object, also an HttpListener made with the ID of a listener of this server, is closed (qore#9539)
+        if (!isOwnListener(listener)) {
+            sock.close();
+            return;
+        }
         if (asyncIo && asyncTarget) {
             asyncIo.addIdleConnection(sock, listener, getAsyncConnectionContext(cx), asyncTarget, ttl);
         }
@@ -6285,7 +6433,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @since HttpServer 1.7
     */
     closeConnectionAfterResponse(Socket sock, hash<auto> cx, HttpListener listener) {
-        if (asyncIo && asyncTarget) {
+        # the connection is closed with the server's controller only for its own listeners, by their identity
+        # (qore#9539)
+        if (asyncIo && asyncTarget && isOwnListener(listener)) {
             asyncIo.closeConnection(sock, listener, getAsyncConnectionContext(cx), asyncTarget);
         } else {
             sock.close();
@@ -6467,21 +6617,35 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         of a server still running, or the one it had before the servers set theirs.
 
         A server that code that is restricted or acts for restricted code creates does not set its logger there, nor
-        a server that code that a sandbox governs creates with a logger that records the provenance of a sandbox: the
-        controller's logger is process-wide (see @ref sandbox_process_wide_registries), and the server logs its own
-        messages through its own logger anyway (qore#7745).
+        a server that code that a sandbox governs creates with a logger that records the provenance of a sandbox
+        (qore#7745), nor a server with a logger that cannot be published as the controller's logger (one that
+        reaches an object that sandboxed code, or code with restricting parse options, created, qore#8245): the
+        controller's logger is process-wide (see
+        @ref sandbox_process_wide_registries), and the server logs its own messages through its own logger anyway.
+        The reason is logged through the server's logger at debug level (see
+        @ref AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger()).
     */
     private:internal setControllerLogger() {
-        if (!SandboxManager::isProcessWideRegistrationAllowedFor(logger)) {
-            return;
+        *string reason;
+        {
+            AutoLock al(controller_logger_lck);
+            *LoggerInterfaceBase prev = Qore::AsyncIoController::getLogger();
+            # the decision of AsyncSocketIoController's constructors: a logger that the caller may not register
+            # (qore#7745) or that cannot be published (qore#8245) is not set, and is used only by the server.  The
+            # logger is set (and so published, which can fail as busy) before the entry is recorded, so that a server
+            # whose logger was not set leaves no entry that a later restore would act on
+            reason = AsyncSocketIo::AsyncSocketIoController::trySetControllerLogger(logger);
+            if (!reason) {
+                controller_loggers += <Priv::ControllerLoggerInfo>{
+                    "owner": get_object_unique_hash(self),
+                    "logger": logger,
+                    "prev": prev,
+                };
+            }
         }
-        AutoLock al(controller_logger_lck);
-        controller_loggers += <Priv::ControllerLoggerInfo>{
-            "owner": get_object_unique_hash(self),
-            "logger": logger,
-            "prev": Qore::AsyncIoController::getLogger(),
-        };
-        Qore::AsyncIoController::setLogger(logger);
+        if (reason) {
+            logger.debug("the server's logger is not set on the global async I/O controller: %s", reason);
+        }
     }
 
     #! Gives the global async I/O controller back the logger that this server replaced; see setControllerLogger()
@@ -6505,20 +6669,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 return;
             }
             info = controller_loggers[i];
-            if (i < (controller_loggers.size() - 1)) {
+            bool last = i == (controller_loggers.size() - 1);
+            if (!last && controller_loggers[i + 1].prev == info.logger) {
                 # a later server replaced this server's logger: that server restores the logger this server
                 # replaced
-                if (controller_loggers[i + 1].prev == info.logger) {
-                    controller_loggers[i + 1].prev = info.prev;
-                }
-            } else if (Qore::AsyncIoController::getLogger() == info.logger
+                controller_loggers[i + 1].prev = info.prev;
+            }
+            # the entry is removed before the logger is restored, so that a restore that raises an exception leaves
+            # no entry behind
+            splice controller_loggers, i, 1;
+            if (last && Qore::AsyncIoController::getLogger() == info.logger
                 && SandboxManager::isProcessWideRegistrationAllowedFor(info.prev)) {
                 # this server's logger is replaced only if nothing else has replaced it on the controller since; a
                 # stop by code that may not register the previous logger (qore#7745) cannot change the process-wide
                 # logger, so the controller keeps it until another server sets or restores its own
                 Qore::AsyncIoController::setLogger(info.prev);
             }
-            splice controller_loggers, i, 1;
         }
     }
 
@@ -6827,6 +6993,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             listeners{id} = l;
             smap{sock} = id;
             nmap{info.name} = id;
+            # the listener is the server's from here on; its count is released once: by its stop (listenerStopped()),
+            # or by removeFailedListener() (qore#9539)
+            registerOwnListener(id, l);
 
             # rename listener if a wildcard service was provided
             string effective_sock = sock;
@@ -7054,7 +7223,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             logErrorIntern("could not stop listener %d after its setup failed: %s: %s: %s", id, get_ex_pos(ex), ex.err,
                 log_get_masked_exception_desc(ex));
         }
-        if (!l.isStopped()) {
+        # the count is released here only if the stop did not release it (qore#9539)
+        if (unregisterOwnListener(id)) {
             try {
                 c.done();
             } catch (hash<ExceptionInfo> ex) {
@@ -8049,6 +8219,18 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 request_helper.hs_state.setResponseSendGate((restricted_handler || hosts_sandboxed)
                     ? response_filter_gate
                     : NOTHING, response_filter_gate);
+                if (is_multiplexed && cx."header-info".send_stream_data) {
+                    # The I/O callback writes directly to the connection. Once a send on the started stream
+                    # was refused, even an empty FIN could reach the client before resetStream() (qore#9572).
+                    HandlerSocketState state = request_helper.hs_state;
+                    code<nothing(*binary, bool)> send = cx."header-info".send_stream_data;
+                    cx."header-info".send_stream_data = sub (*binary data, bool end_stream = False) {
+                        if (state.responseSendsRefused() && state.isStreamResponseStarted()) {
+                            throw "HTTP-STREAM-RESET", "cannot send on a stream awaiting reset after a refused send";
+                        }
+                        send(data, end_stream);
+                    };
+                }
             }
             # the helper of a persistent connection serves each of its requests: no earlier request's changes are
             # kept (qore#7303)
@@ -8065,6 +8247,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 ? dispatch_capability.beginRequest(handler, {
                     "id": cx.id,
                     "raw_path": cx.raw_path,
+                    # the credentials as received, before any code of the handler runs (isServerAuthentication())
+                    "hdr": hdr,
+                    "cx": cx,
                     "mask_path": string sub (string target) {
                         return http_mask_request_path(maskRequestTarget(target), \maskData());
                     },
@@ -8310,7 +8495,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # the context that a handler of restricted code got, for its upgradeAbandoned() (qore#9111)
                     *hash<auto> handler_rcx;
                     if (!is_multiplexed && !thread_contexts && !restricted_handler) {
-                        phi.attempt = asyncIo.reservePersistentSessionAttempt(s.uniqueHash(), handler);
+                        phi.attempt = asyncIo.reservePersistentSessionAttempt(get_object_unique_hash(s), handler);
                         cx.persistent_session_attempt = phi.attempt;
                     }
                     {
@@ -8372,7 +8557,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             logViaHandlerIfPossible(handler, cx.id, err);
                             rv = <HttpResponseInfo>{
                                 "code": 500,
-                                "body": "the handler sent no response",
+                                "body": HandlerSentNoResponseText,
                                 "hdr": {"Content-Type": "text/plain"},
                             };
                             cx.close = True;
@@ -8445,11 +8630,31 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
             # a handler whose socket refused a send on the stream whose response it started (a filter that was set
             # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
-            # the stream is reset, so that the client does not wait for a stream that is never ended
+            # the stream is reset, so that the client does not wait for a stream that is never ended; also a stream
+            # that the handler ended after the refusal, whose response lacks what was refused and must not reach the
+            # client as a complete one
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
                     && request_helper.hs_state.stream_response_started
                     && request_helper.handlerResponseSendsRefused()) {
                 request_helper.stream_error_sender.resetStream(s);
+            }
+
+            # the response of an HTTP/2 or HTTP/3 stream that the handler started through the socket of its request is
+            # the response of the stream, whatever the handler returns (qore#9540): the response that it returns is
+            # not sent (a second response on the stream is a malformed message), and a response that the handler did
+            # not end is ended, so that the client does not wait for a stream that is never ended, also for a handler
+            # that reads its request body in parts (want_streaming describes the input).  A handler whose response is
+            # a stream that continues after it returns (an event stream) returns streaming; an interactive streaming
+            # handler returns after it sent its response and half-closed the stream
+            if (is_multiplexed && !rv.streaming && request_helper.stream_error_sender
+                    && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
+                    && !request_helper.stream_error_sender.hasSubmittedError()
+                    && !request_helper.handlerResponseSendsRefused()) {
+                if (!rv.reply_sent) {
+                    logIntern("cid %d: handler %y returned a response after it started the response of its stream: "
+                        "the response that it returned is not sent", cx.id, cx.handler_name);
+                }
+                request_helper.stream_error_sender.endStream(s, request_helper.hs_state);
             }
 
             if (is_multiplexed && request_helper.stream_error_sender
@@ -8473,8 +8678,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # (early 200 headers + DATA frames + END_STREAM) via the stream-context/wakeSocket
             # model.  It signals completion with reply_sent; mark response-sent so the block
             # below tells the controller to leave the now-half-closed stream alone.
+            # (a handler that returns reply_sent without having started a response through the socket of its
+            # request has sent none: it is answered with an error below, as any other handler, qore#9540)
             if (want_streaming && rv.reply_sent
                     && (cx."header-info".http2 || cx."header-info".http3)
+                    && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
                     && !request_helper.handlerResponseSendsRefused()) {
                 cx."response-sent" = True;
             }
@@ -8521,7 +8729,21 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         string err = sprintf("handler %y set reply_sent without sending a response",
                             cx.handler_name);
                         logErrorIntern("%s", err);
-                        async_response_out = buildAsyncErrorResponse(500, err, cx, listener, s, False);
+                        if (response_filter) {
+                            # route through sendReply() so the response filter sees the error response, matching
+                            # HTTP/1.x (qore#9253); its body names no handler, which is named in the log only
+                            # (qore#9540)
+                            sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, 500,
+                                HandlerSentNoResponseText, {"Content-Type": "text/plain"}, \async_response_out,
+                                False);
+                        } else {
+                            # the response is that of an HTTP/1.x request whose handler returned reply_sent without
+                            # sending one (the handler is named in the log only; qore#9540)
+                            async_response_out = buildAsyncErrorResponse(500, HandlerSentNoResponseText, cx, listener,
+                                s, False);
+                            async_response_out.body = HandlerSentNoResponseText;
+                            async_response_out.hdr."Content-Type" = "text/plain";
+                        }
                     }
                 } else if (!is_multiplexed && rv."code" >= 200) {
                     cx."response-sent" = True;
@@ -8590,10 +8812,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # on_exit after the routing above; qore#7011)
 
             # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
-            # response on it would be a second response, which the connection refuses, and the stream would never be
-            # ended; it is reset instead, so that the client gets an error (qore#9253)
+            # response on it would be a second response, which the connection refuses (qore#9253)
             if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
-                    && request_helper.hs_state.stream_response_started) {
+                    && request_helper.hs_state.isStreamResponseStarted()) {
+                # a response that the handler ended (END_STREAM, or the FIN of an HTTP/3 stream, was queued after it)
+                # and none of whose sends was refused is complete: the connection sends the rest of it and the end of
+                # the stream by itself, which a reset would cut off (the data that is still queued, as for a body
+                # that waits for flow control, is dropped with it); the stream is left to the connection
+                if (request_helper.hs_state.isStreamResponseEnded() && !request_helper.handlerResponseSendsRefused()) {
+                    if (async_response_out) {
+                        async_response_out = <HttpAsyncResponseInfo>{"streaming": True};
+                    }
+                    logHandlerException(listener, cx, ex, log_str);
+                    return;
+                }
+                # a response that was not ended would never be: the stream is reset instead, so that the client gets
+                # an error
                 request_helper.stream_error_sender.resetStream(s);
             }
 
@@ -8669,21 +8903,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
-    #! Sends the error response of an exception that a request of handleRequest() raised through the response filter
+    #! Sends a handler error response of handleRequest() through the response filter
     /** The response is sent by sendReply(), which hands it to the response filter (see setResponseFilter()), and is
         sent as an error response of the server is: the message as an HTML page or as plain text, as the request
-        prefers, and the connection closed afterwards (an HTTP/1.x connection); an error in sending it is logged
+        prefers, and on HTTP/1.x the connection closed afterwards when \a close is @ref True; an error in sending it
+        is logged
     */
     private:internal sendFilteredRequestError(RequestHelper request_helper, HttpListener listener, Socket s,
             *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
             int err_code, string body, *hash<auto> err_hdr,
-            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out, bool close = True) {
         try {
             sendReply(request_helper, listener, s, handler, <HttpResponseInfo>{
                 "code": err_code,
                 "body": body,
                 "hdr": err_hdr ?? {},
-                "close": True,
+                "close": close,
             }, \cx, hdr, head, \async_response_out);
         } catch (hash<ExceptionInfo> ex) {
             logErrorToListener(listener, "cid %d: the error response for handler %y could not be sent: %s: %s",
@@ -10877,6 +11112,10 @@ class HttpHandlerThreadContexts {
         remove saved;
     }
 }
+
+#! The body of the error response of a request whose handler returned reply_sent without having sent a response, the
+#! same for HTTP/1.x, HTTP/2 and HTTP/3 (qore#9540); the handler is named in the log only
+const HandlerSentNoResponseText = "the handler sent no response";
 
 #! The keys of a request context that the server sets and that keep its own values after the handler's code
 /** The connection, its transport and the request's stream (\c "header-info"), and the server's connection state;
@@ -13798,8 +14037,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # HTTP/3 uses "hash:quic:session_id" to isolate each QUIC session;
             # the UDP listener socket is shared by all sessions
             sock_key = header_info.http3
-                ? s.uniqueHash() + ":quic:" + header_info.session_id
-                : s.uniqueHash();
+                ? get_object_unique_hash(s) + ":quic:" + header_info.session_id
+                : get_object_unique_hash(s);
         } else {
             # HTTP/1.x persistent handlers need this key while the initial
             # request is being dispatched, before the queued persistent loop
@@ -13807,7 +14046,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # handleRequest() left cx.sock_key unset for handler-created
             # thread-affine resources, so an external abort could not signal
             # their owner queue and had to wait for connection close.
-            sock_key = s.uniqueHash();
+            sock_key = get_object_unique_hash(s);
         }
 
         # The handler gets the session token of the connection (of the QUIC session for HTTP/3), which names its
@@ -15434,6 +15673,7 @@ Socket sub http_handler_socket(Socket s, *hash<auto> header_info, *RequestHelper
         if (rh) {
             st = rh.hs_state ?? (rh.hs_state = new HandlerSocketState());
             st.stream_response_started = False;
+            st.stream_response_ended = False;
             rh.stream_error_sender = sender;
         }
         send_error = sub (Socket stream, int status, hash<auto> hdr, *data body, *InputStream input_stream) {
@@ -15490,6 +15730,39 @@ class MultiplexedErrorSender {
         error_submitted = True;
         StreamSendBound::resetStream(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id,
             send_info.io_wake);
+    }
+
+    #! Ends the response of the request's stream that its handler started and did not end (qore#9540)
+    /** The handler's response is the response of the stream: the server sends no other response on it (a second one
+        would be a malformed message), so it ends the stream after the data that the handler sent, so that the client
+        does not wait for a stream that is never ended.  Nothing is sent on the stream afterwards
+        (hasSubmittedError() returns @ref True).  A stream that cannot be ended is reset.  Raises no exception: a
+        stream or a connection that is gone is not ended
+
+        The stream is then terminal, ended or reset, and the shared state of the request records it (qore#9561): the
+        views of the handler socket do not end or reset it again, also from a callback that runs after the response.
+
+        @param s the connection's socket of the request
+        @param st the shared state of the request's handler socket: the response of the stream is only left alone
+        if it records that the handler ended it
+    */
+    final endStream(Socket s, HandlerSocketState st) {
+        error_submitted = True;
+        if (st.isStreamResponseEnded()) {
+            return;
+        }
+        on_exit {
+            st.markStreamResponseEnded();
+        }
+        try {
+            StreamSendBound bound = StreamSendBound::forHeaderInfo(StreamStallTimeout, send_info);
+            bound.send(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id, binary(), True,
+                send_info.io_wake);
+        } catch (hash<ExceptionInfo> ex) {
+            # the response cannot be ended: the client gets an error instead of a stream that is never ended
+            StreamSendBound::resetStream(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id,
+                send_info.io_wake);
+        }
     }
 
     #! Sends on the request's stream; the connection controller writes the queued frames
@@ -15752,9 +16025,10 @@ class Http3HandlerSocket inherits Qore::Socket {
         checkStream(session_id, stream_id);
         checkSend("submitQuicResponse");
         real.submitQuicResponse(session_id, stream_id, status_code, headers, body);
-        # the response is started once the call has succeeded (qoretechnologies/qore#7212)
+        # the response is started once the call has succeeded (qoretechnologies/qore#7212), and ended: the response
+        # is complete, and the connection sends it with the end of the stream by itself (qore#9253)
         if (session_id == self.session_id && stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
     }
 
@@ -15822,7 +16096,12 @@ class Http3HandlerSocket inherits Qore::Socket {
     int submitQuicStreamWebSocketClose(int session_id, int stream_id, binary frame, softbool end_stream = False) {
         checkStream(session_id, stream_id);
         checkSend("submitQuicStreamWebSocketClose", False);
-        return real.submitQuicStreamWebSocketClose(session_id, stream_id, frame, end_stream);
+        int rv = real.submitQuicStreamWebSocketClose(session_id, stream_id, frame, end_stream);
+        # the end of the stream was staged after the frame (qore#9253)
+        if (!rv && end_stream && stream_id == self.stream_id) {
+            setResponseEnded();
+        }
+        return rv;
     }
 
     *WebSocketCloseRecord getQuicStreamWebSocketCloseRecord(int session_id, int stream_id) {
@@ -15836,7 +16115,12 @@ class Http3HandlerSocket inherits Qore::Socket {
         if (exists body && body.size()) {
             checkSend("submitQuicStreamData", False);
         }
-        return real.submitQuicStreamData(session_id, stream_id, body, end_stream);
+        int rv = real.submitQuicStreamData(session_id, stream_id, body, end_stream);
+        # the end of the stream was queued after the data, which a full buffer (1) did not take (qore#9253)
+        if (!rv && end_stream && stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
+        return rv;
     }
 
     nothing setQuicInputStreamSendBound(int session_id, int min_rate, timeout window, timeout stall_timeout = 30m) {
@@ -15850,9 +16134,10 @@ class Http3HandlerSocket inherits Qore::Socket {
         checkSend("submitQuicStreamingResponseWithStream");
         auto rv = real.submitQuicStreamingResponseWithStream(session_id, stream_id, status_code, headers, body);
         # the response is started once the call has succeeded and taken the response (0); with 1, nothing was
-        # submitted (qoretechnologies/qore#7212)
+        # submitted (qoretechnologies/qore#7212); the response is complete: the connection sends the rest of the
+        # stream and its end by itself (qore#9253)
         if (!rv && session_id == self.session_id && stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
         return rv;
     }
@@ -15996,9 +16281,18 @@ class Http3HandlerSocket inherits Qore::Socket {
         if (!EndStreamOnClose) {
             return;
         }
+        # a response whose end was sent (by the handler through any view, or by the server) is not ended again: a
+        # second end of the stream is redundant, and its failure would cancel a stream that has ended (qore#9540)
+        if (isResponseEnded()) {
+            return;
+        }
         # the end of the stream (FIN) after its pending data
         try {
             real.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+            # a response that the stream ends (qore#9253)
+            if (isResponseStarted()) {
+                setResponseEnded();
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (!cancel_if_needed) {
                 # the stream is not ended: a later close() cancels it, or, if close() was called while the graceful
@@ -16092,6 +16386,29 @@ class Http3HandlerSocket inherits Qore::Socket {
     #! Records that a response was submitted on the handler's own stream
     private:internal synchronized setResponseStartedIntern() {
         response_started = True;
+    }
+
+    #! Records that the response of the handler's own stream was ended, also on the server's object of the request
+    /** The end of the stream was queued after the response, which the connection sends by itself: the server does not
+        reset the stream when the handler raises an exception afterwards (qore#9253)
+    */
+    private:internal setResponseEnded() {
+        setResponseStartedIntern();
+        if (rh) {
+            rh.markStreamResponseEnded();
+        }
+    }
+
+    #! Returns @ref True "True" if the response of the request's stream was started, by the handler through this
+    #! object or by the server (see RequestHelper::markStreamResponseStarted())
+    private:internal synchronized bool isResponseStarted() {
+        return response_started || (rh && rh.isStreamResponseStarted());
+    }
+
+    #! Returns @ref True "True" if the response of the request's stream was ended, by any view of the request's handler
+    #! socket (they share the state of the request)
+    private:internal bool isResponseEnded() {
+        return rh && rh.isStreamResponseEnded();
     }
 }
 
@@ -16398,9 +16715,10 @@ class Http2HandlerSocket inherits Qore::Socket {
         checkSend("submitHttp2Response");
         real.submitHttp2Response(stream_id, status_code, headers, body);
         # the response is started once the call has succeeded: a refused response leaves the stream to be
-        # reset by close() (qoretechnologies/qore#7212)
+        # reset by close() (qoretechnologies/qore#7212); it is also ended: the response is complete, and the
+        # connection sends it with END_STREAM by itself (qore#9253)
         if (stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
     }
 
@@ -16451,12 +16769,21 @@ class Http2HandlerSocket inherits Qore::Socket {
             checkSend("sendHttp2StreamData", False, stream_id);
         }
         real.sendHttp2StreamData(stream_id, data, end_stream);
+        # END_STREAM was queued after the data (qore#9253)
+        if (end_stream && stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
     }
 
     int sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool end_stream = False) {
         checkStream(stream_id);
         checkSend("sendHttp2StreamWebSocketClose", False, stream_id);
-        return real.sendHttp2StreamWebSocketClose(stream_id, frame, end_stream);
+        int rv = real.sendHttp2StreamWebSocketClose(stream_id, frame, end_stream);
+        # END_STREAM was queued after the frame (qore#9253)
+        if (!rv && end_stream && stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
+        return rv;
     }
 
     *WebSocketCloseRecord getHttp2StreamWebSocketCloseRecord(int stream_id) {
@@ -16468,6 +16795,10 @@ class Http2HandlerSocket inherits Qore::Socket {
         checkStream(stream_id);
         checkSend("sendHttp2Trailers");
         real.sendHttp2Trailers(stream_id, trailers);
+        # the trailers end the stream (qore#9253)
+        if (stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
     }
 
     nothing cleanupHttp2Stream(int stream_id) {
@@ -16494,9 +16825,10 @@ class Http2HandlerSocket inherits Qore::Socket {
         checkSend("submitHttp2StreamingResponseWithStream");
         auto rv = real.submitHttp2StreamingResponseWithStream(stream_id, status_code, headers, body);
         # the response is started once the call has succeeded and taken the response (0): a refused response, or
-        # one that was not submitted (1), leaves the stream to be reset by close() (qoretechnologies/qore#7212)
+        # one that was not submitted (1), leaves the stream to be reset by close() (qoretechnologies/qore#7212); the
+        # response is complete: the connection sends the rest of the stream and END_STREAM by itself (qore#9253)
         if (!rv && stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
         return rv;
     }
@@ -16562,11 +16894,28 @@ class Http2HandlerSocket inherits Qore::Socket {
         response_started = True;
     }
 
+    #! Records that the response of the handler's own stream was ended, also on the server's object of the request
+    /** END_STREAM was queued after the response, which the connection sends by itself: the server does not reset the
+        stream when the handler raises an exception afterwards (qore#9253)
+    */
+    private:internal setResponseEnded() {
+        setResponseStartedIntern();
+        if (rh) {
+            rh.markStreamResponseEnded();
+        }
+    }
+
     #! Returns @ref True "True" if the response of the request's stream was started, by the handler through this
     #! object or by the server (an SSE stream, the response to an extended CONNECT; see
     #! RequestHelper::markStreamResponseStarted())
     private:internal synchronized bool isResponseStarted() {
         return response_started || (rh && rh.isStreamResponseStarted());
+    }
+
+    #! Returns @ref True "True" if the response of the request's stream was ended, by any view of the request's handler
+    #! socket (they share the state of the request)
+    private:internal bool isResponseEnded() {
+        return rh && rh.isStreamResponseEnded();
     }
 
     #! Records a stream that the handler promised
@@ -16589,6 +16938,11 @@ class Http2HandlerSocket inherits Qore::Socket {
         if (!takeEnd()) {
             return;
         }
+        # a response whose end was sent (by the handler through any view, or by the server) is not ended again: a
+        # second end of the stream is redundant, and its failure would reset a stream that has ended (qore#9540)
+        if (isResponseEnded()) {
+            return;
+        }
         # a stream whose response has not started is reset: an end of the stream (END_STREAM) before the response's
         # headers is not a valid response
         if (!isResponseStarted()) {
@@ -16598,6 +16952,8 @@ class Http2HandlerSocket inherits Qore::Socket {
         # the end of the stream (END_STREAM) after its pending data
         try {
             real.sendHttp2StreamData(stream_id, NOTHING, True);
+            # a response that the stream ends (qore#9253)
+            setResponseEnded();
         } catch (hash<ExceptionInfo> ex) {
             if (!reset_if_needed) {
                 # the stream is not ended: a later close() resets it, or, if close() was called while the graceful
@@ -18760,7 +19116,18 @@ class HttpServerCallbackAppender inherits LoggerAppenderWithLayout {
         open();
     }
 
+    /**
+        @throw SHARED-OBJECT-ERROR the appender is shared (see
+            @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"), such as an appender of a
+            published logger, and restricted code calls the method outside the appender's own processing of an event
+        @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
+            does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
+            processing of an event
+    */
     processEventImpl(int type, auto params) {
+        # gives the host's callback a line: only the appender's own processing of an event that it accepted, for
+        # restricted code (qore#8245)
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
         switch (type) {
             case EVENT_LOG:
                 call_function(logfunc, params);
@@ -18885,7 +19252,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
-        log(LoggerLevel::DEBUG, "idle timeout for connection %y", sock.uniqueHash());
+        log(LoggerLevel::DEBUG, "idle timeout for connection %y", get_object_unique_hash(sock));
         try {
             sock.close();
         } catch () {
@@ -18902,7 +19269,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
-        log(LoggerLevel::ERROR, "async I/O error for %y: %s: %s", sock.uniqueHash(), ex.err,
+        log(LoggerLevel::ERROR, "async I/O error for %y: %s: %s", get_object_unique_hash(sock), ex.err,
             log_get_masked_exception_desc(ex));
         try {
             sock.close();
@@ -18919,7 +19286,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
-        log(LoggerLevel::DEBUG, "SSE disconnect for %y", sock.uniqueHash());
+        log(LoggerLevel::DEBUG, "SSE disconnect for %y", get_object_unique_hash(sock));
         try {
             sock.close();
         } catch () {
@@ -18946,7 +19313,8 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
-        log(LoggerLevel::DEBUG, "WebSocket close for %y: code=%d reason=%y", sock.uniqueHash(), code, reason);
+        log(LoggerLevel::DEBUG, "WebSocket close for %y: code=%d reason=%y", get_object_unique_hash(sock), code,
+            reason);
         try {
             sock.close();
         } catch () {
@@ -20065,6 +20433,11 @@ class HandlerSocketState {
         #! True once the handler of the request of an HTTP/2 or HTTP/3 stream started its response on the stream
         #! through its socket, or the server did (qore#7214, qore#7212, qore#7305); reset by the server for each request
         bool stream_response_started = False;
+
+        #! True once the handler of the request of an HTTP/2 or HTTP/3 stream ended the response of its stream through
+        #! its socket: the end of the stream (\c END_STREAM, or the \c FIN of an HTTP/3 stream) was queued after the
+        #! response, which the connection sends by itself (qore#9253); reset by the server for each request
+        bool stream_response_ended = False;
     }
 
     private {
@@ -20529,6 +20902,20 @@ class HandlerSocketState {
     #! Returns True if the response of the request of an HTTP/2 or HTTP/3 stream was started
     synchronized bool isStreamResponseStarted() {
         return stream_response_started;
+    }
+
+    #! Records that the handler of the request of an HTTP/2 or HTTP/3 stream ended its response (qore#9253)
+    /** The end of the stream was queued after the response: the connection sends the rest of the response and the end
+        of the stream by itself, also after the handler raised an exception
+    */
+    synchronized markStreamResponseEnded() {
+        stream_response_started = True;
+        stream_response_ended = True;
+    }
+
+    #! Returns True if the response of the request of an HTTP/2 or HTTP/3 stream was ended (qore#9253)
+    synchronized bool isStreamResponseEnded() {
+        return stream_response_ended;
     }
 
     #! Ends the socket of the current HTTP/1.x request; returns its counter of sends and reads, if any

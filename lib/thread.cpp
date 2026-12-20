@@ -1798,6 +1798,9 @@ public:
     bool scope_class_frames_lost = false;
     // the class frames entered while an update scope is open, innermost last (qore#7795)
     std::vector<QoreScopeClassFrame> scope_class_frames;
+    // the number of entries of restricted code while an update scope was open: never decreases, so that a scope's
+    // marker tells whether restricted code was entered in it, also when that code has returned (qore#8245)
+    uint64_t scope_restricted_entries = 0;
 
     // current generic receiver type for static generic method bodies
     const QoreTypeInfo* current_receiver_type_info = nullptr;
@@ -3319,7 +3322,29 @@ static ThreadDataTls thread_data;
     qore_type_retire_epoch; issue #6419).  The exchange is sequentially consistent: the types that the thread reads
     in its code are read after the epoch is published, and the epoch is cleared after the last of them was read.
 */
+//! true if \a ctx records restricted code, as for the check of a scope (see qore_thread_sandboxed_entered_since())
+static bool qore_scope_ctx_is_restricted(const QoreSandboxContext* ctx) {
+    return ctx && (ctx->restricted || (ctx->manager && !ctx->manager->trustsUncontrolledApis()));
+}
+
+//! Counts an entry of restricted code if an update scope is open on the thread (qore#8245)
+/** Called where the thread enters restricted code (a Program, a class, a foreign code entry, a sandbox context, a
+    sandboxed caller or the code Program of a runtime override); the count never decreases, so the check of a scope
+    sees an entry made since it opened also after the code returned (qore_thread_restricted_entered_since()).  Without
+    an open scope, the cost is one test of a field of the thread's data: \a restricted, which may look up a sandbox, is
+    called only with an open scope
+*/
+template <typename F>
+static inline void qore_scope_note_restricted_entry(ThreadData* td, F&& restricted) {
+    if (__builtin_expect(td->shared_update_scopes != 0, 0) && restricted()) {
+        ++td->scope_restricted_entries;
+    }
+}
+
 static inline void set_thread_current_pgm(ThreadData* td, QoreProgram* pgm) {
+    if (__builtin_expect(td->shared_update_scopes != 0, 0) && pgm) {
+        qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_program_is_restricted(pgm); });
+    }
     if (!td->current_pgm != !pgm) {
         if (pgm) {
             qore_publish_type_epoch(td->type_epoch);
@@ -4251,19 +4276,27 @@ QoreHashNode* ThreadProgramData::getThreadDataRef(qore_program_private* root, bo
     if (!create) {
         return nullptr;
     }
+    // created before the thread is registered with the root, and held until the map has it: memory that cannot be
+    // allocated (std::bad_alloc) for the hash or for the map's node then leaves neither the hash nor a registration
+    // without data (qore#8772)
+    ReferenceHolder<QoreHashNode> holder(new QoreHashNode(autoTypeInfo), nullptr);
     // the root is valid: the calling thread runs code of a Program of the family, which keeps the root valid
     if (root->registerThreadData(this)) {
         final = true;
         return nullptr;
     }
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    {
+    QoreHashNode* h = *holder;
+    try {
         // fork() waits for the change (see qore_program_private_base::recordLock()); the root's stripe lock is not
         // held here
         std::lock_guard<std::mutex> rl(qore_program_private_base::recordLock(this));
         QORE_DBG_RECORD_CHANGE(QPRS_THREAD_DATA, root);
         tld_map.insert(i, tld_map_t::value_type(root, h));
+    } catch (...) {
+        root->unregisterThreadData(this);
+        throw;
     }
+    holder.release();
     if (ref) {
         h->ref();
     }
@@ -4274,9 +4307,12 @@ QoreHashNode* ThreadProgramData::getOrphanThreadDataRef(bool ref) {
     AutoLocker al(pslock);
     tld_map_t::iterator i = tld_map.find(nullptr);
     if (i == tld_map.end()) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+        // held until the map has it: memory that cannot be allocated for the map's node (std::bad_alloc) frees it
+        // (qore#8772)
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
         std::lock_guard<std::mutex> rl(qore_program_private_base::recordLock(this));
-        i = tld_map.insert(tld_map_t::value_type(nullptr, h)).first;
+        i = tld_map.insert(tld_map_t::value_type(nullptr, *h)).first;
+        h.release();
     }
     if (ref) {
         i->second->ref();
@@ -5211,6 +5247,23 @@ int check_stack(void* thread_data_ptr, ExceptionSink* xsink) {
     assert(td == thread_data.get());
     return check_stack_intern(xsink, td);
 }
+
+#if defined(DEBUG) && defined(QORE_MANAGE_STACK)
+size_t qore_dbg_close_stack() {
+    ThreadData* td = thread_data.get();
+    size_t rv = td->stack_limit;
+#ifdef STACK_DIRECTION_DOWN
+    td->setStackLimit(SIZE_MAX);
+#else
+    td->setStackLimit(0);
+#endif
+    return rv;
+}
+
+void qore_dbg_restore_stack(size_t limit) {
+    thread_data.get()->setStackLimit(limit);
+}
+#endif
 
 // the stack check of check_stack_intern() for a frame that is not allocated yet (qore#6414); a function of its own, so
 // that the check of every call is not changed
@@ -7930,6 +7983,8 @@ QORE_INTERN_NOINLINE void qore_scope_class_frame_record(ThreadData* td, const vo
     if (!cls || cls->sys) {
         return;
     }
+    // as qore_calling_class_is_restricted(): counted also if the frame cannot be recorded (qore#8245)
+    qore_scope_note_restricted_entry(td, [&]() -> bool { return cls->sandbox_ctx || cls->isRestrictedCode(); });
     try {
         td->scope_class_frames.push_back({helper, cls});
     } catch (std::bad_alloc&) {
@@ -10851,16 +10906,18 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     // the Program that module code created is kept by the module for all of its callers: the code of its objects,
     // closures and destructors runs for the caller that uses them, as the code of a lent Program does (qore#8703); the
     // record is decided in the context of the calling code, so before the switch below, and left with the context
-    // (finishExitWork()); a call that the Program API made has recorded it already (a debugger-only record decides
-    // nothing for information, so it is not this entry's record; qore#8782); not in a process where no Program ever
-    // had a restriction or may lack the DEBUGGER domain (see QoreLentProgramInfoHelper)
-    if (pp->isModuleCreated() && qore_lent_records_possible()
-            && (td->lent_program_info.empty() || td->lent_program_info.back().target != pgm
-                || td->lent_program_info.back().debugger_only)) {
+    // (finishExitWork()); a call that the Program API made has recorded it already for the same borrower (a call of
+    // another borrower gets a record of its own; a debugger-only record decides nothing for information, so it is not
+    // this entry's record when the entry needs a full one; qore#8782); not in a process where no Program ever had a
+    // restriction or may lack the DEBUGGER domain (see QoreLentProgramInfoHelper)
+    if (pp->isModuleCreated() && qore_lent_records_possible()) {
         int rc;
         try {
-            rc = qore_push_lent_program_record(td, pgm, xsink);
+            rc = qore_push_lent_program_record(td, pgm, xsink, true);
         } catch (...) {
+            // defensive: the function reports the one failure that it expects (std::bad_alloc of the push) through the
+            // exception sink; this guards the thread count against any other exception that the walks of the
+            // restrictions that it makes could throw (they allocate)
             // nothing was recorded, and the destructor of this helper does not run: the thread count is released here
             releaseThreadCount(td, pgm);
             throw;
@@ -12648,50 +12705,6 @@ bool qore_builtin_caller_is_library_code() {
     return !qore_foreign_calling_code_program() && !qore_calling_class_is_restricted();
 }
 
-bool qore_caller_of_builtin_caller_is_library_code() {
-    ThreadData* td = thread_data.get();
-    if (!td) {
-        return false;
-    }
-    // the frame of the builtin, which records the Program of the code that calls it: the method that checks, which
-    // must be library code itself
-    const QoreStackLocation* own = qore_innermost_builtin_frame(td);
-    if (!own) {
-        return false;
-    }
-    const QoreProgram* method_pgm = own->getProgram();
-    if (!qore_program_is_library_module(method_pgm)) {
-        return false;
-    }
-    // the call of the method, whose frame records the Program of its call site: the code that called the method, which
-    // must be the user code of a library module's Program (a builtin that calls the method, such as
-    // call_object_method(), records the Program of the code that called it, so it is the borrower's when the
-    // borrower called it)
-    const QoreStackLocation* method_call = own->getNext();
-    if (!method_call || method_call->getCallType() != CT_USER
-        || !qore_program_is_library_module(method_call->getProgram())) {
-        return false;
-    }
-    // a method call that starts the stack of its thread (the code of a call_async(), a thread pool task, a timer or a
-    // callback of the async I/O controller) has no call site on the thread: its frame records the Program that the
-    // thread entered for it, which is the Program of the method's object for a method call reference, not code that
-    // called the method, so no library code acts for anyone in it (qore#9172)
-    if (!method_call->getNext()) {
-        return false;
-    }
-    // nor a call that library code made for a call reference that other code created (a callback that the borrower
-    // gave it): that code called the method (qore#9172)
-    if (method_call == td->foreign_call_ref_frame) {
-        return false;
-    }
-    // not code that restricted code created and that runs here, nor a class that restricted code declared
-    // (qore#7202): such code is restricted wherever its code runs
-    if (qore_foreign_calling_code_program() || qore_calling_class_is_restricted()) {
-        return false;
-    }
-    return true;
-}
-
 bool qore_innermost_frame_is_builtin() {
     ThreadData* td = thread_data.get();
     return td && qore_innermost_builtin_frame(td);
@@ -13263,8 +13276,15 @@ QoreThreadProgramMarker qore_thread_program_marker() {
         marker.sandbox_context = td->sandbox_context;
         marker.inherited_sandbox_context = td->inherited_sandbox_context;
         marker.class_frames = td->scope_class_frames.size();
+        marker.restricted_entries = td->scope_restricted_entries;
     }
     return marker;
+}
+
+bool qore_thread_restricted_entered_since(const QoreThreadProgramMarker& marker) {
+    ThreadData* td = thread_data.get();
+    // fails closed: a thread with no data cannot have opened the scope of the marker
+    return !td || td->scope_restricted_entries != marker.restricted_entries;
 }
 
 int qore_thread_push_foreign_code_entry(const QoreProgram* code_pgm, ExceptionSink* xsink) {
@@ -13289,6 +13309,7 @@ int qore_thread_push_foreign_code_entry(const QoreProgram* code_pgm, ExceptionSi
         }
         return -1;
     }
+    qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_program_is_restricted(code_pgm); });
     // the code of a sandboxed Program that runs in another Program enters no Program context, so the barrier of the
     // cancellation scopes that a Program switch into it sets (ProgramThreadCountContextHelper::enterSwitched()) is set
     // here: the scopes that the code links are released when its entry is removed
@@ -13662,9 +13683,26 @@ bool qore_program_is_library_module(const QoreProgram* pgm) {
     return pgm && qore_program_private::get(*const_cast<QoreProgram*>(pgm))->library_module;
 }
 
+#ifdef DEBUG
+//! the number of foreign call reference frames entered on the thread, for qore_dbg_foreign_call_reference_frames()
+static thread_local int64 qore_dbg_foreign_call_ref_frame_count = 0;
+
+int64 qore_dbg_foreign_call_reference_frames() {
+    return qore_dbg_foreign_call_ref_frame_count;
+}
+
+const QoreStackLocation* qore_dbg_foreign_call_reference_frame() {
+    ThreadData* td = thread_data.get();
+    return td ? td->foreign_call_ref_frame : nullptr;
+}
+#endif
+
 const QoreStackLocation* qore_enter_foreign_call_reference_frame(const QoreStackLocation* frame) {
     ThreadData* td = thread_data.get();
     assert(td);
+#ifdef DEBUG
+    ++qore_dbg_foreign_call_ref_frame_count;
+#endif
     const QoreStackLocation* prev = td->foreign_call_ref_frame;
     td->foreign_call_ref_frame = frame;
     return prev;
@@ -16139,11 +16177,22 @@ void QoreLentProgramInfoHelper::init(QoreProgram* target, ExceptionSink* xsink) 
     }
 }
 
-int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink) {
+int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink, bool dedupe) {
     const QoreProgram* borrower = nullptr;
     bool debugger_only = false;
     if (!qore_lent_call_needs_record(t, target, borrower, debugger_only)) {
         return 0;
+    }
+    // the record that the Program API made before the call entered the Program's context is this one when it names the
+    // same borrower; the caller that re-enters the Program (an event bus that calls the closure of another tenant,
+    // which calls the module again) is another borrower, and its call gets a record of its own (qore#8703); a
+    // debugger-only record is not the record of a call that needs a full one, which decides information as well
+    // (qore#8782)
+    if (dedupe && !t->lent_program_info.empty()) {
+        const ThreadData::LentProgramInfo& last = t->lent_program_info.back();
+        if (last.target == target && last.borrower == borrower && (debugger_only || !last.debugger_only)) {
+            return 0;
+        }
     }
     try {
         t->lent_program_info.push_back({target, borrower, debugger_only});
@@ -18981,6 +19030,7 @@ QoreCallerSandboxHelper::QoreCallerSandboxHelper(const QoreProgram* target, Exce
         previous = td->sandboxed_caller;
         td->sandboxed_caller = this;
         pushed = true;
+        qore_scope_note_restricted_entry(td, [&]() -> bool { return restricted; });
         // the sandbox that governs the caller governs what runs for it in the target Program; a caller that no
         // sandbox governs (code of a Program that sandboxed code created, called by trusted code) is recorded only
         try {
@@ -19215,6 +19265,7 @@ QoreSandboxContextHelper::QoreSandboxContextHelper(const QoreSandboxContext& ctx
             td->sandbox_context = &ctx;
             td->sandbox_context_pgm_ctx = td->current_pgm_ctx;
             applied = true;
+            qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_scope_ctx_is_restricted(&ctx); });
         }
         active = true;
         // the operation continues the call that started it, under the same budgets and isolation
@@ -19284,6 +19335,7 @@ QoreInheritedSandboxHelper::QoreInheritedSandboxHelper(const QoreSandboxContext*
         if (ctx->manager || ctx->policy_manager || ctx->restricted) {
             td->inherited_sandbox_context = ctx;
             td->thread_start_sandbox_context = ctx;
+            qore_scope_note_restricted_entry(td, [&]() -> bool { return qore_scope_ctx_is_restricted(ctx); });
         }
         active = true;
         // the thread continues the call that started it, under the same budgets
@@ -19433,6 +19485,9 @@ QoreSandboxCaptureHelper::QoreSandboxCaptureHelper(const QoreSandboxCapture& cap
         // an unsandboxed submitter's work runs as on a thread it started: governed by the Programs it enters only
         old_ctx = td->inherited_sandbox_context;
         td->inherited_sandbox_context = capture.isSandboxed() ? capture.ctx : nullptr;
+        qore_scope_note_restricted_entry(td, [&]() -> bool {
+            return qore_scope_ctx_is_restricted(td->inherited_sandbox_context);
+        });
         active = true;
         // the task continues the call that submitted it, under the same budgets
         td->sandbox_budgets.attach(td->tid, capture.ctx->budgets, this, capture.ctx->in_build,
@@ -20427,6 +20482,18 @@ QoreParseOptions runtime_get_parse_options(void* thread_data_ptr) {
     ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
     assert(td == thread_data.get());
     return td->runtime_po_state.po;
+}
+
+QoreParseOptions runtime_get_parse_options_current(const QoreProgram* pgm) {
+    ThreadData* td = thread_data.get();
+    QoreParseOptions po = td->runtime_po_state.po;
+    if (pgm) {
+        // only the restrictions (the options that forbid a domain) are added; the positive options of the Program
+        // grant nothing here; the Program's own options, as the language's checks read them, not the parse overlay
+        // of a parse that this thread is running into it (qore#9366)
+        po |= qore_program_private::getParseOptions(*pgm) & ~QoreParseOptions::POSITIVE_OPTIONS;
+    }
+    return po;
 }
 
 bool runtime_no_external_info() {
@@ -21561,6 +21628,7 @@ void RuntimeParseOptionsOverrideHelper::set(ThreadData* td, const QoreCallParseO
             && o.caller_restrictions == old.caller_restrictions && o.code_pgm == old.code_pgm)
         ? old.caller_restrictions_gen : ++td->restriction_gen;
     state->code_pgm = o.code_pgm;
+    qore_scope_note_restricted_entry(td, [&]() -> bool { return o.code_pgm && qore_program_is_restricted(o.code_pgm); });
     // (a call of a lent object's method sets its override before the capability frame (CodeEvaluationHelper), so the
     // frame's snapshot holds it; the JIT and IR fast method paths, which set the override after the Program was
     // entered, leave such calls, which enter another Program, to it (qore_object_private::
@@ -25925,10 +25993,14 @@ void qore_dbg_call_stack_filter_hold_arm() {
     st.released = false;
 }
 
-bool qore_dbg_call_stack_filter_wait_held() {
+bool qore_dbg_call_stack_filter_wait_held(int64 timeout_ms) {
     auto& st = dbg_call_stack_filter_hold_state();
     std::unique_lock<std::mutex> lck(st.mtx);
-    if (!st.cv.wait_for(lck, std::chrono::seconds(10), [&] { return st.held || st.released; })) {
+    if (!st.cv.wait_for(lck, std::chrono::milliseconds(timeout_ms), [&] { return st.held || st.released; })) {
+        // nothing reached the hold point in time: disarm it so that a later getAllCallStacks() caller cannot park
+        // in the hold point with no one left to release it (qore#9219); the hook is debug-only and has one user, so
+        // a hold armed meanwhile by another thread is disarmed as well
+        st.armed = false;
         return false;
     }
     return st.held;
@@ -26256,6 +26328,9 @@ QoreHashNode* QoreThreadList::getAllCallStacks(const QoreThreadVisibility& vis) 
             if (entry.keep_all_frames) {
                 // Caller's own thread: keep every frame per #6750, redact non-visible call-site locations in place
                 for (auto& pf : entry.frames) {
+                    // loc_next_pid covers the frames called by host code; loc_caller_pid (the recorded call-site
+                    // Program) redacts a closure of the script that module code calls back while the next outer
+                    // frame's owner is visible (seen in a probe of a qcc script and module, which no test covers)
                     if (!loc_visible(pf.loc_caller_pid) || !loc_visible(pf.loc_next_pid)) {
                         qore_program_id_t redacted_pid = loc_visible(pf.callee_pid) ? pf.callee_pid : 0;
                         ReferenceHolder<QoreHashNode> redacted(
@@ -26315,6 +26390,10 @@ QoreListNode* QoreThreadList::getCallStack(const QoreStackLocation* stack_locati
             if (!pgm || pgm->getProgramId() != cut_pgm_id) {
                 continue;
             }
+            // the recorded call-site Program must be the cut Program as well: defense in depth, as no shape was found
+            // in which it decides: the next outer frame's code owner (loc_pgm) already does in the tested shapes,
+            // among them a function of the cut Program that is called through a child Program that imported it
+            // (qore#9219)
             const QoreProgram* call_site_pgm = w->getProgram();
             const QoreProgram* loc_pgm = w->getNext() ? qore_stack_loc_code_program(w->getNext()) : pgm;
             if (!call_site_pgm || call_site_pgm->getProgramId() != cut_pgm_id

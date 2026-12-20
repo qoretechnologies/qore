@@ -361,27 +361,20 @@ Program is not counted, the provenance frames from the one innermost at entry do
 of native code are decided as without it. The user-facing text is `sandbox_lent_objects` in
 doxygen/lang/222_sandboxing.dox.tmpl. Tests: examples/test/qore/security/caller-restriction-capability.qtest.
 
-Ownership rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
+Lending rule (qore#7945): restricted or sandboxed code works with its own connections and their clients and with what
 trusted code lends it: for code that may not receive the host's secrets, `get_connection*()` use only the caller-scoped
 provider modules (qore#6844; in Qorus, its own group's connections), while other restricted code is trusted with the
-host's registered connections; a borrower sees exactly what it is lent, so a lent object's configuration or credentials
-reaching its borrower is not a cross-owner leak.  Security triage of such a report first establishes a concrete
-cross-owner scenario (who owns the object, which restricted code borrows it, why the borrower must not read it) before
-any core change (a member read filter, redaction of lent objects) is considered.  What a lent object holds without
-lending it stays with its owner: a data provider does not give restricted code that it is lent the connection that it
-was created from, while restricted code that created the provider gets it: the provider records its creator
-(`SandboxManager::getCallerProgramId()` in a transient member initializer, which also runs at deserialization: the
-code that deserializes it owns it; a copy keeps it; a GCS or SendCloud child gets it, a Mailgun child, whose key comes
-from a client that can be lent, has none), and each getter calls
-`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners
-where `isRestricted()` is false -- code restricted by parse options including `PO_NO_EXTERNAL_INFO`, `NETWORK`,
-`FILESYSTEM`, or `DATABASE`, and code governed by a trusting sandbox -- itself before `checkSecretAccess()` is
-reached) and, if it returns True, `SandboxManager::checkSecretAccess()` itself (refuses non-owners when
-`qore_caller_may_receive_host_secrets()` is false -- sandboxed callers, tenants, or `PO_NO_EXTERNAL_INFO`; a helper in
-between would make the check see library code as the caller).  `AbstractConnection::isRestrictedBorrower()` applies
-the same host-secrets boundary alongside `DOM_NETWORK` so that both `get()` (`RestConnection::getImpl()`) and
-`getAsync()` (`checkLentAsyncTarget()` + creator proof) bind clients created for those non-owner borrowers to the
-connection's creator and target.  User-facing text: `sandbox_lent_ownership`.
+host's registered connections.  Lending an object authorizes the borrower to everything that the object holds: its
+secrets, connection options and information, `update_options` callback and datasource, and the connection of a data
+provider or the client that it uses, so a lent object's configuration or credentials reaching its borrower is not a
+cross-owner leak, and no library method compares its caller with the object's creator to refuse it.  The rules that
+remain for a borrower are not ownership: functional domains, the policy of its sandbox (file system, network, SQL
+text), the host's ambient credentials (`qore_caller_may_receive_host_secrets()`), masking, pinning, the mutation and
+lifetime of objects (`qore_check_caller_owns_object()`), and the binding of a lent connection's clients:
+`AbstractConnection::isRestrictedBorrower()` is true for a borrower restricted from `DOM_NETWORK`, and for it both
+`get()` (`RestConnection::getImpl()`) and `getAsync()` (`checkLentAsyncTarget()` + creator proof) bind the clients that
+they create to the connection's creator and target.  User-facing text: `sandbox_lent_ownership` and
+`sandbox_lending_policy`.
 
 The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
 one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes
@@ -636,18 +629,43 @@ the code of such a Program switch to it, `ProgramThreadCountContextHelper::setOt
 (the code `QoreLentProgramInfoHelper::init()` ran: the fast exit, the may-read check, the own-temp-directory check and the
 borrower resolution, failing closed on `std::bad_alloc`). It is decided in the caller's context, before the switch, only
 when `module_created` is set, a restriction has ever been seen in the process and the innermost record does not name the
-target; it is removed with the context (`EXIT_LENT_RECORD` in `finishExitWork()`, which the constructor's throw path runs
+target and the borrower that this call would record (`qore_push_lent_program_record(..., dedupe = true)`: the record that
+`Program::callFunction()` made before the call entered the Program is that one; a caller that re-enters the Program from
+inside such a call, for example the callback of another tenant that an event dispatcher of the Program runs, is another
+borrower and gets a record of its own, so that its calls do not answer for the first caller: the temporary directory,
+the exemption of code creation and the fetched-value checks of the first caller's Program); it is removed with the context (`EXIT_LENT_RECORD` in `finishExitWork()`, which the constructor's throw path runs
 too). A call within a Program never reaches the switch, so the call and map paths read nothing new.
 
-Limits: the other switches (`QoreProgramContextHelper`, the commit and parse helpers, `ProgramRuntimeParseContextHelper`)
-do not push the record, so the top-level code and the initializers that a commit of such a Program runs are the module's
-own code; an innermost record that already names the Program is kept as it is (the inner call of a nested call of the
-same Program does not decide the borrower again, which keeps the restriction, as the outer record is the restricted
-caller's). A child that module code makes with `ProgramControl::createEvalProgram()` of a host Program is marked too
-(`addCreatorChain()`).
+Limits:
+- The other switches (`QoreProgramContextHelper`, the commit and parse helpers, `ProgramRuntimeParseContextHelper`) do not
+  push the record, so the global variable initializers and the top-level code that a commit or `Program::run()` of such a
+  Program runs would answer for the Program itself, as the host's code does. No restricted caller reaches them: a Program
+  that module code creates while a restricted caller is on the stack takes the caller's restrictions (the code does not
+  parse), and the code-creation check refuses module code that adds code to a Program it created earlier while a
+  restricted caller is on the stack (`SANDBOX-ACCESS-ERROR`; `module-created-program-lent.qtest`:
+  `restricted-reparse-refused`, with `unrestricted-reparse` as the control). Code that the module committed before, and
+  the initializers of the module's own load, run for the host that loads or runs them.
+- An innermost record that names the Program and the same borrower is kept as it is (the call that the Program API made
+  already decided it); the record of a caller that is not restricted from external information is not pushed (the may-read
+  check), so a stale record of an outer restricted caller still answers for code that such a caller runs inside the
+  Program: it fails closed, as the records of the Program API do.
+- A child that module code makes with `ProgramControl::createEvalProgram()` of a host Program is marked too
+  (`addCreatorChain()`), and so is a child that host code makes from a module-created Program (its creator is the
+  module's): both only add restrictions.
+- The reported Program ID of the walk (`QoreSandboxContext::pgm_id`, `get_cancel_scope_pgm_id()`) is not the module
+  Program's any more when a manager of a caller further out ends the walk: it is the caller's (see the sandbox rule
+  below). `cancel_thread()` that the code of such a Program calls while it runs for a sandboxed caller is scoped to the
+  threads that the caller's sandbox governs, not to those of the module Program; module code that cancels the threads of
+  its own Program must call from its own code, outside such a call.
 
-Known limit: a module Program that C++ code of a binary module creates with no Program on the stack has no creator to
-read the flag from and is not marked.
+Known limit (C++ modules): the creator chain, and with it the mark, is set only by `setParent()` (a child Program, which
+the `Program` class constructor makes with the creating Program as its parent) and by `program_set_independent_creator()`
+(an independent Program that the `Program` class constructor makes). The public constructors `QoreProgram()` and
+`QoreProgram(int64)` make an independent Program with no creator at all, so a Program that C++ code of a binary module
+makes with them is never marked, whichever code is on the stack when it does: a binary module that keeps such a Program
+for all of its callers still lets its code answer for the host, and its own manager still governs it alone. A Program
+that module code makes through the `Program` class (`new Program` in a user module, or its constructor called from C++
+while the code of a user module is on the stack) is marked as above. There is no call that marks a Program afterwards.
 
 Test: `examples/test/qore/security/module-created-program-lent.qtest` (every execution mode and the IR tier).
 
@@ -656,15 +674,20 @@ Test: `examples/test/qore/security/module-created-program-lent.qtest` (every exe
 `visit_thread_sandbox_stack()` walks the Programs on the thread's stack from the innermost outwards and ends at a
 Program with a non-additive SandboxManager of its own (`try_pgm()`), because that manager governs the code of the
 Program alone. A `module_created` Program is the module's, kept for every caller; its manager is not the sandbox of the
-caller that uses it, so it does not end the walk: it adds to the sandbox of a restricted caller further out (the stricter
-policy wins), and a call that the caller's own file or network policy refuses is refused when the module-created
-Program's code makes it, whatever its own manager allows. It is not a capability grant either: a caller that is not
-restricted gets only what the manager allows, as before. The walk of a Program that the host created and that has a
-manager of its own is unchanged (its manager governs alone).
+caller that uses it, so it does not end the walk: it adds to the sandbox of the caller further out, whatever the caller
+is (the stricter policy wins), and a call that the caller's own file or network policy refuses is refused when the
+module-created Program's code makes it, whatever its own manager allows. The rule has no test of restriction: a caller
+that is sandboxed but not restricted from external information, with a non-additive manager that trusts uncontrolled
+APIs, is visited as well (the walk of the code that it calls does not stop at the module Program), where before only the
+module Program's manager applied; a caller without a sandbox changes nothing. It is not a capability grant either: the
+caller gets only what the manager allows, and the module Program's code is never allowed more than before. The walk of a
+Program that the host created and that has a manager of its own is unchanged (its manager governs alone).
 The rule covers the Programs that the framework recognizes as module-created (the known limit above: a Program that C++
-code of a binary module creates with no Program on the stack is not, and its own manager still governs alone).
+code of a binary module creates for host code or with no Program on the stack is not, and its own manager still governs
+alone).
 
 Test: `examples/test/qore/security/module-created-program-policy.qtest` (method, closure and destructor, file and
 network policy, every execution mode and the IR tier; the controls are an unrestricted caller, the restricted caller's
-own direct call and the calls after the restricted ones).
+own direct call and the calls after the restricted ones; also a caller that is sandboxed with a trusting manager but not
+restricted from external information).
 

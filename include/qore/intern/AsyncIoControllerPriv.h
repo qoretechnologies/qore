@@ -148,6 +148,8 @@ DLLLOCAL int qore_async_io_deadline_to_poll_timeout_ms(int64 deadline_us, int64 
 */
 class AsyncIoControllerPriv;  // forward declaration for DT_CONTINUE_POLL
 
+class AsyncIoSyncRelease;
+
 //! References to be released by a callback worker instead of the async I/O thread
 /** Releasing the last reference to a Qore value runs its destructors, and Qore code must not run on the I/O
     thread: a destructor that calls back into the controller and waits for the I/O thread (for example
@@ -187,6 +189,13 @@ struct AsyncIoDeferredRelease {
     //! the restrictions of that code as the checks that a lent object's method does not lend see them
     //! (QoreSandboxContext::lent_to_restrictions)
     QoreParseOptions lent_to_restrictions;
+
+#ifdef DEBUG
+    //! Debug builds: the controller's handle of the synchronous operation whose caller refused these references (see
+    //! AsyncIoSyncRelease::dbg_controller_handle), dropped once they are released, so that
+    //! dbg_async_io_wait_sync_releases() waits for their release
+    std::shared_ptr<AsyncIoSyncRelease> dbg_sync_pending;
+#endif
 
     //! Sets the module cleanup flags of the references from the context of the work that they belong to
     DLLLOCAL void setModuleCleanup(const std::shared_ptr<const QoreSandboxContext>& ctx);
@@ -265,12 +274,45 @@ public:
         }
     }
 
+#ifdef DEBUG
+    //! Debug builds: the handle that the controller holds for the operation instead of the caller's own pointer
+    /** Made by qore_dbg_sync_release_controller_handle(); when the controller has dropped its last copy, and a set of
+        references that the caller refused (which keeps a copy, see AsyncIoDeferredRelease::dbg_sync_pending) has been
+        released, the controller is done with the operation; dbg_async_io_wait_sync_releases() waits for that
+    */
+    std::weak_ptr<AsyncIoSyncRelease> dbg_controller_handle;
+#endif
+
 private:
     QoreThreadLock m;
     //! True once the caller's wait has ended
     bool done = false;
     std::vector<AsyncIoDeferredRelease> refs;
 };
+
+#ifdef DEBUG
+//! Debug builds: returns the handle of a synchronous operation of the calling thread that the controller holds
+/** The controller drops its copies of the handle once it no longer needs them, which happens after the caller's wait
+    has ended when it drops references after the push of the result (see AsyncIoSyncRelease), and a set of references
+    that the caller refused keeps a copy until a callback worker has released it; the operation counts for the calling
+    thread in qore_dbg_wait_sync_releases() until the last copy is dropped
+
+    @param sync_release the caller's pointer
+*/
+DLLLOCAL std::shared_ptr<AsyncIoSyncRelease> qore_dbg_sync_release_controller_handle(
+        const std::shared_ptr<AsyncIoSyncRelease>& sync_release);
+
+//! Debug builds: waits until the async I/O controller is done with the synchronous operations of the calling thread
+/** The references that the controller drops for a synchronous operation after its caller's wait has ended (the
+    result Queue's object, after the push of the result) are released by a callback worker after the call has
+    returned; this waits until the controller has dropped its handle of each operation and the references that the
+    caller refused have been released (see qore_dbg_sync_release_controller_handle()), so that the hashes and objects
+    of the calling thread's synchronous operations are gone; for dbg_async_io_wait_sync_releases()
+
+    @return the number of operations of the thread that the controller was not done with when the call was made
+*/
+DLLLOCAL int64 qore_dbg_wait_sync_releases();
+#endif
 
 //! A native task run on a callback worker, off the async I/O execution path
 /** Native poll operations use this for a step that may block, and so must run neither on the async I/O thread nor

@@ -1,8 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
 %allow-injection
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
@@ -14,6 +16,32 @@
 %requires QoreRagUtils
 
 %exec-class PgVectorRagProviderTest
+
+#! the code of the borrowers of a vector store
+const BorrowerCode = "%modern
+%requires QoreRagUtils
+# takes the datasource of a vector store that the host lent; returns what happened
+string sub take(object store) {
+    try {
+        return store.getDatasource() ? \"VALUE\" : \"NOTHING\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+# creates a vector store of its own on the given datasource and takes its datasource; returns what happened
+string sub own(object ds) {
+    try {
+        QoreRagUtils::PgVectorRagProvider store(<QoreRagUtils::VectorStoreConfig>{
+            \"backend\": \"pgvector\",
+            \"collection\": \"own_vectors\",
+            \"options\": {\"datasource\": ds, \"dimension\": 3},
+        });
+        return store.getDatasource() ? \"VALUE\" : \"NOTHING\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+";
 
 #! Mock AbstractDatasource — records SQL + canned-response select results
 class FakePgsqlDatasource inherits Qore::SQL::AbstractDatasource {
@@ -173,6 +201,8 @@ public class PgVectorRagProviderTest inherits QUnit::Test {
             \dimensionProbeTest());
         addTestCase("score conversion differs by distance metric",
             \scoreConversionTest());
+        addTestCase("a lent store gives its datasource, except to code restricted from database access",
+            \lentDatasourceTest());
 
         # Live test requires a real Postgres+pgvector connection AND a
         # `PGVECTOR_TABLE` env var naming an existing pgvector-backed
@@ -516,6 +546,35 @@ public class PgVectorRagProviderTest inherits QUnit::Test {
         # second call uses cached value (no further select)
         int dim2 = store.getDimension();
         assertEq(1536, dim2);
+    }
+
+    #! a borrower that the given parse options restrict
+    private Program getBorrower(int po, string label) {
+        Program p(po | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    private lentDatasourceTest() {
+        FakePgsqlDatasource ds();
+        QoreRagUtils::PgVectorRagProvider store(<QoreRagUtils::VectorStoreConfig>{
+            "backend": "pgvector",
+            "collection": "lent_vectors",
+            "options": {"datasource": ds, "dimension": 3},
+        });
+        # the host, which created the store
+        assertEq(ds, store.getDatasource(), "the host");
+        # lending the store lends its datasource to code restricted from other domains
+        Program other = getBorrower(PO_NO_NETWORK | PO_NO_FILESYSTEM, "borrower-fs-net");
+        assertEq("VALUE", other.callFunction("take", store), "a borrower restricted from NETWORK and FILESYSTEM");
+        # the functional domain: code restricted from database access gets no datasource of a store that it did not
+        # create
+        Program nodb = getBorrower(PO_NO_DATABASE, "borrower-nodb");
+        assertRegex("^PERMISSION-DENIED: code that is restricted from database access cannot take the datasource",
+            nodb.callFunction("take", store), "a borrower restricted from DATABASE");
+        # but it gets the datasource of a store that it created itself
+        assertEq("VALUE", nodb.callFunction("own", ds), "a store of the borrower restricted from DATABASE");
+        assertEq("VALUE", other.callFunction("own", ds), "a store of the borrower restricted from other domains");
     }
 
     private scoreConversionTest() {

@@ -89,6 +89,30 @@ class DebugToolRunnerKillHelper {
             forever.waitForZero();
             return;
         }
+        if (point == "deadlock") {
+            # Two threads that each wait for what the other must do first (a Counter that the other decrements
+            # only after its own wait), so that every thread waits in a futex() and the Qore call stacks show no
+            # more than the wait calls; Qore's lock deadlock detection does not apply to a Counter (qore#8752)
+            bool handler = DebugToolRunnerKillHelper::installDumpHandler("helper-deadlock-stack-dump");
+            Counter c1(1);
+            Counter c2(1);
+            Counter ended(2);
+            background sub () {
+                on_exit ended.dec();
+                c2.waitForZero();
+                c1.dec();
+            }();
+            background sub () {
+                on_exit ended.dec();
+                c1.waitForZero();
+                c2.dec();
+            }();
+            stdout.print("ready\n");
+            stdout.sync();
+            signalReady(ARGV[1], handler);
+            ended.waitForZero();
+            return;
+        }
         if (point == "hang-fork") {
             # An ordinary child made with fork(), in the helper's process group, with its name and no children, as
             # the macOS kill_on_parent_exit watcher; a SIGUSR1 handler marks a signal but is not reported, so the

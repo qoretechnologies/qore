@@ -64,9 +64,6 @@ ALLOWED = {
         "REST client and has no URL path mask",
     ("BedrockRestClient.qm", "BedrockRestConnection", "pingImpl"):
         "the control-plane client of the connection's ping, created from the connection, not from a masked client",
-    ("ServerSentEventClient/ServerSentEventClientDataProviderBase.qc", "ServerSentEventClientDataProviderBase",
-     "getAsyncClient"):
-        "an SSE client, which has no URL path mask",
     # the request operations of a client use its own manager and create connectors of the client, whose errors leave
     # through the request paths of the client, which mask them
     ("RestClientIo.qm", "RestClientIoAsyncRequestOperation", "continuePollIntern"):

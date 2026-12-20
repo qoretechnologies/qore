@@ -205,6 +205,61 @@ hash<LlmCompletionResult> result = llm.complete(
 printf("Structured output: %s\n", result.content);
     @endcode
 
+    @section qorellmutils_retries Retries and Failover
+
+    The providers retry a request that is answered with HTTP 429 or a 5xx status (see
+    @ref QoreLlmUtils::AbstractLlmProvider::withRetry() "AbstractLlmProvider::withRetry()").  Before each wait, the
+    call's telemetry observer
+    (@ref QoreLlmUtils::LlmRequestOptions::telemetry_observer "LlmRequestOptions::telemetry_observer", or
+    @ref QoreLlmUtils::LlmBackendConfig::telemetry_observer "LlmBackendConfig::telemetry_observer") receives a
+    \c "retry" event, whose attributes give the number of the failed request, the wait, and the status and error
+    code of the failure, so that a program sees the retries of a call that succeeds as well.  The error of a call
+    that ends without success carries the record of its attempts, which
+    @ref QoreLlmUtils::LlmBackend::getRetryRecord() "LlmBackend::getRetryRecord()" returns, and which the
+    \c "error" telemetry event gives as \c retry in its error.  Its \c stopped key says why no further request was
+    made, so that a program can fail over to another provider at once when the provider asks for a longer wait than
+    the call allows (\c retry_after_too_long) or its retries were spent (\c retries_spent):
+    @code{.py}
+%requires QoreLlmUtils
+
+hash<LlmCompletionResult> sub complete_with_failover(list<LlmBackend> backends, string system_prompt,
+        string user_prompt) {
+    *hash<ExceptionInfo> last_error;
+    foreach LlmBackend llm in (backends) {
+        try {
+            return llm.complete(system_prompt, user_prompt, NOTHING, <LlmRequestOptions>{
+                "telemetry_observer": <LlmTelemetryObserver>{
+                    "retry_callback": sub (hash<LlmTelemetryEvent> event) {
+                        printf("%s: request %d failed (HTTP %y); retrying in %d ms\n", event.provider_mode,
+                            event.attributes.attempt, event.attributes.status, event.attributes.wait_ms);
+                    },
+                },
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<auto> retry = LlmBackend::getRetryRecord(ex);
+            # an error without a retry record, or one that is not transient, is not solved by another provider
+            if (!inlist(retry.stopped, ("retry_after_too_long", "retries_spent", "deadline"))) {
+                rethrow;
+            }
+            printf("%s: %s after %d request(s); trying the next provider\n", llm.getMode(), retry.stopped,
+                retry.attempts);
+            last_error = ex;
+        }
+    }
+    if (!last_error) {
+        throw "LLM-CONFIG-ERROR", "no backend given";
+    }
+    throw last_error.err, last_error.desc, last_error.arg;
+}
+
+hash<LlmCompletionResult> res = complete_with_failover((
+    new LlmBackend(<LlmBackendConfig>{"mode": "anthropic", "url": "https://api.anthropic.com",
+        "model": "claude-sonnet-4-20250514", "api_key": ENV.ANTHROPIC_API_KEY}),
+    new LlmBackend(<LlmBackendConfig>{"mode": "http", "url": "https://api.openai.com", "model": "gpt-4o",
+        "api_key": ENV.OPENAI_API_KEY}),
+), "You are a helpful assistant.", "Summarize this document: ...");
+    @endcode
+
     @section qorellmutilsrelnotes QoreLlmUtils Module Release Notes
 
     @subsection qorellmutils_1_1 QoreLlmUtils Module Version 1.1

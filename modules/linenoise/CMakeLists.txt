@@ -50,11 +50,16 @@ add_dependencies(${linenoise_module_name} libqore LINENOISE_QPP_GENERATED_FILES)
 add_executable(linenoise-unicode-test EXCLUDE_FROM_ALL
     test/unicode-conversion.cpp src/linenoise/wcwidth.cpp)
 target_include_directories(linenoise-unicode-test PRIVATE ${LLVM_INCLUDE_DIRS})
+# Like linenoise itself, the editor uses the public Qore API (e.g.
+# QoreEnvironmentValue), not libqore's core-only compilation definitions.
+# Link the runtime without inheriting them.
+target_link_libraries(linenoise-unicode-test PRIVATE $<TARGET_LINKER_FILE:libqore>)
 if(LLVM_LIBS)
-    target_link_libraries(linenoise-unicode-test ${LLVM_LIBS})
+    target_link_libraries(linenoise-unicode-test PRIVATE ${LLVM_LIBS})
 elseif(TARGET LLVM::LLVM)
-    target_link_libraries(linenoise-unicode-test LLVM::LLVM)
+    target_link_libraries(linenoise-unicode-test PRIVATE LLVM::LLVM)
 endif()
+add_dependencies(linenoise-unicode-test libqore)
 
 set(MODULE_DOX_INPUT ${CMAKE_BINARY_DIR}/modules/linenoise/mainpage.dox
     ${CMAKE_BINARY_DIR}/modules/linenoise/release-notes.dox ${_dox_src})

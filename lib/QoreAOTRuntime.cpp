@@ -5405,6 +5405,16 @@ static QoreAOTContext* buildContextFromSlotMap(
                 continue;
             }
             case AOTExprKind::PLUS: {
+                // the timeout flags of the operator (qore#9000)
+                uint8_t timeout_flags = ptr < end ? QoreAOTBinaryReader::readU8(ptr) : 0xff;
+                if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+                    // the rest of the entry cannot be read: leave the read pointer at the end of the data, as a
+                    // malformed value does (qore#5848)
+                    setAOTExprSlotResolveError(i, expr_kind_name, "missing or unknown timeout flags");
+                    has_unsupported = true;
+                    ptr = end;
+                    continue;
+                }
                 std::string left_err;
                 QoreValue left = readOneExpr(reader, ptr, end, left_err, pgm,
                     ctx->locals, num_locals, ctx->globals, num_globals, local_owner_pgm);
@@ -5416,8 +5426,9 @@ static QoreAOTContext* buildContextFromSlotMap(
                     right.discard(nullptr);
                     has_unsupported = true;
                 } else {
-                    ctx->exprs[i] = toBitsNB(QoreValue(
-                        new QorePlusOperatorNode(&loc_builtin, left, right)));
+                    QorePlusOperatorNode* op = new QorePlusOperatorNode(&loc_builtin, left, right);
+                    qore_aot_set_timeout_flags(*op, timeout_flags);
+                    ctx->exprs[i] = toBitsNB(QoreValue(op));
                 }
                 continue;
             }
@@ -5505,6 +5516,16 @@ static QoreAOTContext* buildContextFromSlotMap(
                 continue;
             }
             case AOTExprKind::MINUS: {
+                // the timeout flags of the operator (qore#9000)
+                uint8_t timeout_flags = ptr < end ? QoreAOTBinaryReader::readU8(ptr) : 0xff;
+                if (timeout_flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN) {
+                    // the rest of the entry cannot be read: leave the read pointer at the end of the data, as a
+                    // malformed value does (qore#5848)
+                    setAOTExprSlotResolveError(i, expr_kind_name, "missing or unknown timeout flags");
+                    has_unsupported = true;
+                    ptr = end;
+                    continue;
+                }
                 std::string left_err;
                 QoreValue left = readOneExpr(reader, ptr, end, left_err, pgm,
                     ctx->locals, num_locals, ctx->globals, num_globals, local_owner_pgm);
@@ -5516,8 +5537,9 @@ static QoreAOTContext* buildContextFromSlotMap(
                     right.discard(nullptr);
                     has_unsupported = true;
                 } else {
-                    ctx->exprs[i] = toBitsNB(QoreValue(
-                        new QoreMinusOperatorNode(&loc_builtin, left, right)));
+                    QoreMinusOperatorNode* op = new QoreMinusOperatorNode(&loc_builtin, left, right);
+                    qore_aot_set_timeout_flags(*op, timeout_flags);
+                    ctx->exprs[i] = toBitsNB(QoreValue(op));
                 }
                 continue;
             }
@@ -6310,6 +6332,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 }
                 bool closure_sig_has_varargs = false;
                 bool closure_synced = false;
+                bool closure_reads_implicit_args = false;
                 int64 closure_code_flags = QCF_NO_FLAGS;
                 const char* closure_deprecation_msg = nullptr;
                 const uint8_t* slot_boundary = entry_end ? entry_end : end;
@@ -6350,6 +6373,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     }
                     closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
                     closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+                    closure_reads_implicit_args = (closure_flags & QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS) != 0;
                     if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
                         closure_code_flags |= QCF_DEPRECATED;
                     }
@@ -6456,6 +6480,11 @@ static QoreAOTContext* buildContextFromSlotMap(
                     const_cast<AbstractQoreFunctionVariant*>(ucf->first()));
                 if (closure_deprecation_msg && (closure_code_flags & QCF_DEPRECATED)) {
                     closure_variant->setDeprecationMessage(new QoreStringNode(closure_deprecation_msg));
+                }
+                // keeps the closure off the call paths that do not set its implicit arguments, as when parsed
+                // (qore#8613)
+                if (closure_reads_implicit_args) {
+                    closure_variant->setReadsImplicitArgs();
                 }
                 UserSignature* closure_sig = closure_variant->getUserSignature();
                 // the closure names the type parameters of the function that creates it (qore#5733)
@@ -16792,10 +16821,10 @@ static int qore_aot_script_register_native_impl(QoreProgram* tpgm,
             label ? label : "<script>", read_error.c_str());
         return 3;
     }
-    uint64_t unsupported = reader.getHeader().feature_flags & ~QORE_AOT_SUPPORTED_FEATURES;
-    if (unsupported) {
-        fprintf(stderr, "qore_aot_script_register_native(%s): unsupported feature flags 0x%016llx\n",
-            label ? label : "<script>", static_cast<unsigned long long>(unsupported));
+    std::string feature_error;
+    if (!qore_aot_check_features(reader.getHeader(), label ? label : "<script>", feature_error)) {
+        fprintf(stderr, "qore_aot_script_register_native(%s): %s\n", label ? label : "<script>",
+            feature_error.c_str());
         return 3;
     }
 

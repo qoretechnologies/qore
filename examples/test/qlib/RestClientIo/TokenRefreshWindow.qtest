@@ -1,0 +1,304 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class RestClientIoTokenRefreshWindowTest
+
+#! a token endpoint that counts its token requests and an API that accepts only the last token issued
+class TokenServer inherits AbstractHttpRequestHandler {
+    private {
+        int expires_in;
+        string token = "";
+        int token_requests = 0;
+        list<string> api_tokens = ();
+    }
+
+    constructor(int expires_in) {
+        self.expires_in = expires_in;
+    }
+
+    synchronized int getTokenRequests() {
+        return token_requests;
+    }
+
+    synchronized list<string> getApiTokens() {
+        return api_tokens;
+    }
+
+    synchronized hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        if (hdr.method == "POST" && cx.url.path == "oauth/token") {
+            ++token_requests;
+            hash<auto> form = parse_uri_query("?" + body).params;
+            if (form.grant_type != "client_credentials" || form.client_id != "client"
+                || form.client_secret != "secret") {
+                return makeResponse(401, make_json({"error": "invalid_client"}), {"Content-Type": MimeTypeJson});
+            }
+            token = sprintf("token-%d", token_requests);
+            # a lifetime of 0: the response has no expires_in, as RFC 6749 5.1 allows
+            return makeResponse(200, make_json({"access_token": token, "token_type": "Bearer"}
+                + (expires_in > 0 ? {"expires_in": expires_in} : {})), {"Content-Type": MimeTypeJson});
+        }
+        string auth = hdr.authorization ?? "";
+        api_tokens += (auth =~ x/^Bearer (.*)$/)[0] ?? auth;
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Tests the time from which RestClientIo renews an OAuth2 token before a request: a token that lives a short time is
+#! not renewed before every request
+class RestClientIoTokenRefreshWindowTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RestClientIoTokenRefreshWindow", "1.0") {
+        addTestCase("a token that lives 5 minutes is not renewed before every request", \shortTokenTest());
+        addTestCase("a token that lives an hour is not renewed", \longTokenTest());
+        addTestCase("a given token that has expired is renewed before the first request", \expiredTokenTest());
+        addTestCase("a given token with 5 minutes left is not renewed at once", \givenShortTokenTest());
+        addTestCase("a given token with a 5 minute lifetime hint is not renewed at once", \givenHintTokenTest());
+        addTestCase("a token expiry set with setOAuth2Options() is renewed halfway", \setOptionsTest());
+        addTestCase("invalid client credentials still fail", \invalidCredentialsTest());
+        map addExpiryCell($1), expiryCells();
+        addTestCase("expiry: expires_in absent, initial", \noExpiresInTest());
+        addTestCase("expiry: expires_in absent, changed later (renewal after a known expiry)",
+            \noExpiresInRenewalTest());
+        set_return_value(main());
+    }
+
+    shortTokenTest() {
+        TokenServer handler(300);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url));
+            on_exit rest.close();
+            for (int i = 0; i < 3; ++i) {
+                assertEq({"ok": True}, rest.restGet("api").body);
+            }
+            assertEq(1, handler.getTokenRequests(), "one token for three requests");
+            assertEq(("token-1", "token-1", "token-1"), handler.getApiTokens());
+            assertFalse(rest.tokenRequiresRefresh(), "the token is renewed after half of its lifetime");
+        });
+    }
+
+    longTokenTest() {
+        TokenServer handler(3600);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url));
+            on_exit rest.close();
+            for (int i = 0; i < 3; ++i) {
+                rest.restGet("api");
+            }
+        });
+        assertEq(1, handler.getTokenRequests());
+        assertEq(("token-1", "token-1", "token-1"), handler.getApiTokens());
+    }
+
+    expiredTokenTest() {
+        TokenServer handler(3600);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url) + {"token": "old-token", "oauth2_token_expiry": now_us() - 1m});
+            on_exit rest.close();
+            assertTrue(rest.tokenRequiresRefresh());
+            rest.restGet("api");
+            rest.restGet("api");
+            assertFalse(rest.tokenRequiresRefresh());
+        });
+        assertEq(1, handler.getTokenRequests(), "the expired token is renewed once");
+        assertEq(("token-1", "token-1"), handler.getApiTokens(), "the old token is never sent");
+    }
+
+    givenShortTokenTest() {
+        TokenServer handler(3600);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url) + {"token": "given-token", "oauth2_token_expiry": now_us() + 5m});
+            on_exit rest.close();
+            rest.restGet("api");
+            rest.restGet("api");
+            assertEq(0, handler.getTokenRequests());
+            assertEq(("given-token", "given-token"), handler.getApiTokens());
+            assertFalse(rest.tokenRequiresRefresh(), "renewed after 2.5 minutes, not at once");
+        });
+    }
+
+    givenHintTokenTest() {
+        TokenServer handler(3600);
+        runWithServer(handler, sub (string url) {
+            # the hint of RestClientIo is in seconds
+            RestClientIo rest(getOpts(url) + {"token": "given-token", "oauth2_token_expiry_hint": 300});
+            on_exit rest.close();
+            *date expiry = rest.getOAuth2Options().oauth2_token_expiry;
+            assertTrue(exists expiry, "the hint gives the expiry of the given token");
+            assertGt(now_us() + 4m, expiry ?? 1970-01-01Z);
+            assertLt(now_us() + 6m, expiry ?? 1970-01-01Z);
+            rest.restGet("api");
+            rest.restGet("api");
+            assertEq(0, handler.getTokenRequests());
+            assertEq(("given-token", "given-token"), handler.getApiTokens());
+            assertFalse(rest.tokenRequiresRefresh(), "renewed after 2.5 minutes, not at once");
+        });
+    }
+
+    setOptionsTest() {
+        TokenServer handler(3600);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url));
+            on_exit rest.close();
+            assertEq(1, handler.getTokenRequests());
+            # a token with 5 minutes left is renewed after 2.5 minutes
+            rest.setOAuth2Options({"oauth2_token_expiry": now_us() + 5m});
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests());
+            assertFalse(rest.tokenRequiresRefresh());
+            # an expiry in the past is renewed at once
+            date past = now_us() - 1s;
+            rest.setOAuth2Options({"oauth2_token_expiry": past});
+            assertEq(past, rest.getOAuth2Options().oauth2_token_expiry);
+            assertTrue(rest.tokenRequiresRefresh());
+            rest.restGet("api");
+            assertEq(2, handler.getTokenRequests());
+            assertEq(("token-1", "token-2"), handler.getApiTokens());
+        });
+    }
+
+    invalidCredentialsTest() {
+        TokenServer handler(300);
+        runWithServer(handler, sub (string url) {
+            assertThrows("OAUTH2-ERROR", sub () {
+                RestClientIo rest(getOpts(url) + {"oauth2_client_secret": "wrong"});
+                on_exit rest.close();
+                rest.restGet("api");
+            });
+        });
+        assertEq((), handler.getApiTokens(), "no API request without a token");
+    }
+
+    #! every source of a token's expiry, set when the client is created or changed later, in the past or the future
+    /** Each cell gives a token an expiry and checks the expiry that the client records, whether the token is renewed
+        before the next request, and, for an expiry in the past, the expiry that the renewal's \c expires_in gives.
+        The token endpoint gives tokens that live 5 minutes; an expiry in the future is 20 minutes ahead, beyond the
+        10 minute renewal window, so the client records it and renews the token only from 10 minutes before it.
+    */
+    private static list<hash<auto>> expiryCells() {
+        return (
+            {"cell": "oauth2_token_expiry, initial, future", "minutes": 20,
+             "opts": {"token": "given", "oauth2_token_expiry": now_us() + 20m}},
+            {"cell": "oauth2_token_expiry, initial, past", "minutes": -1,
+             "opts": {"token": "given", "oauth2_token_expiry": now_us() - 1m}},
+            {"cell": "oauth2_token_expiry, changed later, future", "minutes": 20,
+             "change": sub (RestClientIo rest) { rest.setOAuth2Options({"oauth2_token_expiry": now_us() + 20m}); }},
+            {"cell": "oauth2_token_expiry, changed later, past", "minutes": -1,
+             "change": sub (RestClientIo rest) { rest.setOAuth2Options({"oauth2_token_expiry": now_us() - 1s}); }},
+            {"cell": "oauth2_token_expiry_hint, initial, future", "minutes": 20,
+             "opts": {"token": "given", "oauth2_token_expiry_hint": 1200}},
+            {"cell": "oauth2_token_expiry_hint, changed later, future", "minutes": 20,
+             "opts": {"token": "given"},
+             "change": sub (RestClientIo rest) {
+                rest.setOAuth2Options({"oauth2_token_expiry_hint": 1200});
+                rest.setToken("Bearer", "given-2");
+             }},
+            {"cell": "setToken() expiry, changed later, future", "minutes": 20,
+             "change": sub (RestClientIo rest) { rest.setToken("Bearer", "given-2", NOTHING, now_us() + 20m); }},
+            {"cell": "setToken() expiry, changed later, past", "minutes": -1,
+             "change": sub (RestClientIo rest) { rest.setToken("Bearer", "given-2", NOTHING, now_us() - 1s); }},
+            {"cell": "expires_in, initial, future", "minutes": 5},
+        );
+    }
+
+    private addExpiryCell(hash<auto> cell) {
+        addTestCase("expiry: " + cell.cell, sub () { runExpiryCell(cell); });
+    }
+
+    private runExpiryCell(hash<auto> cell) {
+        {
+            TokenServer handler(300);
+            runWithServer(handler, sub (string url) {
+                RestClientIo rest(getOpts(url) + cell.opts);
+                on_exit rest.close();
+                if (cell.change) {
+                    cell.change(rest);
+                }
+                int before = handler.getTokenRequests();
+                *date expiry = rest.getOAuth2Options().oauth2_token_expiry;
+                assertTrue(exists expiry, cell.cell + ": an expiry is recorded");
+                if (cell.minutes < 0) {
+                    assertTrue((expiry ?? now_us()) < now_us(), cell.cell + ": the expiry is in the past");
+                    assertTrue(rest.tokenRequiresRefresh(), cell.cell + ": the token is renewed before the next request");
+                } else {
+                    date want = now_us() + minutes(cell.minutes);
+                    assertTrue((expiry ?? 1970-01-01Z) > (want - 1m) && (expiry ?? 1970-01-01Z) < (want + 1m),
+                        sprintf("%s: the expiry is %d minutes ahead", cell.cell, cell.minutes));
+                    assertFalse(rest.tokenRequiresRefresh(), cell.cell + ": the token is not renewed yet");
+                }
+                rest.restGet("api");
+                assertEq(before + (cell.minutes < 0 ? 1 : 0), handler.getTokenRequests(),
+                    cell.cell + ": token requests made by the next request");
+                if (cell.minutes < 0) {
+                    # the renewal's expires_in gives the expiry of the new token (expires_in, changed later, future)
+                    date want = now_us() + 5m;
+                    *date renewed = rest.getOAuth2Options().oauth2_token_expiry;
+                    assertTrue((renewed ?? 1970-01-01Z) > (want - 1m) && (renewed ?? 1970-01-01Z) < (want + 1m),
+                        cell.cell + ": the renewed token's expiry comes from its expires_in");
+                    assertFalse(rest.tokenRequiresRefresh(), cell.cell + ": the renewed token is not renewed again");
+                }
+            });
+        }
+    }
+
+
+    #! a first token without expires_in, and with no hint, has no expiry and is not renewed before a request
+    noExpiresInTest() {
+        TokenServer handler(0);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url));
+            on_exit rest.close();
+            assertEq(1, handler.getTokenRequests());
+            assertFalse(exists rest.getOAuth2Options().oauth2_token_expiry, "no expiry is recorded");
+            assertFalse(rest.tokenRequiresRefresh());
+            rest.restGet("api");
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests(), "the token is not renewed before a request");
+        });
+    }
+
+    #! a token from a renewal without expires_in does not keep the expiry of the token it replaces
+    noExpiresInRenewalTest() {
+        TokenServer handler(0);
+        runWithServer(handler, sub (string url) {
+            RestClientIo rest(getOpts(url) + {"token": "given", "oauth2_token_expiry": now_us() - 1m});
+            on_exit rest.close();
+            assertTrue(rest.tokenRequiresRefresh(), "the given token has expired");
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests(), "the expired token is renewed");
+            assertFalse(exists rest.getOAuth2Options().oauth2_token_expiry,
+                "the new token has no expiry: the expired one does not apply to it");
+            assertFalse(rest.tokenRequiresRefresh(), "the new token is not renewed before the next request");
+            rest.restGet("api");
+            rest.restGet("api");
+            assertEq(1, handler.getTokenRequests(), "no more renewals");
+            assertEq(("token-1", "token-1", "token-1"), handler.getApiTokens());
+        });
+    }
+
+    private hash<auto> getOpts(string url) {
+        return {
+            "url": url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_token_url": url + "/oauth/token",
+        };
+    }
+
+    private runWithServer(TokenServer handler, code test) {
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+        on_exit server.stop();
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        test("http://127.0.0.1:" + port);
+    }
+}

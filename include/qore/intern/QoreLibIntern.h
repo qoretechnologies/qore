@@ -730,7 +730,17 @@ DLLLOCAL bool qore_weak_designated_container(const AbstractQoreNode* n);
     ordering is enough: a thread that gets a container from another gets it through something that orders the
     creation of a weak reference to it before (a lock of an lvalue, a queue)
 */
+//! set, once, by the first pin of a list or a hash as the target of a weak reference, and never cleared: a store into a
+//! registered member or captured variable marks the pinned containers of the value that it stores only if it is set
+//! (qore#8936)
+DLLLOCAL extern std::atomic<bool> qore_weak_ever_pinned;
 DLLLOCAL extern std::atomic<unsigned> qore_weak_container_holders;
+
+//! Replaces in \a v each list and hash that a weak reference designates, and each container on the path to one, with a
+//! copy, so that a value that is stored in a registered graph holds no container that a write through a weak reference
+//! made outside the graph reaches without the rule of its owner (qore#8936); a top-level container is shared by the
+//! rule of qore#7342, this makes it hold for the nested ones; returns -1 with the exception raised, and \a v unchanged
+DLLLOCAL int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink);
 
 //! returns true if \a v is a list or hash that a new holder other than a local variable takes as a copy of its own: a
 //! weak reference designates it (David, qore#7342: every share point copies it, also when nothing else holds it); the
@@ -795,8 +805,22 @@ DLLLOCAL void qore_weak_target_pin(const QoreValue& v);
     of another type is returned with a new reference.
 */
 DLLLOCAL QoreValue qore_weak_source_container(const QoreValue& v);
-//! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318)
-DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy);
+//! pins \a copy if \a orig, which it is a copy-on-write copy of, is pinned (qore#7318); marks it as part of a
+//! registered graph if \a orig is and \a registered_path is true, as the copy then replaces \a orig in that graph
+//! (qore#8936): a copy that code made of a container of the graph for itself is not part of it
+DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreNode* copy,
+    bool registered_path);
+//! returns true if \a n is a list or a hash that a weak reference pinned (qore#7318)
+DLLLOCAL bool qore_weak_target_is_pinned(const AbstractQoreNode* n);
+//! marks every pinned list and hash of the value \a v as part of a registered graph (qore#8936), not following
+//! objects or weak references; may throw std::bad_alloc, with the containers that it reached marked
+DLLLOCAL void qore_weak_target_mark_pinned_graph(const QoreValue& v);
+//! marks the pinned list or hash \a v as part of a registered graph (qore#8936): a write through a weak reference to
+//! it applies the rule of its owner (see LValueHelper::lockWeakList()); another value is left as it is
+DLLLOCAL void qore_weak_target_mark_registered(const QoreValue& v);
+//! marks the list or hash \a v as part of a registered graph if a weak reference pinned it (qore#8936): the walk that
+//! marks a registered graph reaches it; another value is left as it is
+DLLLOCAL void qore_weak_target_mark_registered_if_pinned(const QoreValue& v);
 //! Whether retaining a replaced return could postpone an object destructor (#5992, #7022).
 DLLLOCAL bool qore_return_release_observable(const QoreValue& value);
 
@@ -4144,6 +4168,20 @@ DLLLOCAL extern const char q_url_invalid_scheme_text[];
 //! The fixed text of the error for a URL with an ambiguous authority (see q_url_authority_is_ambiguous()); it follows
 //! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL
 DLLLOCAL extern const char q_url_ambiguous_authority_text[];
+
+//! Returns true if \a str contains a raw backslash ('\') or ASCII control character (< 0x20 or 0x7f)
+/** Used by QoreURL and the proxy URL parser of the HTTP client connection manager to refuse authority components that
+    WHATWG and other URL parsers interpret differently from RFC 3986 (qore#9545).
+*/
+DLLLOCAL bool q_url_has_invalid_authority_char(const char* str, size_t len);
+
+//! The fixed text of the error for a URL with a raw backslash or control character in user information; it follows
+//! the name of the URL ("URL ", "the proxy URL ") and gives no text of the URL (qore#9545)
+DLLLOCAL extern const char q_url_invalid_userinfo_text[];
+
+//! The fixed text of the error for a URL with a raw backslash or control character in the host; it follows the name
+//! of the URL ("URL ", "the proxy URL ") and gives no text of the URL (qore#9545)
+DLLLOCAL extern const char q_url_invalid_host_text[];
 
 //! Raises an exception for a URL that the URL parser refused, with the parser's message
 /** Every message of the parser is fixed text that gives no text of the URL, so it is given as it is, after

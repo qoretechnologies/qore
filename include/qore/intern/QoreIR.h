@@ -2797,9 +2797,36 @@ inline bool qore_lv_path_has_dynamic_steps(const std::vector<LVPathStep>& path) 
     return false;
 }
 
+//! Returns true if the only step of an lvalue path that depends on an operand is its last step, a list index
+/** Such a path is read in place, with the value of the index given separately (IRLVPath::setSharedLastIndex())
+*/
+inline bool qore_lv_path_dynamic_last_index_only(const std::vector<LVPathStep>& path) {
+    if (path.size() < 2) {
+        return false;
+    }
+    const LVPathStep& last = path.back();
+    if (last.kind != LVPathStepKind::ListIndex || last.operand_idx == UINT32_MAX) {
+        return false;
+    }
+    for (size_t i = 0, e = path.size() - 1; i < e; ++i) {
+        const LVPathStep& step = path[i];
+        if ((step.operand_idx != UINT32_MAX
+                && (step.kind == LVPathStepKind::HashKey || step.kind == LVPathStepKind::ListIndex))
+                || step.kind == LVPathStepKind::HashKeySlice
+                || step.kind == LVPathStepKind::ListIndexSlice
+                || step.kind == LVPathStepKind::ListRangeSlice) {
+            return false;
+        }
+    }
+    return true;
+}
+
 //! The steps of an lvalue path for one execution of an LValuePath instruction
 /** The instruction is shared by concurrent executions of the function, so the steps that depend on operands
     (dynamic hash keys and list indexes, slices) are resolved in a private copy; a path with none is read in place.
+    A path whose only dynamic step is its last step, a list index, can also be read in place with the value of the
+    index kept here (setSharedLastIndex()); such a path is navigated only with navigate(), which gives the value to
+    LValueHelper::navigatePath().
 */
 class IRLVPath {
 public:
@@ -2807,6 +2834,18 @@ public:
     void setShared(const std::vector<LVPathStep>& path) {
         steps = path.data();
         num = path.size();
+    }
+
+    //! reads the instruction's path in place, with the value of its last step, a dynamic list index, given here
+    /** @param path a path for which qore_lv_path_dynamic_last_index_only() is true
+        @param index the value of the index, borrowed: it must stay valid as long as the path is used
+    */
+    void setSharedLastIndex(const std::vector<LVPathStep>& path, QoreValue index) {
+        assert(qore_lv_path_dynamic_last_index_only(path));
+        steps = path.data();
+        num = path.size();
+        last_index = index;
+        has_last_index = true;
     }
 
     //! makes a private copy of the path, which the caller resolves
@@ -2817,7 +2856,20 @@ public:
         return copy;
     }
 
+    //! navigates the path with the given helper (LValueHelper::navigatePath()), with the value of the last index
+    /** @param lvh the helper
+        @param for_remove as with LValueHelper::navigatePath()
+
+        @return 0 on success, -1 on error (exception raised in the helper's exception sink)
+    */
+    template <typename Helper>
+    int navigate(Helper& lvh, bool for_remove) const {
+        return lvh.navigatePath(steps, num, for_remove, false, has_last_index ? &last_index : nullptr);
+    }
+
+    //! the steps; not for a path read in place with the value of its last index (see navigate())
     const LVPathStep* data() const {
+        assert(!has_last_index);
         return steps;
     }
 
@@ -2839,6 +2891,9 @@ private:
     std::vector<LVPathStep> copy;
     const LVPathStep* steps = nullptr;
     size_t num = 0;
+    //! the value of the last step, a dynamic list index, of a path read in place (setSharedLastIndex()), borrowed
+    QoreValue last_index;
+    bool has_last_index = false;
 };
 
 

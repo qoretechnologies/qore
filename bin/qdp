@@ -2206,8 +2206,11 @@ class QdpCmd {
             if (!known_apps) {
                 known_apps = map $1.name, DataProviderActionCatalog::getAllApps();
             }
-            error("Application %y is unknown; known applications: %y", app, known_apps);
+            error("Application %y is unknown; known applications: %y", app, known_apps ? sort(known_apps) : ());
         }
+        # the actions are listed sorted whether their names come from the provider index or from the registration
+        # of the app, so that the output does not depend on the index
+        action_names = sort(action_names);
         printf("Application %y:\n", app);
         printf("- actions: %y\n", action_names);
         if (opts.verbose) {
@@ -2480,6 +2483,14 @@ class QdpCmd {
         }
     }
 
+    #! Returns the hashes of a list sorted by the string value of a key, so that a listing does not depend on its source
+    static *list<hash<auto>> sortByKey(*list<hash<auto>> l, string key) {
+        if (!l) {
+            return l;
+        }
+        return sort(l, int sub (hash<auto> a, hash<auto> b) { return (a{key} ?? "") <=> (b{key} ?? ""); });
+    }
+
     static listApps() {
         bool use_index = False;
         *list<hash<auto>> l;
@@ -2493,13 +2504,21 @@ class QdpCmd {
             DataProvider::registerKnownFactories();
             l = DataProviderActionCatalog::getAllApps();
         }
+        # apps and their actions are listed sorted by name whether they come from the provider index or from the
+        # registration of the apps, so that the output does not depend on the index
+        l = QdpCmd::sortByKey(l, "name");
 
         if (opts.json || opts.yaml) {
             list<hash<auto>> result = ();
             foreach hash<auto> app in (l) {
-                *list<hash<auto>> actions = use_index
+                # without an index, the actions are given in the serializable form of indexed actions, so that the
+                # output has the same content with and without an index (see
+                # ProviderIndexUtil::getIndexedActionInfo(): without an index, the unique_key of a type is the key
+                # of the type in this process, and a member that a type description does not have is left out)
+                *list<hash<auto>> actions = QdpCmd::sortByKey(use_index
                     ? ProviderIndexUtil::tryGetActionMetadataForApp(app.name)
-                    : DataProviderActionCatalog::getActions(app.name);
+                    : ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions(app.name)),
+                    "action");
                 push result, app + {"actions": actions};
             }
             output(result);
@@ -2508,9 +2527,9 @@ class QdpCmd {
 
         foreach hash<auto> app in (l) {
             # get actions for app
-            *list<hash<auto>> actions = use_index
+            *list<hash<auto>> actions = QdpCmd::sortByKey(use_index
                 ? ProviderIndexUtil::tryGetActionSummariesForApp(app.name)
-                : DataProviderActionCatalog::getActions(app.name);
+                : DataProviderActionCatalog::getActions(app.name), "action");
             printf("%s: scheme %y, %d action%s: %s\n", color.bold(app.name), app.scheme, actions.size(),
                 actions.size() == 1 ? "" : "s", app.desc);
             if (opts.verbose) {
@@ -2559,6 +2578,8 @@ class QdpCmd {
             DataProvider::loadProvidersFromEnvironment();
             flist = DataProvider::listFactories();
         }
+        # the factories are listed sorted whether they come from the provider index or from their registration
+        flist = flist ? sort(flist) : ();
 
         if (opts.json || opts.yaml) {
             if (opts.verbose) {
@@ -2640,6 +2661,7 @@ class QdpCmd {
         printf("%s\n", color.bold("PROVIDER FORMATS"));
         printHelpLine(color.key("<connection>"), "Use a named connection", key_width);
         printHelpLine(color.key("<factory>{options}"), "Use a factory with options", key_width);
+        printHelpLine(color.key("@<app>"), "Use an app; @<app> list lists its actions, sorted by name", key_width);
         printHelpLine(color.key("@<app>/<action>"), "Use an app action", key_width);
         printHelpLine(color.key("@<app>/<action>{...}"), "Use an app action with options, ex: connection=<name>",
             key_width);
@@ -2741,9 +2763,9 @@ class QdpCmd {
 
         printf("%s\n", color.bold("INFORMATIONAL"));
         printHelpLine(color.key("-c, --list-connections"), "List known connections", key_width);
-        printHelpLine(color.key("-f, --list-factories"), "List known factories", key_width);
+        printHelpLine(color.key("-f, --list-factories"), "List known factories, sorted by name", key_width);
         printHelpLine(color.key("-t, --list-types"), "List known types", key_width);
-        printHelpLine(color.key("-a, --list-apps"), "List applications", key_width);
+        printHelpLine(color.key("-a, --list-apps"), "List applications and their actions, sorted by name", key_width);
         printHelpLine(color.key("-I, --create-index"), "Create provider indices", key_width);
         printHelpLine(color.key("-P, --pipeline-help"), "Show pipeline help and examples", key_width);
         printHelpLine(color.key("-V, --version"), "Show version info", key_width);
@@ -3299,6 +3321,31 @@ class InputHelper {
             "/send": True,
             "/use": True,
         };
+
+        #! ANSI color of slash command names in the input line (cyan)
+        const HlCommand = "\033[36m";
+        #! ANSI color of JSON keys in the input line (cyan)
+        const HlKey = "\033[36m";
+        #! ANSI color of strings in the input line (yellow)
+        const HlString = "\033[33m";
+        #! ANSI color of True, False, NOTHING (Qore) and true, false, null (JSON) in the input line (magenta)
+        const HlKeyword = "\033[35m";
+        #! ANSI color of numbers in the input line (bright blue)
+        const HlNumber = "\033[94m";
+        #! ANSI code that ends a color in the input line
+        const HlReset = "\033[0m";
+
+        #! The value literals of Qore input: double-quoted strings (with escapes), single-quoted strings, keywords,
+        #! numbers
+        const QoreHighlightPattern = "(?<str>\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')"
+            "|(?<kw>\\b(?:True|False|NOTHING)\\b)"
+            "|(?<num>\\b\\d+(?:\\.\\d+)?\\b)";
+
+        #! The tokens of JSON input: keys (a string followed by a colon), strings, keywords, numbers
+        const JsonHighlightPattern = "(?<key>\"(?:[^\"\\\\]|\\\\.)*\"(?=\\s*:))"
+            "|(?<str>\"(?:[^\"\\\\]|\\\\.)*\")"
+            "|(?<kw>\\b(?:true|false|null)\\b)"
+            "|(?<num>\\b\\d+(?:\\.\\d+)?\\b)";
     }
 
     string getPrompt() {
@@ -3836,56 +3883,58 @@ class InputHelper {
     #! Syntax highlighting callback — colorizes input
     private string syntaxHighlight(string input) {
         try {
-            # Slash commands: command name in cyan
-            if (input[0] == "/") {
-                # Find end of command name
-                int sp = index(input, " ");
-                if (sp > 0) {
-                    return "\033[36m" + input.substr(0, sp) + "\033[0m" + input.substr(sp);
-                }
-                return "\033[36m" + input + "\033[0m";
-            }
-
-            # JSON mode: JSON-specific highlighting
-            if (input_format == "json") {
-                string result = input;
-                # Keys ("key":) → cyan (key + colon together)
-                result = regex_subst(result, "(\"[^\"]*\")\\s*:", "\033[36m$1\033[0m:", RE_Global);
-                # Value strings (not already colored as keys) → yellow
-                # Match quoted strings not preceded by escape codes
-                result = regex_subst(result, "(?<!\033\\[0m)(\"[^\"]*\")", "\033[33m$1\033[0m",
-                    RE_Global);
-                # true/false/null → magenta
-                result = regex_subst(result, "\\b(true|false|null)\\b", "\033[35m$&\033[0m",
-                    RE_Global);
-                # Numbers → bright blue
-                result = regex_subst(result, "(?<!\\[)\\b\\d+(\\.\\d+)?\\b", "\033[94m$&\033[0m",
-                    RE_Global);
-                return result;
-            }
-
-            # YAML mode: skip highlighting (too many edge cases for simple regex)
-            if (input_format == "yaml") {
-                return input;
-            }
-
-            # Qore mode: colorize value literals
-            string result = input;
-
-            # Double-quoted strings → yellow
-            result = regex_subst(result, "\"[^\"]*\"", "\033[33m$&\033[0m", RE_Global);
-            # Single-quoted strings → yellow
-            result = regex_subst(result, "'[^']*'", "\033[33m$&\033[0m", RE_Global);
-            # Special values → magenta
-            result = regex_subst(result, "\\b(True|False|NOTHING)\\b", "\033[35m$&\033[0m",
-                RE_Global);
-            # Numbers → bright blue
-            result = regex_subst(result, "\\b\\d+(\\.\\d+)?\\b", "\033[94m$&\033[0m", RE_Global);
-
-            return result;
+            return highlightInput(input, input_format);
         } catch () {
+            # never fail the line editor's refresh
             return input;
         }
+    }
+
+    #! Returns the input line with ANSI color codes around its value literals for the given input format
+    /** Slash commands: the command name in cyan.  Qore input: strings in yellow, @ref True, @ref False and
+        @ref NOTHING in magenta, numbers in bright blue.  JSON input: keys in cyan, strings in yellow, \c true,
+        \c false and \c null in magenta, numbers in bright blue.  YAML input is not colored.
+
+        The tokens are found in one pass, so each is colored once: a number or a keyword in a string is part of the
+        string, and a key is not colored again as a string.  The visible text is the input unchanged (qore#9586).
+    */
+    static string highlightInput(string input, string input_format) {
+        # Slash commands: command name in cyan
+        if (input[0] == "/") {
+            # Find end of command name
+            int sp = index(input, " ");
+            if (sp > 0) {
+                return HlCommand + input.substr(0, sp) + HlReset + input.substr(sp);
+            }
+            return HlCommand + input + HlReset;
+        }
+
+        string pattern;
+        switch (input_format) {
+            case "json":
+                pattern = JsonHighlightPattern;
+                break;
+            case "qore":
+                pattern = QoreHighlightPattern;
+                break;
+            default:
+                # YAML mode: skip highlighting (too many edge cases for simple regex)
+                return input;
+        }
+
+        return regex_subst(input, pattern, string sub (hash<RegexMatchInfo> m) {
+            string color;
+            if (exists m.named_groups.key) {
+                color = HlKey;
+            } else if (exists m.named_groups.str) {
+                color = HlString;
+            } else if (exists m.named_groups.kw) {
+                color = HlKeyword;
+            } else {
+                color = HlNumber;
+            }
+            return color + m.match + HlReset;
+        }, RE_Global);
     }
 
     softlist<string> completion(string str) {

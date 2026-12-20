@@ -35,6 +35,9 @@
 
 DLLLOCAL void pseudo_classes_init();
 DLLLOCAL void pseudo_classes_del();
+//! Marks the methods of the builtin pseudo-class \a qc whose calls without arguments need no CodeEvaluationHelper
+//! (NormalMethodFunction::initPseudoNoArgsCall(), qore#7936); returns the number of the methods marked
+DLLLOCAL unsigned qore_pseudo_init_no_args_calls(QoreClass& qc);
 //! Resolves a receiver or declaring pseudo-class by its serialized class path.
 DLLLOCAL const QoreClass* qore_pseudo_find_class_by_path(const char* path);
 DLLLOCAL QoreValue pseudo_classes_eval(const QoreValue n, const char* name, const QoreListNode* args, ExceptionSink* xsink);

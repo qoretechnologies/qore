@@ -135,6 +135,8 @@ code sub grpc_method() {
     constructor() : QUnit::Test("ConnectHandlerResponseFilter", "1.0") {
         addTestCase("a tenant's streaming methods are refused under a refusing filter on HTTP/2",
             \testRefusedH2());
+        addTestCase("a tenant's gRPC method is refused under a refusing filter on HTTP/2",
+            \testRefusedGrpc());
         addTestCase("a tenant's streaming methods are refused under a refusing filter on HTTP/3",
             \testRefusedH3());
         addTestCase("a filter set while a tenant's method streams refuses its later sends", \testLate());
@@ -146,6 +148,34 @@ code sub grpc_method() {
 
     testRefusedH2() {
         testRefused("h2");
+    }
+
+    #! a tenant's gRPC method handled through GrpcProtocolAdapter is refused under a refusing filter on HTTP/2;
+    #! reports a skip when the optional grpc module is not available (qore#9253)
+    testRefusedGrpc() {
+%ifdef NoGrpc
+        testSkip("grpc module not available");
+%endif
+        hash<auto> t = start("h2", False);
+        on_exit t.hs.stopImmediate();
+        on_exit t.mgr.closeAll();
+        Counter calls(0);
+        Queue codes();
+        t.hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            calls.inc();
+            codes.push(rv.code);
+            throw "FILTER-REFUSED", "refused";
+        });
+        string label = "h2 Grpc";
+        hash<auto> r = t.mgr.request(t.url, "POST", "/Svc/Grpc", {"Content-Type": "application/grpc+json"},
+            Connect::ConnectHelper::frameMessage(binary(make_json({"x": 1}))));
+        string body = bodyStr(r.body);
+        assertEq(500, r.status_code, label + ": the filter's refusal");
+        assertEq(-1, body.find("SECRET"), label + ": nothing of the tenant");
+        assertNothing(r.headers."x-tenant", label + ": no metadata of the tenant");
+        assertEq(1, calls.getCount(), label + ": the filter saw the response");
+        assertEq(503, codes.get(Timeout), label + ": the response that the filter saw");
     }
 
     testRefusedH3() {
@@ -173,17 +203,10 @@ code sub grpc_method() {
                 {"m": "Bidi", "ct": "application/connect+yaml", "body": frames},
                 {"m": "Unary", "ct": "application/yaml", "body": binary(make_yaml({"x": 1}))},
                 {"m": "Datagram", "ct": "application/connect+datagram+yaml", "body": binary(make_yaml({"x": 1})),
-                    "h3": True},
-                {"m": "Grpc", "ct": "application/grpc+json", "h2": True,
-                    "body": Connect::ConnectHelper::frameMessage(binary(make_json({"x": 1})))}) {
-            if ((c.h3 && proto != "h3") || (c.h2 && proto != "h2")) {
+                    "h3": True}) {
+            if (c.h3 && proto != "h3") {
                 continue;
             }
-%ifdef NoGrpc
-            if (c.m == "Grpc") {
-                continue;
-            }
-%endif
             string label = proto + " " + c.m;
             int c0 = calls.getCount();
             hash<auto> r = t.mgr.request(t.url, "POST", "/Svc/" + c.m, {"Content-Type": c.ct}, c.body);
@@ -283,8 +306,12 @@ code sub grpc_method() {
             if (proto == "h3") {
                 # the host's handler answers the datagram call before it runs the method
                 foreach string m in ("WrappedDatagram", "WrappedDatagramError") {
-                    t.mgr.request(t.url, "POST", "/Svc/" + m, {"Content-Type": "application/connect+datagram+yaml"},
-                        binary(make_yaml({"x": 1})));
+                    # A refused datagram resets the started anchor stream. Its FIN must not win (qore#9572).
+                    assertThrows("HTTPCLIENT-REQUEST-ERROR",
+                        "^QUIC-STREAM-RESET: peer reset stream \\(HTTP/3 error code 0x10c\\)$", sub () {
+                            t.mgr.request(t.url, "POST", "/Svc/" + m,
+                                {"Content-Type": "application/connect+datagram+yaml"}, binary(make_yaml({"x": 1})));
+                        }, NOTHING, "h3 " + m + ": the anchor stream was reset");
                     assertRegex("HTTP3-HANDLER-SOCKET-ERROR: Socket::submitQuicDatagram\\(\\): the server has a "
                         "response filter", t.sends.get(Timeout), "h3 " + m + ": the callback's send is refused");
                 }

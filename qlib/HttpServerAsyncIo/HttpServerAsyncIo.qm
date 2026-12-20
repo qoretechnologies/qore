@@ -36,7 +36,8 @@
 %requires reflection
 
 module HttpServerAsyncIo {
-    # NOTE: this module has never been released; version starts at 1.0
+    # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
+    # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
     version = "1.2";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
@@ -76,6 +77,8 @@ module HttpServerAsyncIo {
       (@ref HttpServerAsyncIo::HttpAsyncTarget::onPersistentRequestEnd() "onPersistentRequestEnd()")
     - @ref HttpServerAsyncIo::HttpAcceptErrorBackoff "HttpAcceptErrorBackoff" - The delay before an accept operation is
       submitted again after the previous one ended with an error
+    - @ref HttpServerAsyncIo::HttpHandshakeFailureLog "HttpHandshakeFailureLog" - The level at which a failed TLS
+      handshake of a listener is logged
     - @ref HttpServerAsyncIo::HttpPersistentRequestEnd "HttpPersistentRequestEnd" - Reports the end of such a
       connection to the target of its request
     - @ref HttpServerAsyncIo::HttpAsyncSocketIoController "HttpAsyncSocketIoController" - HTTP-aware I/O controller
@@ -130,12 +133,36 @@ module HttpServerAsyncIo {
       which the server does not convert; a handler that sends event stream text with a \c send_callback gives UTF-8
       text or bytes and declares \c charset=utf-8 itself (as \c A2aServerHandler does)
 
+    @section httpserverasyncio_handshake_log Failed TLS Handshakes
+
+    A failed TLS handshake of an HTTPS listener ends its connection, and is logged with the error that ended it.  A
+    peer can cause such a failure at any rate (a client that does not speak TLS, or aborts, refuses or does not
+    complete the handshake), and so can the server, with a certificate or a key that no client accepts, which makes
+    every handshake of the listener fail.  The first failure of a listener in each
+    @ref HttpServerAsyncIo::HttpHandshakeFailureLog::Interval "interval" is therefore logged at \c WARN, which makes a
+    listener that fails visible in a log at that level, and its other failures in the interval at \c INFO, so that
+    peers cannot fill such a log; a failure that is logged at \c WARN reports how many were logged at \c INFO since
+    the previous one (see @ref HttpServerAsyncIo::HttpHandshakeFailureLog "HttpHandshakeFailureLog").  The message
+    names the listener with its address (and its port, if it has one).
+
+    @note On a listener that is reachable from the internet, scanners and clients that do not speak TLS make
+    handshakes fail all the time, so such a listener logs one failure at \c WARN in every interval also when its
+    certificate and key are correct; the number of failures logged at \c INFO that the message reports tells such a
+    background from a listener where every handshake fails.
+
     @section httpserverasyncio_relnotes Release Notes
 
     @subsection httpserverasyncio_v1_2 Version 1.2
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the tables of connections, listeners and sessions of the controller are keyed by
+      @ref Qore::get_object_unique_hash() "get_object_unique_hash()", which no method of the socket or listener object
+      can change, instead of its \c uniqueHash() method
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
+    - the first failed TLS handshake of a listener in each interval is logged at \c WARN and its other failures in
+      the interval at \c INFO (see @ref httpserverasyncio_handshake_log)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9470">issue 9470</a>)
 
     @subsection httpserverasyncio_v1_1 Version 1.1
     - the failures of connections that a listener accepted (a failed TLS handshake or connection setup) are no longer

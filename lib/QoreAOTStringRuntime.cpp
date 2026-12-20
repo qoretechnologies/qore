@@ -38,6 +38,7 @@
 
 #include "qore/intern/QoreJITIncludes.h"
 #include "qore/intern/BuiltinFunction.h"
+#include "qore/intern/QoreBuiltinCallFrame.h"
 #include "qore/intern/FastRouteGuard.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreStringFastPathCalls.h"
@@ -63,139 +64,6 @@ inline bool qore_aot_string_call_needs_ordinary_path() {
 }
 }
 
-namespace {
-//! The frame of a builtin call that the AOT code makes without an argument list
-/** It does what CodeEvaluationHelper does for a call of a builtin variant that was resolved when the code was
-    compiled and that has no receiver, no type parameters and no defaults to evaluate (the omitted arguments of the
-    canonical variants are constants that the code passes itself), in the same order: it takes the pending call site
-    and the call reference's mark, checks the stack, takes the caller's parse options, enters the call's Program
-    (\a pgm_ctx: the Program of a function call, nullptr for a pseudo-method), switches the runtime parse options to
-    the Program's, sets the return type and the variant's runtime flags, and pushes the builtin's stack location,
-    which an exception records; the destructor restores all of it in the reverse order.
-
-    A call of a function enters its Program only if it is the thread's current Program: the AOT helpers below take
-    the ordinary path otherwise, as for a module call, which needs the runtime parse options override of the
-    crossing.
-*/
-class QoreAOTBuiltinCallFrame final : public QoreInternalStackLocation {
-public:
-    QoreAOTBuiltinCallFrame(RuntimeConfig& rc, const std::string& call_name,
-            const AbstractQoreFunctionVariant& variant, QoreProgram* pgm_ctx, ExceptionSink* xsink)
-            : rc(rc), call_name(call_name), loc(take_runtime_call_location()) {
-        // Qore code must never be started on an async I/O thread answering a fast route
-        QORE_ASSERT_NOT_IN_FAST_ROUTE();
-        assert(&rc == &rc_get_tls_ref());
-        assert(!variant.isUser());
-        // the mark of a call through a call reference is for the call that it makes, not for this one
-        rc_take_call_reference_call(rc, nullptr);
-#ifdef QORE_MANAGE_STACK
-        if (check_stack(xsink)) {
-            return;
-        }
-#endif
-        // the first call made in the scope of a QoreCallbackCallerHelper is made on behalf of its Program, also when
-        // it is a builtin call
-        QoreCallerCode caller_code;
-        runtime_take_call_caller_parse_options(caller_code);
-
-        QoreProgram* frame_pgm = nullptr;
-        if (pgm_ctx) {
-            assert(pgm_ctx == ::getProgram());
-            frame_pgm = qore_get_call_program_context();
-            ptcch.set(xsink, pgm_ctx, true);
-            if (*xsink) {
-                return;
-            }
-            QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm_ctx);
-            if (pgm_ctx != frame_pgm || runtime_get_parse_options() != pgm_po) {
-                old_rc_po = rc.getParseOptions();
-                rc.setParseOptions(pgm_po);
-                swap_runtime_parse_options(pgm_po, old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
-                restore_runtime_ctx = true;
-            }
-        }
-
-        // the signature's return type, as CodeEvaluationHelper::prepareCallArgumentsImpl() gives it
-        old_return_type = saveReturnTypeInfo(variant.getSignature()->getReturnTypeInfo());
-        restore_return_type = true;
-        old_rtflags = QoreRuntimeFlags::get(rc);
-        QoreRuntimeFlags::set(rc, static_cast<q_rt_flags_t>(variant.getFlags()));
-        restore_rtflags = true;
-        stack_loc = update_get_runtime_stack_builtin_location(this, stmt, pgm, old_runtime_loc, frame_pgm);
-        restore_stack = true;
-    }
-
-    ~QoreAOTBuiltinCallFrame() override {
-        if (restore_stack) {
-            update_runtime_stack_location(stack_loc, old_runtime_loc);
-        }
-        if (restore_runtime_ctx) {
-            rc.setParseOptions(old_rc_po);
-            update_runtime_statement_location(old_runtime_stmt, old_runtime_ctx_loc, old_runtime_po);
-        }
-        if (restore_rtflags) {
-            QoreRuntimeFlags::set(rc, old_rtflags);
-        }
-        if (restore_return_type) {
-            saveReturnTypeInfo(old_return_type);
-        }
-    }
-
-    //! true if the call can be made: its frame is in place
-    bool ready() const {
-        return restore_stack;
-    }
-
-    QoreProgram* getProgram() const override {
-        return pgm;
-    }
-
-    const QoreProgram* getCodeProgram() const override {
-        return pgm;
-    }
-
-    const AbstractStatement* getStatement() const override {
-        return stmt;
-    }
-
-    const std::string& getCallName() const override {
-        return call_name;
-    }
-
-    qore_call_t getCallType() const override {
-        return CT_BUILTIN;
-    }
-
-    const QoreProgramLocation& getLocation() const override {
-        return loc ? *loc : loc_builtin;
-    }
-
-    QoreAOTBuiltinCallFrame(const QoreAOTBuiltinCallFrame&) = delete;
-    QoreAOTBuiltinCallFrame& operator=(const QoreAOTBuiltinCallFrame&) = delete;
-
-private:
-    //! the entry of the call's Program; destroyed after the frame is restored, as CodeEvaluationHelper's base
-    ProgramThreadCountContextHelper ptcch;
-    RuntimeConfig& rc;
-    const std::string& call_name;
-    const QoreProgramLocation* loc;
-    const AbstractStatement* stmt = nullptr;
-    QoreProgram* pgm = nullptr;
-    const QoreProgramLocation* old_runtime_loc = nullptr;
-    const QoreStackLocation* stack_loc = nullptr;
-    const QoreTypeInfo* old_return_type = nullptr;
-    q_rt_flags_t old_rtflags = 0;
-    QoreParseOptions old_rc_po;
-    QoreParseOptions old_runtime_po;
-    const AbstractStatement* old_runtime_stmt = nullptr;
-    const QoreProgramLocation* old_runtime_ctx_loc = nullptr;
-    bool restore_stack = false;
-    bool restore_runtime_ctx = false;
-    bool restore_rtflags = false;
-    bool restore_return_type = false;
-};
-}
-
 extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTContext* ctx, int32_t slot,
         uint64_t base_bits, uint64_t separator_bits, uint64_t** arg_cleanups, ExceptionSink* xsink) {
     assert(ctx && ctx->call_targets && slot >= 0 && slot < ctx->num_exprs && xsink);
@@ -215,7 +83,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_pseudo_string_split_guarded_aot(QoreAOTCon
     // never destroyed: code run by static destructors and atexit handlers can still use it (qore#8424)
     static const std::string& call_name = *new std::string("<string>::split");
     RuntimeConfig& rc = rc_get_current_ref();
-    QoreAOTBuiltinCallFrame frame(rc, call_name, *target.variant, nullptr, xsink);
+    QoreBuiltinCallFrame frame(rc, call_name, *target.variant, nullptr, xsink);
     if (!frame.ready()) {
         return toBits(QoreValue());
     }
@@ -268,7 +136,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_string_trim_guarded_aot(QoreAOTContext* ct
     static const std::string& call_name = *new std::string("trim");
     // the caller's call Program context, as QoreFunction::evalFunctionTmpArgs() sets it
     ProgramCallContextHelper pcch(pgm);
-    QoreAOTBuiltinCallFrame frame(rc, call_name, *target.variant, pgm, xsink);
+    QoreBuiltinCallFrame frame(rc, call_name, *target.variant, pgm, xsink);
     if (!frame.ready()) {
         return toBits(QoreValue());
     }
