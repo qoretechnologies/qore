@@ -35,14 +35,14 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 %requires json
 
 module SalesforceRestClient {
-    version = "2.2";
+    version = "2.3";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";

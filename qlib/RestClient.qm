@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.9
+%requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.12";
+    version = "2.13";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -341,7 +341,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_11 RestClient v2.11
+    @section restclientv2_13 RestClient v2.13
     - removed \c AbstractRestClient::setSecretOwner() and \c getSecretOwner(): code that is lent a client or connection
       now gets its URL, proxy URL, user name, password, options, OAuth2 options, default headers and tokens instead of
       \c PERMISSION-DENIED, and the overrides of \c getURL(), \c getProxyURL(), \c getUsername() and \c getPassword()
@@ -352,7 +352,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       sandboxed, restricted from external information or was lent the connection while restricted from the
       \c NETWORK functional domain, and so does \c setUpdateOptionsCode() of a REST connection and of a
       @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces or
-      clears the callback that persists the stored options; requires ConnectionProvider 3.6
+      clears the callback that persists the stored options; requires ConnectionProvider 3.10
     - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
       and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" no longer give
       the \c logger and \c update_options options to code that was lent the object; the clients that a connection

@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 
 module BulkSqlUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "user module performing bulk DML operations with SqlUtil";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -121,6 +121,11 @@ module BulkSqlUtil {
     measures suitable for comparison with a declaration's growth bound, but they are not guaranteed to be identical.
 
     @section bulksqlutil_relnotes Release Notes
+
+    @subsection bulksqlutil_v1_9 BulkSqlUtil v1.9
+    - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
+      restricted from database access (\c PO_NO_DATABASE): lending an object lends everything that it holds
+      (see @ref sandbox_lent_ownership)
 
     @subsection bulksqlutil_v1_8 BulkSqlUtil v1.8
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access

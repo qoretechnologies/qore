@@ -35,13 +35,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo >= 1.3
 %requires Util >= 3.0
 %requires(reexport) ConnectionProvider >= 1.4
 
 module ServiceNowRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling ServiceNow REST services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -94,14 +94,16 @@ printf("%Y\n", ans.body);
 
     @section ServiceNowrestclientrelnotes Release Notes
 
+    @subsection ServiceNowrestclientv1_5 ServiceNowRestClient v1.5
+    - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
+      lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection ServiceNowrestclientv1_4 ServiceNowRestClient v1.4
     - the value of the header that a signed request of
       @ref ServiceNowRestClient::ServiceNowRestClientIo "ServiceNowRestClientIo" is signed with is redacted in the
       request headers of the exception and of the response information of that request, and such a request keeps
       raising the ServiceNow error of an error response; it requires RestClientIo 1.3
       (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
-    - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
-      lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection ServiceNowrestclientv1_3 ServiceNowRestClient v1.3
     - @ref ServiceNowRestClient::ServiceNowRestConnection::getOAuth2Options()

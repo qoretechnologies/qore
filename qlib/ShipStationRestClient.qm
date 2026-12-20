@@ -35,13 +35,13 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires DataProvider
 
 module ShipStationRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling ShipStation REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -85,6 +85,10 @@ printf("Stores: %Y\n", result.body);
     @endcode
 
     @section shipstationrestclientrelnotes Release Notes
+
+    @subsection shipstationrestclientv1_1 ShipStationRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection shipstationrestclientv1_0 ShipStationRestClient v1.0
     - initial release

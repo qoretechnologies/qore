@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.9";
+    version = "3.10";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -287,7 +287,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 */
 /** @page connectionproviderrelnotes Release Notes
 
-    @section connectionprovider_3_6 ConnectionProvider 3.6
+    @section connectionprovider_3_10 ConnectionProvider 3.10
     - removed \c AbstractConnection::checkCallerMayReceiveConnection() and the owner checks of the ping state methods
       (@ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
       @ref ConnectionProvider::AbstractConnection::handlePingFailed() "handlePingFailed()" no longer raise
@@ -464,7 +464,8 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       data provider created from a connection does not give restricted code that it is lent the connection object or
       credentials that it keeps from it, while restricted code that created the data provider itself gets them: the
       providers' methods that return them call the new
-      \c AbstractConnection::checkCallerMayReceiveConnection() (see @ref connectionprovider_caller_scoped)
+      @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+      "AbstractConnection::checkCallerMayReceiveConnection()" (see @ref connectionprovider_caller_scoped)
       (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - a connection is a capability of the code that creates it: code restricted from the functional domain of a
       connection's clients (\c NETWORK, \c FILESYSTEM or \c DATABASE) cannot create the connection, by a constructor

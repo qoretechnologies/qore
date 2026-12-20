@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module DiscordRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling Discord REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section discordrestclientrelnotes Release Notes
+
+    @subsection discordrestclientv1_3 DiscordRestClient v1.3
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection discordrestclientv1_2 DiscordRestClient v1.2
     - the Discord connection keeps an explicit URL host and port (issue 9264)

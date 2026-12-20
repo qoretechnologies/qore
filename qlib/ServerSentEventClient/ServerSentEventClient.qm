@@ -53,7 +53,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -176,16 +176,18 @@ sse.observersReady();
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
-    @subsection serversenteventclient_v1_3 Version 1.3
-    - the exceptions that the client logs are masked also when their description is not a string, which raised a type
-      error in the error handling
-      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    @subsection serversenteventclient_v1_4 Version 1.4
     - @ref ServerSentEventClient::ServerSentEventClient::getConstructorOptions() "getConstructorOptions()" no longer
       gives the \c logger option to code that was lent the client; the new
       @ref ServerSentEventClient::ServerSentEventClient::createAsyncClient() "createAsyncClient()" creates the
       asynchronous client of
       @ref ServerSentEventClient::ServerSentEventClientDataProviderBase::getAsyncClient() "getAsyncClient()" with
       it, so that such a client logs with the logger of the client that it is created from
+
+    @subsection serversenteventclient_v1_3 Version 1.3
+    - the exceptions that the client logs are masked also when their description is not a string, which raised a type
+      error in the error handling
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection serversenteventclient_v1_2 Version 1.2
     - single-URL log and diagnostic masking sites (including redirect response \c Location headers) now mask URLs with

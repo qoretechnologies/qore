@@ -43,7 +43,7 @@
 %modern
 
 module SchemaReverse {
-    version = "1.4";
+    version = "1.5";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module for reverse engineering of database SQL schemas";
@@ -168,6 +168,11 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_5 SchemaReverse Module v1.5
+    - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
+      restricted from database access (\c PO_NO_DATABASE): lending an object lends everything that it holds
+      (see @ref sandbox_lent_ownership)
 
     @subsection schemareverse_v1_4 SchemaReverse Module v1.4
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database

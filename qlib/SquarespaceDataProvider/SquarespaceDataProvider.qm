@@ -41,7 +41,7 @@
 module SquarespaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "User module providing a data provider API for Squarespace Commerce";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -667,12 +667,14 @@ module SquarespaceDataProvider {
 
     @section squarespacedataproviderrelnotes Release Notes
 
+    @subsection squarespacedataproviderv1_2 SquarespaceDataProvider v1.2
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection squarespacedataproviderv1_1 SquarespaceDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
-    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
-      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection squarespacedataproviderv1_0 SquarespaceDataProvider v1.0
     - initial release

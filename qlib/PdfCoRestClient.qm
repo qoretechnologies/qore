@@ -31,12 +31,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module PdfCoRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling PDF.co REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -80,6 +80,10 @@ printf("PDF Info: %Y\n", result.body);
     @endcode
 
     @section pdfcorestclientrelnotes Release Notes
+
+    @subsection pdfcorestclientv1_1 PdfCoRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection pdfcorestclientv1_0 PdfCoRestClient v1.0
     - initial release

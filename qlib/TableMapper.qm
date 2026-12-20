@@ -37,10 +37,10 @@
 %requires Mapper >= 1.9
 # requires the SqlUtil module: AbstractTable::getInsertArgs() is in SqlUtil 3.11, and SqlUtil 3.13 builds a tenant's
 # column types in a tenant build scope
-%requires SqlUtil >= 3.13
+%requires SqlUtil >= 3.18
 
 module TableMapper {
-    version = "1.7";
+    version = "1.8";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -222,7 +222,7 @@ on_error table1.rollback();
 /** @page tablemapperrelnotes Release Notes
 
 
-    @section tablemapperv1_6 TableMapper v1.6
+    @section tablemapperv1_8 TableMapper v1.8
     - the refusals of restricted code and code of a tenant that was only lent a mapper were removed: such code now
       gets the mapper's connection (\c getDatasource()) and the statements of the connection
       (\c getStatement(), \c getRowIterator()) instead of \c PERMISSION-DENIED, and a tenant gives the SQL statement of

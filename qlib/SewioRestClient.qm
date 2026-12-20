@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module SewioRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Sewio.net RTLS Studio REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -87,6 +87,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section sewiorestclientrelnotes Release Notes
+
+    @subsection Sewiorestclientv1_6 SewioRestClient v1.6
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection Sewiorestclientv1_5 SewioRestClient v1.5
     - errors no longer contain the values of options or credentials, which can be passwords or tokens

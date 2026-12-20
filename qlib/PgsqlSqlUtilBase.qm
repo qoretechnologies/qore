@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.18
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.22";
+    version = "1.23";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -312,6 +312,10 @@ $function$
 /** @page pgsql_relnotes Release Notes
 
 
+    @section pgsqlsqlutilbasev1_23 PgsqlSqlUtilBase v1.23
+    - code that is lent a table now adds trigger functions to it instead of \c PERMISSION-DENIED unless it is restricted
+      from database access (see @ref sandbox_lent_ownership)
+
     @section pgsqlsqlutilbasev1_22 PgsqlSqlUtilBase v1.22
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
       (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
@@ -321,8 +325,6 @@ $function$
       type) and the sequence name of a serial default are validated when the SQL is generated, as they are when the
       object is added; a partition with subpartitions picks a dollar-quote tag that its SQL does not contain
       (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
-    - code that is lent a table now adds trigger functions to it instead of \c PERMISSION-DENIED unless it is restricted
-      from database access (see @ref sandbox_lent_ownership)
 
     @section pgsqlsqlutilbasev1_21 PgsqlSqlUtilBase v1.21
     - normalized equivalent PostgreSQL trigger spellings (default-schema-qualified vs unqualified table, constraint

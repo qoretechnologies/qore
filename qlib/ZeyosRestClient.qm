@@ -26,14 +26,14 @@
 
 %modern
 
-%requires(reexport) RestClient >= 2.2.0
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 2.0
 
 %requires json
 
 module ZeyosRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling zeyos.com REST services";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -89,6 +89,10 @@ printf("Response body: %Y\n", response.body);
     @endcode
 
     @section Zeyosrestclientrelnotes Release Notes
+
+    @subsection Zeyosrestclientv1_3 ZeyosRestClient v1.3
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection Zeyosrestclientv1_2 ZeyosRestClient v1.2
     - the login request does not follow HTTP redirects (see @ref restclient_token_redirects)

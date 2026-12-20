@@ -26,13 +26,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreLlmTypes
 
 module ExaRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Exa (Metaphor) neural-search REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -101,6 +101,10 @@ module ExaRestClient {
     variables.
 
     @section ExaRestClientRelnotes Release Notes
+
+    @subsection ExaRestClientv1_1 ExaRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection ExaRestClientv1_0 ExaRestClient v1.0
     - initial release

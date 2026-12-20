@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module UnbounceRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Unbounce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -82,6 +82,10 @@ printf("Accounts: %y\n", result.body);
     @endcode
 
     @section unbouncerestclientrelnotes Release Notes
+
+    @subsection unbouncerestclientv1_1 UnbounceRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection unbouncerestclientv1_0 UnbounceRestClient v1.0
     - initial release

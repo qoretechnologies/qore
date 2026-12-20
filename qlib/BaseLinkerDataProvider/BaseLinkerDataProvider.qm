@@ -38,7 +38,7 @@
 module BaseLinkerDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "BaseLinker e-commerce multichannel integration data provider";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1194,6 +1194,10 @@ module BaseLinkerDataProvider {
     with traffic.
 
     @section baselinker_dataprovider_relnotes Release Notes
+
+    @subsection baselinker_dataprovider_v1_2 BaseLinkerDataProvider v1.2
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection baselinker_dataprovider_v1_1 BaseLinkerDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

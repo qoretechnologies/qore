@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.11
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module GorgiasRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Gorgias REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -67,6 +67,10 @@ module GorgiasRestClient {
       @ref connectionproviderintro "ConnectionProvider" module)
 
     @section gorgiasrestclientrelnotes Release Notes
+
+    @subsection gorgiasrestclientv1_1 GorgiasRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection gorgiasrestclientv1_0 GorgiasRestClient v1.0
     - initial release

@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -315,6 +315,19 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_6 Version 1.6
+    - the \c proof argument of \c HttpClientConnectionManager::addCookieHeaders() was removed: code that is lent a
+      manager now gets its cookies and copies of its cookie jar and its proxy authenticator
+      (@ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()",
+      @ref HttpClientIo::HttpClientConnectionManager::getProxyAuthenticator() "getProxyAuthenticator()", and the
+      authenticators of the origins from
+      @ref HttpClientIo::HttpClientConnectionManager::getAuthenticator() "getAuthenticator()" and
+      @ref HttpClientIo::HttpClientConnectionManager::getRequestAuthenticator() "getRequestAuthenticator()"; added
+      @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar() "getCallerCookieJar()" and the copy
+      constructor of @ref HttpClientIo::CookieJar "CookieJar"), while its shared cookie jar, proxy authentication,
+      pooled connections, leases and streams keep their owner checks (see @ref sandbox_lent_ownership); requires
+      HttpUtil 1.1
+
     @subsection httpclientio_v1_5 Version 1.5
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
@@ -332,17 +345,6 @@ if (state == HttpClientConnectionState::Draining) {
     - a caller's \c :method, \c :path, \c :scheme or \c :authority pseudo-header is never sent over HTTP/2: the
       client's own are always sent, as over HTTP/3, and a \c :method header no longer counts as the method of a request
       with a body (<a href="https://github.com/qoretechnologies/qore/issues/9195">issue 9195</a>)
-    - the \c proof argument of \c HttpClientConnectionManager::addCookieHeaders() was removed: code that is lent a
-      manager now gets its cookies and copies of its cookie jar and its proxy authenticator
-      (@ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()",
-      @ref HttpClientIo::HttpClientConnectionManager::getProxyAuthenticator() "getProxyAuthenticator()", and the
-      authenticators of the origins from
-      @ref HttpClientIo::HttpClientConnectionManager::getAuthenticator() "getAuthenticator()" and
-      @ref HttpClientIo::HttpClientConnectionManager::getRequestAuthenticator() "getRequestAuthenticator()"; added
-      @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar() "getCallerCookieJar()" and the copy
-      constructor of @ref HttpClientIo::CookieJar "CookieJar"), while its shared cookie jar, proxy authentication,
-      pooled connections, leases and streams keep their owner checks (see @ref sandbox_lent_ownership); requires
-      HttpUtil 1.1
 
     @subsection httpclientio_v1_2 Version 1.2
     - added the read-only TLS accessors of the connection of a stream

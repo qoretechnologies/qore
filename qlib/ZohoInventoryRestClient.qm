@@ -35,12 +35,12 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.13
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module ZohoInventoryRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Zoho Inventory REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -91,6 +91,10 @@ printf("Items: %y\n", result.body.items);
     @endcode
 
     @section zohoinventoryrestclientrelnotes Release Notes
+
+    @subsection zohoinventoryrestclientv1_1 ZohoInventoryRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.13 (see @ref sandbox_lent_ownership)
 
     @subsection zohoinventoryrestclientv1_0 ZohoInventoryRestClient v1.0
     - initial release
