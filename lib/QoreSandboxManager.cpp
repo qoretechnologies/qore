@@ -6273,9 +6273,16 @@ private:
                     assert(static_cast<const RunTimePseudoMethodReferenceNode*>(ref)->getValue().getType()
                         != NT_OBJECT);
                     break;
+                case QCRK_HOLDER:
+                    // a holder is accepted only through its callback, which is checked below: one whose callback
+                    // the check cannot see is refused (fails closed)
+                    if (!qore_get_call_reference_held_callback(ref)) {
+                        return failBoundCallback("a bound callback or capability whose callback the check cannot "
+                            "see");
+                    }
+                    break;
                 case QCRK_UNBOUND:
                 case QCRK_CLOSURE:
-                case QCRK_HOLDER:
                     break;
             }
         }

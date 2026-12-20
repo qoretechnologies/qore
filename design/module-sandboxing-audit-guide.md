@@ -864,8 +864,11 @@ call reference by its exact class (`qore_call_reference_registration_kind()`, a 
 of method reference bound to an object (also a pseudo-method reference of an object, which is made as one) and every
 class that the table does not have (a call reference class of a binary module, or one added without being
 classified), as it cannot see what such a class calls (decision code 11, `SANDBOX-REGISTRATION-ERROR` naming the
-remedy).  It accepts a function or static method reference, a closure, a pseudo-method reference whose value passes,
-and a bound callback or capability whose callback passes: the callback of a bound callback or of a system-policy or
+remedy); this refuses the callables of the language modules of other repositories (the call reference classes of the
+python, jni and javascript modules) for a governed registration.  It accepts a function or static method reference, a
+closure, a pseudo-method reference whose value passes, and a bound callback or capability whose callback passes (a
+holder whose callback `qore_get_call_reference_held_callback()` does not return is refused, and the guard test requires
+a branch there for each holder class): the callback of a bound callback or of a system-policy or
 trusted build capability (`SandboxManager::bindCall()`, `createSystemPolicyCall()`, `createTrustedBuildCall()`), of a
 system thread capability (`createSystemThreadCall()`) and the code of the guard of a thread capability
 (`get_thread_capability()`) are returned by `qore_get_call_reference_held_callback()` and judged by the same rule, so
@@ -876,7 +879,10 @@ enforces.  The rule covers the value anywhere: a host object whose member holds 
 built in `callDetached()` that captured one, a detached-created bound method reference planted inside a host closure's
 graph, and any unknown call-reference class (even inside a host closure) are refused as well; inside a closure built by
 trusted code outside `callDetached()`, a bound method reference that trusted code also created outside `callDetached()`
-is admitted as trusted code's choice (`trusted_capture_depth`).  The value that the builder of a process-shared lazy value that
+is admitted as trusted code's choice (`trusted_capture_depth`).  A closure built by code that no sandbox governs is
+accepted also when it is bound to the object of the method that built it (`QoreObjectClosureNode`), while `\o.m()` of
+the same object is refused: the closure runs only code that trusted code wrote, and its bound object is checked as its
+captured values are (the decided rule of step 4).  The value that the builder of a process-shared lazy value that
 governed code created returns (`created_by_sandboxed`) is checked by the same rule before it is published
 (`lazy_shared_check_value()`; the commit's own publication is the trusted build's, which makes no decision of its
 caller), as every caller of `get()` reaches it; a lazy value that the host created is not governed.  The Program that

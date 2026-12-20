@@ -19,7 +19,10 @@ that is neither in the table (a "{&typeid(Class), QCRK_<KIND>}" entry) nor liste
 or a class of the parse tree that is never a ResolvedCallReferenceNode value), for an entry of either that names no
 class that the scan finds, and for a class that is both in the table and listed.  A new call reference class must so
 be classified when it is added: a kind that the check accepts needs an entry in the table and a test of its callback
-in the check, as the capability kinds have.
+in the check, as the capability kinds have.  A class of the kind QCRK_HOLDER is accepted only through the callback that
+qore_get_call_reference_held_callback() returns for it (the check refuses a holder without one), so the tests also
+fail for a holder class that has no branch there (qore_exact_node_cast<Class>) and does not override
+getSandboxBoundCallback(), which the function calls first.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -37,6 +40,9 @@ KINDS_SOURCE = "lib/CallReferenceNode.cpp"
 
 #! the function whose table classifies the classes
 KINDS_FUNCTION = "qore_call_reference_registration_kind"
+
+#! the function that returns the callback of a holder (QCRK_HOLDER)
+HELD_FUNCTION = "qore_get_call_reference_held_callback"
 
 #! the root of the call reference classes
 ROOT_CLASS = "AbstractCallReferenceNode"
@@ -160,6 +166,45 @@ def problems(classes, table, listed, dups):
     return rv
 
 
+def block_at(text, open_brace):
+    """Returns the block that starts at the '{' at index open_brace"""
+    depth = 0
+    for i in range(open_brace, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_brace:i + 1]
+    return text[open_brace:]
+
+
+def class_body(sources, name):
+    """Returns the body of the definition of the class in the sources (an iterable of (path, text)), or None"""
+    for path, text in sources:
+        text = strip_comments(text)
+        for m in CLASS_RE.finditer(text):
+            if m.group(1) == name:
+                return block_at(text, m.end() - 1)
+    return None
+
+
+def holder_problems(table, held_body, sources):
+    """Returns what is wrong with the holder classes of the table: each one needs a way to return its callback"""
+    rv = []
+    for name, kind in sorted(table.items()):
+        if kind != "QCRK_HOLDER":
+            continue
+        if re.search(r"qore_exact_node_cast<%s>" % re.escape(name), held_body or ""):
+            continue
+        body = class_body(sources, name)
+        if body and re.search(r"\bgetSandboxBoundCallback\(\)\s*const\s*override\b", body):
+            continue
+        rv.append("holder class %s has no branch in %s() and does not override getSandboxBoundCallback(): the "
+                  "check refuses it" % (name, HELD_FUNCTION))
+    return rv
+
+
 def read(path):
     return path.read_text(errors="replace")
 
@@ -182,6 +227,20 @@ class CallReferenceKindsTest(unittest.TestCase):
                      "MethodCallReferenceNode", "LocalMethodCallReferenceNode", "RunTimePinnedMemberReferenceNode",
                      "QorePinnedDirectMemberNode"):
             self.assertEqual("QCRK_BOUND_METHOD", table.get(name), name)
+
+    def test_every_holder_returns_its_callback(self):
+        sources = [(str(p.relative_to(ROOT)), read(p)) for p in source_files(ROOT)]
+        text = read(ROOT / KINDS_SOURCE)
+        table = classification(text)[0]
+        held = function_body(text, HELD_FUNCTION)
+        self.assertIsNotNone(held, HELD_FUNCTION)
+        self.assertEqual([], holder_problems(table, held, sources))
+        # a holder that has neither fails; one that overrides getSandboxBoundCallback() passes
+        bad = "class NewHolder : public ResolvedCallReferenceNode {\n    const ResolvedCallReferenceNode* cb() const;\n};\n"
+        good = ("class NewHolder : public ResolvedCallReferenceNode {\n"
+                "    const ResolvedCallReferenceNode* getSandboxBoundCallback() const override;\n};\n")
+        self.assertTrue(holder_problems({"NewHolder": "QCRK_HOLDER"}, held, sources + [("lib/new.cpp", bad)]))
+        self.assertEqual([], holder_problems({"NewHolder": "QCRK_HOLDER"}, held, sources + [("lib/new.cpp", good)]))
 
     def test_unclassified_class_fails(self):
         """A new subclass, also an indirect one and one split over lines, fails until it is classified"""

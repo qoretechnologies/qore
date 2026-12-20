@@ -249,6 +249,7 @@ string sub lazy(string kind) {
                 case 'thread-cap-static': return host_thread_cap_static();
                 case 'thread-guard-mref': return get_thread_capability('rvcap');
                 case 'thread-guard-fn': return get_thread_capability('rvfn');
+                case 'unclassified': return host_unclassified('function');
             }
             throw 'UNKNOWN-KIND', kind;
         }, True);
@@ -263,6 +264,28 @@ string sub lazy(string kind) {
             if (ex.desc =~ /a call reference of a kind that the check does not know/) {
                 return 'refused: kind';
             }
+        }
+        return 'refused: ' + ex.err;
+    }
+}
+
+#! as lazy() with a process-shared lazy map, whose builder gets the key
+string sub lazy_map(string kind) {
+    try {
+        LazySharedMap m(code sub (string key) {
+            switch (key) {
+                case 'function': return host_fn_ref();
+                case 'method-host': return host_method_ref(host_obj());
+                case 'thread-guard-mref': return get_thread_capability('rvcap');
+            }
+            throw 'UNKNOWN-KIND', key;
+        }, 0, True);
+        code c = m.get(kind);
+        return c ? 'ok' : 'none';
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == 'SHARED-INIT-ERROR'
+                && ex.desc =~ /a call reference to a method bound to an object/) {
+            return 'refused: method';
         }
         return 'refused: ' + ex.err;
     }
@@ -496,6 +519,22 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
         }
         assertEq(Lazy, got);
         assertEq(calls, cap_cb.calls, "the object of the thread capability was not reached");
+        # a lazy map follows the same rule
+        hash<auto> map_want = {
+            "function": "ok",
+            "method-host": "refused: method",
+            "thread-guard-mref": "refused: method",
+        };
+        hash<auto> map_got;
+        foreach string kind in (keys map_want) {
+            map_got{kind} = in_scope(auto sub () { return p.callFunction("lazy_map", kind); });
+        }
+        assertEq(map_want, map_got);
+        # a builder that returns a call reference of a kind that the check does not know (a debug build's hook)
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            unclassified_refs = {"function": call_function("dbg_unclassified_call_reference", \host_fn())};
+            assertEq("refused: kind", p.callFunction("lazy", "unclassified"));
+        }
         # the host's own lazy value is not governed
         LazySharedValue v(code sub () { return \host_cb.m(); }, True);
         code c = v.get();
@@ -565,6 +604,27 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
         SandboxManager::freezePublishedObjects({"cb": guard}, ());
         assertEq("method", get_app_registry("q8245s4-host-cap/thread-guard-mref")());
         assertEq(1, o.calls);
+
+        # the registration marks what the callback of a bound callback or capability reaches: here the object that
+        # its closure captured (qore#8245)
+        RegisteredCapabilityFixture::Captured gx();
+        code guard_closure = ThreadCapabilityScope::call({"rvcl": auto sub () { return gx.v; }}, code sub () {
+            return get_thread_capability("rvcl");
+        });
+        assertFalse(SandboxManager::isRegisteredObject(gx), "guard: not marked before");
+        set_app_registry("q8245s4-host-cap/thread-guard-closure", guard_closure);
+        assertTrue(SandboxManager::isRegisteredObject(gx), "guard: the captured object is marked");
+
+        RegisteredCapabilityFixture::Captured sx = RegisteredCapabilityFixture::Fixture::captured;
+        assertFalse(SandboxManager::isRegisteredObject(sx), "system thread capability: not marked before");
+        set_app_registry("q8245s4-host-cap/thread-cap-closure", RegisteredCapabilityFixture::Fixture::closure_cap);
+        assertTrue(SandboxManager::isRegisteredObject(sx), "system thread capability: the captured object is marked");
+
+        RegisteredCapabilityFixture::Captured bx();
+        code bound_closure = SandboxManager::bindCall(auto sub () { return bx.v; });
+        assertFalse(SandboxManager::isRegisteredObject(bx), "bound callback: not marked before");
+        set_app_registry("q8245s4-host-cap/bound-closure", bound_closure);
+        assertTrue(SandboxManager::isRegisteredObject(bx), "bound callback: the captured object is marked");
     }
 
     #! the host registers callbacks of every kind, as before

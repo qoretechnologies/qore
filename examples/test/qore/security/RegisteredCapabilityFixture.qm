@@ -60,6 +60,13 @@ public class Worker {
     }
 }
 
+#! an object that a closure captures
+public class Captured {
+    public {
+        auto v;
+    }
+}
+
 #! the capabilities that the module's initialization creates
 public class Fixture {
     public {
@@ -74,6 +81,11 @@ public class Fixture {
         static code host_bound_cap;
         #! a capability of a static method
         static code static_cap;
+
+        #! the object that the closure of closure_cap captured
+        static Captured captured;
+        #! a capability of a closure that captured an object
+        static code closure_cap;
     }
 
     private:internal {
@@ -90,6 +102,8 @@ public class Fixture {
         governed_bound_cap = SandboxManager::createSystemThreadCall(\gw.run());
         host_bound_cap = SandboxManager::createSystemThreadCall(\hw.run());
         static_cap = SandboxManager::createSystemThreadCall(\Fixture::runStatic());
+        Captured c = captured = new Captured();
+        closure_cap = SandboxManager::createSystemThreadCall(sub () { c.v = "ran"; });
     }
 
     #! the static method that static_cap starts in a system thread

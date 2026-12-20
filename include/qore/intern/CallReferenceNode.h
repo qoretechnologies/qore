@@ -1367,7 +1367,7 @@ enum qore_call_ref_reg_kind_e : unsigned char {
     //! a reference to a pseudo-method: the value that it calls the pseudo-method of is checked
     QCRK_PSEUDO_METHOD,
     //! a bound callback or a capability: the callback that it calls is checked
-    //! (qore_get_call_reference_held_callback())
+    //! (qore_get_call_reference_held_callback(), which must return it: a holder without one is refused)
     QCRK_HOLDER,
     //! a reference to a method bound to an object (or called on the current object): refused
     QCRK_BOUND_METHOD,
