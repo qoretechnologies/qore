@@ -1346,7 +1346,7 @@ nothing FtpClient::setEventQueue() {
         return QoreValue();
     }
     qore_ftp_client_ops(f).setEventQueue(xsink, nullptr, QoreValue(), false);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a Queue object to receive FtpClient and Socket events on both the data and control connections
@@ -1379,7 +1379,7 @@ nothing FtpClient::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_ftp_client_ops(f).setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Clears any Queue object that may be set on the FtpClient object so that @ref event_handling "I/O events" are no longer captured on the object on the data connection
@@ -1396,7 +1396,7 @@ nothing FtpClient::setDataEventQueue() {
         return QoreValue();
     }
     qore_ftp_client_ops(f).setDataEventQueue(xsink, nullptr, QoreValue(), false);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a Queue object to receive FtpClient and Socket events on the data connection
@@ -1429,7 +1429,7 @@ nothing FtpClient::setDataEventQueue(Qore::Thread::Queue[Queue] queue, auto argu
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_ftp_client_ops(f).setDataEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Clears any Queue object that may be set on the FtpClient object so that @ref event_handling "I/O events" are no longer captured on the object on the control connection
@@ -1446,7 +1446,7 @@ nothing FtpClient::setControlEventQueue() {
         return QoreValue();
     }
     qore_ftp_client_ops(f).setControlEventQueue(xsink, nullptr, QoreValue(), false);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a Queue object to receive FtpClient and Socket events on the control connection
@@ -1479,7 +1479,7 @@ nothing FtpClient::setControlEventQueue(Qore::Thread::Queue[Queue] queue, auto a
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     qore_ftp_client_ops(f).setControlEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes any warning @ref Qore::Thread::Queue "Queue" object from the Socket
@@ -1500,7 +1500,7 @@ nothing FtpClient::clearWarningQueue() {
         return QoreValue();
     }
     f->clearWarningQueue(xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive socket warnings
@@ -1550,7 +1550,7 @@ nothing FtpClient::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queu
     }
     // pass reference from QoreObject::getReferencedPrivateData() to function
     f->setWarningQueue(xsink, warning_ms, warning_bytes, queue.release(), argument.refSelf(), min_ms);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns performance statistics for the socket

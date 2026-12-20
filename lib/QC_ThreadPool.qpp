@@ -858,7 +858,7 @@ ThreadPool::submit(code task, *code cancel_callback, auto cancel_data) [flags=NA
     }
     tp->submit(task->refRefSelf(), cancel_callback ? cancel_callback->refRefSelf() : 0, xsink, false,
         cancel_data.refSelf());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! sets a callback that the pool calls for every task that it cancels, replacing any callback set before
@@ -947,7 +947,7 @@ nothing ThreadPool::setTaskCancelCallback(*code cancel_callback) {
     }
     tp->setTaskCancelCallback(cancel_callback ? cancel_callback->refRefSelf() : nullptr,
         getProgram()->getProgramId(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! sets a callback that the pool calls for every task that raises an exception, replacing any callback set before
@@ -1032,7 +1032,7 @@ nothing ThreadPool::setTaskErrorCallback(*code error_callback) {
     }
     tp->setTaskErrorCallback(error_callback ? error_callback->refRefSelf() : nullptr,
         getProgram()->getProgramId(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! takes the worker thread that runs the calling task out of the pool

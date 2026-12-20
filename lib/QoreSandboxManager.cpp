@@ -5820,8 +5820,6 @@ private:
     }
 
     std::string* desc;
-    //! the generation of the refused stores when the check was created (see qore_registered_store_wait_unpinned())
-    int64 refused_since = qore_registered_store_refusal_gen();
     //! true to check what objects, closures and the private data of builtin classes hold (the registration checks and
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
     //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
@@ -6141,23 +6139,6 @@ private:
             if (qore_object_private::get(*obj)->hasGovernedAttach()) {
                 return failGovernedAttach(obj);
             }
-            // an object that a registration marked is read after a builtin method of another thread that is storing
-            // a value in it that it did not check (as the object was not registered then) has ended its store, as the
-            // marking walk reads it (qore#6948; see QoreRegisteredStore); refused if it cannot wait, as a visitor
-            // that finds a lock held is
-            if (qore_object_private::get(*obj)->isRegistered()) {
-                int wrc = qore_registered_store_wait_unpinned(obj, no_wait, refused_since);
-                if (wrc == -4) {
-                    // governed code attached code to the object: no registration accepts it (qore#9569)
-                    return failGovernedAttach(obj);
-                }
-                if (wrc) {
-                    if (publication) {
-                        busy_found = true;
-                    }
-                    return failStorePending(obj);
-                }
-            }
             qore_private_data_visit_busy = false;
             qore_private_data_visit_decl_values = false;
             QoreListNode* values;
@@ -6233,19 +6214,6 @@ private:
                 *desc += pc ? pc->getName() : "<unknown>";
                 *desc += "' that cannot be checked";
             }
-        }
-        return false;
-    }
-
-    //! the object is read while a builtin method stores a value in it that it did not check, as the object was not
-    //! registered then, and the walk cannot wait for that store (qore#6948; see QoreRegisteredStore)
-    bool failStorePending(const QoreObject* obj) {
-        if (desc) {
-            *desc = "an object of class '";
-            *desc += obj->getClassName();
-            *desc += "' in which a builtin method is storing a value that it did not check, as the object was not "
-                "registered then (busy: the store runs the code that made this change, or did not end in time; the "
-                "change can be made again once it has ended)";
         }
         return false;
     }
@@ -6726,9 +6694,10 @@ public:
     void waitBlocked() noexcept override {
         if (blocked_obj) {
             qore_object_private::get(*blocked_obj)->waitForUnlocked();
-            // and for the store of another thread that pinned it (qore#6948); a store that does not end is waited for
-            // again when the object is read again
-            qore_registered_store_wait_unpinned(blocked_obj, false, -1);
+            // and for the store of another thread that pinned it before the walk could mark it (qore#6948, qore#9569);
+            // a store that does not end, or one that the thread cannot wait for, fails the walk when it marks the
+            // object again
+            qore_registered_store_wait_unpinned(blocked_obj);
             ExceptionSink xs;
             blocked_obj->deref(&xs);
             blocked_obj = nullptr;
@@ -6831,9 +6800,6 @@ private:
     bool governed;
     //! true for a walk that applies the tests of a governed registration to what it newly marks
     bool checked;
-    //! the generation of the refused stores when the walk was created: a store of an object that it reads that was
-    //! refused later, as the object was marked meanwhile (maybe by this walk), fails it (qore#6948)
-    int64 refused_since = qore_registered_store_refusal_gen();
     //! for a checked walk: the check of the contents of the queues that it reads, created when the first one is read
     std::unique_ptr<QoreDetachedValueCheck> queue_check;
     //! the description of the value that queue_check refused
@@ -7168,18 +7134,25 @@ private:
     //! marks an object, with the pending bit, and queues it to be read; nothing for an object that is registered and
     //! done, a constant of the whole process, or the object whose lock the thread holds (\a locked: the change of
     //! its member is what the walk is made for; its other contents are read by the walk that marks it done)
-    bool markObject(const QoreObject* cobj) {
+    /** The object is marked only once no builtin method of another thread is storing a value in it that it did not
+        check (qore_registered_store_mark(); qore#9569)
+
+        @return 0 if marked (or nothing to mark), -1 if the walk cannot finish (see setFailure()), 1 if a store of
+        another thread pins the object while the thread holds a lock (no_wait; blocked_obj): the containers and call
+        references that the walk of the value visited are visited again when it is walked again
+    */
+    int markObject(const QoreObject* cobj) {
         if (!cobj) {
-            return true;
+            return 0;
         }
         QoreObject* obj = const_cast<QoreObject*>(cobj);
         qore_object_private* opriv = qore_object_private::get(*obj);
         if (opriv->process_constant || (opriv->isRegistered() && !opriv->isRegisteredContentsPending())
                 || opriv == locked) {
-            return true;
+            return 0;
         }
         if (!visited.insert(obj).second) {
-            return true;
+            return 0;
         }
         // no walk marks an object of a class that sandboxed code declared, which no registration accepts, also one
         // of host code (ruling (a) of qore#6948): a store of host code in a registered object refuses it as a
@@ -7187,12 +7160,12 @@ private:
         if (qore_class_declared_by_sandboxed_code(*qore_class_private::get(*obj->getClass()), nullptr)) {
             setFailure(QRMR_SANDBOX_CLASS, obj);
             fail.self = obj == current_root;
-            return false;
+            return -1;
         }
         // a checked walk marks or reads no object that a governed registration would refuse, also one that another
         // walk marked and left pending, which it would make done (qore#7882)
         if (checked && !passesRegistrationTest(QoreValue(obj), obj)) {
-            return false;
+            return -1;
         }
         // a handle of a sandboxed Program that code that no sandbox governs registers is not marked: the check
         // accepted it as an opaque handle, and its contents are the Program's own (qore#6948).  The decision does not
@@ -7203,47 +7176,91 @@ private:
             int handle = opriv->isSandboxedProgramHandle(!no_wait);
             if (handle < 0) {
                 setFailure(QRMR_BUSY, obj);
-                return false;
+                return -1;
             }
             if (handle) {
                 // kept referenced with the visited nodes, as below
                 keep.push_back(QoreValue());
                 obj->ref();
                 keep.back() = QoreValue(obj);
-                return true;
+                return 0;
             }
         }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
         // read, such as a queue's) is done at once, so that it never stays pending (qore#7882); not with the contents
-        // hook of a test
+        // hook of a test, nor for a checked walk, which reads the contents of a queue too, nor for a Program: a
+        // builtin method can attach code to it by name (QoreRegisteredAttach), which the read of the object refuses if
+        // code that a sandbox governs made it (qore#9569)
+        struct MarkArg {
+            bool shortcut;
+            bool done = false;
+        } arg{!checked && !obj->getClass()->getClass(CID_PROGRAM)
 #ifdef DEBUG
-        if (!qore_dbg_registration_contents_hook)
+            && !qore_dbg_registration_contents_hook
 #endif
-        // not for a checked walk, which reads the contents of a queue too, nor for a Program: a builtin method can be
-        // attaching code to it by name (QoreRegisteredAttach), which the read of the object waits for, and the read
-        // refuses a Program that code that a sandbox governs attached code to (qore#9569); done at once, it would be
-        // registered with that code
-        if (!checked && !obj->getClass()->getClass(CID_PROGRAM)
-                && opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
+        };
+        // the entries first, so that a failed allocation leaves nothing marked and no reference behind: the queue
+        // entry if the object is to be read, the entry of the visited nodes if it is done at once
+        objects.push_back(nullptr);
+        if (arg.shortcut) {
+            keep.reserve(keep.size() + 1);
+        }
+        // marked only once no store of another thread that did not check its values pins it, with the lock of the
+        // entry of the pin table held, so that every store that does not see the mark has ended and the read below
+        // sees its values (qore#6948, qore#9569)
+        int rc = qore_registered_store_mark(obj, no_wait, true, [] (qore_object_private* opriv, void* a) {
+            MarkArg& arg = *static_cast<MarkArg*>(a);
+            if (arg.shortcut && opriv->markRegisteredIfNothingToRead(private_data_needs_read)) {
+                arg.done = true;
+                return;
+            }
+            opriv->setRegisteredContentsPending();
+        }, &arg);
+        if (rc) {
+            objects.pop_back();
+            if (rc > 0) {
+                // another thread's store, and the walk waits for nothing here (see run()): the object is marked when
+                // the value is walked again, once the caller has waited for the store with no lock held
+                visited.erase(obj);
+                blocked_obj = obj;
+                obj->ref();
+                return 1;
+            }
+            if (rc == -4) {
+                setGovernedAttachFailure(obj);
+            } else {
+                setFailure(QRMR_STORE_PENDING, obj);
+            }
+            return -1;
+        }
+        if (arg.done) {
+            objects.pop_back();
             // kept referenced with the visited nodes, as every node visited is, so that its address is not reused for
-            // another object while the walk runs; the entry first, so that a failed allocation leaves no reference
-            keep.push_back(QoreValue());
+            // another object while the walk runs (no allocation: reserved above)
             obj->ref();
-            keep.back() = QoreValue(obj);
+            keep.push_back(QoreValue(obj));
             if (qore_registered_mark_trace) [[unlikely]] {
                 traceMark(obj);
             }
-            return true;
+            return 0;
         }
-        // queued before it is referenced, so that a failed allocation leaves no reference behind
-        objects.push_back(nullptr);
         obj->ref();
         objects.back() = obj;
-        opriv->setRegisteredContentsPending();
         if (qore_registered_mark_trace) [[unlikely]] {
             traceMark(obj);
         }
-        return true;
+        return 0;
+    }
+
+    //! records that code that a sandbox governs attached code to \a obj by name when it was not registered (qore#9569)
+    void setGovernedAttachFailure(const QoreObject* obj) {
+        setFailure(QRMR_GOVERNED_ATTACH, obj);
+        if (fail.reason == QRMR_GOVERNED_ATTACH) {
+            try {
+                fail.cause = qore_object_governed_attach_desc(obj);
+            } catch (...) {
+            }
+        }
     }
 
     //! Walks values (the contents of an object, or a value given), marking every object found
@@ -7309,18 +7326,29 @@ private:
                     }
                     break;
                 }
-                case NT_OBJECT:
-                    if (!markObject(v.get<const QoreObject>())) {
+                case NT_OBJECT: {
+                    int rc = markObject(v.get<const QoreObject>());
+                    if (rc < 0) {
                         return -1;
                     }
+                    if (rc > 0) {
+                        retryLater(log);
+                        return 1;
+                    }
                     break;
+                }
                 case NT_WEAKREF: {
                     const QoreObject* wobj = v.get<const WeakReferenceNode>()->get();
                     if (wobj && qore_registered_mark_trace) [[unlikely]] {
                         traceEdge(QoreValue(const_cast<QoreObject*>(wobj)), v.getInternalNode(), " (weak)");
                     }
-                    if (!markObject(wobj)) {
+                    int rc = markObject(wobj);
+                    if (rc < 0) {
                         return -1;
+                    }
+                    if (rc > 0) {
+                        retryLater(log);
+                        return 1;
                     }
                     break;
                 }
@@ -7465,7 +7493,8 @@ private:
         temporary variable of a builtin) cannot be registered: the walk fails (fails closed).
 
         @return 0 if followed, -1 if the walk cannot finish (see setFailure()), 1 if the lock of a variable of the
-        chain is held by another thread while the thread holds a lock (no_wait; blocked_cvv)
+        chain is held by another thread while the thread holds a lock (no_wait; blocked_cvv), or a store of another
+        thread pins the object of a member that it designates (blocked_obj)
     */
     int followReference(const ReferenceNode* ref, std::vector<QoreValue>& work) {
         // the variables of the chain, so that a cycle ends the walk of the chain
@@ -7481,7 +7510,7 @@ private:
                     if (qore_registered_mark_trace) [[unlikely]] {
                         traceEdge(QoreValue(obj), ref, " -> <the object of a member that a reference designates>");
                     }
-                    return markObject(obj) ? 0 : -1;
+                    return markObject(obj);
                 default:
                     setReferenceFailure(desc);
                     return -1;
@@ -7531,7 +7560,8 @@ private:
         }
     }
 
-    //! adds what a call reference holds to \a work; returns -1 if part of it cannot be read, 1 if a captured
+    //! adds what a call reference holds to \a work; returns -1 if part of it cannot be read, 1 if a store of another
+    //! thread pins the object that it is bound to (blocked_obj; see markObject()), or if a captured
     //! variable's lock is held by another thread (see walkContents())
     int walkCallReference(const QoreValue v, std::vector<QoreValue>& work) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
@@ -7630,9 +7660,8 @@ private:
                 traceEdge(QoreValue(const_cast<QoreObject*>(bound_obj)), v.getInternalNode(),
                     " -> <the object that a call reference is bound to>");
             }
-            if (!markObject(bound_obj)) {
-                return -1;
-            }
+            // 1: a store of another thread pins it (blocked_obj), as for a captured variable
+            return markObject(bound_obj);
         }
         return 0;
     }
@@ -7688,33 +7717,17 @@ private:
         } read_holder{*this, values, pd};
         // the names of the members, for the mark trace only
         std::vector<std::string> names;
-        // a builtin method that is storing a value that it did not check, as the object was not registered when it
-        // checked it, ends its store first, so that the private data read below holds the value (qore#6948; see
-        // QoreRegisteredStore): the object was marked before this test
-        int rc = qore_registered_store_wait_unpinned(obj, no_wait, refused_since);
-        if (rc) {
-            if (rc > 0) {
-                // another thread's, and the walk waits for nothing here (see run()): as for a lock that it holds
-                blocked_obj = obj;
-                obj->ref();
-                return 1;
-            }
-            if (rc == -4) {
-                // governed code attached code to the object: no registration accepts it (qore#9569)
-                setFailure(QRMR_GOVERNED_ATTACH, obj);
-                if (fail.reason == QRMR_GOVERNED_ATTACH) {
-                    try {
-                        fail.cause = qore_object_governed_attach_desc(obj);
-                    } catch (...) {
-                    }
-                }
-                return -1;
-            }
-            setFailure(QRMR_STORE_PENDING, obj);
+        // no builtin method stores a value in it that it did not check: the object was marked once no store pinned it,
+        // and every store that checks it after that sees the mark (qore_registered_store_mark(); qore#6948,
+        // qore#9569).  Code that a sandbox governs attached code to it before it was marked: the mark of this walk
+        // refused it, but a governed registration marks the objects that its check walked before its second check
+        // refuses such an object (QoreRegisteredObjectList::markPending()), which can leave it pending
+        if (qore_object_private::get(*obj)->hasGovernedAttach()) [[unlikely]] {
+            setGovernedAttachFailure(obj);
             return -1;
         }
         // with a lock held, the walk waits for no lock here (see run())
-        rc = opriv->getMemberValuesForCheck(values, &pd, no_wait,
+        int rc = opriv->getMemberValuesForCheck(values, &pd, no_wait,
             qore_registered_mark_trace ? &names : nullptr);
 #ifdef DEBUG
         // a test takes the lock of the first object read with a lock held as held by another thread, once
@@ -7988,19 +8001,49 @@ void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
     xs.clear();
 }
 
-void QoreRegisteredObjectList::markPending() {
+namespace {
+//! marks an object of a governed registration as registered, with its contents still to be read, unless it is
+//! registered already: one that is done holds only objects that are done (qore#7882)
+void qore_registered_mark_pending(qore_object_private* opriv, void*) {
+    if (!opriv->isRegistered()) {
+        opriv->setRegisteredContentsPending();
+    }
+}
+
+//! marks \a o as qore_registered_mark_pending() does once no store of another thread pins it; returns 0 if marked,
+//! else a code of qore_registration_raise(), with \a desc set
+int qore_registered_object_mark_pending(QoreObject* o, bool no_wait, std::string* desc) {
+    // marked once no store of another thread that did not check its values pins it, so that the next check reads
+    // them (qore#6948, qore#9569); an object that code that a sandbox governs attached code to is refused by that
+    // check
+    int rc = qore_registered_store_mark(o, no_wait, false, qore_registered_mark_pending, nullptr);
+    if (!rc) [[likely]] {
+        return 0;
+    }
+    if (desc) {
+        *desc = "an object of class '";
+        *desc += o->getClassName();
+        *desc += "' in which a builtin method is storing a value that it did not check, as the object was not "
+            "registered then (busy: the store runs the code that made this change, did not end in time, or cannot be "
+            "waited for; the change can be made again once it has ended)";
+    }
+    // a publication waits for no store: busy (7); refused (3) otherwise, as the store did not end
+    return rc > 0 ? 7 : 3;
+}
+}
+
+int QoreRegisteredObjectList::markPending(bool no_wait, std::string* desc) {
     // a captured variable is registered from now on: a write that the second walk does not see is checked, as the
     // write of a member of a pending object is (qore#7937)
     for (const ClosureVarValue* c : cells) {
         c->setRegistered();
     }
     for (QoreObject* o : objects) {
-        qore_object_private* opriv = qore_object_private::get(*o);
-        // an object that is registered already keeps its state: one that is done holds only objects that are done
-        if (!opriv->isRegistered()) {
-            opriv->setRegisteredContentsPending();
+        if (int rc = qore_registered_object_mark_pending(o, no_wait, desc)) {
+            return rc;
         }
     }
+    return 0;
 }
 
 void QoreRegisteredObjectList::markDone() {
@@ -9053,7 +9096,13 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
         // so the second walk is final.  Only the objects that the second walk read and accepted are then done; the
         // others, and all of them if the second walk refuses the registration, stay pending (fails closed): governed
         // code cannot attach a pending object elsewhere, and the next walk that reaches one reads it (qore#7882)
-        walked.markPending();
+        rc = walked.markPending((bool)pub, &desc);
+        if (rc) {
+            // fails closed: the objects marked stay pending
+            walked.release(xsink);
+            qore_registration_raise(rc, what, desc, (bool)pub, xsink);
+            return -1;
+        }
         // an object that the second walk finds that the first did not (governed code attached it after the first
         // walk read its container) was not registered while the second walk read it, so a change made to it after
         // that read was not checked: it is marked pending too, and the values are walked again, until a walk finds
@@ -9101,12 +9150,15 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
                         added.objects.push_back(nullptr);
                         o->ref();
                         added.objects.back() = o;
-                        qore_object_private* opriv = qore_object_private::get(*o);
-                        if (!opriv->isRegistered()) {
-                            opriv->setRegisteredContentsPending();
+                        rc = qore_registered_object_mark_pending(o, (bool)pub, &desc);
+                        if (rc) {
+                            break;
                         }
                         ++new_objects;
                     }
+                }
+                if (rc) {
+                    break;
                 }
                 if (!new_objects) {
                     // every object of the value was marked before this walk read it: the walk is final; a

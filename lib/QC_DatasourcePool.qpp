@@ -1699,7 +1699,7 @@ DatasourcePool::clearWarningCallback() {
         return QoreValue();
     }
    ds->clearWarningCallback(xsink);
-   rs.recheck(args, xsink);
+   rs.end();
 }
 
 //! sets a connection delay warning callback to be called any time the delay assigning a connection from the pool exceeds the given timeout in milliseconds
@@ -1733,7 +1733,7 @@ DatasourcePool::setWarningCallback(timeout warning_ms, code callback, auto argum
         return QoreValue();
     }
    ds->setWarningCallback(warning_ms, callback->refRefSelf(), argument.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns a hash with usage information about the DatasourcePool object
@@ -1807,7 +1807,7 @@ nothing DatasourcePool::setEventQueue(Qore::Thread::Queue[Queue] queue, auto arg
       return xsink->raiseException("QUEUE-ERROR", "the Queue object passed as a maximum size of " QLLD " entr%s, which could cause internal I/O to freeze in the Datasource object if used; use a Queue object with no maximum size for datasource event monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
 
    ds->setEventQueue(queue.release(), argument.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Clears the queue object for DBI events on the pool
@@ -1822,7 +1822,7 @@ nothing DatasourcePool::clearEventQueue() {
         return QoreValue();
     }
    ds->setEventQueue(0, 0, xsink);
-   rs.recheck(args, xsink);
+   rs.end();
 }
 
 //! Returns an integer bitfield of DBI driver capabilities
@@ -1909,7 +1909,7 @@ nothing DatasourcePool::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(
         return QoreValue();
     }
     ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes any registered mutation observer from the DatasourcePool
@@ -1925,7 +1925,7 @@ nothing DatasourcePool::clearMutationObserver() {
         return QoreValue();
     }
     ds->clearMutationObserver(xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns @ref True "True" if a mutation observer is registered on the DatasourcePool
@@ -1957,7 +1957,7 @@ nothing DatasourcePool::pushMutationDeclaration(hash<SqlMutationInfo> info) [fla
         return QoreValue();
     }
     ds->pushMutationDeclaration(info, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes the innermost mutation declaration for the current thread

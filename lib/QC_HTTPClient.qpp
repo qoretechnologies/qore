@@ -1242,7 +1242,7 @@ nothing HTTPClient::setHttp2Settings(*hash<auto> settings) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     client->setHttp2Settings(settings, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets HTTP/2 stream priority
@@ -3876,7 +3876,7 @@ nothing HTTPClient::setEventQueue() {
         return QoreValue();
     }
     client->setEventQueue(xsink, nullptr, QoreValue(), false);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a Queue object to receive HTTPClient and Socket events
@@ -3912,7 +3912,7 @@ nothing HTTPClient::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argumen
             "size for I/O monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
     // pass reference from QoreObject::getReferencedPrivateData() to function
     client->setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the connect timeout in milliseconds
@@ -4168,7 +4168,7 @@ nothing HTTPClient::addDefaultHeaders(hash<auto> headers) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     client->addDefaultHeaders(headers);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns a hash of default headers to be sent with every outgoing request
@@ -4206,7 +4206,7 @@ nothing HTTPClient::addSensitiveHeaders(softlist<auto> names) [flags=NAMED_ARGS]
         return QoreValue();
     }
     qore_http_client_object_ops(client).addSensitiveHeaders(names, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns the lower-case names of the headers declared sensitive for this client
@@ -4353,7 +4353,7 @@ nothing HTTPClient::clearWarningQueue() {
         return QoreValue();
     }
     client->clearWarningQueue(xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive socket warnings
@@ -4412,7 +4412,7 @@ nothing HTTPClient::setWarningQueue(int warning_ms, int warning_bytes, Queue[Que
             "size for I/O monitoring", (int64)(queue->getMax()), queue->getMax() == 1 ? "y" : "ies");
     // pass reference from QoreObject::getReferencedPrivateData() to function
     client->setWarningQueue(xsink, warning_ms, warning_bytes, queue.release(), argument.refSelf(), min_ms);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns performance statistics for the socket

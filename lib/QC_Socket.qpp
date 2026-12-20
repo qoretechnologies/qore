@@ -7080,7 +7080,7 @@ nothing Socket::setAlpnProtocols(list<string> protocols) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     s->setAlpnProtocols(protocols, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns the negotiated ALPN protocol after a TLS connection is established
@@ -7152,7 +7152,7 @@ nothing Socket::setCertificate(SSLCertificate[QoreSSLCertificate] certificate) [
     }
     // pass reference from QoreObject::getReferencedPrivateData() to QoreSocketObject::setCertificate()
     s->setCertificate(certificate.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the X.509 certificate to use for negotiating encrypted connections from the PEM-encoded string representing the X.509 certificate
@@ -7175,7 +7175,7 @@ nothing Socket::setCertificate(string pem) [flags=NAMED_ARGS] {
 
     // QoreSocketObject::setCertificate() takes over ownership of certificate reference
     s->setCertificate(cert.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the X.509 certificate to use for negotiating encrypted connections from the DER-encoded binary object representing the X.509 certificate
@@ -7198,7 +7198,7 @@ nothing Socket::setCertificate(binary der) [flags=NAMED_ARGS] {
 
     // QoreSocketObject::setCertificate() takes over ownership of certificate reference
     s->setCertificate(cert.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the private key to use for negotiating encrypted connections along with the X.509 certificate
@@ -7217,7 +7217,7 @@ nothing Socket::setPrivateKey(SSLPrivateKey[QoreSSLPrivateKey] private_key) [fla
     }
     // pass reference from QoreObject::getReferencedPrivateData() to QoreSocketObject::setPrivateKey()
     s->setPrivateKey(private_key.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the private key to use for negotiating encrypted connections along with the X.509 certificate from a PEM-encoded string representing the private key and an optional password
@@ -7240,7 +7240,7 @@ nothing Socket::setPrivateKey(string pem, *string password) [flags=NAMED_ARGS] {
         return QoreValue();
 
     s->setPrivateKey(key.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the private key to use for negotiating encrypted connections along with the X.509 certificate from a DER-encoded binary object representing the private key
@@ -7262,7 +7262,7 @@ nothing Socket::setPrivateKey(binary der) [flags=NAMED_ARGS] {
         return QoreValue();
 
     s->setPrivateKey(key.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the X.509 certificate and private key in one atomic operation to use for negotiating encrypted connections
@@ -7285,7 +7285,7 @@ nothing Socket::setCertificateAndPrivateKey(SSLCertificate[QoreSSLCertificate] c
     }
     // pass reference from QoreObject::getReferencedPrivateData() to QoreSocketObject::setCertificateAndPrivateKey()
     s->setCertificateAndPrivateKey(certificate.release(), private_key.release());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Removes any @ref Qore::Thread::Queue "Queue" object from the Socket object so that @ref socket_events "socket events" are no longer added to the @ref Qore::Thread::Queue "Queue"
@@ -7303,7 +7303,7 @@ nothing Socket::setEventQueue() {
         return QoreValue();
     }
     s->setEventQueue(xsink, nullptr, QoreValue(), false);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive @ref socket_events "socket events"
@@ -7337,7 +7337,7 @@ nothing Socket::setEventQueue(Qore::Thread::Queue[Queue] queue, auto argument,
 
     // pass reference from QoreObject::getReferencedPrivateData() to function
     s->setEventQueue(xsink, queue.release(), argument.refSelf(), with_data);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the boolean \c TCP_NODELAY setting for the socket
@@ -7433,7 +7433,7 @@ nothing Socket::setHttpFastRoutes(*HttpFastRoutes[QoreHttpFastRoutes] routes) {
     QoreHttpFastRoutes* fr = routes ? *routes : nullptr;
     qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket)->setFastRoutes(
         fr ? fr->r : std::shared_ptr<HttpFastRoutes>());
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the extra response headers that the HTTP fast routes of a listening socket add to their responses
@@ -7499,7 +7499,7 @@ nothing Socket::setHttpFastExtraHeaders(*hash<auto> headers) [flags=NAMED_ARGS] 
     }
     qore_socket_private::get(*my_socket_priv::getPriv(*s)->socket)->getOrCreateFastContext()->setExtraHeaders(
         std::move(extra));
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns @ref True if the socket has HTTP fast routes
@@ -7795,7 +7795,7 @@ nothing Socket::clearWarningQueue() {
         return QoreValue();
     }
     s->clearWarningQueue(xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets a @ref Qore::Thread::Queue "Queue" object to receive socket warnings
@@ -7845,7 +7845,7 @@ nothing Socket::setWarningQueue(int warning_ms, int warning_bytes, Queue[Queue] 
 
     // pass reference from QoreObject::getReferencedPrivateData() to function
     s->setWarningQueue(xsink, warning_ms, warning_bytes, queue.release(), argument.refSelf(), min_ms);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns performance statistics for the socket
@@ -8192,7 +8192,7 @@ nothing Socket::setSslTrustStore(*SSLTrustStore[QoreSSLTrustStore] store) {
     }
     // the socket takes a reference of its own; the holder releases the one from the argument
     qore_socket_object_private(s).setSslTrustStore(store ? *store : nullptr, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets or clears the certificate pinned for the TLS client connections of the socket
@@ -8248,7 +8248,7 @@ nothing Socket::setSslPinnedCertificate(*SSLCertificate[QoreSSLCertificate] cert
         return QoreValue();
     }
     qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the certificate pinned for the TLS client connections of the socket from a certificate in PEM format
@@ -8280,7 +8280,7 @@ nothing Socket::setSslPinnedCertificate(string pem) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     qore_socket_object_private(s).setSslPinnedCert(std::move(der), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Sets the certificate pinned for the TLS client connections of the socket from a certificate in DER format
@@ -8311,7 +8311,7 @@ nothing Socket::setSslPinnedCertificate(binary der) [flags=NAMED_ARGS] {
         return QoreValue();
     }
     qore_socket_object_private(s).setSslPinnedCert(std::move(der_bytes), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Returns the certificate pinned for the TLS client connections of the socket, if any
@@ -11501,7 +11501,7 @@ nothing Socket::registerQuicConnectStreamQueue(int session_id, int stream_id,
     // a bounded Queue is pushed to without waiting, with flow control (issue #5877)
     // Transfer the reference to QuicSession — it will deref() on cleanup
     s->registerQuicConnectStreamQueue(session_id, stream_id, queue.release(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Deregister a Queue for an HTTP/3 CONNECT tunnel stream
@@ -11524,7 +11524,7 @@ nothing Socket::deregisterQuicConnectStreamQueue(int session_id, int stream_id) 
         return QoreValue();
     }
     s->deregisterQuicConnectStreamQueue(session_id, stream_id, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Register a C++ WebSocket frame state machine for an HTTP/3 CONNECT tunnel
@@ -11567,7 +11567,7 @@ nothing Socket::registerQuicConnectStreamFrameState(int session_id, int stream_i
         return QoreValue();
     }
     s->registerQuicConnectStreamFrameState(session_id, stream_id, queue.release(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Deregister the WebSocket frame state machine for an HTTP/3 CONNECT tunnel
@@ -11586,7 +11586,7 @@ nothing Socket::deregisterQuicConnectStreamFrameState(int session_id, int stream
         return QoreValue();
     }
     s->deregisterQuicConnectStreamFrameState(session_id, stream_id, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Reset an HTTP/3 stream by shutting down the read side and cleaning up
@@ -11761,7 +11761,7 @@ nothing Socket::registerQuicDatagramQueue(int session_id, int stream_id,
     }
     // Transfer the ref to QuicSession — it derefs on unregister / teardown.
     s->registerQuicDatagramQueue(session_id, stream_id, queue.release(), xsink);
-    rs.recheck(args, xsink);
+    rs.end();
 }
 
 //! Unregisters the @ref Qore::Thread::Queue "Queue" previously registered via @ref registerQuicDatagramQueue()
@@ -11792,7 +11792,7 @@ nothing Socket::unregisterQuicDatagramQueue(int session_id, int stream_id) [flag
         return QoreValue();
     }
     s->unregisterQuicDatagramQueue(session_id, stream_id, xsink);
-    rs.recheck(args, xsink);
+    rs.end();
     return QoreValue();
 }
 
