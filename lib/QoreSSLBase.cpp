@@ -38,7 +38,7 @@
 
 // static method
 QoreHashNode* QoreSSLBase::X509_NAME_to_hash(X509_NAME* n) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     for (int i = 0; i < X509_NAME_entry_count(n); i++) {
         // these accessors return const pointers in OpenSSL 4 and non-const ones before, so the types follow the headers
         auto* e = X509_NAME_get_entry(n, i);
@@ -51,7 +51,7 @@ QoreHashNode* QoreSSLBase::X509_NAME_to_hash(X509_NAME* n) {
         //printd(5, "do_X509_name() %s=%s\n", key, ASN1_STRING_get0_data(val));
         h->setKeyValue(key, new QoreStringNode((const char *)ASN1_STRING_get0_data(val)), 0);
     }
-    return h;
+    return h.release();
 }
 
 // static method

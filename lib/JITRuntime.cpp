@@ -6066,11 +6066,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_static_var_by_path_for_call_aot(QoreA
         class_path, var_name, xsink, true);
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772)
 extern "C" DLLEXPORT uint64_t qore_rt_new_object(const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
-        const QoreListNode* args, ExceptionSink* xsink) {
+        const QoreListNode* args, ExceptionSink* xsink) try {
     RuntimeConfig& rc = rc_get_current_ref();
     return toBits(qore_class_private::execConstructor(*qc, rc, variant, args, xsink));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 // --- Constant loading helper ---
 
@@ -16500,9 +16501,9 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
     // CEH semantics where the CEH frame captures current_pgm BEFORE any pgm switch.
     // Fast helpers capture caller_pgm before their ProgramThreadCountContextHelper
     // call; every call site passes it (it is a required parameter), and the frame records it as it is: the frame's
-    // Program is the Program of the call site, which SandboxManager::checkSecretAccess() reads to tell library code
-    // from restricted code, so it must never be the callee's (qore#7863).  A call with no Program records nullptr,
-    // which that check refuses.
+    // Program is the Program of the call site, which the checks that find the calling code on the call stack read to
+    // tell library code from restricted code, so it must never be the callee's (qore#7863).  A call with no Program
+    // records nullptr, which is not library code.
     assert(caller_pgm);
     const QoreProgramLocation* parse_loc = uvb->getUserSignature()->getParseLocation();
     const QoreProgramLocation* call_loc = take_runtime_call_location();
@@ -23778,7 +23779,7 @@ QoreValue executeLVHashKeySliceRemove(LValueHelper& lvh, qore_type_t ct,
         // access checks + multi-class internal data + scan tracking).
         ReferenceHolder<QoreListNode> key_list(new QoreListNode(autoTypeInfo), xsink);
         if (for_each_key([&](const QoreValue& key_val) -> bool {
-            qore_list_private::pushCanonical(**key_list, key_val.refSelf(), xsink);
+            qore_list_private::pushCanonicalRaising(**key_list, key_val.refSelf(), xsink);
             if (*xsink) {
                 return true;
             }
@@ -23895,7 +23896,9 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                             && !QoreTypeInfo::matchCommonType(vtype, p.getTypeInfo())) {
                         vcommon = false;
                     }
-                    qore_list_private::pushCanonical(**v, p, nullptr);
+                    if (qore_list_private::pushCanonicalRaising(**v, p, xsink)) {
+                        return true;
+                    }
                 }
                 ++iter_i;
                 return false;
@@ -23920,8 +23923,7 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                 if (!holder) {
                     holder = new QoreListNode(autoTypeInfo);
                 }
-                qore_list_private::pushCanonical(**holder, ve, xsink);
-                if (*xsink) {
+                if (qore_list_private::pushCanonicalRaising(**holder, ve, xsink) || *xsink) {
                     return QoreValue();
                 }
             }
@@ -24832,7 +24834,7 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
         lvh.changedScannedValue(*rhs_holder);
         // the list takes the reference held for the value, as the AST interpreter hands the value over
         if (push) {
-            qore_list_private::pushCanonical(*l, rhs_holder.release(), xsink);
+            qore_list_private::pushCanonicalRaising(*l, rhs_holder.release(), xsink);
         } else {
             qore_list_private::insertCanonical(*l, rhs_holder.release(), xsink);
         }
@@ -27831,9 +27833,10 @@ static const QoreClass* qore_rt_resolve_new_object_class(const QoreClass* qc,
     return mapped;
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772)
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb(const QoreClass* qc,
         const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* object_type_info,
-        uint64_t* args, int nargs, ExceptionSink* xsink) {
+        uint64_t* args, int nargs, ExceptionSink* xsink) try {
     if (!qc) {
         xsink->raiseException("AOT-ERROR", "null class pointer in new object call");
         return toBits(QoreValue());
@@ -27850,7 +27853,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb(const QoreClass* qc,
     // the list is the call's own, which gives its values to the constructor (tmp_args)
     return toBits(qore_class_private::execConstructor(*qc, rc, variant,
         nargs > 0 ? *arg_list : nullptr, xsink, object_type_info, true));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx, const char* class_path,
         const char* variant_sig, const QoreTypeInfo* object_type_info, uint64_t* args, int nargs,
@@ -27875,10 +27878,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb(QoreAOTContext* ctx,
     return qore_rt_new_object_nb(qc, variant, object_type_info, args, nargs, xsink);
 }
 
+// a builtin constructor can fail to allocate memory (std::bad_alloc), as the Program constructor (qore#8772); the
+// arguments are given to the list before the constructor runs
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
         const QoreClass* qc, const AbstractQoreFunctionVariant* variant,
         const QoreTypeInfo* object_type_info, uint64_t* args, uint64_t** arg_cleanups, int nargs,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink) try {
     if (!qc) {
         xsink->raiseException("AOT-ERROR", "null class pointer in new object call");
         clearConsumedArgCleanups(arg_cleanups, nargs, xsink);
@@ -27897,7 +27902,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_new_object_nb_consume_args(
     // the list is the call's own, which gives its values to the constructor (tmp_args)
     return toBits(qore_class_private::execConstructor(*qc, rc, variant,
         nargs > 0 ? *arg_list : nullptr, xsink, object_type_info, true));
-}
+} QORE_RT_CATCH_ALLOCATION_FAILURE(0)
 
 extern "C" DLLEXPORT uint64_t qore_rt_new_object_by_path_nb_consume_args(QoreAOTContext* ctx, const char* class_path,
         const char* variant_sig, const QoreTypeInfo* object_type_info, uint64_t* args,

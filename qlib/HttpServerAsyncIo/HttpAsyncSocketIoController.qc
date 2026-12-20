@@ -1232,7 +1232,7 @@ public class HttpAsyncSocketIoController {
                 lsock.shutdown();
                 lsock.close();
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing listening socket " + lsock.uniqueHash(), ex);
+                logShutdownException("closing listening socket " + get_object_unique_hash(lsock), ex);
             }
         }
         startSnapshotDrain(snap);
@@ -1241,7 +1241,7 @@ public class HttpAsyncSocketIoController {
         foreach Socket sock in (h3_socks) {
             try {
                 sock.drainHttpConnection();
-                wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
+                wakeSocketIfPresent(sock, get_object_unique_hash(sock), "drain");
             } catch (hash<ExceptionInfo> ex) {
                 # a socket whose deletion is in progress refuses the calls, and has no session to drain (qore#8017)
                 if (ex.err != "OBJECT-ALREADY-DELETED") {
@@ -1330,13 +1330,13 @@ public class HttpAsyncSocketIoController {
     private startSnapshotDrain(hash<auto> snap) {
         map startH2Drain($1), snap.h2ops;
         foreach Socket sock in (snap.fused_socks) {
-            wakeSocketIfPresent(sock, sock.uniqueHash(), "drain");
+            wakeSocketIfPresent(sock, get_object_unique_hash(sock), "drain");
         }
         foreach Socket sock in (snap.idle_socks) {
             try {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing idle connection " + sock.uniqueHash(), ex);
+                logShutdownException("closing idle connection " + get_object_unique_hash(sock), ex);
             }
         }
     }
@@ -1631,7 +1631,7 @@ public class HttpAsyncSocketIoController {
         if (!listener) {
             return;
         }
-        string lh = listener.uniqueHash();
+        string lh = get_object_unique_hash(listener);
         if (listener_states{lh}) {
             return listener_states{lh};
         }
@@ -2251,7 +2251,7 @@ public class HttpAsyncSocketIoController {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
                 HttpAsyncSocketIoController::logShutdownExceptionOf(self,
-                    "cancelling and closing connection socket " + sock.uniqueHash(), ex);
+                    "cancelling and closing connection socket " + get_object_unique_hash(sock), ex);
             }
         }
         # Wait for all pending onComplete/abort callbacks to be processed before
@@ -2399,7 +2399,7 @@ public class HttpAsyncSocketIoController {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
                 HttpAsyncSocketIoController::logShutdownExceptionOf(self,
-                    "cancelling and closing late connection socket " + sock.uniqueHash(), ex);
+                    "cancelling and closing late connection socket " + get_object_unique_hash(sock), ex);
             }
         }
         # test hook (a debug build of the library only): the last flush of the callbacks is about to be made
@@ -3707,7 +3707,7 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
-        string lhash = listener.uniqueHash();
+        string lhash = get_object_unique_hash(listener);
         int registration;
 
         {
@@ -3732,10 +3732,10 @@ public class HttpAsyncSocketIoController {
                 "get_remote_certs": get_remote_certs,
                 "max_request_body_size": max_request_body_size,
                 "http_listener": http_listener,
-                "http_listener_hash": http_listener ? http_listener.uniqueHash() : NOTHING,
+                "http_listener_hash": http_listener ? get_object_unique_hash(http_listener) : NOTHING,
             };
             # a listener added again is no longer removed
-            remove removed_listeners{http_listener ? http_listener.uniqueHash() : lhash};
+            remove removed_listeners{http_listener ? get_object_unique_hash(http_listener) : lhash};
         }
 
         # Submit N concurrent accept operations
@@ -3868,7 +3868,7 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(cert && key, "QUIC requires certificate and key for TLS 1.3");
-        string lhash = listener.uniqueHash();
+        string lhash = get_object_unique_hash(listener);
 
         # Set up SSL certificate and key BEFORE registering the listener,
         # so a failure here doesn't leave a stale entry in the map
@@ -3892,7 +3892,7 @@ public class HttpAsyncSocketIoController {
             listener.setMaxHeaderSize(max_header_size);
         }
         hash<auto> socket_info = listener.getSocketInfo(False);
-        string http_listener_hash = http_listener.uniqueHash();
+        string http_listener_hash = get_object_unique_hash(http_listener);
         # the connection entry of the listener's requests (see handleHttp3Request()), with the target, which a
         # request copies as it is, also when another thread has deleted the target (qore#8067); its stream_op is set
         # when the listener's operation is created (submitQuicAcceptOp()); its context is the listener's
@@ -3996,14 +3996,14 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     stopAccepting(Socket listener) {
-        stopAccepting(listener.uniqueHash());
+        stopAccepting(get_object_unique_hash(listener));
     }
 
     #! Stops accepting new connections and sessions on the listener with the given hash, whose stop has started
     /** As stopAccepting(Socket), for a listener that is given by its hash, as for a listener object that was deleted,
         which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4301,14 +4301,14 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     closeListenerConnections(Socket listener) {
-        closeListenerConnections(listener.uniqueHash());
+        closeListenerConnections(get_object_unique_hash(listener));
     }
 
     #! Closes the connections of the listener with the given hash, whose stop has started
     /** As closeListenerConnections(Socket), for a listener that is given by its hash, as for a listener object that
         was deleted, which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4430,7 +4430,7 @@ public class HttpAsyncSocketIoController {
             try {
                 controller.cancelAndClose(sock);
             } catch (hash<ExceptionInfo> ex) {
-                logShutdownException("closing connection " + sock.uniqueHash(), ex);
+                logShutdownException("closing connection " + get_object_unique_hash(sock), ex);
             }
         }
         cancelDelayedResponses(conn_keys);
@@ -4473,14 +4473,14 @@ public class HttpAsyncSocketIoController {
         @since HttpServerAsyncIo 1.0
     */
     waitListenerDispatches(Socket listener) {
-        waitListenerDispatches(listener.uniqueHash());
+        waitListenerDispatches(get_object_unique_hash(listener));
     }
 
     #! Waits for the HTTP/1.1 requests of the listener with the given hash that are dispatched to a handler to end
     /** As waitListenerDispatches(Socket), for a listener that is given by its hash, as for a listener object that was
         deleted, which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4561,7 +4561,7 @@ public class HttpAsyncSocketIoController {
     #! Returns the registration of a listener (a TCP listener, or the UDP socket or the HttpListenerInterface of a
     #! QUIC listener); the lock must be held
     private *hash<HttpListenerInfo> resolveListenerUnlocked(Socket listener, *reference<string> lhash) {
-        return resolveListenerHashUnlocked(listener.uniqueHash(), \lhash);
+        return resolveListenerHashUnlocked(get_object_unique_hash(listener), \lhash);
     }
 
     #! Returns the registration of a listener by its hash (that of a TCP listener, or of the UDP socket or the
@@ -4580,14 +4580,14 @@ public class HttpAsyncSocketIoController {
     /** @param listener the listener to remove
     */
     removeListener(Socket listener) {
-        removeListenerIntern(listener.uniqueHash(), listener);
+        removeListenerIntern(get_object_unique_hash(listener), listener);
     }
 
     #! Removes the listener with the given hash
     /** As removeListener(Socket), for a listener that is given by its hash, as for a listener object that was
         deleted, which is no value for its class type (qore#7760, qore#8017)
 
-        @param listener_hash the unique hash (@ref Qore::Socket::uniqueHash() "Socket::uniqueHash()") of the listener
+        @param listener_hash the result of @ref Qore::get_object_unique_hash() for the listener
         (of an HttpListener or another listening socket, or of the UDP socket of an HTTP/3 listener)
 
         @since HttpServerAsyncIo 1.0
@@ -4662,7 +4662,7 @@ public class HttpAsyncSocketIoController {
             AutoReadLock al(m_pin);
             foreach string uh in (keys connections) {
                 *HttpServer::HttpListenerInterface li = connections{uh}.listener;
-                if (li && li.uniqueHash() == conn_listener_hash) {
+                if (li && get_object_unique_hash(li) == conn_listener_hash) {
                     conn_keys += uh;
                 }
             }
@@ -4824,7 +4824,7 @@ public class HttpAsyncSocketIoController {
         RWLock m_pin = m;
         @assert(listener, "listener socket cannot be null");
         @assert(cert && key, "cert and key cannot be null");
-        string lhash = listener.uniqueHash();
+        string lhash = get_object_unique_hash(listener);
         AutoWriteLock al(m_pin);
         if (has_been_stopped) {
             throw "CONTROLLER-RELOAD-CERT-ERROR",
@@ -4874,7 +4874,7 @@ public class HttpAsyncSocketIoController {
         if (!sock.isOpen()) {
             return;
         }
-        string uh = sock.uniqueHash();
+        string uh = get_object_unique_hash(sock);
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m_pin);
@@ -4925,7 +4925,7 @@ public class HttpAsyncSocketIoController {
             *HttpServer::HttpListenerInterface conn_listener) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        string uh = sock.uniqueHash();
+        string uh = get_object_unique_hash(sock);
         hash<HttpActiveConnectionInfo> cinfo;
         {
             AutoWriteLock al(m_pin);
@@ -4967,7 +4967,7 @@ public class HttpAsyncSocketIoController {
     deregisterH1WebSocketConnection(Socket sock) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
-        string uh = sock.uniqueHash();
+        string uh = get_object_unique_hash(sock);
         {
             AutoWriteLock al(m_pin);
             remove connections{uh};
@@ -5676,7 +5676,7 @@ public class HttpAsyncSocketIoController {
             Socket conn = output.sock;
             sock = conn.setServerOwned() ? conn.getServerAlias() : conn;
         }
-        string uh = sock.uniqueHash();
+        string uh = get_object_unique_hash(sock);
         # Ensure the accepted socket is closed on any unexpected exception.
         # Log first: closing here sends a FIN to a client that is typically still in
         # its TLS handshake, which surfaces on the client as an opaque
@@ -5986,7 +5986,7 @@ public class HttpAsyncSocketIoController {
         socket) this would close, has another key, and its requests are dispatched by handleHttp3Request()
     */
     private bool dispatchRefusedUnlocked(*HttpServer::HttpListenerInterface listener, Socket sock) {
-        string uh = sock.uniqueHash();
+        string uh = get_object_unique_hash(sock);
         if (connections.hasKey(uh) && !listenerClosedUnlocked(listener)) {
             return False;
         }
@@ -6251,7 +6251,7 @@ public class HttpAsyncSocketIoController {
         # socket, so one connections{} entry suffices.  Handler threads receive
         # their own cinfo copy (Qore hashes are value types), so the shared
         # entry only needs to reflect the h3op's current poll state.
-        string base_uh = listener.uniqueHash();
+        string base_uh = get_object_unique_hash(listener);
         # The HTTP/3 poll operation is listener-scoped: one shared UDP socket
         # processes packets for all QUIC sessions.  Keep the controller key
         # stable per listener so a later session cannot remove or replace the
@@ -6458,7 +6458,7 @@ public class HttpAsyncSocketIoController {
                         *code<bool(hash<auto>)> filter, *object owner) {
                     # the key of the QUIC session, as the server derives it
                     HttpAsyncSocketIoController::checkPersistentQueueKey(key,
-                        listener.uniqueHash() + ":quic:" + session_id);
+                        get_object_unique_hash(listener) + ":quic:" + session_id);
                     self.registerPersistentQueue(key, q, filter, owner);
                     # Bind the queue to the QUIC session so libqore delivers a
                     # close signal on peer stream reset / session close, releasing
@@ -6468,7 +6468,7 @@ public class HttpAsyncSocketIoController {
                 },
                 "deregister_persistent_queue": sub (string key) {
                     HttpAsyncSocketIoController::checkPersistentQueueKey(key,
-                        listener.uniqueHash() + ":quic:" + session_id);
+                        get_object_unique_hash(listener) + ":quic:" + session_id);
                     self.deregisterPersistentQueue(key);
                     h3op.deregisterPersistentSessionQueue(session_id);
                 },
@@ -6623,8 +6623,8 @@ public class HttpAsyncSocketIoController {
                     # a target that was deleted (no value) refuses the request, and the listener stops accepting; the
                     # stream is cleaned up when the task ends (qore#8091)
                     if (!new_cinfo.target) {
-                        refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, listener.uniqueHash(), session_id, stream_id,
-                            False);
+                        refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, get_object_unique_hash(listener),
+                            session_id, stream_id, False);
                         return;
                     }
                     logIntern(LoggerLevel::ERROR, "Error handling HTTP/3 request session=%d stream=%d: %s: %s",
@@ -8017,7 +8017,7 @@ public class HttpAsyncSocketIoController {
                         hash<HttpListenerInfo> linfo;
                         {
                             AutoReadLock al(m_pin);
-                            string lkey = cinfo.sock.uniqueHash();
+                            string lkey = get_object_unique_hash(cinfo.sock);
                             linfo = listeners{lkey};
                         }
                         if (linfo) {
@@ -8055,7 +8055,7 @@ public class HttpAsyncSocketIoController {
                     }
                     # the operation of a draining listener ends when its sessions are drained (qore#5899); for
                     # HTTP/3, cinfo.sock is the listener's UDP socket
-                    endH3Operation(cinfo.sock.uniqueHash());
+                    endH3Operation(get_object_unique_hash(cinfo.sock));
                 }
                 break;
             }
@@ -8083,7 +8083,7 @@ public class HttpAsyncSocketIoController {
                         remove connections{uh};
                     }
                     # the operation of a draining listener has ended (qore#5899)
-                    endH3Operation(cinfo.sock.uniqueHash());
+                    endH3Operation(get_object_unique_hash(cinfo.sock));
                 }
                 break;
             }
@@ -8232,7 +8232,7 @@ public class HttpAsyncSocketIoController {
     */
     closeConnection(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx,
             HttpAsyncTarget target) {
-        lingeringClose(sock.uniqueHash(), sock, listener, cx, target, sock.isSecure());
+        lingeringClose(get_object_unique_hash(sock), sock, listener, cx, target, sock.isSecure());
     }
 
     #! Closes an HTTP/1.x connection after its last response so that the client can read the response
@@ -8368,7 +8368,7 @@ public class HttpAsyncSocketIoController {
         # the operation of a draining HTTP/3 listener has ended (qore#5899): its token is released when the error has
         # been handled; for HTTP/3, cinfo.sock is the listener's UDP socket
         on_exit if (state == HttpConnectionState::Http3 || state == HttpConnectionState::Http3Sending) {
-            endH3Operation(cinfo.sock.uniqueHash());
+            endH3Operation(get_object_unique_hash(cinfo.sock));
         }
         @debug {
             if (asyncio_trace) {
@@ -8595,7 +8595,7 @@ public class HttpAsyncSocketIoController {
         # the key of an HTTP/1.1 connection's entry is the unique hash of its socket (see addIdleConnection() and
         # handleAcceptComplete()), which this request's persistent queue is keyed by too (see
         # routeRequestToPersistentQueue()): no pseudo-method call per request (qore#8144)
-        @assert(dispatch_uh == dispatch_sock.uniqueHash());
+        @assert(dispatch_uh == get_object_unique_hash(dispatch_sock));
         output.info = addPersistentQueueClosures(output.info, dispatch_uh);
         hash<HttpConnectionInfo> conn_info = <HttpConnectionInfo>{
             "sock": dispatch_sock,
@@ -9502,7 +9502,7 @@ public class HttpAsyncSocketIoController {
         }
         # the caller gives the key of the connection's entry, the unique hash of its socket, which it holds
         # already: no pseudo-method call per request (qore#8144)
-        @assert(uh == sock.uniqueHash());
+        @assert(uh == get_object_unique_hash(sock));
         # a draining server closes the connection after the response instead of waiting for another request on it, and
         # says so in the response if it sends it (RFC 9112 section 9.6): the response of a request dispatched before
         # the drain started was made for a persistent connection.  Only a result that returns the connection to the
@@ -10589,7 +10589,7 @@ public class HttpAsyncSocketIoController {
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
-                    HttpAsyncSocketIoController::checkPersistentQueueKey(key, dispatch_sock.uniqueHash());
+                    HttpAsyncSocketIoController::checkPersistentQueueKey(key, get_object_unique_hash(dispatch_sock));
                     self.registerPersistentQueue(key, q, filter, owner);
                     # Bind the queue to the H2 connection so libqore delivers a
                     # close signal on peer stream reset, releasing the dedicated
@@ -10598,7 +10598,7 @@ public class HttpAsyncSocketIoController {
                     dispatch_h2op.registerPersistentSessionQueue(q);
                 },
                 "deregister_persistent_queue": sub (string key) {
-                    HttpAsyncSocketIoController::checkPersistentQueueKey(key, dispatch_sock.uniqueHash());
+                    HttpAsyncSocketIoController::checkPersistentQueueKey(key, get_object_unique_hash(dispatch_sock));
                     self.deregisterPersistentQueue(key);
                     dispatch_h2op.deregisterPersistentSessionQueue();
                 },

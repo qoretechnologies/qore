@@ -25,71 +25,12 @@ class HostChecker {
     }
 }
 
-#! host code that compares the options for its caller inside a policy barrier (SandboxManager::callWithSystemPolicy()):
-#! a tenant's code is still on the stack there (SandboxManager::getCallerIsolationDomain())
-class HostGrantChecker {
-    string check(object rc, hash<auto> opts) {
-        return SandboxManager::callWithSystemPolicy(string sub () {
-            try {
-                rc.checkClientOptions(opts);
-                return "match";
-            } catch (hash<ExceptionInfo> ex) {
-                return ex.err;
-            }
-        });
-    }
-
-    # what the barrier gives the code inside it
-    hash<auto> state() {
-        return SandboxManager::callWithSystemPolicy(hash<auto> sub () {
-            # hash<auto!>: the literal's value type is not narrowed to bool, so the domain (a string) can be added
-            hash<auto!> rv = {"may_receive": SandboxManager::callerMayReceiveHostSecrets()};
-            try {
-                rv.domain = SandboxManager::getCallerIsolationDomain();
-            } catch (hash<ExceptionInfo> ex) {
-                rv.domain = ex.err;
-            }
-            return rv;
-        });
-    }
-}
-
 #! the code of the borrowers of the clients
 const BorrowerCode = "%modern
 %requires SalesforceRestClient
 %requires SalesforceRestDataProvider
 
 string sub check(object rc, hash<auto> opts) {
-    try {
-        rc.checkClientOptions(opts);
-        return \"match\";
-    } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
-    }
-}
-
-# calls a checker object of the host, which checks the options for the borrower
-string sub via_host(object checker, object rc, hash<auto> opts) {
-    return checker.check(rc, opts);
-}
-
-hash<auto> sub host_state(object checker) {
-    return checker.state();
-}
-
-# creates a data provider with a factory that the host created
-string sub via_factory(object factory, SalesforceRestClientIo rc, hash<auto> opts) {
-    try {
-        factory.create(opts + {\"salesforcerestclient\": rc});
-        return \"match\";
-    } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
-    }
-}
-
-# a client that the restricted code creates itself
-string sub own_client(hash<auto> copts, hash<auto> opts) {
-    SalesforceRestClientIo rc(copts);
     try {
         rc.checkClientOptions(opts);
         return \"match\";
@@ -142,15 +83,16 @@ const Mismatches = (
 
 #! Tests that the option check of the Salesforce REST clients gives no option value in its error and that the data
 #! providers given a client check its options (qore#9187)
+/** Lending a client authorizes the borrower to what it holds (see \c sandbox_lent_ownership): a sandboxed borrower, a
+    tenant and a borrower restricted from external information compare options with a lent client as the host does,
+    while the error of the check gives no option value to any caller (masking)
+*/
 public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
     constructor() : Test("SalesforceRestClientOptionCheckTest", "1.0") {
         addTestCase("async client: errors give no value", \asyncClientTest());
         addTestCase("blocking client: errors give no value", \blockingClientTest());
         addTestCase("data providers check the options of a given client", \dataProviderTest());
-        addTestCase("borrowers cannot use the option check as an oracle", \borrowerTest());
-        addTestCase("a credential option with no value is no oracle", \nothingValueTest());
-        addTestCase("a policy barrier of the host does not make the check an oracle for a tenant",
-            \barrierTenantTest());
+        addTestCase("borrowers compare the options of a lent client", \borrowerTest());
 
         set_return_value(main());
     }
@@ -203,146 +145,16 @@ public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
             "PO_NO_EXTERNAL_INFO": getBorrower(NOTHING, PO_NO_EXTERNAL_INFO),
         };
         foreach hash<auto> b in (borrowers.pairIterator()) {
-            # a guessed credential can be neither confirmed nor refuted
             foreach object c in ((rc, brc)) {
                 string label = sprintf("%s %s", b.key, c.className());
-                assertEq("PERMISSION-DENIED", b.value.callFunction("check", c, match), label + " match");
-                assertEq("PERMISSION-DENIED", b.value.callFunction("check", c, match + {"password": OtherPassword}),
-                    label + " mismatch");
-                # also for the options that are not secrets (a user name)
-                assertEq("PERMISSION-DENIED", b.value.callFunction("check", c, match{"username", "oauth2_client_id"}),
-                    label + " identifiers");
-                # and for the other options of the client
-                assertEq("PERMISSION-DENIED", b.value.callFunction("check", c, {"oauth2_auth_url": "https://guess/"}),
-                    label + " other options");
+                assertEq("match", b.value.callFunction("check", c, match), label + " match");
+                assertEq("SALESFORCE-REST-OPTION-ERROR", b.value.callFunction("check", c,
+                    match + {"password": OtherPassword}), label + " mismatch");
             }
-            # host code and a factory of the host that check the options for the borrower: the call stack has the
-            # borrower, so no credential option is compared, each alone
-            HostChecker checker();
-            SalesforceRestDataProviderFactory factory();
-            foreach string key in (keys match) {
-                # host code that acts for code restricted only from external information is the host's decision,
-                # as for SandboxManager::callerMayReceiveHostSecrets(); a sandbox and a tenant are seen on the stack
-                foreach object c in (b.key == "PO_NO_EXTERNAL_INFO" ? () : (rc, brc)) {
-                    string label = sprintf("%s %s %s", b.key, c.className(), key);
-                    assertEq("PERMISSION-DENIED", b.value.callFunction("via_host", checker, c, {key: match{key}}),
-                        label + " via host code");
-                    assertEq("PERMISSION-DENIED", b.value.callFunction("via_host", checker, c, {key: "guess"}),
-                        label + " via host code, mismatch");
-                }
-                assertEq("PERMISSION-DENIED", b.value.callFunction("via_factory", factory, rc, {key: match{key}}),
-                    b.key + " via the host's factory " + key);
-                assertEq("PERMISSION-DENIED", b.value.callFunction("via_factory", factory, rc, {key: "guess"}),
-                    b.key + " via the host's factory, mismatch " + key);
-                # restricted code is refused the check also for a client that it owns
-                assertEq("PERMISSION-DENIED", b.value.callFunction("own_client", ClientOpts, {key: match{key}}),
-                    b.key + " own client " + key);
-            }
-            # a data provider that the borrower makes with the lent client is the borrower's code (a module that
-            # restricted code loads itself is not library code): it is no oracle either
-            assertEq("PERMISSION-DENIED", b.value.callFunction("data_provider", rc, match), b.key + " data provider");
-            assertEq("PERMISSION-DENIED", b.value.callFunction("data_provider", rc,
+            # a data provider that the borrower makes with the lent client checks its options
+            assertEq("/", b.value.callFunction("data_provider", rc, match), b.key + " data provider");
+            assertEq("SALESFORCE-REST-OPTION-ERROR", b.value.callFunction("data_provider", rc,
                 match + {"password": OtherPassword}), b.key + " data provider mismatch");
-        }
-        # code that may receive the host's secrets still can
-        Program host(PO_NO_CHILD_PO_RESTRICTIONS);
-        host.parse(BorrowerCode, "host");
-        assertEq("match", host.callFunction("check", rc, match));
-        assertEq("SALESFORCE-REST-OPTION-ERROR", host.callFunction("check", rc, {"username": "guess"}));
-        HostChecker checker();
-        assertEq("match", checker.check(rc, match));
-        assertEq("match", checker.check(brc, match));
-        assertEq("match", host.callFunction("via_factory", new SalesforceRestDataProviderFactory(), rc, match));
-    }
-
-    # a credential option sent with no value would tell whether the client has the credential: it is refused as
-    # one with a value, for every borrower and route (qore#9187)
-    nothingValueTest() {
-        # the clients with every credential, and without a password or a client secret
-        hash<string, SalesforceRestClientIo> clients = {
-            "with": new SalesforceRestClientIo(ClientOpts),
-            "without": new SalesforceRestClientIo(ClientOpts - ("password", "oauth2_client_secret")),
-        };
-        SandboxManager sandboxed();
-        SandboxManager tenant();
-        tenant.setUncontrolledApiPolicy(True);
-        tenant.setIsolationDomain("tenant-9187-nothing");
-        hash<string, Program> borrowers = {
-            "sandboxed": getBorrower(sandboxed),
-            "tenant": getBorrower(tenant),
-            "PO_NO_EXTERNAL_INFO": getBorrower(NOTHING, PO_NO_EXTERNAL_INFO),
-        };
-        HostChecker checker();
-        SalesforceRestDataProviderFactory factory();
-        foreach hash<auto> b in (borrowers.pairIterator()) {
-            foreach string key in ("password", "oauth2_client_secret") {
-                hash<auto> opts = {key: NOTHING};
-                foreach hash<auto> c in (clients.pairIterator()) {
-                    string label = sprintf("%s %s %s: NOTHING", b.key, c.key, key);
-                    # whether the client has the credential: the same answer either way
-                    assertEq("PERMISSION-DENIED", b.value.callFunction("check", c.value, opts), label + " direct");
-                    if (b.key != "PO_NO_EXTERNAL_INFO") {
-                        assertEq("PERMISSION-DENIED", b.value.callFunction("via_host", checker, c.value, opts),
-                            label + " via host code");
-                    }
-                    assertEq("PERMISSION-DENIED", b.value.callFunction("via_factory", factory, c.value, opts),
-                        label + " via the host's factory");
-                    assertEq("PERMISSION-DENIED", b.value.callFunction("data_provider", c.value, opts),
-                        label + " data provider");
-                }
-                assertEq("PERMISSION-DENIED", b.value.callFunction("own_client", ClientOpts, opts),
-                    sprintf("%s own client %s: NOTHING", b.key, key));
-                assertEq("PERMISSION-DENIED", b.value.callFunction("own_client",
-                    ClientOpts - ("password", "oauth2_client_secret"), opts),
-                    sprintf("%s own client without %s: NOTHING", b.key, key));
-            }
-        }
-        # code that may receive the host's secrets still compares a credential with no value
-        foreach string key in ("password", "oauth2_client_secret") {
-            assertEq("SALESFORCE-REST-OPTION-ERROR", checker.check(clients."with", {key: NOTHING}), key + " with");
-            assertEq("match", checker.check(clients."without", {key: NOTHING}), key + " without");
-        }
-    }
-
-    # host code that compares the options for a tenant inside a policy barrier of the host: the tenant whose call
-    # reached the host code is on the stack, so the host's barrier does not give the tenant an oracle for the
-    # credentials (qore#9187)
-    barrierTenantTest() {
-        SalesforceRestClientIo rc(ClientOpts);
-        SalesforceRestClient brc(ClientOpts - "token", True);
-        hash<auto> match = ClientOpts{"oauth2_client_id", "oauth2_client_secret", "username", "password"};
-        HostGrantChecker checker();
-
-        SandboxManager tenant();
-        tenant.setUncontrolledApiPolicy(True);
-        tenant.setIsolationDomain("tenant-9187-barrier");
-        Program tp = getBorrower(tenant);
-        # the premise: the tenant is on the stack inside the barrier; the refusals below must hold whether the
-        # barrier grants the caller the host's secrets (the domain term of the check refuses) or not (as observed for
-        # this barrier, which a borrower Program's call reaches: callerMayReceiveHostSecrets() is False)
-        hash<auto> state = tp.callFunction("host_state", checker);
-        assertEq("tenant-9187-barrier", state.domain);
-        foreach object c in ((rc, brc)) {
-            foreach string key in (keys match) {
-                string label = sprintf("tenant %s %s via a policy barrier", c.className(), key);
-                assertEq("PERMISSION-DENIED", tp.callFunction("via_host", checker, c, {key: match{key}}), label);
-                assertEq("PERMISSION-DENIED", tp.callFunction("via_host", checker, c, {key: "guess"}),
-                    label + ", mismatch");
-                assertEq("PERMISSION-DENIED", tp.callFunction("via_host", checker, c, {key: NOTHING}),
-                    label + ", no value");
-            }
-        }
-
-        # a sandbox without a tenant: this barrier, which a borrower Program's call reaches, does not grant the caller
-        # the host's secrets (callerMayReceiveHostSecrets() is False), so the check is refused here too
-        SandboxManager sandboxed();
-        Program sp = getBorrower(sandboxed);
-        assertEq({"may_receive": False, "domain": NOTHING}, sp.callFunction("host_state", checker));
-        foreach object c in ((rc, brc)) {
-            string label = sprintf("sandboxed %s via a policy barrier", c.className());
-            assertEq("PERMISSION-DENIED", sp.callFunction("via_host", checker, c, match), label);
-            assertEq("PERMISSION-DENIED", sp.callFunction("via_host", checker, c, {"password": "guess"}),
-                label + ", mismatch");
         }
     }
 

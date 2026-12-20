@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.11
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module ClickFunnelsRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling ClickFunnels REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -106,6 +106,10 @@ printf("Teams: %y\n", result.body);
     client does not try to run the OAuth2 flow.
 
     @section clickfunnelsrestclientrelnotes Release Notes
+
+    @subsection clickfunnelsrestclientv1_2 ClickFunnelsRestClient v1.2
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection clickfunnelsrestclientv1_1 ClickFunnelsRestClient v1.1
     - added OAuth2 authorization code authentication as the first alternative of the connection, with the API URL
@@ -568,12 +572,12 @@ public class ClickFunnelsRestConnection inherits RestClient::RestConnection {
         @return a @ref ClickFunnelsRestClient object
     */
     private ClickFunnelsRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ClickFunnelsRestClient(getConnectionOptions(rtopts), !connect);
+        return new ClickFunnelsRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new ClickFunnelsRestClientIo(getConnectionOptions(rtopts));
+        return new ClickFunnelsRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

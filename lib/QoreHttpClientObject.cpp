@@ -66,6 +66,7 @@
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/ql_compression.h"
 
@@ -2738,7 +2739,14 @@ struct qore_httpclient_priv {
     }
 
     DLLLOCAL ~qore_httpclient_priv() {
-        disconnect_unlocked();
+        // cleanup() closed the socket; a close completes before the event that it posts, so memory that cannot be
+        // allocated for the event (std::bad_alloc) leaves the socket closed, and a destructor cannot raise the error;
+        // a socket that is still open, as the memory failed before its close started, is closed by its own
+        // cleanup (qore_socket_private::closeForTeardown(); qore#8772)
+        try {
+            disconnect_unlocked();
+        } catch (const std::bad_alloc&) {
+        }
         // cleanup() released the event queue configuration, and a request still in flight holds its own
         // reference to the sink, so this is the last reference and it holds nothing that can raise; the
         // sink is released with a sink of its own because a destructor has none to report to
@@ -3050,7 +3058,13 @@ struct qore_httpclient_priv {
         if (!close_priv) {
             return;
         }
-        qore_socket_exec_close_private(close_priv);
+        // the reference is released also when memory for the close cannot be allocated (std::bad_alloc, qore#8772)
+        try {
+            qore_socket_exec_close_private(close_priv);
+        } catch (...) {
+            close_priv->deref();
+            throw;
+        }
         close_priv->deref();
     }
 
@@ -3231,13 +3245,16 @@ struct qore_httpclient_priv {
         Must be called with the client lock held.
     */
     DLLLOCAL QoreHashNode* takeStreamingEnd(QoreChannel* expected) {
-        QoreHashNode* rv = new QoreHashNode(autoTypeInfo);
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), nullptr);
         if (streaming_recv_channel == expected && streaming_trailers) {
-            rv->setKeyValue("trailers", streaming_trailers, nullptr);
+            // the trailers are taken before they are stored: the store releases them if their member cannot be
+            // created (std::bad_alloc), which must not leave them in streaming_trailers (qore#8772)
+            QoreHashNode* trailers = streaming_trailers;
             streaming_trailers = nullptr;
+            rv->setKeyValue("trailers", trailers, nullptr);
         }
         clearStreamingChannel(expected);
-        return rv;
+        return rv.release();
     }
 
     DLLLOCAL void clearStreamingChannel(QoreChannel* expected = nullptr) {
@@ -3997,10 +4014,13 @@ struct qore_httpclient_priv {
                 hdrs.insert(key);
             }
         }
-        nh.setKeyValue(key, *str, xsink);
+        // the hash takes the reference, also when it cannot store it (std::bad_alloc), so the holder gives it up
+        // first (qore#8772)
+        QoreStringNode* rv = str.release();
+        nh.setKeyValue(key, rv, xsink);
         assert(!*xsink);
 
-        return str.release();
+        return rv;
     }
 
     // issue #2340: duplicate headers are overwritten; duplicate headers are checked with a case-insensitive search
@@ -4023,10 +4043,13 @@ struct qore_httpclient_priv {
                 hdrs.insert(key);
             }
         }
-        nh.setKeyValue(key, *l, xsink);
+        // the hash takes the reference, also when it cannot store it (std::bad_alloc), so the holder gives it up
+        // first (qore#8772)
+        QoreListNode* rv = l.release();
+        nh.setKeyValue(key, rv, xsink);
         assert(!*xsink);
 
-        return l.release();
+        return rv;
     }
 
     DLLLOCAL static void addAppendHeader(strcase_set_t& hdrs, QoreHashNode& nh, const char* key, const QoreValue v,
@@ -4377,17 +4400,18 @@ struct qore_httpclient_priv {
                 msock->socket->setEncoding(enc);
             }
             // strip the charset parameter from the content-type
-            QoreStringNode* nc = new QoreStringNode(str, charset.begin, v->getEncoding());
+            SimpleRefHolder<QoreStringNode> nc(new QoreStringNode(str, charset.begin, v->getEncoding()));
             nc->trim_trailing();
             nc->concat(str + charset.end);
-            ans.setKeyValue("content-type", nc, xsink);
+            // the header keeps the string, which str then points to
             str = nc->c_str();
+            ans.setKeyValue("content-type", nc.release(), xsink);
         }
         // split into a list if ";" characters are present
         const char* p = strchr(str, ';');
         if (p) {
             bool multipart = false;
-            QoreListNode* l = new QoreListNode(stringTypeInfo);
+            ReferenceHolder<QoreListNode> l(new QoreListNode(stringTypeInfo), xsink);
             do {
                 // skip whitespace
                 while (*str == ' ') str++;
@@ -4405,7 +4429,7 @@ struct qore_httpclient_priv {
                 check_headers(str, strlen(str), multipart, ans, msock->socket->getEncoding(), xsink);
                 l->push(new QoreStringNode(str, msock->socket->getEncoding()), xsink);
             }
-            ans.setKeyValue("content-type", l, xsink);
+            ans.setKeyValue("content-type", l.release(), xsink);
         }
         return 0;
     }
@@ -7787,18 +7811,18 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 // passes a body chunk to the receive callback
                 auto deliver_data = [&] (QoreValue data) -> int {
                     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                    QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                    ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                     cb_arg->setKeyValue("data", data, xsink);
                     cb_arg->setKeyValue("chunked", true, xsink);
-                    args->push(cb_arg, xsink);
+                    args->push(cb_arg.release(), xsink);
                     ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
                     return *xsink ? -1 : 0;
                 };
                 // passes decoded body data to the receive callback
                 StreamedBodyDecoder::sink_t decoded_sink = [&] (const char* data, size_t len) -> int {
-                    BinaryNode* b = new BinaryNode;
+                    SimpleRefHolder<BinaryNode> b(new BinaryNode);
                     b->append(data, len);
-                    return deliver_data(b);
+                    return deliver_data(b.release());
                 };
 
                 int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
@@ -7888,7 +7912,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         if (recv_callback) {
                             ReferenceHolder<QoreListNode> args(
                                 new QoreListNode(autoTypeInfo), xsink);
-                            QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                            ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                             cb_arg->setKeyValue("hdr", http_fields_at_top_level.load(std::memory_order_relaxed)
                                 ? ans->hashRefSelf()
                                 : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
@@ -7897,7 +7921,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             if (obj) {
                                 cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                             }
-                            args->push(cb_arg, xsink);
+                            args->push(cb_arg.release(), xsink);
                             // Must NOT reassign `rv` here — `h = rv->get<QoreHashNode>()`
                             // above aliases the hash held by rv; operator= on a
                             // ValueHolder discards the current value, freeing the hash
@@ -8018,7 +8042,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         if (recv_callback) {
                             ReferenceHolder<QoreListNode> args(
                                 new QoreListNode(autoTypeInfo), xsink);
-                            QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                            ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                             // the trailer fields of the response, if any (qore#6811)
                             QoreValue tv = h->getKeyValue("trailers");
                             cb_arg->setKeyValue("hdr", tv.getType() == NT_HASH
@@ -8027,7 +8051,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             if (obj) {
                                 cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                             }
-                            args->push(cb_arg, xsink);
+                            args->push(cb_arg.release(), xsink);
                             // Must NOT reassign `rv` here — `h = rv->get<QoreHashNode>()`
                             // above aliases the hash held by rv; operator= on a
                             // ValueHolder discards the current value, freeing the hash
@@ -8218,10 +8242,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     cb_data = chunk.refSelf();
                 }
                 ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                 cb_arg->setKeyValue("data", cb_data, xsink);
                 cb_arg->setKeyValue("chunked", true, xsink);
-                args->push(cb_arg, xsink);
+                args->push(cb_arg.release(), xsink);
                 ValueHolder cb_rv(recv_callback->invoke(*args, xsink), xsink);
                 return *xsink ? -1 : 0;
             };
@@ -8400,7 +8424,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // hdr, info, send_aborted, obj)
                     if (recv_callback) {
                         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                        QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                         cb_arg->setKeyValue("hdr", http_fields_at_top_level.load(std::memory_order_relaxed)
                             ? ans->hashRefSelf()
                             : remove_http_field_copies(ans->hashRefSelf(), xsink), xsink);
@@ -8409,7 +8433,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         if (obj) {
                             cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                         }
-                        args->push(cb_arg, xsink);
+                        args->push(cb_arg.release(), xsink);
                         // See comment on the 3-space-indent sibling site below —
                         // do NOT reassign `rv` (which aliases the per-iteration
                         // channel recv hash referenced by `h`).
@@ -8571,10 +8595,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         }
                         ReferenceHolder<QoreListNode> args(
                             new QoreListNode(autoTypeInfo), xsink);
-                        QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                         cb_arg->setKeyValue("data", cb_data, xsink);
                         cb_arg->setKeyValue("chunked", false, xsink);
-                        args->push(cb_arg, xsink);
+                        args->push(cb_arg.release(), xsink);
                         // See comment on the 3-space-indent sibling site below —
                         // do NOT reassign `rv` (which aliases the per-iteration
                         // channel recv hash referenced by `h`).
@@ -8593,7 +8617,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // (e.g. ds_get_recv) work regardless of framing.
                     if (recv_callback) {
                         ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
-                        QoreHashNode* cb_arg = new QoreHashNode(autoTypeInfo);
+                        ReferenceHolder<QoreHashNode> cb_arg(new QoreHashNode(autoTypeInfo), xsink);
                         // the trailer fields of the response, if any (qore#6811)
                         QoreValue tv = h->getKeyValue("trailers");
                         cb_arg->setKeyValue("hdr", tv.getType() == NT_HASH
@@ -8602,7 +8626,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         if (obj) {
                             cb_arg->setKeyValue("obj", obj->refSelf(), xsink);
                         }
-                        args->push(cb_arg, xsink);
+                        args->push(cb_arg.release(), xsink);
                         // See comment on the 3-space-indent sibling site below —
                         // do NOT reassign `rv` (which aliases the per-iteration
                         // channel recv hash referenced by `h`).
@@ -10601,12 +10625,13 @@ public:
         }
         // The action retains the promise and the descriptor-owning notifier object
         // until completion, even if cancellation destroys this poll operation.
-        AbstractAsyncAction* action = pending_streaming_response
+        // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
+        ReferenceHolder<AbstractAsyncAction> action(pending_streaming_response
             ? static_cast<AbstractAsyncAction*>(
                 new StreamingHeadersPromiseNotifierAction(pending_promise, notifier, *notifier_obj))
             : static_cast<AbstractAsyncAction*>(
-                new PromiseNotifierAction(pending_promise, notifier, *notifier_obj));
-        attachEventSink(action);
+                new PromiseNotifierAction(pending_promise, notifier, *notifier_obj)), xsink);
+        attachEventSink(*action);
         reportSendEvent(pending_method.c_str(), pending_path.c_str(),
             priv_ref && !priv_ref->http11 ? "1.0" : "1.1", pending_headers);
         const void* body_ptr = nullptr;
@@ -10617,7 +10642,7 @@ public:
         }
         int64_t stream_id = pending_conn->submitRequestWithAction(
             pending_method.c_str(), pending_path.c_str(), pending_headers,
-            body_ptr, body_len, action, xsink);
+            body_ptr, body_len, action.release(), xsink);
         // the stream reservation of the request is released once, after the submit, whatever its result: the submit
         // releases none (qore#7309); clearPendingUnlocked() releases no reservation without pending_mgr
         pending_mgr->releaseConnection(pending_conn);
@@ -11034,17 +11059,19 @@ public:
                 if (!notifier_obj || *xsink) {
                     return -1;
                 }
-                AbstractAsyncAction* action = request->streaming_response
+                // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
+                ReferenceHolder<AbstractAsyncAction> action(request->streaming_response
                     ? static_cast<AbstractAsyncAction*>(
                         new StreamingHeadersPromiseNotifierAction(*promise, notifier, *notifier_obj))
-                    : static_cast<AbstractAsyncAction*>(new PromiseNotifierAction(*promise, notifier, *notifier_obj));
-                attachEventSink(action);
+                    : static_cast<AbstractAsyncAction*>(new PromiseNotifierAction(*promise, notifier, *notifier_obj)),
+                    xsink);
+                attachEventSink(*action);
                 reportSendEvent(request->method.c_str(), request->target.c_str(),
                     request->http_version.c_str(), request->headers);
                 int64_t stream_id = conn->submitRequestWithAction(request->method.c_str(),
                     request->target.c_str(), request->headers,
                     request->body ? request->body->getPtr() : nullptr,
-                    request->body ? request->body->size() : 0, action, xsink);
+                    request->body ? request->body->size() : 0, action.release(), xsink);
                 reservation.release();
                 if (*xsink || stream_id < 0) {
                     return -1;
@@ -11238,16 +11265,27 @@ public:
         // toLegacyPollApiOutputShape — see the LEGACY RESPONSE SHAPE
         // ADAPTERS block at the top of this file for the rationale.
         if (rv.getType() == NT_HASH) {
-            if (request && decodeResponseBody(&xsink)) {
-                xsink.clear();
+            QoreHashNode* out = nullptr;
+            try {
+                if (request && decodeResponseBody(&xsink)) {
+                    xsink.clear();
+                    rv.discard(&xsink);
+                    return QoreValue();
+                }
+                QoreHashNode* src = rv.get<QoreHashNode>();
+                out = toLegacyPollApiOutputShape(src, request ? *request->decoded_body : nullptr, &xsink);
+                if (out && request && !xsink) {
+                    addRequestInfo(*out, &xsink);
+                }
+            } catch (const std::bad_alloc&) {
+                // the response, and the output built from it, are released when the memory that the output needs
+                // cannot be allocated (qore#8772)
+                if (out) {
+                    out->deref(&xsink);
+                }
                 rv.discard(&xsink);
-                return QoreValue();
-            }
-            QoreHashNode* src = rv.get<QoreHashNode>();
-            QoreHashNode* out = toLegacyPollApiOutputShape(src, request ? *request->decoded_body : nullptr,
-                &xsink);
-            if (out && request && !xsink) {
-                addRequestInfo(*out, &xsink);
+                xsink.clear();
+                throw;
             }
             rv.discard(&xsink);
             if (xsink) {
@@ -11469,6 +11507,15 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             conn_local_ref_held = false;
         }
     };
+    // the reservation and the local reference are also released when the function is left with a C++ exception:
+    // std::bad_alloc raised by the submit of the request (qore#8772), or by any other step that allocates memory;
+    // destroyed before the reservation, after the objects declared below
+    struct LocalConnRefGuard {
+        decltype(release_local_conn_ref)& release;
+        ~LocalConnRefGuard() {
+            release();
+        }
+    } local_conn_ref_guard{release_local_conn_ref};
 
     // Create EventNotifier + Promise + Future.  The notifier is used for
     // BOTH connection-ready signaling (WAITING_CONNECT phase) and response
@@ -11655,11 +11702,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         // like the pre-async implementation.  Dispatches via the virtual
         // HttpClientConnectionBase::submitRequestWithAction, so H1 and H2
         // are both supported.
-        AbstractAsyncAction* action = streaming_response
+        // held until the submit takes it: the send event can fail with std::bad_alloc before (qore#8772)
+        ReferenceHolder<AbstractAsyncAction> action(streaming_response
             ? static_cast<AbstractAsyncAction*>(
                 new StreamingHeadersPromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj))
             : static_cast<AbstractAsyncAction*>(
-                new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj));
+                new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj)), xsink);
         action->setEventSink(event_sink);
         reportPollSendEvent(method, msgpath, *nh);
 #ifdef DEBUG
@@ -11669,7 +11717,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         qore_dbg_http_hold(QoreDbgHttpHoldPoint::Submit);
 #endif
         int64_t stream_id = conn->submitRequestWithAction(method, msgpath,
-            *nh, data, size, action, xsink);
+            *nh, data, size, action.release(), xsink);
         // released after the submit, whatever its result
         reservation.release();
 #ifdef DEBUG
@@ -11719,11 +11767,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
                 return closed_conn_error();
             }
             // READY now — fall into the fast-path synchronous submit.
-            AbstractAsyncAction* action = streaming_response
+            // held until the submit takes it, as above
+            ReferenceHolder<AbstractAsyncAction> action(streaming_response
                 ? static_cast<AbstractAsyncAction*>(
                     new StreamingHeadersPromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj))
                 : static_cast<AbstractAsyncAction*>(
-                    new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj));
+                    new PromiseNotifierAction(promise_raw, notifier_raw, *notifier_obj)), xsink);
             action->setEventSink(event_sink);
             reportPollSendEvent(method, msgpath, *nh);
 #ifdef DEBUG
@@ -11731,7 +11780,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
             qore_dbg_http_hold(QoreDbgHttpHoldPoint::Submit);
 #endif
             int64_t stream_id = conn->submitRequestWithAction(method,
-                msgpath, *nh, data, size, action, xsink);
+                msgpath, *nh, data, size, action.release(), xsink);
             // released after the submit, whatever its result
             reservation.release();
             if (closed_submit_error()) {
@@ -12746,11 +12795,31 @@ void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, Exception
         old_mgr = b->http_priv->resetConnMgr(old_xo_mgr);
         b->priv->invalidate();
     }
-    qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
-    qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
+    // the client is released by its caller after this call (QoreHttpClientObject::deref()), so memory that cannot
+    // be allocated in a step (std::bad_alloc) is raised in xsink, as qore_socket_private::cleanup() does, and the
+    // steps after it are still made; the close of the socket completes before the event that it posts, for which
+    // memory can fail, and a socket that is still open, as the memory failed before its close started, is closed by
+    // its own cleanup below (qore_socket_private::closeForTeardown(); qore#8772)
+    auto step = [xsink](const char* what, auto&& f) {
+        try {
+            f();
+        } catch (const std::bad_alloc&) {
+            qore_raise_allocation_failure(xsink, what);
+        }
+    };
+    step("the close of an HTTP client's connections", [&old_mgr]() {
+        qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    });
+    step("the close of an HTTP client's connections", [&old_xo_mgr]() {
+        qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
+    });
     // the managers that the client retired are closed with it (qore#7741)
-    b->http_priv->closeRetiredConnMgrs();
-    qore_httpclient_priv::closeReferencedSocket(close_priv);
+    step("the close of an HTTP client's connections", [b]() {
+        b->http_priv->closeRetiredConnMgrs();
+    });
+    step("the close of an HTTP client's socket", [close_priv]() {
+        qore_httpclient_priv::closeReferencedSocket(close_priv);
+    });
     b->http_priv->getEventSink()->clear(xsink);
     b->http_priv->getEventSink()->clearWarningQueue(xsink);
     b->priv->socket->cleanup(xsink);

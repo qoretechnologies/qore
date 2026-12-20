@@ -461,13 +461,21 @@ struct qore_list_private {
         // the outcome must reflect only this conversion; see ScopedTypeCheckSink.  Without this, a caller with a
         // long-lived sink silently drops elements after an unrelated error
         ScopedTypeCheckSink ts(xsink);
-        if constexpr (Mode == ConvertNative) {
-            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
-                qore_get_native_semantic_policy(), QLVTS_List);
-        } else if constexpr (Mode == ConvertPolicy) {
-            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
-        } else {
-            QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
+        try {
+            if constexpr (Mode == ConvertNative) {
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts,
+                    qore_get_native_semantic_policy(), QLVTS_List);
+            } else if constexpr (Mode == ConvertPolicy) {
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, policy, QLVTS_List);
+            } else {
+                QoreTypeInfo::acceptAssignment(vti, "<list element assignment>", *v, *ts, QLVTS_List);
+            }
+        } catch (const std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(*ts, "the conversion of a value for a list");
+            return -1;
         }
         if (ts.raised()) {
             (*ts)->appendLastDescription(" (while converting types for list<%s> subtype)",
@@ -483,9 +491,15 @@ struct qore_list_private {
             case NT_HASH: {
                 // the outcome must reflect only this strip (the deref of the old value); see checkVal() above
                 ScopedTypeCheckSink ts(xsink);
-                {
+                try {
                     ValueHolder v(holder.release(), *ts);
                     holder = copy_strip_complex_types(*v);
+                } catch (const std::bad_alloc&) {
+                    if (!xsink) {
+                        throw;
+                    }
+                    qore_raise_allocation_failure(*ts, "the conversion of a value for a list");
+                    return -1;
                 }
                 return ts.raised() ? -1 : 0;
             }
@@ -528,8 +542,23 @@ struct qore_list_private {
         return pushHeld(holder, nullptr);
     }
 
+    //! Pushes a value using the source operation's conversion policy, raising MEMORY-ALLOCATION-ERROR in \a xsink if
+    //! the list cannot grow or a weak-shared copy cannot be allocated (qore#9557)
+    DLLLOCAL int pushRaising(QoreValue val, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+        ValueHolder holder(val, xsink);
+        if (checkVal(holder, nullptr, xsink, policy)) {
+            return -1;
+        }
+        return pushHeld(holder, xsink);
+    }
+
     //! Public-list mutation checks with a source-bound conversion entry.
     DLLLOCAL static int push(QoreListNode& list, QoreValue val, ExceptionSink* xsink, LexicalSemanticPolicy policy);
+
+    //! Public-list push with a source-bound conversion entry, raising MEMORY-ALLOCATION-ERROR in \a xsink on
+    //! allocation failure (qore#9557)
+    DLLLOCAL static int pushRaising(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
+            LexicalSemanticPolicy policy);
 
     DLLLOCAL static int insert(QoreListNode& list, QoreValue val, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
@@ -557,19 +586,7 @@ struct qore_list_private {
     }
 
     DLLLOCAL int mergeNative(const QoreListNode* list, ExceptionSink* xsink) {
-        // a list freed under a weak reference cannot be changed (qore#7199)
-        if (checkValid(xsink)) {
-            return -1;
-        }
-        if (list->size() > MaxListEntries - length) {
-            return raiseGrowFailure(xsink);
-        }
-        reserve(length + list->size());
-        ConstListIterator i(list);
-        while (i.next()) {
-            if (pushNative(i.getReferencedValue(), xsink)) return -1;
-        }
-        return 0;
+        return mergeImpl<MergeMode::Native>(list, xsink, {});
     }
 
     DLLLOCAL static int pushCanonical(QoreListNode& list, QoreValue val, ExceptionSink* xsink);
@@ -678,37 +695,94 @@ struct qore_list_private {
         return pushHeld(holder, xsink);
     }
 
-    DLLLOCAL int merge(const QoreListNode* list, ExceptionSink* xsink) {
+    enum class MergeMode {
+        Canonical,
+        Lexical,
+        Native,
+    };
+
+    //! Rolls back entries appended by mergeImpl() on allocation failure, restoring the list to its prior length and
+    //! scan count (qore#9557)
+    DLLLOCAL void rollbackMerge(size_t orig_len, size_t orig_obj_count, ExceptionSink* xsink) {
+        for (size_t j = orig_len; j < length; ++j) {
+            entry[j].discard(xsink);
+            entry[j].clear();
+        }
+        length = orig_len;
+        obj_count = orig_obj_count;
+    }
+
+    //! Returns true if \a xsink holds a MEMORY-ALLOCATION-ERROR exception (qore#9557)
+    DLLLOCAL static bool isAllocationError(ExceptionSink* xsink) {
+        if (!xsink || !*xsink) {
+            return false;
+        }
+        // the error code can be an inline short string, which has no node
+        return QoreStringDataHelper(xsink->getExceptionErr()) == "MEMORY-ALLOCATION-ERROR";
+    }
+
+    //! Exception-safe list merge shared by merge(), merge(..., policy), and mergeNative() (qore#9557):
+    //! validates, checks overflow, reserves storage upfront with \a xsink, keeps the already-converted prefix on
+    //! ordinary element conversion rejection (qore#6009) or cancellation, and rolls back appended entries on any
+    //! allocation failure (during conversion, type stripping, storage growth, or weak-shared copy)
+    template <MergeMode Mode>
+    DLLLOCAL int mergeImpl(const QoreListNode* list, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
         // a list freed under a weak reference cannot be changed (qore#7199)
         if (checkValid(xsink)) {
             return -1;
         }
-        reserve(length + list->size());
-        ConstListIterator i(list);
-        while (i.next()) {
-            if (push(i.getReferencedValue(), xsink))
+        const size_t n = list->size();
+        if (!n) {
+            return 0;
+        }
+        if (n > MaxListEntries - length) {
+            return raiseGrowFailure(xsink);
+        }
+        if (reserve(length + n, xsink)) {
+            return -1;
+        }
+        const size_t orig_len = length;
+        const size_t orig_obj_count = obj_count;
+        for (size_t idx = 0; idx < n; ++idx) {
+            if constexpr (Mode == MergeMode::Lexical) {
+                if ((idx + 1) % 100 == 0 && qore_check_cancel(xsink, "list merge")) {
+                    return -1;
+                }
+            }
+            ValueHolder holder(list->getReferencedEntry(idx), xsink);
+            int rc;
+            try {
+                if constexpr (Mode == MergeMode::Lexical) {
+                    rc = checkVal(holder, nullptr, xsink, policy);
+                } else if constexpr (Mode == MergeMode::Native) {
+                    rc = checkValNative(holder, xsink);
+                } else {
+                    rc = checkVal(holder, xsink);
+                }
+            } catch (const std::bad_alloc&) {
+                rollbackMerge(orig_len, orig_obj_count, xsink);
+                throw;
+            }
+            if (rc) {
+                if (isAllocationError(xsink)) {
+                    rollbackMerge(orig_len, orig_obj_count, xsink);
+                }
                 return -1;
+            }
+            if (pushHeld(holder, xsink)) {
+                rollbackMerge(orig_len, orig_obj_count, xsink);
+                return -1;
+            }
         }
         return 0;
     }
 
+    DLLLOCAL int merge(const QoreListNode* list, ExceptionSink* xsink) {
+        return mergeImpl<MergeMode::Canonical>(list, xsink, {});
+    }
+
     DLLLOCAL int merge(const QoreListNode* list, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
-        // a list freed under a weak reference cannot be changed (qore#7199)
-        if (checkValid(xsink)) {
-            return -1;
-        }
-        reserve(length + list->size());
-        ConstListIterator i(list);
-        size_t count = 0;
-        while (i.next()) {
-            if (++count % 100 == 0 && qore_check_cancel(xsink, "list merge")) {
-                return -1;
-            }
-            if (push(i.getReferencedValue(), xsink, policy)) {
-                return -1;
-            }
-        }
-        return 0;
+        return mergeImpl<MergeMode::Lexical>(list, xsink, policy);
     }
 
     // fast merge without type conversion; performs type stripping if necessary
@@ -841,11 +915,11 @@ struct qore_list_private {
                 continue;
             }
             QoreValue orig = entry[i];
-            // reserve the staging slot before copying so push_back cannot throw after the copy is created
-            staged.items.reserve(staged.items.size() + 1);
+            // insert a placeholder slot before copying so std::vector grows geometrically and cannot throw after the
+            // copy is created (qore#9557)
+            staged.items.push_back({i, QoreValue()});
             // the copy is made with a reference of its own to the original, which qore_weak_share_copy() releases
-            QoreValue copy = qore_weak_share_copy(orig.refSelf(), nullptr);
-            staged.items.push_back({i, copy});
+            staged.items.back().copy = qore_weak_share_copy(orig.refSelf(), nullptr);
         }
 
         // all copies succeeded: commit atomically (noexcept from here on)
@@ -897,6 +971,38 @@ struct qore_list_private {
             return -1;
         }
         entry[length++] = val;
+        if (scan) {
+            incScanCount(1);
+        }
+        return 0;
+    }
+
+    //! inserts the value of \a holder at index 0; memory that cannot be allocated (storage growth or weak-shared copy)
+    //! raises MEMORY-ALLOCATION-ERROR in \a xsink (if there is one), leaves the list unchanged, and releases the value
+    //! (qore#9538, qore#9557)
+    DLLLOCAL int insertHeld(ValueHolder& holder, ExceptionSink* xsink) {
+        if (length >= MaxListEntries) {
+            return raiseGrowFailure(xsink);
+        }
+        if (reserve(length + 1, xsink)) {
+            return -1;
+        }
+        QoreValue v = holder.release();
+        bool scan;
+        try {
+            scan = qore_store_needs_scan(v);
+        } catch (const std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(xsink, "the copy of a container for a list");
+            return -1;
+        }
+        resize(length + 1);
+        if (length - 1) {
+            memmove(static_cast<void*>(entry + 1), entry, sizeof(QoreValue) * (length - 1));
+        }
+        entry[0] = v;
         if (scan) {
             incScanCount(1);
         }

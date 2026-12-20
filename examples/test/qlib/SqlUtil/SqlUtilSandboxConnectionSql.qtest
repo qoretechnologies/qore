@@ -2,14 +2,16 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Restricted code (that a restricting sandbox governs, also trusted code that acts for it) and code restricted from
-# database access that were only lent a SqlUtil object run no SQL of their own on its connection: the methods that run
-# SQL that the caller gives (tryExec(), tryExecArgs(), tryExecRaw()) and those that return a statement of the
-# connection, which AbstractSQLStatement::prepareRaw() gives any SQL (getStatement(), getRowIterator() and their
-# variants; the statements of the SQL outbound mappers), follow the rule of getDatasource(), also through the Table and
-# Database wrappers.  The objects that the library creates on the connection of a lent object belong to its owner from
-# their creation, also while the callbacks of a schema alignment run, and a table of a detached partition belongs to
-# the owner of the partitioned table (qore#8977).  Runs on SQLite, and on PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
+# The methods that run SQL that the caller gives (tryExec(), tryExecArgs(), tryExecRaw()) and those that return a
+# statement of the connection, which AbstractSQLStatement::prepareRaw() gives any SQL (getStatement(), getRowIterator()
+# and their variants; the statements of the SQL outbound mappers), follow the rule of getDatasource(), also through the
+# Table and Database wrappers: lending a SqlUtil object authorizes the borrower to its connection, so restricted code
+# (that a restricting sandbox governs, also trusted code that acts for it) that was lent one runs SQL on the connection
+# (its sandbox's SQL text policy, setRawSqlAllowed(), still decides SQL text), while code restricted from database
+# access (PO_NO_DATABASE) that was only lent the object runs none.  The objects that the library creates on the
+# connection of a lent object belong to its owner from their creation, also while the callbacks of a schema alignment
+# run, and a table of a detached partition belongs to the owner of the partitioned table.  Runs on SQLite, and on
+# PostgreSQL when QORE_DB_CONNSTR_PGSQL is set.
 
 %modern
 
@@ -394,11 +396,11 @@ list<int> sub use_select(AbstractTable t) {
         # code that no sandbox restricts runs SQL on the connection of the host's objects, as before
         assertEach(ds, objs, host(name), "run_sql", (1, 2), "host");
 
-        # restricted code that was lent the objects does not, whether its sandbox's policy for a raw datasource is on or
+        # so does restricted code that was lent the objects, whether its sandbox's policy for a raw datasource is on or
         # off
-        assertEach(ds, objs, tenant(name), "run_sql", "PERMISSION-DENIED", "restricted");
-        assertEach(ds, objs, tenant(name, False), "run_sql", "PERMISSION-DENIED", "restricted, raw policy off");
-        # nor does code restricted from database access, which gets no statement either
+        assertEach(ds, objs, tenant(name), "run_sql", (1, 2), "restricted");
+        assertEach(ds, objs, tenant(name, False), "run_sql", (1, 2), "restricted, raw policy off");
+        # code restricted from database access does not, and gets no statement either
         assertEach(ds, objs, noDatabase(name), "get_only", "PERMISSION-DENIED", "no database");
 
         # trusted code that acts for restricted code: a closure of the restricted code that the host calls
@@ -409,13 +411,12 @@ list<int> sub use_select(AbstractTable t) {
                 on_exit if (ds.currentThreadInTransaction()) {
                     ds.rollback();
                 }
-                assertEq("PERMISSION-DENIED", runner(i.value, how, "secret_t"), "acts for restricted code: " + i.key
-                    + ": " + how);
+                assertEq((1, 2), runner(i.value, how, "secret_t"), "acts for restricted code: " + i.key + ": " + how);
             }
         }
 
         # restricted code runs SQL on the connection of the objects that it created with the datasource that it was
-        # lent, which it owns
+        # lent as well
         {
             on_exit if (ds.currentThreadInTransaction()) {
                 ds.rollback();
@@ -447,16 +448,17 @@ list<int> sub use_select(AbstractTable t) {
         on_exit if (ds.currentThreadInTransaction()) {
             ds.rollback();
         }
-        # the alignment takes SQL text (a description of the schema): the code that was lent the database object does
-        # not align it, and its table cache gets no table of the database object's connection (qore#8977)
-        foreach hash<auto> i in ({"restricted": tenant(name), "no database": noDatabase(name)}.pairIterator()) {
-            hash<auto> res = i.value.callFunction("align_during", AbstractDatabase::getDatabase(ds), AlignSchema);
-            assertEq({"error": "PERMISSION-DENIED", "tables": 0}, res, i.key);
-        }
-        # the host's code gets the connection of the host's tables
-        hash<auto> res = host(name).callFunction("align_during", AbstractDatabase::getDatabase(ds), AlignSchema);
-        foreach string when in ("sql", "info", "after") {
-            assertEq({"new_t": "ok", "self_t": "ok"}, res{when}, "host: " + when);
+        # the alignment takes SQL text (a description of the schema): code restricted from database access that was
+        # lent the database object does not align it, and its table cache gets no table of the database object's
+        # connection
+        hash<auto> res = noDatabase(name).callFunction("align_during", AbstractDatabase::getDatabase(ds), AlignSchema);
+        assertEq({"error": "PERMISSION-DENIED", "tables": 0}, res, "no database");
+        # the host's code and restricted code that the host lent the database object get the connection of the tables
+        foreach hash<auto> i in ({"host": host(name), "restricted": tenant(name)}.pairIterator()) {
+            res = i.value.callFunction("align_during", AbstractDatabase::getDatabase(ds), AlignSchema);
+            foreach string when in ("sql", "info", "after") {
+                assertEq({"new_t": "ok", "self_t": "ok"}, res{when}, i.key + ": " + when);
+            }
         }
     }
 
@@ -489,11 +491,10 @@ list<int> sub use_select(AbstractTable t) {
         };
         hash<auto> finalize_opt = {"sql_callback": record_sql, "sql_callback_executed": True};
 
-        # the table of a partition that restricted code detaches from a table that it was lent is not its own
-        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartition", "ev_p1"));
-        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartitionCommit", "ev_p2"));
-        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "detachPartitionConcurrently", "ev_p3",
-            concurrent_opt));
+        # the table of a partition that restricted code detaches from a table that it was lent gives it the connection
+        assertEq("ok", p.callFunction("detach_err", ev, "detachPartition", "ev_p1"));
+        assertEq("ok", p.callFunction("detach_err", ev, "detachPartitionCommit", "ev_p2"));
+        assertEq("ok", p.callFunction("detach_err", ev, "detachPartitionConcurrently", "ev_p3", concurrent_opt));
 
         # the host's code gets the connection of the table of a partition that it detaches
         Program h = host("pgsql");
@@ -502,8 +503,7 @@ list<int> sub use_select(AbstractTable t) {
         # one partition is pending detach for both finalizes, as the callback runs neither and PostgreSQL leaves no
         # other partition of the table pending detach while one is
         pendDetach(ds, "ev_p4");
-        assertEq("PERMISSION-DENIED", p.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4",
-            finalize_opt));
+        assertEq("ok", p.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4", finalize_opt));
         assertEq("ok", h.callFunction("detach_err", ev, "finalizePartitionDetach", "ev_p4", finalize_opt));
 
         # the library gave the SQL of each finalized detach to the callback, which ran none of it
@@ -529,8 +529,14 @@ list<int> sub use_select(AbstractTable t) {
         AbstractTable t = AbstractTable::getTable(ds, "pub_t", {"datasource_of": own});
         assertEq("ok", p.callFunction("get_err", t));
         assertEq(p.getProgramId(), t.getDatasourceOwner());
+        # code restricted from database access gets no connection from it
+        Program nodb = noDatabase("sqlite");
+        assertEq("PERMISSION-DENIED", nodb.callFunction("get_err", t));
+        # a table of the owner of a host's object: the host lends it, so restricted code gets the connection, while code
+        # restricted from database access does not
         t = AbstractTable::getTable(ds, "pub_t", {"datasource_of": (new Table(ds, "pub_t")).getTable()});
-        assertEq("PERMISSION-DENIED", p.callFunction("get_err", t));
+        assertEq("ok", p.callFunction("get_err", t));
+        assertEq("PERMISSION-DENIED", nodb.callFunction("get_err", t));
         # an object of another connection gives no owner
         Datasource other(sprintf("sqlite3:x/x@%s", dir + DirSep + "other.db"));
         assertThrows("TABLE-ERROR", "datasource_of", sub () {

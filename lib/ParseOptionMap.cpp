@@ -171,7 +171,7 @@ void ParseOptionMap::list_options() {
 }
 
 QoreHashNode* qore_parse_option_map_ops::getCodeToStringMap() {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     QoreString key;
     for (auto& i : ParseOptionMap::rmap) {
         key.clear();
@@ -183,11 +183,11 @@ QoreHashNode* qore_parse_option_map_ops::getCodeToStringMap() {
         }
         h->setKeyValue(key.c_str(), new QoreStringNode(i.second), nullptr);
     }
-    return h;
+    return h.release();
 }
 
 QoreHashNode* qore_parse_option_map_ops::getStringToCodeMap() {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     for (auto& i : ParseOptionMap::map) {
         // for backward compatibility, return int for legacy options (hi == 0)
         if (i.second.getHi()) {
@@ -199,7 +199,7 @@ QoreHashNode* qore_parse_option_map_ops::getStringToCodeMap() {
             h->setKeyValue(i.first, i.second.getLo(), nullptr);
         }
     }
-    return h;
+    return h.release();
 }
 
 #undef DO_MAP

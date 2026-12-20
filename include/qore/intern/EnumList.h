@@ -60,6 +60,9 @@ private:
 
     DLLLOCAL void addInternal(QoreEnumDecl* ed);
 
+    //! Adds a new copy of an enum, which the list owns; the copy is released if it cannot be added
+    DLLLOCAL void addCopy(QoreEnumDecl* ed);
+
 public:
     DLLLOCAL EnumList() {}
     DLLLOCAL ~EnumList();

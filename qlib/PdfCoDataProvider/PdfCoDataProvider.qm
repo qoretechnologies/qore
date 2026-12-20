@@ -37,7 +37,7 @@
 module PdfCoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for PDF.co document processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -829,6 +829,10 @@ module PdfCoDataProvider {
       the data provider factory for PDF.co
 
     @section pdfcodataproviderrelnotes Release Notes
+
+    @subsection pdfcodataproviderv1_1 PdfCoDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection pdfcodataproviderv1_0 PdfCoDataProvider v1.0
     - initial release

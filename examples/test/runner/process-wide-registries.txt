@@ -119,7 +119,6 @@ gate - lib/thread.cpp qore_caller_created_object
 gate - lib/thread.cpp qore_caller_is_restricted_or_untrusted
 gate - lib/thread.cpp qore_caller_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_may_receive_host_secrets
-gate - lib/thread.cpp qore_caller_of_builtin_caller_is_library_code
 gate - lib/thread.cpp qore_caller_or_switch_target_is_untrusted_module_loader
 gate - lib/thread.cpp qore_caller_restricts_lent_domain  # the lent domains of a grant (QORE_GRANT_LENT_DOMAINS)
 gate - lib/thread.cpp qore_caller_restricts_process_control
@@ -215,8 +214,6 @@ gate - qlib/Connect/ConnectServerDatagramStream.qc ConnectServerDatagramStream::
 gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedSend
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkPingStateOwner  # the ping state of one connection, which only its owner changes (qore#9213)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkSandboxAccess
 entry never-handed-out+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::dbgSetLentTargetHook lent-target-hook
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::get
@@ -231,7 +228,6 @@ gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLent
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPollImpl  # the connection's own domains (getModuleClientDomains())
 getter handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPostProcessing
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isLentTargetConfined  # the connection's own domains (getLentDomains())
-gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isRestrictedBorrower
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::ping
 entry handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::setPostProcessing
 entry never-handed-out+code qlib/ConnectionProvider/ConnectionProvider.qm module::init scheme-lookup-callback
@@ -524,7 +520,7 @@ gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwn
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkLeaseCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkPinCaller
-gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkStateCaller
+gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::isStateCaller
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAsyncRaceStepHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAttemptFailedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
@@ -591,6 +587,7 @@ entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataPr
 entry never-handed-out+code qlib/LinkedInDataProvider/LinkedInDataProvider.qc LinkedInDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProvider.qc LinkedInOrganizationsDataProvider::registerChild
 gate - qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::callerIsRestricted
+entry never-handed-out+code qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::dbgSetMaskHook
 gate - qlib/Mapper.qm Mapper::getInputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputType
@@ -707,7 +704,6 @@ getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::ge
 getter handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTranscriberFactoryEx
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
-gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
 gate - qlib/RestClient.qm AbstractRestConnection::checkCaFile
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder

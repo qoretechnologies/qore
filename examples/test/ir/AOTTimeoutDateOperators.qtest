@@ -1,0 +1,246 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs in a child process with an explicit execution mode or in qcc
+# test-platform: macos - qcc code generation, linking and loading of modules and executables that keep the date and timeout flags of + and -
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+
+%exec-class AOTTimeoutDateOperatorsTest
+
+#! qore#9000: an AOT module adds and subtracts a timeout and a date as the source module does
+/** A timeout is an int of milliseconds: the plus and minus operators add it to a date or subtract it from one as
+    milliseconds when the parser finds a timeout on one side and a date on the other (issue #3157), and as seconds
+    otherwise.  An AOT module serializes the expressions that it does not compile to native code (the default values
+    of arguments, of the members of a class and a hashdecl and of the arguments of a closure) as trees, and rebuilds
+    them when it is loaded: the trees keep the operators' timeout flags (format v58), so that such an expression gives
+    the result of the source module in every execution mode, and an image of an earlier format, which would give the
+    timeout as seconds, is refused with a message to rebuild it.
+*/
+class AOTTimeoutDateOperatorsTest inherits QUnit::Test {
+    public {
+        #! the magic of an AOT image, as it is written (QORE_AOT_BINARY_MAGIC, little endian)
+        const Magic = <514f5244>;
+
+        #! the output of the driver: every value takes the timeout as 1.5 seconds
+        const Expected = "arg plus: 2020-01-01 00:00:01.500\n"
+            "arg plus timeout left: 2020-01-01 00:00:01.500\n"
+            "arg minus: 2019-12-31 23:59:58.500\n"
+            "member plus: 2020-01-01 00:00:01.500\n"
+            "member plus timeout left: 2020-01-01 00:00:01.500\n"
+            "member minus: 2019-12-31 23:59:58.500\n"
+            "hashdecl member plus: 2020-01-01 00:00:01.500\n"
+            "hashdecl member minus: 2019-12-31 23:59:58.500\n"
+            "closure arg plus: 2020-01-01 00:00:01.500\n"
+            "closure arg plus timeout left: 2020-01-01 00:00:01.500\n"
+            "closure arg minus: 2019-12-31 23:59:58.500\n"
+            "static plus: 2020-01-01 00:00:01.500\n"
+            "body plus: 2020-01-01 00:00:01.500\n";
+
+        const Module = "%modern
+module TimeoutDateFixture {
+    version = \"1.0\";
+    desc = \"timeout and date operators in serialized expressions (qore#9000)\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace TimeoutDateFixture {
+    public timeout sub to() {
+        return 1500;
+    }
+
+    public date sub arg_plus(date d = 2020-01-01T00:00:00Z + to()) {
+        return d;
+    }
+
+    public date sub arg_plus_left(date d = to() + 2020-01-01T00:00:00Z) {
+        return d;
+    }
+
+    public date sub arg_minus(date d = 2020-01-01T00:00:00Z - to()) {
+        return d;
+    }
+
+    public class Holder {
+        public {
+            date plus = 2020-01-01T00:00:00Z + to();
+            date plus_left = to() + 2020-01-01T00:00:00Z;
+            date minus = 2020-01-01T00:00:00Z - to();
+            static date static_plus = 2020-01-01T00:00:00Z + to();
+        }
+    }
+
+    public hashdecl Times {
+        date plus = 2020-01-01T00:00:00Z + to();
+        date minus = 2020-01-01T00:00:00Z - to();
+    }
+
+    public list<code> sub closures() {
+        return (
+            date sub (date d = 2020-01-01T00:00:00Z + to()) { return d; },
+            date sub (date d = to() + 2020-01-01T00:00:00Z) { return d; },
+            date sub (date d = 2020-01-01T00:00:00Z - to()) { return d; },
+        );
+    }
+
+    public date sub body_plus() {
+        return 2020-01-01T00:00:00Z + to();
+    }
+}
+";
+
+        const Driver = "%modern
+%requires TimeoutDateFixture
+string sub f(date d) { return d.format(\"YYYY-MM-DD HH:mm:SS.ms\"); }
+printf(\"arg plus: %s\\n\", f(TimeoutDateFixture::arg_plus()));
+printf(\"arg plus timeout left: %s\\n\", f(TimeoutDateFixture::arg_plus_left()));
+printf(\"arg minus: %s\\n\", f(TimeoutDateFixture::arg_minus()));
+TimeoutDateFixture::Holder h();
+printf(\"member plus: %s\\n\", f(h.plus));
+printf(\"member plus timeout left: %s\\n\", f(h.plus_left));
+printf(\"member minus: %s\\n\", f(h.minus));
+hash<TimeoutDateFixture::Times> t();
+printf(\"hashdecl member plus: %s\\n\", f(t.plus));
+printf(\"hashdecl member minus: %s\\n\", f(t.minus));
+list<code> c = TimeoutDateFixture::closures();
+printf(\"closure arg plus: %s\\n\", f(c[0]()));
+printf(\"closure arg plus timeout left: %s\\n\", f(c[1]()));
+printf(\"closure arg minus: %s\\n\", f(c[2]()));
+printf(\"static plus: %s\\n\", f(TimeoutDateFixture::Holder::static_plus));
+printf(\"body plus: %s\\n\", f(TimeoutDateFixture::body_plus()));
+";
+    }
+
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string lib_dir;
+        string env;
+    }
+
+    constructor() : QUnit::Test("AOT timeout and date operators", "1.0", \ARGV) {
+        lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", shellQuote(lib_dir),
+            shellQuote(lib_dir), shellQuote(lib_dir));
+        addTestCase("the source module in every execution mode", \sourceTest());
+        addTestCase("the AOT module in every execution mode", \aotTest());
+        addTestCase("an AOT module of the format before is refused", \staleFormatTest());
+        set_return_value(main());
+    }
+
+    sourceTest() {
+        TmpDir tmp("aot-timeout-date-source-");
+        writeFixture(tmp.path);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runDriver(tmp.path, tmp.path, mode);
+            assertEq(0, r.rc, mode + ": " + r.stdout + r.stderr);
+            assertEq(Expected, r.stdout, mode);
+        }
+    }
+
+    aotTest() {
+        foreach string level in ("-O0", "-O3") {
+            TmpDir tmp("aot-timeout-date-aot-");
+            string mod_dir = compileModule(tmp.path, level);
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = runDriver(tmp.path, mod_dir, mode);
+                string label = sprintf("%s %s", level, mode);
+                assertEq(0, r.rc, label + ": " + r.stdout + r.stderr);
+                assertEq(Expected, r.stdout, label);
+            }
+        }
+    }
+
+    #! an image of the format before the one that this build writes, which has no timeout flags, is refused
+    staleFormatTest() {
+        TmpDir tmp("aot-timeout-date-stale-");
+        string mod_dir = compileModule(tmp.path, "-O0");
+        string path = mod_dir + "/TimeoutDateFixture.qmod";
+        binary image = ReadOnlyFile::readBinaryFile(path);
+        int off = formatVersionOffset(image);
+        int version = getU16(image, off);
+        binary stamped = image.substr(0, off) + binary(chr((version - 1) & 0xff) + chr(((version - 1) >> 8) & 0xff))
+            + image.substr(off + 2);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0755);
+        f.write(stamped);
+        f.close();
+        if (PlatformOS == "Darwin") {
+            # a patched module loses its code signature: it is signed again ad hoc
+            system(sprintf("codesign -f -s - %s >/dev/null 2>&1", shellQuote(path)));
+        }
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            hash<ExecModeHarness::ModeRunResult> r = runDriver(tmp.path, mod_dir, mode);
+            string out = r.stdout + r.stderr + r.loader_warnings.join("\n");
+            assertNeq(0, r.rc, mode + ": " + out);
+            assertTrue(out.find(sprintf("unsupported binary format version %d", version - 1)) >= 0, mode + ": " + out);
+            assertTrue(out.find("rebuild the artifact with this version of qcc") >= 0, mode + ": " + out);
+            assertEq(-1, r.stdout.find("arg plus"), mode + ": the module is not run: " + out);
+        }
+    }
+
+    #! writes the module and the driver to the directory
+    private writeFixture(string dir) {
+        write(dir + "/TimeoutDateFixture.qm", Module);
+        write(dir + "/driver.q", Driver);
+    }
+
+    #! compiles the module with qcc in a directory of its own and returns that directory
+    private string compileModule(string dir, string level) {
+        writeFixture(dir);
+        string mod_dir = dir + "/aot";
+        mkdir(mod_dir);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -m -o %s %s", env,
+            shellQuote(qcc_bin), level, shellQuote(mod_dir + "/TimeoutDateFixture.qmod"),
+            shellQuote(dir + "/TimeoutDateFixture.qm")));
+        assertEq(0, r.rc, "qcc: " + r.stdout + r.stderr);
+        return mod_dir;
+    }
+
+    #! runs the driver with the module from the given directory in the given execution mode
+    private hash<ExecModeHarness::ModeRunResult> runDriver(string dir, string mod_dir, string mode) {
+        return ExecModeHarness::run_command(sprintf("%s QORE_MODULE_DIR=%s %s -b --exec-mode=%s %s", env,
+            shellQuote(mod_dir), shellQuote(qore_bin), mode, shellQuote(dir + "/driver.q")));
+    }
+
+    #! returns the offset of the format version of the one AOT image header in the file
+    private int formatVersionOffset(binary image) {
+        list<int> offsets;
+        int pos = 0;
+        while ((pos = image.find(Magic, pos)) >= 0) {
+            pos += Magic.size();
+            if (pos + 2 <= image.size()) {
+                int version = getU16(image, pos);
+                if (version >= 9 && version < 1000) {
+                    offsets += pos;
+                }
+            }
+        }
+        assertEq(1, offsets.size(), "one embedded AOT image header");
+        return offsets[0];
+    }
+
+    private static int getU16(binary image, int pos) {
+        return image[pos] | (image[pos + 1] << 8);
+    }
+
+    private static write(string path, string value) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        on_exit f.close();
+        f.write(value);
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+}

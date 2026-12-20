@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module KeapRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for calling Keap REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -82,6 +82,10 @@ printf("Contacts: %y\n", result.body.contacts);
     @endcode
 
     @section keaprestclientrelnotes Release Notes
+
+    @subsection keaprestclientv1_1 KeapRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection keaprestclientv1_0 KeapRestClient v1.0
     - initial release
@@ -401,14 +405,14 @@ public class KeapRestConnection inherits RestClient::RestConnection {
         @return a @ref KeapRestClient object
     */
     private KeapRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClient(getConnectionOptions(rtopts), !connect);
+        return new KeapRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since KeapRestClient 1.0
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new KeapRestClientIo(getConnectionOptions(rtopts));
+        return new KeapRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

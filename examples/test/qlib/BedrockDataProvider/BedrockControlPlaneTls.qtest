@@ -78,12 +78,13 @@ string sub closeClient(AwsRestClient::AwsRestClientIo rc) {
 const RouterBorrowerCode = "%modern
 %requires HttpClientIo
 %requires BedrockDataProvider
-*string sub createRouter(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
+# creates a router on a lent manager; returns the error, or the router, which the host's requests check (a class of
+# sandboxed code cannot use the private members of the library's router, which hold its control-plane client)
+hash<auto> sub createRouter(hash<auto> opts, HttpClientIo::HttpClientConnectionManager mgr) {
     try {
-        BedrockDataProvider::BedrockEndpointRestClientIo rc(opts, mgr);
-        rc.close();
+        return {\"router\": new BedrockDataProvider::BedrockEndpointRestClientIo(opts, mgr)};
     } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
+        return {\"err\": ex.err + \": \" + ex.desc};
     }
 }
 ";
@@ -189,7 +190,7 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             \stsTest());
         addTestCase("the client certificate of the runtime is not presented to the control plane", \clientCertTest());
         addTestCase("the control plane of a copy for another origin is verified", \copyForOtherOriginTest());
-        addTestCase("a borrower's router on a lent manager that presents a client certificate is refused",
+        addTestCase("a borrower's router on a lent manager that presents a client certificate binds it to its origin",
             \borrowerClientCertTest());
         set_return_value(main());
     }
@@ -816,21 +817,39 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             .ssl_verify_cert, "unpinned connection without a setting");
     }
 
-    #! a sandboxed borrower that creates a router with a manager that the host lends to it may not copy the manager for
-    #! the control plane of another origin; a manager with a pin is then used for the control plane (it checks the pin
-    #! there, fail closed), but a manager that presents a client certificate, which it would present to the control
-    #! plane, is not: the router is refused (qore#9124)
+    #! a sandboxed borrower that creates a router with a manager that the host lends to it copies the manager for the
+    #! control plane of another origin, as the host does (lending the manager lends its copies): the copy of a manager
+    #! with a pin or a client certificate, which apply to the runtime's origin only, carries no pin, presents no client
+    #! certificate and verifies the control-plane server (qore#9124)
     borrowerClientCertTest() {
         if (!pki) {
             testSkip("no PKI");
         }
+        # a control-plane server that requires a client certificate
+        MtlsHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("tls-mtls-borrower", LoggerLevel::getLevelError()),
+        });
+        on_exit {
+            server.stop();
+            delete server;
+        }
+        server.setDefaultHandler("all", handler);
+        int mtls_port = add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+            "get_remote_certs": True,
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            "enable_h3": False,
+        });
+        string mtls_url = sprintf("https://localhost:%d", mtls_port);
+
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(False);
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
         sm.addNetworkAllowedIPRange("::1/128");
-        sm.addNetworkAllowedPort(ep.special.port);
-        sm.addNetworkAllowedPort(ep.trusted.port);
+        map sm.addNetworkAllowedPort($1), (ep.special.port, ep.trusted.port, ep.unknown.port, mtls_port);
         p.setSandboxManager(sm);
         p.parse(RouterBorrowerCode, "client-cert-borrower");
         hash<string, hash<auto>> managers = {
@@ -842,15 +861,57 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(
                 i.value));
             on_exit mgr.closeAll();
-            *string err = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
+            hash<auto> r = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
                 "bedrock_control_url": ep.special.url}, mgr);
-            if (i.key == "pin") {
-                # the control plane uses the lent manager, which checks the pin there
-                assertEq(NOTHING, err, i.key + ": the borrower's router is created");
-            } else {
-                assertEq("PERMISSION-DENIED", err, i.key + ": the borrower's router is refused");
-            }
+            assertEq(NOTHING, r.err, i.key + ": the borrower's router is created");
+            AwsRestClient::AwsRestClientIo rc = r.router;
+            on_exit rc.close();
+            # the control plane is reached
+            int before = ep.special.getHits();
+            *hash<ExceptionInfo> err = request(rc, ControlPath);
+            assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, i.key + ": the control plane is reached");
+            assertEq(before + 1, ep.special.getHits(), i.key + ": the control-plane server answered");
+
+            # the control plane of another origin is verified: a server of an unknown issuer is refused
+            r = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
+                "bedrock_control_url": ep.unknown.url}, mgr);
+            assertEq(NOTHING, r.err, i.key + ": the borrower's router with an unknown control plane is created");
+            AwsRestClient::AwsRestClientIo urc = r.router;
+            on_exit urc.close();
+            before = ep.unknown.getHits();
+            err = request(urc, ControlPath);
+            assertEq(18, err ? tls_verify_error(err) : NOTHING, i.key + ": the unknown control plane is refused: "
+                + (err ? tls_error_text(err) : ""));
+            assertEq(before, ep.unknown.getHits(), i.key + ": the unknown control plane answered no request");
         }
+
+        # the client certificate is bound to the runtime's origin: the lent manager presents it to the server that
+        # requires it, but the control plane of the borrower's router, another origin, does not
+        HttpClientIo::HttpClientConnectionManager mgr(cast<hash<HttpClientIo::HttpClientConnectionManagerOptions>>(
+            managers."client certificate"));
+        on_exit mgr.closeAll();
+        {
+            AwsRestClient::AwsRestClientIo direct(AwsOpts + {"url": mtls_url, "http_version": "1.1"}, mgr);
+            on_exit direct.close();
+            int before = handler.hits.getCount();
+            *hash<ExceptionInfo> err = request(direct, ControlPath);
+            assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, "premise: the manager presents its certificate");
+            assertEq(before + 1, handler.hits.getCount(), "premise: the server that requires it answered");
+        }
+        hash<auto> r = p.callFunction("createRouter", AwsOpts + {"url": ep.trusted.url,
+            "bedrock_control_url": mtls_url, "http_version": "1.1"}, mgr);
+        assertEq(NOTHING, r.err, "client certificate: the borrower's router with an mTLS control plane is created");
+        AwsRestClient::AwsRestClientIo rc = r.router;
+        on_exit rc.close();
+        int before = handler.hits.getCount();
+        *hash<ExceptionInfo> err = request(rc, ControlPath);
+        assertTrue(exists err, "client certificate: the control plane presents no client certificate");
+        assertEq(before, handler.hits.getCount(), "client certificate: the mTLS control plane answered no request");
+        # the runtime, of the runtime's origin, is reached
+        before = ep.trusted.getHits();
+        err = request(rc, RuntimePath);
+        assertEq(NOTHING, err ? tls_error_text(err) : NOTHING, "client certificate: the runtime is reached");
+        assertEq(before + 1, ep.trusted.getHits(), "client certificate: the runtime server answered");
     }
 
     #! the client certificate of the runtime client is presented to the runtime's origin only: the control plane of

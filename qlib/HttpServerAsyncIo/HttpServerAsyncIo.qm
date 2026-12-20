@@ -136,6 +136,10 @@ module HttpServerAsyncIo {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the tables of connections, listeners and sessions of the controller are keyed by
+      @ref Qore::get_object_unique_hash() "get_object_unique_hash()", which no method of the socket or listener object
+      can change, instead of its \c uniqueHash() method
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @subsection httpserverasyncio_v1_1 Version 1.1
     - the failures of connections that a listener accepted (a failed TLS handshake or connection setup) are no longer

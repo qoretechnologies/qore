@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.7
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires HttpClientStreamingIo
@@ -147,6 +147,8 @@ stream.close();
     - @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" preserves explicit \c max_output_tokens,
       \c reasoning and \c text options when converting a Chat Completions request to the Responses API
       (<a href="https://github.com/qoretechnologies/qore/issues/9546">issue 9546</a>)
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection OpenAiRestClientv1_2 OpenAiRestClient v1.2
     - the embedder takes the TLS client options of \c options.restclient_options of its configuration for its REST
@@ -525,14 +527,14 @@ public class OpenAiRestConnection inherits RestClient::RestConnection {
         @return a @ref OpenAiRestClient object
     */
     private OpenAiRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OpenAiRestClient(getConnectionOptions(rtopts), !connect);
+        return new OpenAiRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     /** @since OpenAiRestClient 1.2
     */
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OpenAiRestClientIo(getConnectionOptions(rtopts));
+        return new OpenAiRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

@@ -27,7 +27,7 @@
 %requires Logger >= 1.3
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.12
+%requires SqlUtil >= 3.18
 
 # requires the Util module
 %requires Util >= 1.1
@@ -454,6 +454,61 @@ module Schema {
     installed version and restore its row, or align a verified historical definition without migrations to
     establish that baseline before upgrading. A fresh installation starts at the target version.
 
+    @section schema_data_version The Schema Version in the Database
+    A schema stores its version in the database, so that an upgrade knows the version that the database is at and runs
+    the migrations of each later version.  The version is in the column \c version_column (default \c version) of the
+    row of the table \c version_table (default \c schema_version) that \c version_where selects (default
+    <tt>{name: </tt><em>schema name</em><tt>}</tt>), all of them keys of \c schema.
+
+    Since Schema 1.11.0 (issue #9426), DataSchema adds a missing version table with a primary key made of
+    the columns in \c version_where. Its values must be strings or integers. A generated table can hold the
+    versions of several schemas. Its existence alone does not establish that a schema has been installed.
+    Dropping a schema removes its own row after a successful drop and leaves the generated table in place.
+    An explicitly defined version table remains part of the schema's ordinary drop set.
+
+    An alignment creates the generated version table when it does not exist in the database, and never aligns it when
+    it exists, as another schema can have created it with other columns, keys or sizes, or define it itself (since
+    Schema 1.13.0).  It checks the existing table instead, before it changes the database or reads the version: the
+    table must have each column of \c version_where and the version column, and its other \c NOT \c NULL columns
+    must have a default value (or be identity columns); the reference data of the schema for it must give only columns
+    of the table, and the table needs a primary key, unique constraint or unique index of columns of that reference
+    data.  Otherwise the alignment raises \c SCHEMA-VERSION-ERROR, naming the table and the column: define the version
+    table in the schema, or choose another \c version_table.  The reference data of the schema for the generated
+    table is applied to it as it is in the database.  The primary key of a generated table is named
+    <tt>pk_</tt><em>table</em>, shortened to 30 characters with a hash of the table name for a long name (the limit of
+    Oracle before 12.2); its string key columns have a size of 240 characters, so a \c version_where of several string
+    columns can exceed the index key limit of a database (ex: MySQL's 3072 bytes with \c utf8mb4 for four or more of
+    them): define the version table in the schema then.
+
+    A version table that the schema defines belongs to the schema, which aligns and drops it.  When the alignment
+    writes the version row into it, as no reference data gives the row, the table must have each column of
+    \c version_where and the version column, and its other \c NOT \c NULL columns must have a \c default_value, be
+    identity columns or be filled by the table's \c auto_triggers (with the driver-specific options of the database's
+    driver applied), as the row is written with the version where clause and the version only; DataSchema raises
+    \c SCHEMA-VERSION-ERROR otherwise when it is created.  Other schemas can share a version table that a schema
+    defines, but that schema's drop removes their version rows with the table, its \c strict reference data deletes
+    them, and its alignment drops a column of their \c version_where that it does not define; a schema that defines a
+    version table shared with other schemas should therefore not use the default name \c schema_version.
+
+    The version table is added, and the version row is checked, when the @ref Schema::DataSchema "DataSchema" is
+    created, before the constructor of a subclass runs: the table is added to the tables of the schema data, so a
+    subclass that reimplements \c getTablesImpl() without returning them is not supported when its version table is
+    added.
+
+    The version column cannot be part of \c version_where. In \c normal and \c strict reference data, each row
+    selected by \c version_where must supply the target schema version. DataSchema rejects violations with
+    \c SCHEMA-VERSION-ERROR before alignment.
+
+    Alignment writes a missing version row after migrations and reference data succeed. Rows seeded by
+    \c create_only or \c insert_only also have their version advanced then. On a generated version table,
+    \c strict data for the version row is upserted without deleting other owners. Strict data missing the
+    owner's row or reference columns outside the generated table raise \c SCHEMA-VERSION-ERROR.
+
+    Older installations may lack version history. When existing objects have no recorded version and the
+    definition includes migrations, alignment raises \c SCHEMA-VERSION-ERROR even with force. Verify the
+    installed version and restore its row, or align a verified historical definition without migrations to
+    establish that baseline before upgrading. A fresh installation starts at the target version.
+
     @section schema_shared_definitions Shared Column and Index Definitions
 
     A column used in nine tables should be described once. Declare it under the top-level
@@ -733,7 +788,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     The script must define a \c migrate() entry point:
     @code{.py}
     %modern
-    %requires SqlUtil
+    %requires SqlUtil >= 3.18
 
     sub migrate(AbstractDatasource ds, *SqlUtil::Tables table_cache, *hash<auto> schema_info,
             int verbose) {
@@ -1094,6 +1149,11 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+
+    @section schema_v1_11_0 Schema Module v1.11.0
+    - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
+      restricted from database access (\c PO_NO_DATABASE): lending an object lends everything that it holds
+      (see @ref sandbox_lent_ownership)
 
     @section schema_v1_14_0 Schema Module v1.14.0
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

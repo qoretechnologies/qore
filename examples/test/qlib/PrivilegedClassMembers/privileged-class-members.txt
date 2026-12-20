@@ -1,6 +1,7 @@
 # The members and method variants of the privileged classes that only their class hierarchy reaches
 # (private:hierarchy), one per line; checked by privileged-class-members.qtest (qore#7046).  A new one needs a
 # decision: declare it private:internal (a helper of the class), or add it here (meant for subclasses).
+ConnectionProvider::AbstractConnection method callerMayUpdateStoredOptions()
 ConnectionProvider::AbstractConnection method canUseFilePathsImpl()
 ConnectionProvider::AbstractConnection method checkBorrowerTarget(string url, *string proxy_url)
 ConnectionProvider::AbstractConnection method checkCallerClientDomains(int dom)
@@ -11,7 +12,6 @@ ConnectionProvider::AbstractConnection method checkLentNetworkTarget(string url,
 ConnectionProvider::AbstractConnection method checkLentTarget()
 ConnectionProvider::AbstractConnection method getAsyncImpl(bool connect = True, *hash<auto> rtopts)
 ConnectionProvider::AbstractConnection method getConnectionDomainsImpl()
-ConnectionProvider::AbstractConnection method getCreatorProgramId()
 ConnectionProvider::AbstractConnection method getCredentialHeaderNames()
 ConnectionProvider::AbstractConnection method getDataProviderConstructorOptionsImpl()
 ConnectionProvider::AbstractConnection method getDataProviderImpl(string subtype, *hash<auto> constructor_options)
@@ -153,6 +153,7 @@ RestClient::RestClient method buildNegotiateClientAuthorization(*string www_auth
 RestClient::RestClient method checkLogin(*reference<hash<auto>> info)
 RestClient::RestClient method checkNegotiateUnsupported(string path_name)
 RestClient::RestClient method checkOAuth2Options(hash<auto> opts)
+RestClient::RestClient method checkUpdateOptionsCaller()
 RestClient::RestClient method copySelf(hash<auto> opts)
 RestClient::RestClient method copySelfWithTlsCredentials(hash<auto> opts, hash<::RestClient::RestConnectionTlsCredentials> credentials)
 RestClient::RestClient method customGetTokenIntern(*reference<hash<auto>> info, *bool refresh)
@@ -170,7 +171,6 @@ RestClient::RestClient method getOAuth2AuthHeaders()
 RestClient::RestClient method getOAuth2LoginInfo(string grant_type)
 RestClient::RestClient method getOAuth2RefreshInfo()
 RestClient::RestClient method getResponseHeaderValue(hash<auto> hdr, string name)
-RestClient::RestClient method getSecretOwner()
 RestClient::RestClient method getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh)
 RestClient::RestClient method hasAuthorizationHeader(*hash<auto> hdr)
 RestClient::RestClient method isOtherOrigin(string url)

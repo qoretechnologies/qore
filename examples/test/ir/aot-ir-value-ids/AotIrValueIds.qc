@@ -29,7 +29,7 @@ class AotIrValueIdsBase inherits QUnit::Test {
     public {
         #! the magic number of the metadata ("QORD")
         const Magic = binary("QORD");
-        const HeaderSize = 60;
+        const HeaderSize = 68;
         const SectionEntrySize = 12;
         #! the offset of the feature flags in the header of the metadata
         const FeatureFlagsOffset = 52;

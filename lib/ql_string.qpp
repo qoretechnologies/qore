@@ -437,7 +437,7 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
         }
         local_xsink.clear();
     }
-    QoreListNode* l = new QoreListNode(enc ? stringTypeInfo : binaryTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(enc ? stringTypeInfo : binaryTypeInfo), xsink);
     const char* ostr = str;
     const qore_encoding_private* ep = (enc && enc != QCS_UTF8) ? qore_encoding_private::get(*enc) : nullptr;
     const bool generic = ep && ep->isGenericUnicode();
@@ -446,7 +446,7 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
         size_t plen = p - str + (with_separator ? pl : 0);
         const QoreEncoding* pe = generic
             ? ep->getPartEncoding(enc, nullptr, 0, str, plen, !bom_stripped && str == ostr) : enc;
-        split_add_element(l, str, plen, pe);
+        split_add_element(*l, str, plen, pe);
         str = p + pl;
     }
     // add the last field if there is data remaining; when keep_trailing_empty is set it is added even when empty,
@@ -456,10 +456,10 @@ QoreListNode* split_intern(const char* pattern, size_t pl, const char* str, size
     if (remaining || keep_trailing_empty) {
         const QoreEncoding* pe = generic
             ? ep->getPartEncoding(enc, nullptr, 0, str, remaining, !bom_stripped && str == ostr) : enc;
-        split_add_element(l, str, remaining, pe);
+        split_add_element(*l, str, remaining, pe);
     }
 
-    return l;
+    return l.release();
 }
 
 // count how many consecutive quotes

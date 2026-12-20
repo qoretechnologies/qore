@@ -1026,10 +1026,12 @@ public:
 
     DLLLOCAL QoreSocketControllerPollable(qore_socket_private* priv, bool use_outer_lock = true)
             : priv(priv), close_lock(use_outer_lock ? priv->outer_lock : nullptr) {
-        priv->ref();
         QoreString tmp;
         qore_get_ptr_hash(tmp, priv);
         identity_hash = tmp.c_str();
+        // the reference is taken last: the destructor, which releases it, does not run when memory cannot be
+        // allocated in this constructor (std::bad_alloc, qore#8772)
+        priv->ref();
     }
 
     DLLLOCAL ~QoreSocketControllerPollable() {
@@ -1380,10 +1382,10 @@ private:
 
 static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
         const std::string& socketname, const std::string& hostname = std::string(), int v6only = -1) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    BinaryNode* b = new BinaryNode();
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+    SimpleRefHolder<BinaryNode> b(new BinaryNode());
     b->append(&addr, sizeof(addr));
-    h->setKeyValue("addr", b, nullptr);
+    h->setKeyValue("addr", b.release(), nullptr);
     h->setKeyValue("len", static_cast<int64>(len), nullptr);
     if (!socketname.empty()) {
         h->setKeyValue("socketname", new QoreStringNode(socketname), nullptr);
@@ -1394,7 +1396,7 @@ static QoreHashNode* qore_socket_make_sockaddr_output(const struct sockaddr_stor
     if (v6only >= 0) {
         h->setKeyValue("v6only", static_cast<int64>(v6only), nullptr);
     }
-    return h;
+    return h.release();
 }
 
 class QoreSocketControllerAddressInfoPollOperation : public SocketPollOperationBase {
@@ -1475,13 +1477,13 @@ private:
     DLLLOCAL QoreHashNode* getResolverPollInfo(ExceptionSink* xsink) const {
         std::vector<std::pair<int, int>> extra_fds;
         resolver->getExtraFds(extra_fds);
-        QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+        ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
         if (*xsink) {
             return nullptr;
         }
         int poll_timeout_ms = resolver->getPollTimeoutMs();
         rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-        return rv;
+        return rv.release();
     }
 
     QoreSocket* sock;
@@ -2581,15 +2583,15 @@ public:
                     if (he_state->takeFdSetChanged()) {
                         bumpFdGeneration();
                     }
-                    QoreHashNode* rv = getSocketPollInfoHash(xsink, he_state->getPrimaryPollEvents(rc),
-                        extra_fds);
+                    ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink,
+                        he_state->getPrimaryPollEvents(rc), extra_fds), xsink);
                     if (rv) {
                         int poll_timeout_ms = he_state->getPollTimeoutMs();
                         if (poll_timeout_ms >= 0) {
                             rv->setKeyValue("poll_timeout_ms", poll_timeout_ms, xsink);
                         }
                     }
-                    return rv;
+                    return rv.release();
                 }
             }
 
@@ -9523,9 +9525,9 @@ bool qore_cares_status_is_definite(int status) {
 }
 
 QoreHashNode* qore_cares_error_arg(int status) {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     h->setKeyValue("status", new QoreStringNode(qore_cares_status_name(status)), nullptr);
-    return h;
+    return h.release();
 }
 
 int QoreCaresAddrInfoResolver::raiseError(ExceptionSink* xsink) const {
@@ -9540,12 +9542,12 @@ int QoreCaresAddrInfoResolver::raiseError(ExceptionSink* xsink) const {
 
 static QoreListNode* qore_socket_resolved_addrinfo_to_list(const std::vector<SocketResolvedAddrInfo>& addrs,
         bool has_service) {
-    QoreListNode* l = new QoreListNode(autoHashTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoHashTypeInfo), nullptr);
 
     for (const SocketResolvedAddrInfo& ai : addrs) {
         const struct sockaddr* addr = reinterpret_cast<const struct sockaddr*>(&ai.addr);
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        qore_hash_private* hh = qore_hash_private::get(*h);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_hash_private* hh = qore_hash_private::get(**h);
 
         if (!ai.canonname.empty()) {
             hh->setKeyValueIntern("canonname", new QoreStringNode(ai.canonname));
@@ -9569,10 +9571,10 @@ static QoreListNode* qore_socket_resolved_addrinfo_to_list(const std::vector<Soc
             }
         }
 
-        l->push(h, nullptr);
+        l->push(h.release(), nullptr);
     }
 
-    return l;
+    return l.release();
 }
 
 class QoreSocketControllerResolveAddrInfoPollOperation : public SocketPollOperationBase {
@@ -9701,13 +9703,13 @@ private:
     DLLLOCAL QoreHashNode* getResolverPollInfo(ExceptionSink* xsink) const {
         std::vector<std::pair<int, int>> extra_fds;
         resolver->getExtraFds(extra_fds);
-        QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+        ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
         if (*xsink) {
             return nullptr;
         }
         int poll_timeout_ms = resolver->getPollTimeoutMs();
         rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-        return rv;
+        return rv.release();
     }
 
     DLLLOCAL void cleanupAction(ExceptionSink* xsink) {
@@ -9873,16 +9875,16 @@ static QoreHashNode* qore_socket_resolved_hostbyaddr_to_hash(const SocketResolve
         return nullptr;
     }
 
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-    qore_hash_private* hh = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+    qore_hash_private* hh = qore_hash_private::get(**h);
 
     hh->setKeyValueIntern("name", new QoreStringNode(info.name));
 
-    QoreListNode* aliases = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> aliases(new QoreListNode(stringTypeInfo), nullptr);
     for (const std::string& alias : info.aliases) {
         aliases->push(new QoreStringNode(alias), nullptr);
     }
-    hh->setKeyValueIntern("aliases", aliases);
+    hh->setKeyValueIntern("aliases", aliases.release());
 
     switch (info.family) {
         case AF_INET:
@@ -9900,13 +9902,13 @@ static QoreHashNode* qore_socket_resolved_hostbyaddr_to_hash(const SocketResolve
             break;
     }
 
-    QoreListNode* addresses = new QoreListNode(stringTypeInfo);
+    ReferenceHolder<QoreListNode> addresses(new QoreListNode(stringTypeInfo), nullptr);
     for (const std::string& address : info.addresses) {
         addresses->push(new QoreStringNode(address), nullptr);
     }
-    hh->setKeyValueIntern("addresses", addresses);
+    hh->setKeyValueIntern("addresses", addresses.release());
 
-    return h;
+    return h.release();
 }
 
 class QoreCaresHostByAddrResolver {
@@ -10173,13 +10175,13 @@ private:
     DLLLOCAL QoreHashNode* getResolverPollInfo(ExceptionSink* xsink) const {
         std::vector<std::pair<int, int>> extra_fds;
         resolver->getExtraFds(extra_fds);
-        QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+        ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
         if (*xsink) {
             return nullptr;
         }
         int poll_timeout_ms = resolver->getPollTimeoutMs();
         rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-        return rv;
+        return rv.release();
     }
 
     struct sockaddr_storage addr = {};
@@ -10365,13 +10367,13 @@ private:
     DLLLOCAL QoreHashNode* getResolverPollInfo(ExceptionSink* xsink) const {
         std::vector<std::pair<int, int>> extra_fds;
         resolver->getExtraFds(extra_fds);
-        QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+        ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
         if (*xsink) {
             return nullptr;
         }
         int poll_timeout_ms = resolver->getPollTimeoutMs();
         rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-        return rv;
+        return rv.release();
     }
 
     DLLLOCAL void cleanupAction(ExceptionSink* xsink) {
@@ -17743,13 +17745,13 @@ QoreSocketControllerSetupPollOperation::~QoreSocketControllerSetupPollOperation(
 QoreHashNode* QoreSocketControllerSetupPollOperation::getResolverPollInfo(ExceptionSink* xsink) const {
     std::vector<std::pair<int, int>> extra_fds;
     resolver->getExtraFds(extra_fds);
-    QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+    ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
     if (*xsink) {
         return nullptr;
     }
     int poll_timeout_ms = resolver->getPollTimeoutMs();
     rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-    return rv;
+    return rv.release();
 }
 
 QoreHashNode* QoreSocketControllerSetupPollOperation::continueBindInet(ExceptionSink* xsink) {
@@ -17812,13 +17814,13 @@ SocketSetupPollOperation::~SocketSetupPollOperation() = default;
 QoreHashNode* SocketSetupPollOperation::getResolverPollInfo(ExceptionSink* xsink) const {
     std::vector<std::pair<int, int>> extra_fds;
     resolver->getExtraFds(extra_fds);
-    QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+    ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
     if (*xsink) {
         return nullptr;
     }
     int poll_timeout_ms = resolver->getPollTimeoutMs();
     rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-    return rv;
+    return rv.release();
 }
 
 QoreHashNode* SocketSetupPollOperation::continueBindInet(ExceptionSink* xsink) {
@@ -18332,7 +18334,13 @@ void qore_socket_private::closeForTeardown(bool sole_owner) {
 }
 
 void qore_socket_private::cleanup(ExceptionSink* xsink, bool sole_owner) {
-    closeForTeardown(sole_owner);
+    // the object is being destroyed, which cannot fail with an exception of C++: the close completes before its event
+    // is posted, and memory that cannot be allocated for the event (std::bad_alloc) is raised in the sink (qore#8772)
+    try {
+        closeForTeardown(sole_owner);
+    } catch (const std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the event of the close of a socket");
+    }
     if (outer_lock) {
         AutoLocker al(*outer_lock);
         cleanupQueues(xsink);
@@ -19646,7 +19654,8 @@ std::string SocketConnectPollOperation::getTraceTarget() const {
 }
 
 QoreHashNode* SocketConnectPollOperation::continuePoll(ExceptionSink* xsink) {
-    QoreHashNode* rv = nullptr;
+    // the poll info is freed if memory cannot be allocated while it is updated (qore#8772)
+    ReferenceHolder<QoreHashNode> rv(xsink);
 
     AutoLocker al(sock->priv->m);
 
@@ -19766,7 +19775,7 @@ QoreHashNode* SocketConnectPollOperation::continuePoll(ExceptionSink* xsink) {
     } else {
         assert(!*xsink);
     }
-    return rv;
+    return rv.release();
 }
 
 void SocketConnectPollOperation::connected() {
@@ -25184,7 +25193,7 @@ QoreValue SocketHttp2ServerPollOperation::getOutput() const {
     const_cast<SocketHttp2ServerPollOperation*>(this)->stream_id = cached_stream->stream_id;
 
     // Build output hash from cached stream info (idempotent - safe to call multiple times)
-    QoreHashNode* result = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), nullptr);
     result->setKeyValue("method", new QoreStringNode(cached_stream->method), nullptr);
     result->setKeyValue("path", new QoreStringNode(cached_stream->path), nullptr);
     result->setKeyValue("stream_id", cached_stream->stream_id, nullptr);
@@ -25195,9 +25204,9 @@ QoreValue SocketHttp2ServerPollOperation::getOutput() const {
 
     // Body as binary
     if (!cached_stream->body.empty()) {
-        BinaryNode* body = new BinaryNode();
+        SimpleRefHolder<BinaryNode> body(new BinaryNode());
         body->append(cached_stream->body.data(), cached_stream->body.size());
-        result->setKeyValue("body", body, nullptr);
+        result->setKeyValue("body", body.release(), nullptr);
     }
 
     // Add pseudo-headers if present
@@ -25229,7 +25238,7 @@ QoreValue SocketHttp2ServerPollOperation::getOutput() const {
         }
     }
 
-    return result;
+    return result.release();
 }
 
 Http2SessionPtr SocketHttp2ServerPollOperation::takeSession() {
@@ -26828,13 +26837,13 @@ void SocketSendToPollOperation::abort(ExceptionSink* xsink) {
 QoreHashNode* SocketSendToPollOperation::getResolverPollInfo(ExceptionSink* xsink) const {
     std::vector<std::pair<int, int>> extra_fds;
     resolver->getExtraFds(extra_fds);
-    QoreHashNode* rv = getSocketPollInfoHash(xsink, 0, extra_fds);
+    ReferenceHolder<QoreHashNode> rv(getSocketPollInfoHash(xsink, 0, extra_fds), xsink);
     if (*xsink) {
         return nullptr;
     }
     int poll_timeout_ms = resolver->getPollTimeoutMs();
     rv->setKeyValue("poll_timeout_ms", poll_timeout_ms >= 0 ? poll_timeout_ms : 1, xsink);
-    return rv;
+    return rv.release();
 }
 
 int SocketSendToPollOperation::startSendToPollState(ExceptionSink* xsink) {

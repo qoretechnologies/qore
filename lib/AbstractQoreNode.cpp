@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreClosureNode.h"
@@ -1641,6 +1642,13 @@ __attribute__((noinline, cold)) void strip_untyped_list_element(const QoreTypeIn
     assert(!QoreTypeInfo::hasType(vti));
     const AbstractQoreNode* n = entry.getPtr();
     if (n && vti != autoTypeInfo && has_complex_type(n)) {
-        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+        try {
+            QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+        } catch (const std::bad_alloc&) {
+            if (!xsink) {
+                throw;
+            }
+            qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+        }
     }
 }

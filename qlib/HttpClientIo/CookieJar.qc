@@ -38,6 +38,17 @@ public class CookieJar {
         Mutex m();
     }
 
+    #! Creates a copy with the cookies of the original jar, which the two jars no longer share
+    /** The copy has a lock of its own: changes to one jar do not reach the other
+
+        @since HttpClientIo 1.3
+    */
+    copy(CookieJar old) {
+        m = new Mutex();
+        AutoLock al(old.m);
+        cookies = old.cookies;
+    }
+
     #! Processes Set-Cookie headers from a response and stores cookies
     /** @param host the request host (used as default domain)
         @param request_path the request path (used as default path)

@@ -5322,11 +5322,11 @@ public:
                 }
             },
             {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode;
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+                    ReferenceHolder<QoreListNode> l(new QoreListNode, nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{NT_LIST, true}}) {
@@ -5362,11 +5362,11 @@ public:
             {NT_NOTHING, nullptr},
             {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
             {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode;
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+                    ReferenceHolder<QoreListNode> l(new QoreListNode, nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{NT_LIST}, {NT_NOTHING}}) {
@@ -5401,11 +5401,12 @@ public:
                             break;
                         }
                         default: {
-                            QoreListNode* l = new QoreListNode(autoTypeInfo);
-                            l->push(n, nullptr);
-                            // the list owns the value now: it is replaced without being released, as assign() would release
-                            // an enum value (qore#6355)
-                            n = QoreValue(l);
+                            ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                            // the list owns the value: it is taken from n without being released, as assign()
+                            // would release an enum value (qore#6355), and the list releases it if its storage
+                            // cannot be allocated (qore#8772)
+                            l->push(std::exchange(n, QoreValue()), nullptr);
+                            n = QoreValue(l.release());
                             break;
                         }
                     }
@@ -5424,11 +5425,11 @@ public:
                 }
             },
             {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode(autoTypeInfo);
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+                    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{QoreComplexSoftListTypeSpec(autoTypeInfo), true}}, QoreString("softlist<auto>")) {
@@ -5449,11 +5450,12 @@ public:
                         case NT_LIST:
                             break;
                         default: {
-                            QoreListNode* l = new QoreListNode(autoTypeInfo);
-                            l->push(n, nullptr);
-                            // the list owns the value now: it is replaced without being released, as assign() would release
-                            // an enum value (qore#6355)
-                            n = QoreValue(l);
+                            ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                            // the list owns the value: it is taken from n without being released, as assign()
+                            // would release an enum value (qore#6355), and the list releases it if its storage
+                            // cannot be allocated (qore#8772)
+                            l->push(std::exchange(n, QoreValue()), nullptr);
+                            n = QoreValue(l.release());
                             break;
                         }
                     }
@@ -5462,11 +5464,11 @@ public:
             {NT_NOTHING, nullptr},
             {NT_NULL, [] (QoreValue& n, ExceptionSink* xsink) { n.assignNothing(); }},
             {NT_ALL, [] (QoreValue& n, ExceptionSink* xsink) {
-                    QoreListNode* l = new QoreListNode(autoTypeInfo);
-                    l->push(n, nullptr);
-                    // the list owns the value now: it is replaced without being released, as assign() would release
-                    // an enum value (qore#6355)
-                    n = QoreValue(l);
+                    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
+                    // the list owns the value: it is taken from n without being released, as assign() would release an
+                    // enum value (qore#6355), and the list releases it if its storage cannot be allocated (qore#8772)
+                    l->push(std::exchange(n, QoreValue()), nullptr);
+                    n = QoreValue(l.release());
                 }
             },
         }, q_return_vec_t {{QoreComplexSoftListTypeSpec(autoTypeInfo)}, {NT_NOTHING}}, QoreString("*softlist<auto>")) {

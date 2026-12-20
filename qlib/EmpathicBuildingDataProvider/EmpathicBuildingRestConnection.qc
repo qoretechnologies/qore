@@ -630,7 +630,7 @@ public class EmpathicBuildingRestConnection inherits RestClient::RestConnection 
         @return a @ref RestClient::RestClient "RestClient" object
     */
     private RestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new EmpathicBuildingRestClient(getConnectionOptions(), !connect);
+        return new EmpathicBuildingRestClient(getClientCreationOptions(), !connect);
     }
 
     #! Returns an asynchronous REST client
@@ -642,7 +642,7 @@ public class EmpathicBuildingRestConnection inherits RestClient::RestConnection 
         @since EmpathicBuildingDataProvider 1.2
     */
     private EmpathicBuildingRestClientIo getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new EmpathicBuildingRestClientIo(getConnectionOptions(rtopts) + (connect ? NOTHING
+        return new EmpathicBuildingRestClientIo(getClientCreationOptions(rtopts) + (connect ? NOTHING
             : {"skip_login": True}));
     }
 

@@ -24,6 +24,12 @@
     exception, and the copies already made are released, without init() having been called on them.  Before, the
     exception of the new callbacks could not be reported, and a C++ exception of a legacy copy() escaped from the
     creation of the Program, after it had been registered.
+
+    A construction that fails with std::bad_alloc after the data has been copied (dbg_fail_next_program_construction(),
+    debug builds) releases the copies first, from a complete Program, as the teardown of a Program does, after the
+    Program cleanup callbacks have been called for it (qore#8772): they were released after the Program had left the
+    registry, and the callbacks were never called; also when the construction fails as a copy is stored, or as
+    restricted code's construction records its defines.
 */
 class ExternalDataFailureTest inherits QUnit::Test {
     constructor() : Test("ExternalDataFailureTest", "1.0", \ARGV) {
@@ -36,6 +42,11 @@ class ExternalDataFailureTest inherits QUnit::Test {
         addTestCase("a child that does not inherit the data is unaffected", \noInherit());
         addTestCase("a copy fails while children are created in several threads", \concurrentFailure());
         addTestCase("the legacy entry points of the new class", \exLegacyEntryPoints());
+        addTestCase("a construction that fails after the copies were initialized", \failAfterInit());
+        addTestCase("a construction that fails as a copy is stored", \storeFails());
+        addTestCase("a construction by restricted code that fails at a define", \sourceDefineFails());
+        addTestCase("a construction that fails before the Program is registered", \baseFails());
+        addTestCase("a construction that fails after the Program is registered", \registeredFails());
         set_return_value(main());
     }
 
@@ -48,6 +59,128 @@ class ExternalDataFailureTest inherits QUnit::Test {
     private checkBalanced(hash<auto> c, string label) {
         assertEq(0, c.live, label + ": every copy made is released");
         assertEq(c.made, c.released, label + ": every copy made is released once");
+    }
+
+    #! checks the counters of a copy that a construction that failed after it made released
+    /** @param c the counters
+        @param label the label of the assertions
+        @param made the copies made
+        @param inits the copies initialized
+        @param cleanup_calls the calls of the Program cleanup callbacks for a Program that held a copy
+    */
+    private checkFailedConstruction(hash<auto> c, string label, int made, int inits, int cleanup_calls) {
+        assertEq(made, c.made, label + ": the copies made");
+        assertEq(inits, c.inits, label + ": the copies initialized");
+        assertEq(made - inits, c.released_uninit, label + ": the copies released without init()");
+        assertEq(made, c.released_registered, label + ": the copies are released while the Program is registered");
+        assertEq(cleanup_calls, c.cleanup_calls, label + ": the cleanup callbacks are called with the copies");
+        checkBalanced(c, label);
+    }
+
+    #! a construction that fails after the external data was copied and initialized (the modules' copy() and init()
+    #! ran) releases the copies as the teardown of a Program does
+    failAfterInit() {
+%ifdef QoreDebug
+        cpp_api_ext_data_legacy_set();
+        on_exit cpp_api_ext_data_legacy_remove();
+        cpp_api_ext_data_ex_set();
+        on_exit cpp_api_ext_data_ex_remove();
+        dbg_fail_next_program_construction(1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { Program child(PO_NEW_STYLE); });
+        checkFailedConstruction(cpp_api_ext_data_legacy_counters(), "legacy", 1, 1, 1);
+        checkFailedConstruction(cpp_api_ext_data_ex_counters(), "ex", 1, 1, 1);
+%else
+        testSkip("dbg_fail_next_program_construction() is in debug builds only");
+%endif
+    }
+
+    #! a construction that fails as a copy is stored releases that copy and the copies stored before it
+    storeFails() {
+%ifdef QoreDebug
+        cpp_api_ext_data_legacy_set();
+        on_exit cpp_api_ext_data_legacy_remove();
+        cpp_api_ext_data_ex_set();
+        on_exit cpp_api_ext_data_ex_remove();
+        # the legacy data is copied first: the store of the second copy fails
+        dbg_fail_next_program_construction(3, 2);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { Program child(PO_NEW_STYLE); });
+        checkFailedConstruction(cpp_api_ext_data_legacy_counters(), "legacy", 1, 0, 1);
+        # the copy that could not be stored is not the Program's when the callbacks are called
+        checkFailedConstruction(cpp_api_ext_data_ex_counters(), "ex", 1, 0, 0);
+%else
+        testSkip("dbg_fail_next_program_construction() is in debug builds only");
+%endif
+    }
+
+    #! a construction by restricted code that fails as it records the defines that no host set, after the copies were
+    #! initialized, releases the copies
+    sourceDefineFails() {
+%ifdef QoreDebug
+        cpp_api_ext_data_ex_set();
+        on_exit cpp_api_ext_data_ex_remove();
+        # restricted code (PO_NO_FILESYSTEM) records the defines of the Programs that it creates
+        Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        r.parse("sub make_child() { dbg_fail_next_program_construction(2); Program p(PO_NEW_STYLE); }", "restricted");
+        assertEq(1, cpp_api_ext_data_ex_counters().inits, "the restricted Program has a copy");
+        assertThrows("MEMORY-ALLOCATION-ERROR", \r.callFunction(), "make_child");
+        hash<auto> ex = cpp_api_ext_data_ex_counters();
+        assertEq(2, ex.made, "the child's copy was made");
+        assertEq(2, ex.inits, "the child's copy was initialized");
+        assertEq(1, ex.released, "the child's copy is released");
+        assertEq(1, ex.released_registered, "the child's copy is released while the child is registered");
+        assertEq(1, ex.cleanup_calls, "the cleanup callbacks are called for the child with its copy");
+        delete r;
+        ex = cpp_api_ext_data_ex_counters();
+        assertEq(2, ex.cleanup_calls, "the cleanup callbacks are called for the restricted Program with its copy");
+        checkBalanced(ex, "ex");
+%else
+        testSkip("dbg_fail_next_program_construction() is in debug builds only");
+%endif
+    }
+
+    #! a construction that fails before the Program is registered (in the base of its private data, as it records a
+    #! define of its parent) calls no Program cleanup callback: no module can know of the Program, and only the base
+    #! of its private data is constructed (qore#8772)
+    /** Before, the callbacks were called with this Program from the base of its private data
+    */
+    baseFails() {
+%ifdef QoreDebug
+        # the external data registers the module's cleanup callback
+        cpp_api_ext_data_ex_set();
+        on_exit cpp_api_ext_data_ex_remove();
+        hash<auto> before = cpp_api_ext_data_ex_counters();
+        # the first define entry of the child is made by the base of its private data, before the registration
+        dbg_fail_next_program_construction(4);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { Program child(PO_NEW_STYLE); });
+        hash<auto> after = cpp_api_ext_data_ex_counters();
+        assertEq(before.made, after.made, "no copy is made for a Program that is not registered");
+        assertEq(before.any_cleanup_calls, after.any_cleanup_calls, "no cleanup callback is called");
+        # a Program made afterwards is unaffected
+        {
+            Program child(PO_NEW_STYLE);
+            assertEq(before.made + 1, cpp_api_ext_data_ex_counters().made, "the next child has its copy");
+        }
+        checkBalanced(cpp_api_ext_data_ex_counters(), "ex");
+%else
+        testSkip("dbg_fail_next_program_construction() is in debug builds only");
+%endif
+    }
+
+    #! a construction that fails in the derived part of its private data, once the Program is registered, calls the
+    #! Program cleanup callbacks exactly once (qore#8772)
+    registeredFails() {
+%ifdef QoreDebug
+        cpp_api_ext_data_ex_set();
+        on_exit cpp_api_ext_data_ex_remove();
+        hash<auto> before = cpp_api_ext_data_ex_counters();
+        dbg_fail_next_program_construction(0);
+        assertThrows("MEMORY-ALLOCATION-ERROR", sub () { Program child(PO_NEW_STYLE); });
+        hash<auto> after = cpp_api_ext_data_ex_counters();
+        assertEq(before.any_cleanup_calls + 1, after.any_cleanup_calls, "the cleanup callbacks are called once");
+        checkBalanced(after, "ex");
+%else
+        testSkip("dbg_fail_next_program_construction() is in debug builds only");
+%endif
     }
 
     #! a copy() that raises an exception fails the creation of the child Program with it

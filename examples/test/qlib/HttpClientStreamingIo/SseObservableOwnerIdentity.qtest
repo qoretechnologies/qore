@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# SseObservable submits the poll operation of its stream with an owner and a key made from the engine's identity of
+# the observable (get_object_unique_hash()), not from a uniqueHash() method that a subclass can declare (qore#9539): a
+# subclass that returns the identity of another observable from uniqueHash() has an operation, an owner and a key of
+# its own, and its stream does not replace the stream of the other observable (an operation submitted with the key of
+# another one replaces it)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+
+%exec-class SseObservableOwnerIdentityTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! sends one event to each connection
+class GreetingHandler inherits ServerSentEventHandler {
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        conn.send(<SseMessageInfo>{"event": "greeting", "data": "hello"});
+    }
+}
+
+#! queues the IDs of the events of an observable
+class EventQueue inherits DataProvider::Observer {
+    public {
+        Queue q();
+    }
+
+    update(string event_id, hash<auto> data) {
+        q.push(event_id);
+    }
+
+    #! waits for the first data event, which the poll operation of the stream delivers once it was submitted
+    waitData() {
+        while (True) {
+            string event_id = q.get(HangGuard);
+            if (event_id == EVENT_SSE_DATA) {
+                return;
+            }
+        }
+    }
+}
+
+#! an observable that claims the identity of another observable with its uniqueHash() method
+class ClaimingObservable inherits SseObservable {
+    private {
+        string claimed;
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url, string claimed) : SseObservable(mgr, url, "GET", "/sse") {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        return claimed;
+    }
+}
+
+class SseObservableOwnerIdentityTest inherits QUnit::Test {
+    constructor() : Test("SseObservableOwnerIdentityTest", "1.0") {
+        addTestCase("an observable that claims the identity of another has a stream of its own", \ownerTest());
+        set_return_value(main());
+    }
+
+    ownerTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("sse", new GreetingHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        string url = sprintf("http://127.0.0.1:%d/sse", port);
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+
+        SseObservable victim(mgr, url, "GET", "/sse");
+        on_exit victim.stopEvents();
+        EventQueue victim_events();
+        victim.registerObserver(victim_events);
+        victim.observersReady();
+        victim_events.waitData();
+
+        ClaimingObservable claiming(mgr, url, get_object_unique_hash(victim));
+        on_exit claiming.stopEvents();
+        assertEq(get_object_unique_hash(victim), claiming.uniqueHash(), "the subclass claims the other's identity");
+        EventQueue claiming_events();
+        claiming.registerObserver(claiming_events);
+        claiming.observersReady();
+        claiming_events.waitData();
+
+        assertEq(1, AsyncIoController::cancelByOwner(get_object_unique_hash(claiming)),
+            "the stream of the claiming observable has an owner of its own");
+        assertEq(1, AsyncIoController::cancelByOwner(get_object_unique_hash(victim)),
+            "the stream of the other observable was not replaced");
+    }
+}

@@ -29,12 +29,12 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.8
+%requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
 module OneDriveRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for calling Microsoft OneDrive REST API services via Microsoft Graph";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -87,6 +87,10 @@ printf("%Y\n", ans.body);
     @endcode
 
     @section onedriverestclientrelnotes Release Notes
+
+    @subsection onedriverestclientv1_1 OneDriveRestClient v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection onedriverestclientv1_0 OneDriveRestClient v1.0
     - initial release
@@ -604,12 +608,12 @@ public class OneDriveRestConnection inherits RestClient::RestConnection {
 
     #! returns a @ref OneDriveRestClient object
     private OneDriveRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OneDriveRestClient(getConnectionOptions(rtopts), !connect);
+        return new OneDriveRestClient(getClientCreationOptions(rtopts), !connect);
     }
 
     #! Returns an async-I/O-capable connection object
     private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
-        return new OneDriveRestClientIo(getConnectionOptions(rtopts));
+        return new OneDriveRestClientIo(getClientCreationOptions(rtopts));
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object
@@ -724,7 +728,7 @@ public class SharePointRestConnection inherits OneDriveRestConnection {
         has not set the option itself.
     */
     private hash<auto> getSharePointConnectionOptions(*hash<auto> rtopts) {
-        return getConnectionOptions(rtopts) + {
+        return getClientCreationOptions(rtopts) + {
             "api_profile": "sharepoint",
         };
     }

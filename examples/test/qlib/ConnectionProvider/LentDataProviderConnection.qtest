@@ -22,16 +22,14 @@
 
 %exec-class LentDataProviderConnectionTest
 
-#! A data provider that the host lends does not give restricted code its connection or the connection's credentials
-/** Lending a connection object lends its configuration: the code that the host lends a connection to can read it,
-    credentials included.  A host that wants restricted code to use a connection without its credentials lends it a
-    data provider created from the connection instead, so a data provider's public methods that return its
-    connection, or credentials that it took from the connection, refuse restricted code that the provider is lent
-    (\c PERMISSION-DENIED), also for a copy that the restricted code makes and for the child providers that share the
-    credentials, for each kind of restriction: parse options that restrict the file system and the network, a parse
-    option that restricts external information, and a sandbox that denies the file system and the network.  Restricted
-    code that creates a data provider itself, from a connection of its own or one that it was lent, reads it, and so do
-    the host and the code that it lends the connection itself to (qore#7945).
+#! A data provider that the host lends gives restricted code its connection and the connection's credentials
+/** Lending an object authorizes the code that it is lent to to everything that the object holds: lending a connection
+    lends its configuration, credentials included, and lending a data provider lends its connection and the
+    credentials that it took from the connection, also through a copy that the restricted code makes and through the
+    child providers that share the credentials, for each kind of restriction: parse options that restrict the file
+    system and the network, a parse option that restricts external information, and a sandbox that denies the file
+    system and the network.  What stays is the functional domain: code restricted from the \c NETWORK domain cannot
+    create the REST clients of the providers itself (qore#7945).
 */
 class LentDataProviderConnectionTest inherits QUnit::Test {
     public {
@@ -39,13 +37,6 @@ class LentDataProviderConnectionTest inherits QUnit::Test {
 
         #! the kinds of restricted code
         const Borrowers = ("po-fs-net", "po-ext", "sandbox");
-
-        #! the refusal of a data provider's connection or credentials: by the provider for code that parse options
-        #! restrict, and by SandboxManager::checkSecretAccess() for code that a sandbox restricts; the second
-        #! alternative is the refusal of all restricted code before qore#7945 allowed the creator, so that the checks of
-        #! lent providers show the same result on that code
-        const Denied = "^PERMISSION-DENIED: .*(cannot take the .* of an object that it does not own|is not given to "
-            "restricted code)";
 
         #! the methods that give a provider's connection or credentials
         const Methods = ("getConnection", "getWebhookSigningKey", "getSendCloudCredentials", "getAuthContext",
@@ -97,6 +88,27 @@ class OwnGorgiasProvider inherits GorgiasDataProvider::GorgiasDataProvider {
 
 string sub why(hash<ExceptionInfo> ex) {
     return ex.err + \": \" + ex.desc;
+}
+# returns what a method of a lent object that returns a connection or credentials returns
+auto sub value_of(object obj, string method) {
+    switch (method) {
+        case \"getConnection\": return obj.getConnection();
+        case \"getWebhookSigningKey\": return obj.getWebhookSigningKey();
+        case \"getSendCloudCredentials\": return obj.getSendCloudCredentials();
+        case \"getAuthContext\": return obj.getAuthContext();
+        case \"getOptions\": return obj.getOptions();
+        case \"getDatasource\": return obj.getDatasource();
+        case \"copy\": return obj.copy().getConnection();
+    }
+    throw \"UNKNOWN-METHOD\", method;
+}
+# returns what the method returns on a child of a lent data provider
+auto sub child_value(object obj, string method, string child) {
+    return value_of(obj.getChildProvider(child), method);
+}
+# returns the key of a Mailgun data provider that it creates from the client of a lent one
+*string sub from_client_value(object obj) {
+    return new MailgunDataProvider::MailgunDataProvider(obj.getRestClient()).getWebhookSigningKey();
 }
 # calls a method of a lent object that returns a connection or credentials
 string sub call(object obj, string method) {
@@ -194,22 +206,6 @@ string sub own_child(string method, string child, hash<auto> args) {
         return why(ex);
     }
 }
-# calls the method on a child of a lent data provider
-string sub child(object obj, string method, string child) {
-    try {
-        return call(obj.getChildProvider(child), method);
-    } catch (hash<ExceptionInfo> ex) {
-        return why(ex);
-    }
-}
-# creates a Mailgun data provider from the client of a lent one, which holds the client's key
-string sub from_client(object obj) {
-    try {
-        return call(new MailgunDataProvider::MailgunDataProvider(obj.getRestClient()), \"getWebhookSigningKey\");
-    } catch (hash<ExceptionInfo> ex) {
-        return why(ex);
-    }
-}
 # calls the getter in a data provider class of its own, of an object of the class
 string sub subclass(hash<auto> args) {
     try {
@@ -219,12 +215,8 @@ string sub subclass(hash<auto> args) {
     }
 }
 # calls the getter in a data provider class of its own, of a lent provider
-string sub subclass_lent(object obj) {
-    try {
-        return exists OwnGorgiasProvider::getConnectionOf(obj) ? \"VALUE\" : \"NOTHING\";
-    } catch (hash<ExceptionInfo> ex) {
-        return why(ex);
-    }
+auto sub subclass_lent_value(object obj) {
+    return OwnGorgiasProvider::getConnectionOf(obj);
 }
 # calls code of the host that returns a value
 string sub call_host(code c) {
@@ -307,13 +299,13 @@ string sub str(object obj, string method) {
         };
 
         addTestCase("trusted code reads a data provider's connection and credentials", \trustedTest());
-        addTestCase("restricted code is refused a lent data provider's connection and credentials", \borrowerTest());
-        addTestCase("restricted code is refused the children of a lent data provider", \lentChildTest());
+        addTestCase("restricted code reads a lent data provider's connection and credentials", \borrowerTest());
+        addTestCase("restricted code reads the credentials of the children of a lent data provider",
+            \lentChildTest());
         addTestCase("restricted code reads a data provider that it created", \ownProviderTest());
         addTestCase("restricted code that was lent a connection reads it", \lentConnectionTest());
         addTestCase("a data provider's name shows no password", \nameTest());
         addTestCase("a data provider's connection information shows no password", \connectionInfoTest());
-        addTestCase("every data provider that returns its connection checks the caller", \sourceTest());
         set_return_value(main());
     }
 
@@ -325,8 +317,7 @@ string sub str(object obj, string method) {
         assertEq("http://user:connect-pw@localhost:1", providers.getOptions.getOptions().url);
         assertEq(ds, providers.getDatasource.getDatasource());
 
-        # the host's own code that restricted code calls answers for itself: the host's code that calls the getter is
-        # the owner
+        # the host's own code that restricted code calls gets the connection as well
         foreach string mode in (keys Modes) {
             foreach string borrower in (Borrowers) {
                 Program p = getProgram(borrower, mode);
@@ -342,13 +333,12 @@ string sub str(object obj, string method) {
         foreach string mode in (keys Modes) {
             foreach string borrower in (Borrowers) {
                 Program p = getProgram(borrower, mode);
-                foreach hash<auto> i in (providers.pairIterator()) {
-                    assertRegex(Denied, p.callFunction("call", i.value, i.key),
-                        sprintf("%s %s %s", mode, borrower, i.key));
+                string label = sprintf("%s %s", mode, borrower);
+                foreach string method in (Methods) {
+                    checkValue(method, p.callFunction("value_of", providers{method}, method), label + " " + method);
                 }
-                # a copy that the restricted code makes is refused too
-                assertRegex(Denied, p.callFunction("call", providers.getConnection, "copy"),
-                    sprintf("%s %s copy", mode, borrower));
+                # a copy that the restricted code makes gives the same connection
+                assertEq(gorgias_conn, p.callFunction("value_of", providers.getConnection, "copy"), label + " copy");
             }
         }
     }
@@ -358,17 +348,44 @@ string sub str(object obj, string method) {
             foreach string borrower in (Borrowers) {
                 Program p = getProgram(borrower, mode);
                 string label = sprintf("%s %s", mode, borrower);
-                # a child that a lent provider creates shares its credentials and has its owner
+                # a child that a lent provider creates shares its credentials
                 foreach hash<auto> i in (Children.pairIterator()) {
-                    assertRegex(Denied, p.callFunction("child", providers{i.key}, i.key, i.value),
+                    checkValue(i.key, p.callFunction("child_value", providers{i.key}, i.key, i.value),
                         label + " child " + i.key);
                 }
                 # a provider that the restricted code creates from the client of a lent one has the client's key
-                assertRegex(Denied, p.callFunction("from_client", providers.getWebhookSigningKey),
+                assertEq("mailgun-key", p.callFunction("from_client_value", providers.getWebhookSigningKey),
                     label + " from client");
                 # a class of the restricted code that calls the getter of a lent provider
-                assertRegex(Denied, p.callFunction("subclass_lent", providers.getConnection), label + " subclass");
+                assertEq(gorgias_conn, p.callFunction("subclass_lent_value", providers.getConnection),
+                    label + " subclass");
             }
+        }
+    }
+
+    #! checks that the value that the method gave restricted code is the host's
+    private checkValue(string method, auto v, string label) {
+        switch (method) {
+            case "getConnection":
+                assertEq(gorgias_conn, v, label);
+                break;
+            case "getWebhookSigningKey":
+                assertEq("mailgun-key", v, label);
+                break;
+            case "getSendCloudCredentials":
+                assertEq("sendcloud-secret", v.secret_key, label);
+                break;
+            case "getAuthContext":
+                assertEq("gcs-token", v.access_token, label);
+                break;
+            case "getOptions":
+                assertEq("http://user:connect-pw@localhost:1", v.url, label);
+                break;
+            case "getDatasource":
+                assertEq(ds, v, label);
+                break;
+            default:
+                fail(label + ": unknown method " + method);
         }
     }
 
@@ -382,7 +399,7 @@ string sub str(object obj, string method) {
                     bool no_client = borrower == "po-fs-net" && ClientMethods{method};
                     # from a connection that it was lent, or its own options
                     checkOwn(no_client, p.callFunction("own", method, getArgs()), label + " " + method);
-                    # a copy keeps the owner of the provider that it copies
+                    # and a copy of it
                     checkOwn(no_client, p.callFunction("own_copy", method, getArgs()), label + " copy " + method);
                 }
                 # a class of the restricted code that calls the getter of the library class on an object of the class
@@ -394,31 +411,26 @@ string sub str(object obj, string method) {
                     if (borrower == "po-fs-net") {
                         # code restricted from the NETWORK domain cannot create the connections
                         assertRegex("^PERMISSION-DENIED: ", rv, label + " own connection " + method);
-                        assertNRegex(Denied, rv, label + " own connection " + method);
                     } else {
                         assertEq("VALUE", rv, label + " own connection " + method);
                     }
                 }
-                # a child that shares the credentials of its parent has the parent's owner; a Mailgun child takes the
-                # key from the client, which can be lent, so it has no owner
+                # a child shares the credentials of its parent (a Mailgun child takes the key from the client)
                 foreach hash<auto> i in (Children.pairIterator()) {
                     string rv = p.callFunction("own_child", i.key, i.value, getArgs());
                     if (borrower == "po-fs-net") {
                         assertRegex(NoClient, rv, label + " child " + i.key);
-                    } else if (i.key == "getWebhookSigningKey") {
-                        assertRegex(Denied, rv, label + " child " + i.key);
                     } else {
                         assertEq("VALUE", rv, label + " child " + i.key);
                     }
                 }
             }
         }
-        # the methods of a provider that restricted code created run as that code's (see
-        # SandboxManager::isLentToRestricted()): the host, which did not create it, is refused as well
+        # a provider that restricted code created and handed to the host gives the host its connection
         Program p = getProgram("po-ext", "ast");
         object prov = p.callFunction("create_own", "getConnection", getArgs());
-        assertThrows("PERMISSION-DENIED", "cannot take the connection of an object that it does not own",
-            \call(), (prov, "getConnection"));
+        assertEq("VALUE", call(prov, "getConnection"));
+        assertEq(gorgias_conn, call_object_method(prov, "getConnection"));
     }
 
     private checkOwn(bool no_client, string rv, string label) {
@@ -485,42 +497,6 @@ string sub str(object obj, string method) {
         url = sse.getConnectionInfo().url;
         assertEq(-1, url.find("sse-pw"));
         assertEq("http://localhost:1/events", url);
-    }
-
-    sourceTest() {
-        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
-        Dir top();
-        top.chdir(qlib);
-        int count = 0;
-        foreach string dir in (top.listDirs() ?? ()) {
-            if (dir !~ /DataProvider/) {
-                continue;
-            }
-            Dir d();
-            d.chdir(qlib + DirSep + dir);
-            foreach string file in (d.listFiles("\\.q[cm]$") ?? ()) {
-                string src = File::readTextFile(qlib + DirSep + dir + DirSep + file);
-                # each public method that returns the provider's connection
-                int start = 0;
-                while ((int i = src.find(" getConnection() {", start)) >= 0) {
-                    int end = src.find("\n    }", i);
-                    assertTrue(end > i, dir + "/" + file);
-                    string body = src.substr(i, end - i);
-                    if (body =~ /\breturn (self\.)?[a-z_]*conn[a-z_]*;/) {
-                        ++count;
-                        # the getter calls SandboxManager::checkSecretAccess() itself: through a helper method, the
-                        # check would see the helper's caller, which is library code
-                        assertTrue(body.find("\n        if (ConnectionProvider::AbstractConnection::"
-                            "checkCallerMayReceiveConnection(secret_owner, ") >= 0, dir + "/" + file);
-                        assertTrue(body =~ /\n            SandboxManager::checkSecretAccess\(secret_owner, /,
-                            dir + "/" + file);
-                    }
-                    start = end;
-                }
-            }
-        }
-        # the REST data providers of the library
-        assertGe(40, count);
     }
 
     #! returns a restricted Program of the given kind that runs in the given execution mode

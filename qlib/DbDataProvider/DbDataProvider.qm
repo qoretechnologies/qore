@@ -34,7 +34,7 @@
 %requires(reexport) DataProvider >= 3.21
 
 # supports using the SqlUtil module
-%requires(reexport) SqlUtil >= 3.14
+%requires(reexport) SqlUtil >= 3.18
 
 # supports using the BulkSqlUtil module
 %requires(reexport) BulkSqlUtil
@@ -521,10 +521,13 @@ mv.doRequest({"concurrent": True});
     it structured read and write access to every table of that connection, also to tables that it gets by name and
     that it would not get from a lent table (see @ref sqlutil_sandbox_table_names).  A host that gives such code only
     some tables lends it a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" for each of them instead.
-    The provider gives such code no connection (see @ref sqlutil_sandbox_connection_owner) and runs no SQL text of a
-    tenant on a connection that the tenant was not given and does not own (see @ref sqlutil_sandbox_sql_text).
-    Lending the provider, not the datasource, is what keeps SQL text from a tenant: a datasource that the host gives a
-    tenant gives it the connection, including SQL text through a provider that the tenant creates on it.
+    The provider has no method that gives its connection, but lending it lends the connection for the SQL text that
+    it takes (the \c exec-sql child provider, the \c sql search option and index expressions), as lending a table
+    does (see @ref sqlutil_sandbox_connection_owner): it takes SQL text from a tenant that it was lent unless the
+    tenant is restricted from database access or its sandbox refuses SQL text
+    (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and other restricted code
+    gives none (see @ref sqlutil_sandbox_sql_text).  A host that must keep SQL text from a tenant refuses it with the
+    tenant's sandbox.
 
     The following classes are provided by this module:
     - @ref DbDataProvider::AbstractDbTableBulkOperation "AbstractDbTableBulkOperation"
@@ -549,6 +552,13 @@ mv.doRequest({"concurrent": True});
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the refusal of SQL text (the \c exec-sql child provider, the \c sql search option and index expressions) from
+      code of a tenant through a provider that the host only lent it (\c DB-SANDBOX-ERROR), and of host code that
+      serves a tenant with the tenant's lent database object (\c PERMISSION-DENIED), were removed: such code now gives
+      SQL text through a lent provider unless it is restricted from database access or its sandbox refuses SQL text
+      (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and a table provider uses
+      the database object of its table's connection without an owner (see @ref sandbox_lent_ownership); the module
+      requires SqlUtil 3.18
 
     @subsection dbdataprovider_v2_10 DbDataProvider v2.10
     - the \c datasource option of the data providers is declared sensitive, as a connection string holds the password

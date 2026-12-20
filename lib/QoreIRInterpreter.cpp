@@ -11194,12 +11194,12 @@ static QoreListNode* qore_ir_build_call_args(const void* ctx) {
     if (call->operands.size() <= first) {
         return nullptr;
     }
-    QoreListNode* l = new QoreListNode(autoTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoTypeInfo), nullptr);
     for (size_t i = first; i < call->operands.size(); ++i) {
         QoreValue arg = getIRValue(call_args.values, call->operands[i]);
         l->push(arg.needsRef() ? arg.refSelf() : arg, nullptr);
     }
-    return l;
+    return l.release();
 }
 
 static QORE_INTERN_NOINLINE bool qore_ir_call_target_check_slow(const QoreIRFunction& func,
@@ -18362,7 +18362,11 @@ load_local_done:
                                         && !qore_list_private::get(*l)->checkValid(xsink)
                                         && !qore_list_private::get(*l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
-                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    try {
+                                        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    } catch (const std::bad_alloc&) {
+                                        qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+                                    }
                                 }
                             } else if (entry.isPointer()) {
                                 strip_untyped_list_element(vti, entry, xsink);
@@ -18443,7 +18447,11 @@ load_local_done:
                                 if (!QoreTypeInfo::storesValueUnchecked(vti, entry)
                                         && !qore_list_private::get(*new_l)->checkAssignmentGap(
                                             static_cast<size_t>(index), xsink)) {
-                                    QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    try {
+                                        QoreTypeInfo::acceptAssignment(vti, "<lvalue>", entry, xsink, QLVTS_List);
+                                    } catch (const std::bad_alloc&) {
+                                        qore_raise_allocation_failure(xsink, "the conversion of a value for a list");
+                                    }
                                 }
                             } else if (entry.isPointer()) {
                                 strip_untyped_list_element(vti, entry, xsink);

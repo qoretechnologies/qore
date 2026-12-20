@@ -2581,7 +2581,7 @@ public:
 
     //! Keeps \a n (see keepFailedInput()) and passes on the std::bad_alloc that is being handled; called from a
     //! handler only, out of line and cold
-    [[noreturn]] DLLLOCAL void rethrowKeepingInput(QoreValue& n);
+    DLLLOCAL int failAllocationKeepingInput(QoreValue& n, const char* context);
 
     //! Makes room in tvec for one more save, as reserveTemp() does, keeping \a n, which the caller owns and has not
     //! stored, if it cannot (qore#8081); \a n is given by value, so that the caller's value stays in registers

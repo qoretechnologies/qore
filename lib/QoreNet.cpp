@@ -621,11 +621,11 @@ QoreListNode* QoreAddrInfo::getList() const {
     if (!ai)
         return 0;
 
-    QoreListNode* l = new QoreListNode(autoHashTypeInfo);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoHashTypeInfo), nullptr);
 
     for (struct addrinfo* p = ai; p; p = p->ai_next) {
-        QoreHashNode* h = new QoreHashNode(autoTypeInfo);
-        qore_hash_private* hh = qore_hash_private::get(*h);
+        ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
+        qore_hash_private* hh = qore_hash_private::get(**h);
 
         const char* family = q_af_to_str(p->ai_family);
 
@@ -650,10 +650,10 @@ QoreListNode* QoreAddrInfo::getList() const {
             }
         }
 
-        l->push(h, nullptr);
+        l->push(h.release(), nullptr);
     }
 
-    return l;
+    return l.release();
 }
 
 const char* QoreAddrInfo::getFamilyName(int family) {

@@ -4186,7 +4186,41 @@ QoreTypeOwnerBatch::QoreTypeOwnerBatch(const std::vector<QoreTypeOwner*>& all) {
     init(all);
 }
 
+#ifdef DEBUG
+//! armed by qore_dbg_fail_next_type_owner_batch(): the next batch made in the thread fails after its references
+static thread_local bool qore_dbg_fail_type_owner_batch = false;
+//! set when an armed batch failed, until qore_dbg_type_owner_batch_failed() reads it
+static thread_local bool qore_dbg_type_owner_batch_did_fail = false;
+
+void qore_dbg_fail_next_type_owner_batch() {
+    qore_dbg_fail_type_owner_batch = true;
+    qore_dbg_type_owner_batch_did_fail = false;
+}
+
+bool qore_dbg_type_owner_batch_failed() {
+    bool rv = qore_dbg_type_owner_batch_did_fail;
+    qore_dbg_fail_type_owner_batch = false;
+    qore_dbg_type_owner_batch_did_fail = false;
+    return rv;
+}
+#endif
+
 void QoreTypeOwnerBatch::init(const std::vector<QoreTypeOwner*>& all) {
+    // the destructor does not run if the constructor fails (std::bad_alloc): the references taken are released then,
+    // and each declaration is decided when its last reference is released, as without a batch (qore#8772); declared
+    // before the locks below, which are released first
+    struct OwnerRefs {
+        std::vector<QoreTypeOwner*>& owners;
+        bool done = false;
+        ~OwnerRefs() {
+            if (!done) {
+                for (QoreTypeOwner* o : owners) {
+                    o->derefTypeOwner();
+                }
+                owners.clear();
+            }
+        }
+    } owner_refs{owners};
     std::set<QoreTypeOwner*> seen;
     owners.reserve(all.size());
     for (QoreTypeOwner* o : all) {
@@ -4195,6 +4229,14 @@ void QoreTypeOwnerBatch::init(const std::vector<QoreTypeOwner*>& all) {
             owners.push_back(o);
         }
     }
+#ifdef DEBUG
+    // a test fails the batch here, after its references (qore#8772)
+    if (qore_dbg_fail_type_owner_batch) {
+        qore_dbg_fail_type_owner_batch = false;
+        qore_dbg_type_owner_batch_did_fail = true;
+        throw std::bad_alloc();
+    }
+#endif
     // the references to declarations of this batch that a declaration took as module references before a later
     // attach marked them, released after the lock is released: this batch references each of them, so no release
     // frees one (qore#7680)
@@ -4221,6 +4263,8 @@ void QoreTypeOwnerBatch::init(const std::vector<QoreTypeOwner*>& all) {
         names.clear();
         o->getTypeOwnerNames(names);
         if (user) {
+            // unknown until the list is complete, as filling it can fail (qore#8772)
+            o->type_owner_names_known = false;
             o->type_owner_names.clear();
             for (QoreTypeOwner* n : names) {
                 if (!n->isTypeOwnerSystem()) {
@@ -4251,6 +4295,7 @@ void QoreTypeOwnerBatch::init(const std::vector<QoreTypeOwner*>& all) {
             }
         }
     }
+    owner_refs.done = true;
 }
 
 QoreTypeOwnerBatch::~QoreTypeOwnerBatch() {

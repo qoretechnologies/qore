@@ -121,9 +121,9 @@ static bool checkVerifier(QoreIROpcode opcode, bool nested) {
 }
 
 // An image whose IR has the opcodes of a loop's implicit-argument context (448-451, qore#7917) has format version 57
-// (the AOT6 batch): this reader opens it, refuses it as a v56 (AOT5) image, and its header fails the checks of an AOT5
-// reader (the version 56 only, opcodes up to 447), which therefore refuses it rather than meeting opcodes it does not
-// know
+// (the AOT6 batch) or a later one: this reader opens it, refuses it as a v56 (AOT5) image, and its header fails the
+// checks of an AOT5 reader (the version 56 only, opcodes up to 447), which therefore refuses it rather than meeting
+// opcodes it does not know
 static bool checkImplicitLoopVersion(unsigned& count) {
     QoreIRFunction fn("loop", "loop");
     QoreIRBuilder b(&fn);
@@ -165,7 +165,7 @@ static bool checkImplicitLoopVersion(unsigned& count) {
     // the AOT5 checks: its reader accepts version 56 only, and opcodes up to 447 (HandlerAbandonReturn)
     constexpr uint16_t aot5_max_opcode = static_cast<uint16_t>(QoreIROpcode::HandlerAbandonReturn);
     bool aot5_accepts = header.version == QORE_AOT_BATCH_AOT5_VERSION && header.max_opcode_id <= aot5_max_opcode;
-    if (aot5_accepts || header.version != 57 || header.max_opcode_id < 451) {
+    if (aot5_accepts || header.version < QORE_AOT_BATCH_AOT6_VERSION || header.max_opcode_id < 451) {
         fprintf(stderr, "an AOT5 reader would accept the image: version %u, max opcode %u\n",
             (unsigned)header.version, (unsigned)header.max_opcode_id);
         ok = false;

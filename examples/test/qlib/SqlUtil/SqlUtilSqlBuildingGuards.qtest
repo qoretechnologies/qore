@@ -567,7 +567,8 @@ hash<string, string> sub run(AbstractTable t) {
 }
 ";
         # the host; code restricted from database access, which describe() refuses a table that it did not create; a
-        # tenant, which the core refuses the private methods of an object of the host
+        # tenant, which describe() gives the description objects of a table that the host lent it, and which the core
+        # refuses the private methods of an object of the host
         foreach string kind in (("host", "no-database", "tenant")) {
             Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (kind == "no-database" ? PO_NO_DATABASE : 0), True);
             map p.loadModule($1), (kind == "no-database" ? () : ("sqlite3",)) + ("Sqlite3SqlUtil",);
@@ -587,12 +588,13 @@ hash<string, string> sub run(AbstractTable t) {
                 assertEq((map {$1: "ok"}, keys res), res, kind);
                 continue;
             }
-            assertEq("PERMISSION-DENIED", res.describe, kind);
+            assertEq(kind == "no-database" ? "PERMISSION-DENIED" : "ok", res.describe, kind);
             foreach string k in (keys res) {
                 if (kind == "no-database") {
                     # each accessor of the drivers refuses it as describe() does
                     assertEq(res.describe, res{k}, kind + ": " + k);
-                } else {
+                } else if (k != "describe") {
+                    # the private accessors of the library
                     assertNeq("ok", res{k}, kind + ": " + k);
                 }
             }

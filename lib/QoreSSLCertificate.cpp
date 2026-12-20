@@ -203,7 +203,7 @@ BinaryNode* QoreSSLCertificate::getPublicKey() const {
 }
 
 QoreHashNode* QoreSSLCertificate::getPurposeHash() const {
-    QoreHashNode* h = new QoreHashNode(autoTypeInfo);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
     QoreString tstr;
     for (int i = 0; i < X509_PURPOSE_get_count(); i++) {
         X509_PURPOSE* pt = X509_PURPOSE_get0(i);
@@ -257,7 +257,7 @@ QoreHashNode* QoreSSLCertificate::getPurposeHash() const {
         // get CA value
         h->setKeyValue(nameca, qore_ssl_certificate_ops(this).doPurposeValue(id, 1), nullptr);
     }
-    return h;
+    return h.release();
 }
 
 QoreHashNode* QoreSSLCertificate::getInfo() const {

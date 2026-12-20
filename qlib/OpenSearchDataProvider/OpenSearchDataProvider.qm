@@ -46,7 +46,7 @@
 module OpenSearchDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for OpenSearch instances";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -420,6 +420,10 @@ module OpenSearchDataProvider {
     @endverbatim
 
     @section opensearchdataprovider_relnotes Release Notes
+
+    @subsection opensearchdataprovider_v1_1 OpenSearchDataProvider v1.1
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection opensearchdataprovider_v1_0 OpenSearchDataProvider v1.0
     - initial release

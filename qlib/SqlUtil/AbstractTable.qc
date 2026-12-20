@@ -794,12 +794,11 @@ public class AbstractTable inherits AbstractSqlUtilBase {
     }
 
     #! copies the object
-    /** @note The copy shares description objects with the table that was copied if the table had an index or a
-        foreign constraint, or a key (its primary key or a unique constraint) that recorded a foreign constraint of
-        another table (the copy keeps the columns and constraints of the indexes, the targets of the foreign
-        constraints and the recorded foreign constraints), so neither changes its owner or its connection afterwards
-        (see @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and setDatasource(); since
-        %SqlUtil 3.12.0); a table that has none of them is not affected, as its columns, its primary key and its other
+    /** @note The copy shares description objects with the table that was copied if the table had an index or a foreign
+        constraint, or a key (its primary key or a unique constraint) that recorded a foreign constraint of another
+        table (the copy keeps the columns and constraints of the indexes, the targets of the foreign constraints and the
+        recorded foreign constraints), so neither changes its connection afterwards (see setDatasource(); since %SqlUtil
+        3.12.0); a table that has none of them is not affected, as its columns, its primary key and its other
         constraints are copied (ex: a table with only a primary key after cache()).  A copy made by code that may not
         change the table without the database (see @ref sqlutil_sandbox_object_changes) shares no description object
         with it, and the table is not changed (since %SqlUtil 3.12.0)
@@ -937,12 +936,9 @@ table.create();
 
         @note it's generally not safe to call this method while SQL operations are in progress in other threads on the same table
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: code that was only lent the table does not move it, and the
-        data that its owner writes and reads with it, to another connection (see @ref sqlutil_sandbox_object_changes;
-        since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code (see
+        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
         @throw PERMISSION-DENIED the table shares description objects with another table, which would be reached
         through it on the other connection: a table of the same connection and owner in a table cache that recorded a
         foreign constraint between them, or a table and its copy made while the table had an index or a foreign
@@ -953,11 +949,10 @@ table.create();
         changed (since %SqlUtil 3.12.0)
     */
     setDatasource(AbstractDatasource nds) {
-        # code that was lent the table would move the owner's queries to a connection of its own (qore#8977): only code
-        # that may take the connection (getDatasource()) changes it; the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # code restricted from database access changes the connection only of a table that it created, as it gets the
+        # connection (getDatasource()) only from such a table; the check is in this method itself, as it reads the frame
+        # of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -1271,10 +1266,10 @@ map printf("unique constraint %s\n", $1.getName()), table.getUniqueConstraintIte
     Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIterator() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -1383,17 +1378,16 @@ t.tryExec("drop table tmp_table");
 
         @return any return value from the SQL command executed
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExec(string sql) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -1417,17 +1411,16 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
 
         @return any return value from the SQL command executed
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExecArgs(string sql, *softlist<auto> args) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -1452,17 +1445,16 @@ t.tryExecRaw("drop table tmp_table");
 
         @return any return value from the SQL command executed
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExecRaw(string sql) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -1755,8 +1747,8 @@ table.create();
 
         @since %SqlUtil 3.1
 
-        @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access and may not use the table's
+        connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     setTempScope(string scope, bool precreated = False) {
         # it changes the object without the database (qore#8947)
@@ -1771,8 +1763,8 @@ table.create();
 
         @since %SqlUtil 3.1
 
-        @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access and may not use the table's
+        connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     setInDb(bool in_db = True) {
         # it changes the object without the database: an object that is not known to be in the database is changed
@@ -1990,8 +1982,8 @@ table.rename("new_name");
 
         @see getRenameSql()
 
-        @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
-        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access and may not use the table's
+        connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     rename(string new_name, *reference<string> sql, *Tables table_cache) {
         # the object is renamed without the database when it is not known to be in it (see execSql()), so it would
@@ -2100,10 +2092,9 @@ list<auto> changes = source_table.getAlignSql(target);
     setupTable(hash<auto> desc, *hash<auto> opt) {
         # the method takes SQL text from the caller (a table description: native column types and default values, the
         # source of triggers and check constraints, index expressions and partition bounds), which runs on the
-        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
-        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        # connection: code restricted from database access calls it only on an object that it created, as for
+        # tryExecRaw(); the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2472,10 +2463,9 @@ table.addColumn("name", ("qore_type": Type::String, "size": 50), False);
     */
     AbstractColumn addColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql) {
         # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
-        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
-        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        # connection: code restricted from database access calls it only on an object that it created, as for
+        # tryExecRaw(); the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2491,8 +2481,6 @@ table.addColumn("name", ("qore_type": Type::String, "size": 50), False);
         @code{.py}
 list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), False);
         @endcode
-
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
 
         @param cname the name of the column
         @param copt a hash<auto> describing the column; the following keys are permitted (other column options may be supported depending on the underlying AbstractTable implementation):
@@ -2516,8 +2504,9 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getAddColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2525,10 +2514,9 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
             checkCallerMayChangeObject("getAddColumnSql", True);
         }
         # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
-        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
-        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        # connection: code restricted from database access calls it only on an object that it created, as for
+        # tryExecRaw(); the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2675,10 +2663,9 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
     AbstractColumn modifyColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
             *hash<auto> alignment) {
         # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
-        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
-        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        # connection: code restricted from database access calls it only on an object that it created, as for
+        # tryExecRaw(); the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2736,8 +2723,9 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2745,10 +2733,9 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
             checkCallerMayChangeObject("getModifyColumnSql", True);
         }
         # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
-        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
-        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        # connection: code restricted from database access calls it only on an object that it created, as for
+        # tryExecRaw(); the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2795,11 +2782,10 @@ AbstractColumn col = table.renameColumn("name", "family_name");
     AbstractColumn renameColumn(string old_name, string new_name, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2841,8 +2827,9 @@ string sql = table.getRenameColumnSql("name", "family_name");
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getRenameColumnSql(string old_name, string new_name, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -2952,11 +2939,10 @@ printf("%s;\n", sql);
     AbstractPrimaryKey addPrimaryKey(string pkname, softlist cols, *hash<auto> opt, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -2974,8 +2960,6 @@ string sql = table.getAddPrimaryKeySql("pk_mytable", "id", ("index_tablespace": 
 printf("%s;\n", sql);
         @endcode
 
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
-
         @param pkname the name of the new primary key constraint
         @param cols a single column name or a list of columns that make up the primary key
         @param pkopt a hash of options for the new primary key; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ConstraintOptions
@@ -2991,8 +2975,9 @@ printf("%s;\n", sql);
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getAddPrimaryKeySql(string pkname, softlist cols, *hash pkopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3099,8 +3084,9 @@ list l = table.getDropAllConstraintsAndIndexesOnColumnSql("status");
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getDropAllConstraintsAndIndexesOnColumnSql(string cname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3193,8 +3179,9 @@ list l = table.getDropPrimaryKeySql();
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getDropPrimaryKeySql(*hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3242,11 +3229,10 @@ table.dropPrimaryKey();
     AbstractPrimaryKey dropPrimaryKey(*reference lsql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3294,11 +3280,10 @@ printf("%s;\n", sql);
     AbstractUniqueConstraint addUniqueConstraint(string cname, softlist cols, *hash<auto> opt, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3332,8 +3317,9 @@ printf("%s;\n", sql);
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getAddUniqueConstraintSql(string cname, softlist cols, *hash ukopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3443,11 +3429,10 @@ printf("%s;\n", sql);
     */
     AbstractIndex addIndex(string iname, bool unique, softlist cols, *hash<auto> opt, *reference<string> sql) {
         # the method takes SQL text from the caller (an index expression, written for an index column that is not a
-        # column of the table), which runs on the connection: only code that may take the connection (getDatasource())
-        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # column of the table), which runs on the connection: code restricted from database access calls it only on an
+        # object that it created, as for tryExecRaw(); the check is in this method itself, as it reads the frame of the
         # method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3481,8 +3466,9 @@ printf("%s;\n", sql);
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getAddIndexSql(string iname, bool unique, softlist cols, *hash<auto> ixopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3490,11 +3476,10 @@ printf("%s;\n", sql);
             checkCallerMayChangeObject("getAddIndexSql", True);
         }
         # the method takes SQL text from the caller (an index expression, written for an index column that is not a
-        # column of the table), which runs on the connection: only code that may take the connection (getDatasource())
-        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # column of the table), which runs on the connection: code restricted from database access calls it only on an
+        # object that it created, as for tryExecRaw(); the check is in this method itself, as it reads the frame of the
         # method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3625,11 +3610,10 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
     AbstractIndex renameIndex(string old_name, string new_name, *reference<softlist<string>> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3688,11 +3672,10 @@ table.dropIndex("uk_mytable_name");
     AbstractIndex dropIndex(string iname, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3733,8 +3716,9 @@ string sql = table.getDropIndexSql("uk_mytable_name");
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getDropIndexSql(string iname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3794,11 +3778,10 @@ printf("%s;\n", sql);
     AbstractForeignConstraint addForeignConstraint(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -3839,9 +3822,9 @@ printf("%s;\n", sql);
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection or, with a \c table_cache option, change the cached target table (see
-        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection or, with a \c table_cache option, change
+        the cached target table (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddForeignConstraintSql(string cname, softlist cols, string table, *softlist tcols, *hash fkopt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -3908,10 +3891,9 @@ printf("%s;\n", sql);
     }
 
     # the policy of getSubtableFromString() for the table with the given name that this object names for the calling
-    # code in the SQL of a foreign constraint, or creates for it in a table cache that the code gave: code without
-    # access of its own to the application's data gets no other table of a connection that it does not own
-    # (qore#8947), unless it created this object with a datasource that it gave itself, with which it reaches the table
-    # by its name anyway
+    # code in the SQL of a foreign constraint, or creates for it in a table cache that the code gave: code restricted
+    # from database access gets no other table of a connection that it does not own (qore#8947), unless it created
+    # this object with a datasource that it gave itself, with which it reaches the table by its name anyway
     private:internal checkCallerTableCacheName(string table) {
         if (callerGaveDatasource() || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
                 || callerOwnsConnection()) {
@@ -3930,13 +3912,13 @@ printf("%s;\n", sql);
     }
 
     # returns True if the calling code, which has no access of its own to the application's data, owns this table or
-    # its connection, so that it gets the connection's tables from their names (qore#8947): its sandbox created the
-    # connection, or it owns the table (it created the table with a datasource that it holds, or the host gave it the
-    # table with setDatasourceOwner()); a table that it was only lent gives it no other table of its connection; the
-    # same test as for the connection itself (qore#8977; see sqlutil_caller_owns_object_connection()), except that
-    # trusted code that acts for such code with a name that it gives (a closure of the host that restricted code
-    # calls) owns no table of its own Program by the table's owner here (qore#8947): the owner is the code itself, the
-    # code of a Program with a restriction or a sandbox
+    # its connection, so that it gets the connection's tables from their names (qore#8947): code that is not
+    # restricted from database access owns the connection of every table that it holds, as it gets the connection
+    # itself (see sqlutil_caller_owns_connection()); code restricted from database access owns only the connection of
+    # a table that it owns (it created the table with a datasource that it holds), the same test as for the connection
+    # itself (see sqlutil_caller_owns_object_connection()), except that trusted code that acts for such code with a
+    # name that it gives (a closure of the host that restricted code calls) owns no table of its own Program by the
+    # table's owner here (qore#8947): the owner is the code itself, the code of a Program with a restriction
     private:internal bool callerOwnsConnection() {
         if (!sqlutil_caller_owns_object_connection(getDatasourceOwner(), ds)) {
             return False;
@@ -3949,14 +3931,13 @@ printf("%s;\n", sql);
     }
 
     # refuses a change of this object that the database is not changed with, unless the code that the library acts for
-    # may use the object's connection itself (see callerMayUseConnection()), as its owner may (qore#8947): the
-    # sql_callback_executed option of the get*Sql() methods (\a option) applies the change that the SQL makes to this
-    # object, and rename(), setInDb() and setTempScope() change its name or its state without the database; other
-    # code that holds the object (the host that lent it) shares the change, so that code that was only lent the
-    # object could give it the name of a table that it may not name (and then select, insert and delete in that table
-    # through the object) or change the description that the owner's SQL is written from.  The decision is about the
-    # code that the library acts for, not about the method's immediate caller, so a wrapper or a table cache that
-    # forwards the call does not pass it
+    # may use the object's connection itself (see callerMayUseConnection()): under Option C, a borrower that is not
+    # restricted from database access may use and change a lent table (and every other holder of that same table object
+    # sees the change, so hosts must lend each tenant its own object); code restricted from database access may do so
+    # only on an object that it owns.  The sql_callback_executed option of the get*Sql() methods (\a option) applies
+    # the change that the SQL makes to this object, and rename(), setInDb() and setTempScope() change its name or its
+    # state without the database.  The decision is about the code that the library acts for, not about the method's
+    # immediate caller, so a wrapper or a table cache that forwards the call does not pass it
     private:internal checkCallerMayChangeObject(string meth, bool option = False) {
         if (!callerMayUseConnection()) {
             throw "PERMISSION-DENIED", sprintf("%s: %s(): the calling code is restricted, a tenant or may not access a "
@@ -3966,13 +3947,13 @@ printf("%s;\n", sql);
     }
 
     # refuses to record a foreign constraint of this table as a source constraint of the target table in a table cache
-    # unless the code that the library acts for may change the target table (see checkCallerMayChangeObject()), so
-    # that a cache that holds a table that the code was only lent does not change that table, which other code shares
-    # (qore#8947): a constraint that the database does not have (\a executed is False, the sql_callback_executed
-    # option) or that is in another connection's database than the target table's would change the description that
-    # the owner's SQL is written from (the foreign constraints that a change of the target drops); the target is this
-    # table itself (whose change is checked by the caller) or a table of this connection for a constraint in the
-    # database, which the record describes as it is
+    # unless the code that the library acts for may change the target table (see checkCallerMayChangeObject()), so that
+    # a cache does not change a table that the code may not change, which other code shares (qore#8947): a constraint
+    # that the database does not have (\a executed is False, the sql_callback_executed option) or that is in another
+    # connection's database than the target table's would change the description that the owner's SQL is written from
+    # (the foreign constraints that a change of the target drops); the target is this table itself (whose change is
+    # checked by the caller) or a table of this connection for a constraint in the database, which the record describes
+    # as it is
     private:internal checkCallerMayChangeCachedTarget(*Tables cache, string target, string meth, bool executed) {
         if (!cache || !cache.hasKey(target)) {
             return;
@@ -4073,7 +4054,8 @@ printf("%s;\n", sql);
             || exists constraints || exists triggers;
     }
 
-    # called before the owner (AbstractSqlUtilBase::setDatasourceOwner() and the library's helpers) or the connection
+    # called before the owner (the library's helpers AbstractSqlUtilBase::passDatasourceOwner() and
+    # AbstractSqlUtilBase::takeDatasourceOwnerOf()) or the connection
     # (setDatasource()) of this table changes (qore#8947): the description objects that the table shares with
     # another table (see sharesDescriptionsWith()) would be reached through it under the new owner or connection, so
     # the change is refused; the description objects that the table has may be held by code from before the change, so
@@ -4182,11 +4164,10 @@ table.dropForeignConstraint("uk_mytable_name");
     AbstractForeignConstraint dropForeignConstraint(string cname, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4226,11 +4207,10 @@ table.removeForeignConstraint("uk_mytable_name");
     AbstractForeignConstraint removeForeignConstraint(string cname) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4271,10 +4251,9 @@ printf("%s;\n", sql);
     */
     AbstractCheckConstraint addCheckConstraint(string cname, string src, *hash<auto> opt, *reference<string> sql) {
         # the method takes SQL text from the caller (the source of a check constraint), which runs on the connection:
-        # only code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check
-        # is in this method itself, as it reads the frame of the method that calls it
+        # code restricted from database access calls it only on an object that it created, as for tryExecRaw(); the
+        # check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4296,8 +4275,6 @@ string sql = table.getAddCheckConstraintSql("check_mytable_id", "id > 10");
 printf("%s;\n", sql);
         @endcode
 
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
-
         @param cname the name of the new constraint
         @param src the source of the constraint clause
         @param copt a hash of options for the new constraint; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ConstraintOptions
@@ -4312,8 +4289,9 @@ printf("%s;\n", sql);
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getAddCheckConstraintSql(string cname, string src, *hash copt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4321,10 +4299,9 @@ printf("%s;\n", sql);
             checkCallerMayChangeObject("getAddCheckConstraintSql", True);
         }
         # the method takes SQL text from the caller (the source of a check constraint), which runs on the connection:
-        # only code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check
-        # is in this method itself, as it reads the frame of the method that calls it
+        # code restricted from database access calls it only on an object that it created, as for tryExecRaw(); the
+        # check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4340,7 +4317,8 @@ printf("%s;\n", sql);
         on_exit l.unlock();
 
         string sql;
-        AbstractCheckConstraint cc = addCheckConstraintUnlocked(cname, src, copt, \sql);
+        # only the SQL: the constraint is not created in the database; the object gets it below with the option
+        AbstractCheckConstraint cc = addCheckConstraintUnlockedIntern(cname, src, copt, \sql);
         on_success if (opt.sql_callback_executed) {
             # set as constraint for the table
             if (!constraints)
@@ -4398,11 +4376,10 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
     AbstractConstraint renameConstraint(string old_name, string new_name, *reference lsql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4487,8 +4464,9 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     string getDropConstraintSql(string cname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4529,8 +4507,9 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     *string getDropConstraintIfExistsSql(string cname, *hash<auto> opt, *reference<AbstractConstraint> cref) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -4634,11 +4613,10 @@ table.dropConstraint("uk_mytable_name");
     AbstractConstraint dropConstraint(string cname, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4679,11 +4657,10 @@ printf("%s;\n", sql);
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractTrigger addTrigger(string tname, string src, *hash<auto> opt, *reference lsql) {
-        # the method takes SQL text from the caller (the source of a trigger), which runs on the connection: only code
-        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
-        # method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the source of a trigger), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4706,8 +4683,6 @@ string sql = table.getAddTriggerSql("trig_mytable", trigger_src);
 printf("%s;\n", sql);
         @endcode
 
-        In case the table is already in the database, this method commits the transaction on success and rolls back the transaction if there's an error.
-
         @param tname the name of the new trigger
         @param src the source of the trigger
         @param topt a hash of options for the new trigger; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::TriggerOptions
@@ -4722,19 +4697,19 @@ printf("%s;\n", sql);
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getAddTriggerSql(string tname, string src, *hash topt, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
         if (opt.sql_callback_executed) {
             checkCallerMayChangeObject("getAddTriggerSql", True);
         }
-        # the method takes SQL text from the caller (the source of a trigger), which runs on the connection: only code
-        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
-        # method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the source of a trigger), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4819,11 +4794,10 @@ table.dropTrigger("trig_mytable");
     AbstractTrigger dropTrigger(string tname, *reference<string> sql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -4867,8 +4841,9 @@ string sql = table.getDropTriggerSql("trig_mytable");
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getDropTriggerSql(string tname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -5109,11 +5084,10 @@ table.dropColumn("notes_2");
     AbstractColumn dropColumn(string cname, *reference lsql) {
         # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
         # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
-        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
-        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
-        # the frame of the method that calls it
+        # written from: code that changed them would write SQL text of its own on the connection, so code restricted
+        # from database access gets them only from a table that it created, as it gets the connection (getDatasource());
+        # the check is in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -5293,8 +5267,9 @@ string sql = table.getDropColumnSql("notes_2");
 
         @see inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getDropColumnSql(string cname, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -7243,17 +7218,16 @@ AbstractSQLStatement i = table.getRowIterator(sh);
 
         @deprecated use getStatement() instead; this method is a legacy alias
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIterator(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7284,17 +7258,16 @@ AbstractSQLStatement i = table.getRowIteratorNoExec(sh);
 
         @deprecated use getStatementNoExec() instead; this method is a legacy alias
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIteratorNoExec(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7323,17 +7296,16 @@ AbstractSQLStatement i = table.getRowIterator();
 
         @deprecated use getStatement() instead; this method is a legacy alias
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIterator(*hash<auto> sh, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7365,17 +7337,16 @@ AbstractSQLStatement i = table.getStatement(sh);
 
         @since %SqlUtil 1.5
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatement(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7406,17 +7377,16 @@ AbstractSQLStatement i = table.getStatement();
 
         @since %SqlUtil 1.5
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatement(*hash<auto> sh, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7459,17 +7429,16 @@ hash<SqlResultInfo> info = table.getStatementWithInfo(sh);
 
         @since %SqlUtil 1.7
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     hash<SqlResultInfo> getStatementWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7502,17 +7471,16 @@ AbstractSQLStatement i = table.getStatementNoExec(sh);
 
         @since %SqlUtil 1.5
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatementNoExec(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7548,17 +7516,16 @@ hash<SqlResultInfo> info = table.getStatementNoExecWithInfo(sh);
 
         @since %SqlUtil 1.7
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     hash<SqlResultInfo> getStatementNoExecWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -7590,17 +7557,16 @@ AbstractSQLStatement i = table.getStatement();
 
         @since %SqlUtil 1.5
 
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
-        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
-        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this object (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and is not library code: the
+        method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     Qore::SQL::AbstractSQLStatement getStatementNoExec(*hash<auto> sh, *hash<auto> opt) {
         # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
-        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # runs any SQL: code restricted from database access calls it only on an object that it created, as it gets the
+        # connection (getDatasource()) only from such an object; the check is in this method itself, as it reads the
+        # frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -8017,10 +7983,10 @@ string sql = table.getSelectSql(sh, \args);
     *AbstractUniqueConstraint matchAnyUnique(softlist<auto> cols) {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -9306,53 +9272,32 @@ string sql = table.getSelectSql(sh, \args);
         description of every referenced table.  Register
         @ref SqlUtil::sqlutil_get_cached_table() "sqlutil_get_cached_table()" to use the cache provided by this module instead.
 
-        Code that has no access of its own to the application's data gets no table from the name of a table of a
-        connection that it does not own (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for
-        restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), code
-        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox, and code
-        of a tenant (since %SqlUtil 3.12.0; see @ref sqlutil_sandbox_connection_owner); a trusted (governed) sandbox
-        and other parse options, such as those of thread or process control, do not limit which tables a name
-        reaches.  Such code can be given a table, for example through a @ref dbdataproviderintro "DbDataProvider",
-        whose connection it has no access to, and a name would give it any other table of that connection.  For such
-        code:
+        Code that is restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a
+        sandbox, gets no table from the name of a table of a connection that it does not own (see
+        @ref sqlutil_sandbox_table_names).  Other code that has no access of its own to the application's data (code
+        that is restricted or acts for restricted code, see @ref Qore::SandboxManager::isRestricted()
+        "SandboxManager::isRestricted()", and code of a tenant) resolves any name on the connection of a table that it
+        holds, whether it created the table or the host lent it to it, as it gets the connection itself (see
+        @ref sqlutil_sandbox_connection_owner), but never with the resolver that the application registered, which
+        such code does not get either (see @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()");
+        a trusted (governed) sandbox and other parse options, such as those of thread or process control, do not
+        limit which tables a name reaches.  For code restricted from database access:
         - this table's own name gives this table: a name that the database resolves to this table as the table's own
           driver resolves names, without a query of another table (see isOwnTableName())
-        - on a connection that its sandbox created (not one that the host created and lent it, such as a datasource
-          or a data provider of the host), for restricted code that is not restricted from database access (see
-          @ref SqlUtil::sqlutil_caller_owns_connection() "sqlutil_caller_owns_connection()"), and also on the
-          connection of a table that it owns (one that it created with a datasource that it holds, or that the host
-          gave it with @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()"; see
+        - on the connection of a table that it owns (one that it created; see
           @ref SqlUtil::sqlutil_caller_owns_object_connection() "sqlutil_caller_owns_object_connection()"), a name is
-          resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
-          that the application registered, which such code does not get either (see
-          @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
+          resolved with the \c "tablecode" option, if present, or with a new table object
         - any other name raises \c TABLE-ACCESS-DENIED; a table object can be given instead wherever a table name can
           be given (join tables, \c in_select sub-selects, set operations and the members of recursive queries),
           under the rules of getSubtableFromObject()
-
-        Restricted code and code of a tenant that does not own this table (see
-        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and did not create its
-        connection get no connection through this method either (since %SqlUtil 3.12.0): such code resolves no name
-        but this table's own, so the \c "tablecode" option, which is called with this table's connection, is never
-        called for it.  Other code that may not take the connection of an object that it does not own (code
-        restricted from external information or governed by a sandbox of tenant isolation, see
-        @ref sqlutil_sandbox_connection_host_secrets) and does not own this table is refused the \c "tablecode"
-        option, and a table that this method creates for it on this connection, or that a resolver of the application
-        creates for it, belongs to this table's owner (since %SqlUtil 3.12.0).
 
         @param table the table name to resolve
         @param opt optional call options; the \c "tablecode" option is used to resolve the name if present
 
         @return the table for the given name
 
-        @throw PERMISSION-DENIED the \c "tablecode" option was given by code that is restricted from external
-        information or governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets),
-        that does not own this table and that did not create its connection; code that only sandboxes at the
-        enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern is refused only if it is restricted
-        from external information (since %SqlUtil 3.12.0)
-        @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, code that is
-        restricted from database access or code of a tenant, the name is not this table's own name, and the table's
-        connection was not created by the caller's sandbox and the caller does not own this table
+        @throw TABLE-ACCESS-DENIED the caller is code that is restricted from database access, the name is not this
+        table's own name, and the caller does not own this table
 
         @note No table object is retained by this object; whoever resolves the name owns the object's lifecycle,
         so a table whose definition changes is discarded by the same code that cached it
@@ -9368,8 +9313,8 @@ string sql = table.getSelectSql(sh, \args);
             if (isOwnTableName(table)) {
                 return self;
             }
-            # code that may not access a database has no connection of its own; otherwise the code is restricted, and
-            # its sandbox tells the connections that it created from those that it was given
+            # code that may not access a database has no connection of its own: it resolves names only on the
+            # connection of a table that it owns; other such code (restricted code, a tenant) holds the connection
             if (!callerOwnsConnection()) {
                 throw "TABLE-ACCESS-DENIED", sprintf("%s: the calling code is restricted or may not access a "
                     "database, so it cannot resolve the table name %y on this connection; give a table object that "
@@ -9380,40 +9325,19 @@ string sql = table.getSelectSql(sh, \args);
             # resolver
             return opt.tablecode ? opt.tablecode(ds, table) : (new Table(ds, table)).getTable();
         }
-        # the "tablecode" callback is the caller's code, which gets this table's connection: it is called only for
-        # code that may take the connection, as getDatasource() gives it (qore#8977): code that lacks access of its
-        # own to the application's data (restricted code, code that may not access a database, a tenant) and does not
-        # own this table's connection does not reach it, as it is refused the name above, and other code that may not
-        # take the connection (code restricted from external information or governed by a sandbox of tenant
-        # isolation, qore#9322) is refused here (see callerMayUseConnection())
+        # the "tablecode" callback is the caller's code, which gets this table's connection, as getDatasource() gives
+        # it to the caller
         if (opt.tablecode) {
-            if (!callerMayUseConnection()) {
-                throw "PERMISSION-DENIED", sprintf("%s: the calling code is restricted, restricted from external "
-                    "information, a tenant or governed by a sandbox of tenant isolation and does not own this table, "
-                    "so the \"tablecode\" option, which would get its connection, cannot resolve the table name %y; "
-                    "give a table object instead (see AbstractTable::getSubtableFromObject())", getDesc(), table);
-            }
             return opt.tablecode(ds, table);
         }
         # without a resolver of the application, the table is created by this module on this table's connection for
-        # the calling code: it belongs to this table's owner (qore#8977), so code that was only lent this table does
-        # not get the connection from it
+        # the calling code: it belongs to this table's owner, so code restricted from database access gets the
+        # connection from it only as from this table
         if (!sqlutil_has_table_resolver()) {
             return (new Table(ds, table, {"datasource_of": self})).getTable();
         }
         # code that lacks access of its own to the application's data resolves names above
-        AbstractTable t = sqlutil_resolve_table(ds, table);
-        # a resolver of the application that creates the table while it serves the calling code (such as
-        # sqlutil_get_cached_table() for a caller that does not fill the cache) gives it to that code as its owner:
-        # a table of this connection that code which may not take the connection owns (code restricted from external
-        # information or governed by a sandbox of tenant isolation, qore#9322) belongs to this table's owner
-        if (t.usesDatasource(ds) && !callerMayUseConnection()) {
-            *int caller = SandboxManager::getCallerProgramId();
-            if (exists caller && t.getDatasourceOwner() == caller) {
-                passDatasourceOwner(t);
-            }
-        }
-        return t;
+        return sqlutil_resolve_table(ds, table);
     }
 
     #! Returns the given table object if the calling code may use it in a query of this table
@@ -9431,10 +9355,10 @@ string sql = table.getSelectSql(sh, \args);
           object that was created for such code is never one that such code was given, also when the host gives it
           to other such code later, so a host creates the table objects that it gives beforehand
         - for restricted code that is not restricted from database access, any table object of this table's
-          connection when its sandbox created the connection (see
-          @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), where the
-          code may run any SQL itself: an object that its sandbox created, or one of a class that restricted code did
-          not declare
+          connection, which it holds with this table, whether it created this table or the host lent it to it (see
+          @ref sqlutil_sandbox_connection_owner): an object that its sandbox created (see
+          @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), or one of a
+          class that restricted code did not declare
 
         Any other object raises \c TABLE-ACCESS-DENIED; other code may use any table object.  The connection of the
         object is compared with this table's by identity, so an object that answers with another connection is not
@@ -9459,8 +9383,8 @@ string sql = table.getSelectSql(sh, \args);
         if (table.usesDatasource(ds)) {
             bool db_denied = SandboxManager::isCallerRestricted(DOM_DATABASE);
             bool restricted_class = SandboxManager::isFromRestrictedProgram(table);
-            # an object of its own connection, where it may run any SQL itself: one that it created, or one of a class
-            # that restricted code did not declare
+            # an object of a connection that it holds, where it may run any SQL itself: one that it created, or one of a
+            # class that restricted code did not declare
             if (callerOwnsConnection() && (!restricted_class || SandboxManager::isObjectOwnedByCaller(table))) {
                 return table;
             }
@@ -12237,11 +12161,10 @@ if (june) {
         @since SqlUtil 3.0.0
     */
     string getAddPartitionSql(hash<auto> spec, *hash<auto> opt) {
-        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
-        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -12274,11 +12197,10 @@ if (june) {
         @since SqlUtil 3.0.0
     */
     hash<PartitionInfo> addPartition(hash<auto> spec, *hash<auto> opt) {
-        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
-        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -12329,11 +12251,10 @@ if (june) {
     /** @since SqlUtil 3.0.0
     */
     hash<PartitionInfo> addPartitionCommit(hash<auto> spec, *hash<auto> opt) {
-        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
-        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13355,11 +13276,10 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     /** @since SqlUtil 3.0.0
     */
     hash<PartitionEnsureResult> ensurePartition(hash<auto> spec, *hash<auto> opt) {
-        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
-        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13472,11 +13392,10 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     /** @since SqlUtil 3.0.0
     */
     hash<PartitionEnsureResult> ensurePartitionCommit(hash<auto> spec, *hash<auto> opt) {
-        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
-        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13633,10 +13552,10 @@ Columns cols = table.describe();
     Columns describe() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13700,7 +13619,6 @@ bool has_id = table.hasColumn("id");
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         if (!caller.library || caller.restricted) {
             *int owner = getCallerConnectionOwner();
-            SandboxManager::checkSecretAccess(owner, "connection");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
             }
@@ -13730,10 +13648,10 @@ bool has_id = table.hasColumn("id");
     AbstractPrimaryKey getPrimaryKey() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13751,7 +13669,6 @@ bool has_id = table.hasColumn("id");
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         if (!caller.library || caller.restricted) {
             *int owner = getCallerConnectionOwner();
-            SandboxManager::checkSecretAccess(owner, "connection");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
             }
@@ -13782,10 +13699,10 @@ my *AbstractUniqueConstraint uk = table.findUniqueConstraint("uk_table2");
     *AbstractUniqueConstraint findUniqueConstraint(string name) {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13847,10 +13764,10 @@ Indexes ix = table.getIndexes();
     Indexes getIndexes() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13868,7 +13785,6 @@ Indexes ix = table.getIndexes();
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         if (!caller.library || caller.restricted) {
             *int owner = getCallerConnectionOwner();
-            SandboxManager::checkSecretAccess(owner, "connection");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
             }
@@ -13894,22 +13810,20 @@ Indexes ix = table.getIndexes();
         @ref sqlutil_sandbox_table_names), it did not create this object with a datasource that it gave, a target
         table is not in the cache, and the code could not get it from its name (see getSubtableFromString()): such
         code gets no table object of another table of a connection that it does not own, also not in its cache
-        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
-        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), owns neither this
-        table nor its connection (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
-        "getCallerConnectionOwner()") and is not library code: the foreign constraints give their target tables, and so
-        the connection, as getDatasource() does (since %SqlUtil 3.11.0, qore#8977; code restricted from external
-        information and code of a sandbox of tenant isolation since %SqlUtil 3.12.0, qore#9322)
+        @throw PERMISSION-DENIED the calling code is restricted from database access, does not own this table (see
+        @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner() "getCallerConnectionOwner()") and is not library
+        code: the foreign constraints give their target tables, and so the connection, as getDatasource() does (since
+        %SqlUtil 3.11.0)
         @throw PERMISSION-DENIED the cache holds a target table on another datasource, which the calling code may not
         change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13931,10 +13845,10 @@ Indexes ix = table.getIndexes();
     Constraints getConstraints() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13965,10 +13879,10 @@ Triggers trig = table.getTriggers();
     Triggers getTriggers() {
         # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
         # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
-        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
-        # this method itself, as it reads the frame of the method that calls it
+        # connection, so code restricted from database access gets them only from a table that it created, as it gets
+        # the connection (getDatasource()); the check is in this method itself, as it reads the frame of the method that
+        # calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -13986,7 +13900,6 @@ Triggers trig = table.getTriggers();
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         if (!caller.library || caller.restricted) {
             *int owner = getCallerConnectionOwner();
-            SandboxManager::checkSecretAccess(owner, "connection");
             if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
                 sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
             }
@@ -14027,8 +13940,9 @@ string sql = table.getRenameSql("new_name");
         - rename()
         - inDb() for a method that tells if the table is already in the database or not
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
         */
     string getRenameSql(string new_name, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -15413,10 +15327,10 @@ list<auto> l = table.getAlignSql(table2);
         \c TRIGGER-WHEN-NORMALIZATION-ERROR naming SQLSTATE 25P02; it is never classified as an error in a trigger
         \c WHEN expression
 
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection or, when the alignment renames the table, change a table of the
-        \c db_table_cache option that the rename changes (see @ref sqlutil_sandbox_object_changes; since %SqlUtil
-        3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection or, when the alignment renames the table,
+        change a table of the \c db_table_cache option that the rename changes (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -15424,11 +15338,10 @@ list<auto> l = table.getAlignSql(table2);
             checkCallerMayChangeObject("getAlignSql", True);
         }
         # the method takes SQL text from the caller (a template table, whose description has SQL text that the alignment
-        # writes, and that some drivers run on the connection to compare it), which runs on the connection: only code
-        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
-        # method itself, as it reads the frame of the method that calls it
+        # writes, and that some drivers run on the connection to compare it), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -15444,8 +15357,9 @@ list<auto> l = table.getAlignSql(table2);
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
         @throw TRIGGER-ERROR as for getAlignSql(), raised when the returned code is run
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for getAlignSql(), raised when the returned code is run
-        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
-        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that is
+        restricted from database access and may not use the table's connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.11.0)
     */
     *code<list<auto>()> prepareSchemaTableAlignment(AbstractTable t, *hash<auto> opt) {
         # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
@@ -15453,11 +15367,10 @@ list<auto> l = table.getAlignSql(table2);
             checkCallerMayChangeObject("prepareSchemaTableAlignment", True);
         }
         # the method takes SQL text from the caller (a template table, whose description has SQL text that the alignment
-        # writes, and that some drivers run on the connection to compare it), which runs on the connection: only code
-        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
-        # method itself, as it reads the frame of the method that calls it
+        # writes, and that some drivers run on the connection to compare it), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -16325,11 +16238,10 @@ string sql = table.getAlignSqlString(table2);
     */
     string getAlignSqlString(AbstractTable t, *hash<auto> opt) {
         # the method takes SQL text from the caller (a template table, whose description has SQL text that the alignment
-        # writes, and that some drivers run on the connection to compare it), which runs on the connection: only code
-        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
-        # method itself, as it reads the frame of the method that calls it
+        # writes, and that some drivers run on the connection to compare it), which runs on the connection: code
+        # restricted from database access calls it only on an object that it created, as for tryExecRaw(); the check is
+        # in this method itself, as it reads the frame of the method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
@@ -17216,11 +17128,10 @@ on_exit printf("SQL> %s\n", sql);
     */
     addCustomCopOperator(string name, hash<auto> operator) {
         # the method takes SQL text from the caller (a column operator whose code gives SQL that is written into the
-        # queries of this table), which runs on the connection: only code that may take the connection (getDatasource())
-        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # queries of this table), which runs on the connection: code restricted from database access calls it only on an
+        # object that it created, as for tryExecRaw(); the check is in this method itself, as it reads the frame of the
         # method that calls it
         *int owner = getCallerConnectionOwner();
-        SandboxManager::checkSecretAccess(owner, "connection");
         if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());

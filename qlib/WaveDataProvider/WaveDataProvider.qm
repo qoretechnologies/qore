@@ -38,7 +38,7 @@
 module WaveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Wave accounting and invoicing services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1092,6 +1092,10 @@ printf("Created invoice: %s\n", invoice.id);
     @endcode
 
     @section wavedataproviderrelnotes Release Notes
+
+    @subsection wavedataproviderv1_1 WaveDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection wavedataproviderv1_0 WaveDataProvider v1.0
     - initial release

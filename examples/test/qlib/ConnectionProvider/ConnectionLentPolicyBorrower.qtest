@@ -16,12 +16,14 @@
 
 %exec-class ConnectionLentPolicyBorrowerTest
 
-#! A connection that the host lent to code that a sandbox policy restricts, but that has the NETWORK domain, creates a
-#! client or manager of the host's for it, as for code restricted from the NETWORK domain (qore#7862)
-/** The borrower must never become the owner of what the connection of the host creates for it: it cannot take the proxy
-    credentials or the cookie jar of the manager, and the manager connects only to the target of the connection's
-    creator; its requests with the connection still send and store the cookies.  Code that a sandbox restricts and that
-    created the connection itself uses it as its own.
+#! A connection that the host lent to code that a sandbox policy restricts, but that has the NETWORK domain, gives it
+#! everything that it holds; code restricted from the NETWORK domain stays bound to the creator's target (qore#7862)
+/** Lending a connection authorizes the borrower to everything that it holds: the client or manager that the connection
+    creates for a sandboxed borrower gives it the proxy credentials and the cookie jar, its requests send and store
+    the cookies, and it connects to the targets that the borrower's sandbox allows, also after the borrower changed
+    the connection's URL.  A borrower that is restricted from the NETWORK functional domain is still refused a target
+    other than the one of the connection's creator.  Code that a sandbox restricts and that created the connection
+    itself uses it as its own.
 */
 
 const ProxyUrl = "http://puser:psecret@127.0.0.1:1";
@@ -37,13 +39,15 @@ HttpClientConnectionManager sub managerOf(object o) {
         ? cast<HttpClientConnectionManager>(o)
         : cast<RestClientIo::RestClientIo>(o).getConnectionManager();
 }
-#! gets the async object of a connection and asks for the secrets of its manager; returns what happened
+#! gets the async object of a connection and asks for the secrets of its manager; returns what it got, or the error
 string sub secrets(AbstractConnection conn) {
     try {
         HttpClientConnectionManager mgr = managerOf(conn.getAsync(False));
-        mgr.getProxyAuthenticator();
-        mgr.getCookieJar();
-        return \"done\";
+        # the module of the proxy authenticator's class is not loaded here: the value is held as \"auto\"
+        auto auth = mgr.getProxyAuthenticator();
+        auto jar = mgr.getCookieJar();
+        return sprintf(\"proxy credentials: %y, cookie jar: %y\",
+            auth ? auth.hasCredentials(\"puser\", \"psecret\") : False, jar instanceof CookieJar);
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
     }
@@ -104,11 +108,12 @@ class CookieHandler inherits AbstractHttpRequestHandler {
 }
 
 class ConnectionLentPolicyBorrowerTest inherits QUnit::Test {
-    constructor() : QUnit::Test("lent connection: a policy-restricted borrower never owns the connection's client",
+    constructor() : QUnit::Test("lent connection: a policy-restricted borrower gets what the connection holds",
             "1.0", \ARGV) {
-        addTestCase("the secrets of the manager of a lent connection are refused", \secretsTest());
+        addTestCase("the secrets of the manager of a lent connection are given to the borrower", \secretsTest());
         addTestCase("the requests of the borrower send and store the cookies", \requestTest());
-        addTestCase("the manager connects only to the creator's target", \targetTest());
+        addTestCase("a sandboxed borrower retargets the connection; a borrower without NETWORK cannot",
+            \targetTest());
         addTestCase("a connection that the borrower created is its own", \ownTest());
         set_return_value(main());
     }
@@ -137,6 +142,14 @@ class ConnectionLentPolicyBorrowerTest inherits QUnit::Test {
         return p;
     }
 
+    #! a borrower that the parse options restrict from the NETWORK domain
+    private Program getNoNetworkBorrower() {
+        Program p(PO_NO_NETWORK | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(BorrowerCode, "borrower-nn");
+        return p;
+    }
+
     #! the connections of the host: with the credentials of a proxy
     private list<AbstractConnection> getConnections(string url) {
         return (
@@ -150,7 +163,7 @@ class ConnectionLentPolicyBorrowerTest inherits QUnit::Test {
         on_exit srv.server.stop();
         Program p = getBorrower();
         foreach AbstractConnection conn in (getConnections(srv.url)) {
-            assertEq("PERMISSION-DENIED", p.callFunction("secrets", conn), conn.name);
+            assertEq("proxy credentials: True, cookie jar: True", p.callFunction("secrets", conn), conn.name);
         }
     }
 
@@ -170,10 +183,17 @@ class ConnectionLentPolicyBorrowerTest inherits QUnit::Test {
         hash<auto> other = startServer();
         on_exit srv.server.stop();
         on_exit other.server.stop();
+        # a sandboxed borrower that has the NETWORK domain reaches the target that it set, which its sandbox allows
         Program p = getBorrower();
         foreach AbstractConnection conn in ((new ConnectionProvider::HttpConnection("http-conn", "", srv.url),
                 new RestClient::RestConnection("rest-conn", "", srv.url, {}, {"data": "text"}))) {
-            assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn, other.url), conn.name);
+            assertEq("done", p.callFunction("retarget", conn, other.url), conn.name);
+        }
+        # a borrower restricted from the NETWORK domain is bound to the target of the connection's creator
+        Program nn = getNoNetworkBorrower();
+        foreach AbstractConnection conn in ((new ConnectionProvider::HttpConnection("http-conn-nn", "", srv.url),
+                new RestClient::RestConnection("rest-conn-nn", "", srv.url, {}, {"data": "text"}))) {
+            assertEq("PERMISSION-DENIED", nn.callFunction("retarget", conn, other.url), conn.name + ": no NETWORK");
         }
     }
 

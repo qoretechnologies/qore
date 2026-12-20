@@ -2923,20 +2923,20 @@ auto channel_select(list<auto> cases, timeout timeout = 0) [flags=NAMED_ARGS,CUR
                 any_alive = true;
                 QoreValue ref_val = ci.send_value.refSelf();
                 if (ci.channel->trySend(ref_val)) {
-                    QoreHashNode* result = new QoreHashNode(autoTypeInfo);
+                    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xs);
                     result->setKeyValue("index", idx, xs);
                     result->setKeyValue("value", QoreValue(), xs);
-                    return result;
+                    return result.release();
                 }
                 ref_val.discard(xs);
             } else {
                 bool has_value = false;
                 QoreValue rv = ci.channel->tryRecv(has_value);
                 if (has_value) {
-                    QoreHashNode* result = new QoreHashNode(autoTypeInfo);
+                    ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xs);
                     result->setKeyValue("index", idx, xs);
                     result->setKeyValue("value", rv, xs);
-                    return result;
+                    return result.release();
                 }
                 // A recv on a non-closed channel might still succeed later
                 if (!ci.channel->isClosed()) {

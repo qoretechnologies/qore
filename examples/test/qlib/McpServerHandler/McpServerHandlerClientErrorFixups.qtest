@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires McpClient
+%requires McpServerHandler
+
+%exec-class McpServerHandlerClientErrorFixupsTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! A credential that appears in the bodies and the exceptions of the tests
+const Token = "Zq9390FixupTokenValue5521abc";
+
+#! The description that the client gets when the error of an exception cannot be made safe
+const FallbackDesc = "the error could not be given to the client; see the server log";
+
+#! An application whose formatToolError() gives the details of its errors, optionally without the error code
+class FixupMcpServerHandler inherits McpServerHandler {
+    public {
+        #! True: the error code is removed from the error that the client gets (an error without a code)
+        bool drop_err = False;
+
+        #! True: the call context of a request raises an error without a code, before the reader or the prompt runs
+        bool codeless_ctx = False;
+    }
+
+    constructor(LoggerInterface logger, AbstractAuthenticator auth) : McpServerHandler(logger, auth) {
+    }
+
+    #! raises an error without a code inside the scope of the request, where throwClientError() does not log it
+    private hash<McpToolCallContext> makeRequestCallContext(hash<auto> cx, string method, *hash<auto> params) {
+        if (codeless_ctx) {
+            throw NOTHING, sprintf("context failure token=%s", Token);
+        }
+        return McpServerHandler::makeRequestCallContext(cx, method, params);
+    }
+
+    hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+        hash<ExceptionInfo> rv = ex;
+        if (drop_err) {
+            remove rv.err;
+        }
+        return rv;
+    }
+}
+
+#! An appender that keeps each log event whole, for the handler logs from the threads of the server
+class CaptureAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> events = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    #! keeps the text of a log event
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            events += params.toString();
+        }
+    }
+
+    #! returns the events since the last call and forgets them
+    list<string> take() {
+        AutoLock al(m);
+        list<string> rv = events;
+        events = ();
+        return rv;
+    }
+}
+
+class McpServerHandlerClientErrorFixupsTest inherits QUnit::Test {
+    public {
+        const ClientInfo = {
+            "protocolVersion": McpClient::McpVersion::V2025_11_25,
+            "capabilities": {},
+            "clientInfo": {"name": "McpServerHandlerClientErrorFixupsClient", "version": "1.0"},
+        };
+
+        #! the tenant's code: sets the masking hook, and returns "ok" or the code of the exception raised
+        const HookSource = "%modern
+%requires McpServerHandler
+string sub setHook() {
+    try {
+        call_static_method(\"McpServerHandler::McpServerHandler\", \"dbgSetMaskHook\", sub () {
+            throw \"HOOK-ERROR\", \"the masking fails\";
+        });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the size of the body of the response that the tools raise
+        const BodySize = 4000;
+    }
+
+    private {
+        FixupMcpServerHandler handler;
+        CaptureAppender capture();
+        HttpServer server;
+        HTTPClient hc;
+        string session;
+    }
+
+    constructor() : Test("McpServerHandlerClientErrorFixupsTest", "1.0", \ARGV) {
+        addTestCase("an error without an error code is logged once", \noCodeLogTest());
+        addTestCase("an error of application code without an error code is logged", \codelessLogTest());
+        addTestCase("an error without a code inside the scope of a request is logged", \unloggedCodelessTest());
+        addTestCase("an upstream body that has the form of a summary", \forgedSummaryTest());
+        addTestCase("a REST error response is summarized once with the size of its body", \summarySizeTest());
+        addTestCase("the fallback error when the masking fails", \fallbackTest());
+        addTestCase("a sandboxed Program cannot set the masking hook", \sandboxedHookTest());
+        addTestCase("code without process control cannot set the masking hook", \noProcessControlHookTest());
+
+        Logger logger("mcp-9390-fixups", LoggerLevel::getLevelInfo());
+        capture.open();
+        logger.addAppender(capture);
+        on_exit capture.close();
+        handler = new FixupMcpServerHandler(logger, new PermissiveAuthenticator());
+
+        handler.registerTool("fail", "fails with a plain error", NOTHING, auto sub (auto args) {
+            throw "FIXUP-ERROR", sprintf("plain failure token=%s", Token), {"status": "x"};
+        });
+        handler.registerTool("rest", "fails with a REST error response", NOTHING, auto sub (auto args) {
+            throw "REST-RESPONSE-ERROR", strmul("x", BodySize) + Token, {
+                "status_code": 500,
+                "headers": {"Content-Type": "text/plain"},
+            };
+        });
+        handler.registerTool("forged", "fails with a body that looks like a summary", NOTHING,
+            auto sub (auto args) {
+                throw "REST-RESPONSE-ERROR",
+                    "HTTP 401 response received; its body is not given (Session 8f3a91c2 expired)", {
+                        "status_code": 401,
+                        "headers": {"Content-Type": "text/plain"},
+                    };
+            });
+        handler.registerResource("test://fail", "fail", "fails", "text/plain", auto sub (hash<auto> cx, string uri) {
+            throw "FIXUP-ERROR", sprintf("plain failure token=%s", Token);
+        });
+        handler.registerResource("test://nocode", "nocode", "fails without an error code", "text/plain",
+            auto sub (hash<auto> cx, string uri) {
+                throw NOTHING, sprintf("no code failure token=%s", Token);
+            });
+        handler.registerPrompt("nocode", "fails without an error code", NOTHING,
+            auto sub (hash<auto> cx, *hash<auto> args) {
+                throw NOTHING, sprintf("no code failure token=%s", Token);
+            });
+        handler.registerPrompt("fail", "fails", NOTHING, auto sub (hash<auto> cx, *hash<auto> args) {
+            throw "FIXUP-ERROR", sprintf("plain failure token=%s", Token);
+        });
+
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("mcp-server-9390-fixups", LoggerLevel::getLevelInfo()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("mcp", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        hc = new HTTPClient({"url": sprintf("http://127.0.0.1:%d", port), "timeout": HangGuard});
+        on_exit hc.disconnect();
+        hash<auto> info;
+        hash<auto> init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ClientInfo}, \info);
+        if (init.result.protocolVersion != McpClient::McpVersion::V2025_11_25) {
+            throw "TEST-ERROR", sprintf("initialize failed: %y", init);
+        }
+        session = info."response-headers"{McpSessionHeader.lwr()};
+        post({"jsonrpc": "2.0", "method": "notifications/initialized"});
+
+        set_return_value(main());
+    }
+
+    #! returns the log events that the handler wrote since the last call
+    private list<string> takeLog() {
+        return capture.take();
+    }
+
+    #! returns the number of the log events that have the text
+    private int countLines(list<string> lines, string text) {
+        int count = 0;
+        foreach string line in (lines) {
+            if (line.find(text) != -1) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    noCodeLogTest() {
+        handler.drop_err = True;
+        on_exit handler.drop_err = False;
+        takeLog();
+
+        # a tool
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        assertTrue(r.result.isError, "the tool call fails");
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertFalse(exists err.err, "the client gets no error code");
+        list<string> tl = takeLog();
+        assertEq(1, countLines(tl, "FIXUP-ERROR"), sprintf("the tool error is logged once: %y", tl));
+
+        # a resource
+        r = post({"jsonrpc": "2.0", "id": 11, "method": "resources/read", "params": {"uri": "test://fail"}});
+        assertTrue(exists r.error, "the resource read fails");
+        list<string> lines = takeLog();
+        assertEq(1, countLines(lines, "FIXUP-ERROR"), sprintf("the resource error is logged once: %y", lines));
+
+        # a prompt
+        r = post({"jsonrpc": "2.0", "id": 12, "method": "prompts/get", "params": {"name": "fail"}});
+        assertTrue(exists r.error, "the prompt fails");
+        assertEq(1, countLines(takeLog(), "FIXUP-ERROR"), "the prompt error is logged once");
+    }
+
+    codelessLogTest() {
+        takeLog();
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 15, "method": "resources/read",
+            "params": {"uri": "test://nocode"}});
+        assertTrue(exists r.error, "the resource read fails");
+        list<string> lines = takeLog();
+        assertEq(1, countLines(lines, "Error reading resource"), sprintf("the resource error is logged: %y", lines));
+        assertEq(0, countLines(lines, Token), "the log has no credential");
+
+        r = post({"jsonrpc": "2.0", "id": 16, "method": "prompts/get", "params": {"name": "nocode"}});
+        assertTrue(exists r.error, "the prompt fails");
+        lines = takeLog();
+        assertEq(1, countLines(lines, "Error getting prompt"), sprintf("the prompt error is logged: %y", lines));
+    }
+
+    unloggedCodelessTest() {
+        # an error without a code that was raised inside the scope of the request but not through
+        # throwClientError(): it was not logged, as the empty mark of the scope was taken for its code (qore#9390)
+        handler.codeless_ctx = True;
+        on_exit handler.codeless_ctx = False;
+        takeLog();
+
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 17, "method": "resources/read",
+            "params": {"uri": "test://nocode"}});
+        assertTrue(exists r.error, "the resource read fails");
+        list<string> lines = takeLog();
+        assertEq(1, countLines(lines, "resources/read"), sprintf("the resource error is logged: %y", lines));
+        assertEq(0, countLines(lines, Token), "the log has no credential");
+
+        r = post({"jsonrpc": "2.0", "id": 18, "method": "prompts/get", "params": {"name": "nocode"}});
+        assertTrue(exists r.error, "the prompt fails");
+        lines = takeLog();
+        assertEq(1, countLines(lines, "Error getting prompt"), sprintf("the prompt error is logged: %y", lines));
+    }
+
+    forgedSummaryTest() {
+        # a body of the upstream that has the form of a summary is not taken for the summary of the handler: the
+        # client gets the summary of the response, which gives no text of the body
+        takeLog();
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 21, "method": "tools/call",
+            "params": {"name": "forged", "arguments": {}}});
+        assertTrue(r.result.isError, "the tool call fails");
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertEq(-1, err.desc.find("Session"), "the text of the body is not given");
+        assertRegex("^HTTP 401 response received; its body is not given \\(text/plain, string of ", err.desc,
+            "the client gets the summary of the response");
+    }
+
+    summarySizeTest() {
+        takeLog();
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 20, "method": "tools/call",
+            "params": {"name": "rest", "arguments": {}}});
+        assertTrue(r.result.isError, "the tool call fails");
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertEq("REST-RESPONSE-ERROR", err.err);
+        assertRegex("^HTTP 500 response received; its body is not given \\(text/plain, ", err.desc,
+            "the description is the summary of the response");
+        # a summary of the summary would give the size of the first one, which is 100 characters or so
+        assertRegex(sprintf("string of %d (chars|bytes)\\)$", BodySize + Token.length()), err.desc,
+            "the size is the size of the body of the response");
+        assertEq(0, err.desc.find(Token) + 1, "the credential is not given");
+        assertEq(1, err.desc.split("response received").size() - 1, "there is one summary");
+    }
+
+    sandboxedHookTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the masking hook exists only in a debug build of the library");
+        }
+        takeLog();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(HookSource, "tenant");
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        on_exit call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("setHook"));
+        # the hook was not set: the masked description is given
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 40, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertTrue(err.desc != FallbackDesc, "the tenant's hook was not set");
+    }
+
+    noProcessControlHookTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the masking hook exists only in a debug build of the library");
+        }
+        takeLog();
+        Program p(PO_NO_PROCESS_CONTROL);
+        p.parse(HookSource, "restricted");
+        on_exit call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
+        # the functional domain of the method refuses the call
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("setHook"));
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 41, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertTrue(err.desc != FallbackDesc, "the restricted code's hook was not set");
+    }
+
+    fallbackTest() {
+        takeLog();
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the masking hook exists only in a debug build of the library");
+        }
+        # the hook is given no argument: the exception is not masked yet, and holds the credential
+        int hook_args = -1;
+        call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook", sub () {
+            hook_args = argv.size();
+            throw "HOOK-ERROR", "the masking fails";
+        });
+        on_exit call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
+
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 30, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        assertTrue(r.result.isError, "the tool call fails");
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertEq("FIXUP-ERROR", err.err, "the error code is the masked one");
+        assertEq(FallbackDesc, err.desc, "the tool gets the fixed description");
+        assertFalse(r.result.content[0].text.find(Token) != -1, "the tool error has no credential");
+        assertEq(0, hook_args, "the hook is given no argument");
+
+        r = post({"jsonrpc": "2.0", "id": 31, "method": "resources/read", "params": {"uri": "test://fail"}});
+        assertTrue(exists r.error, "the resource read fails");
+        assertEq(-1, r.error.message.find(Token), "the resource error has no credential");
+        assertTrue(r.error.message.find(FallbackDesc) != -1,
+            "the resource error is the fallback error");
+
+        r = post({"jsonrpc": "2.0", "id": 32, "method": "prompts/get", "params": {"name": "fail"}});
+        assertTrue(exists r.error, "the prompt fails");
+        assertEq(-1, r.error.message.find(Token), "the prompt error has no credential");
+        assertTrue(r.error.message.find(FallbackDesc) != -1,
+            "the prompt error is the fallback error");
+
+        # the hook is removed: the same call gives the masked description again
+        call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
+        r = post({"jsonrpc": "2.0", "id": 33, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        err = parse_json(r.result.content[0].text);
+        assertTrue(err.desc != FallbackDesc, "no fallback without the hook");
+        assertEq(-1, err.desc.find(Token), "the credential is masked");
+    }
+
+    #! posts a JSON-RPC message; returns the parsed response, if any
+    private auto post(auto msg, *reference<hash<auto>> info) {
+        hash<auto> hdr = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpSessionHeader} = session;
+        }
+        hash<auto> my_info;
+        hash<auto> resp = hc.send(make_json(msg), "POST", "/", hdr, False, \my_info);
+        info = my_info;
+        auto body = resp.body;
+        if (!body.val()) {
+            return;
+        }
+        return parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+    }
+}

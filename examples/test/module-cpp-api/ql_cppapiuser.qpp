@@ -390,12 +390,19 @@ struct ExtDataFailState {
     int64 released_uninit = 0;
     // the number of init() calls
     int64 inits = 0;
+    // the number of copies released while the Program that they were copied for was still registered
+    int64 released_registered = 0;
+    // the number of calls of the Program cleanup callbacks for a Program that held a copy (qore#8772)
+    int64 cleanup_calls = 0;
+    // the number of calls of the Program cleanup callbacks for any Program (qore#8772); counted in the state of
+    // cpp_api_ext_data_ex_set() alone
+    int64 any_cleanup_calls = 0;
 
     void set(const QoreHashNode* opts) {
         std::lock_guard<std::mutex> lg(m);
         copy_fail_from = -1;
         copy_fail_once = copy_with_exception = copy_null = init_fail = deref_fail = false;
-        copy_calls = made = released = released_uninit = inits = 0;
+        copy_calls = made = released = released_uninit = inits = released_registered = cleanup_calls = any_cleanup_calls = 0;
         if (!opts) {
             return;
         }
@@ -420,6 +427,9 @@ struct ExtDataFailState {
         h->setKeyValue("released_uninit", released_uninit, nullptr);
         h->setKeyValue("inits", inits, nullptr);
         h->setKeyValue("live", made - released, nullptr);
+        h->setKeyValue("released_registered", released_registered, nullptr);
+        h->setKeyValue("cleanup_calls", cleanup_calls, nullptr);
+        h->setKeyValue("any_cleanup_calls", any_cleanup_calls, nullptr);
         return h;
     }
 
@@ -443,13 +453,29 @@ struct ExtDataFailState {
         return init_fail;
     }
 
-    bool releaseCall(bool init_done) {
+    // pgm, pgm_id: the Program that the copy was made for
+    bool releaseCall(bool init_done, QoreProgram* pgm, qore_program_id_t pgm_id) {
+        // the Program is complete when a copy is released, also when its construction fails (qore#8772)
+        bool registered = QoreProgram::resolveProgramId(pgm_id) == pgm;
         std::lock_guard<std::mutex> lg(m);
         ++released;
         if (!init_done) {
             ++released_uninit;
         }
+        if (registered) {
+            ++released_registered;
+        }
         return deref_fail;
+    }
+
+    void cleanupCall() {
+        std::lock_guard<std::mutex> lg(m);
+        ++cleanup_calls;
+    }
+
+    void anyCleanupCall() {
+        std::lock_guard<std::mutex> lg(m);
+        ++any_cleanup_calls;
     }
 };
 ExtDataFailState ext_data_ex_state;
@@ -474,7 +500,7 @@ public:
             return nullptr;
         }
         ext_data_ex_state.madeCopy();
-        return new FailingExtDataEx(false);
+        return new FailingExtDataEx(pgm);
     }
 
     void init(ExceptionSink* xsink) override {
@@ -484,8 +510,13 @@ public:
         }
     }
 
+    //! true if this is a copy made for a child Program
+    bool isCopy() const {
+        return !original;
+    }
+
     void doDeref(ExceptionSink* xsink) override {
-        if (!original && ext_data_ex_state.releaseCall(init_done)) {
+        if (!original && ext_data_ex_state.releaseCall(init_done, pgm, pgm_id)) {
             xsink->raiseException("EXT-DATA-DEREF-ERROR", "the release of the external data failed");
         }
         delete this;
@@ -494,8 +525,12 @@ public:
 private:
     bool original;
     bool init_done = false;
+    // the Program that the copy was made for
+    QoreProgram* pgm = nullptr;
+    qore_program_id_t pgm_id = 0;
 
-    FailingExtDataEx(bool original) : original(original) {
+    // a copy for the given Program
+    FailingExtDataEx(QoreProgram* pgm) : original(false), pgm(pgm), pgm_id(pgm->getProgramId()) {
     }
 };
 
@@ -518,7 +553,7 @@ public:
             return nullptr;
         }
         ext_data_legacy_state.madeCopy();
-        return new FailingExtDataLegacy(false);
+        return new FailingExtDataLegacy(pgm);
     }
 
     void init() override {
@@ -531,8 +566,13 @@ public:
         }
     }
 
+    //! true if this is a copy made for a child Program
+    bool isCopy() const {
+        return !original;
+    }
+
     void doDeref() override {
-        bool fail = !original && ext_data_legacy_state.releaseCall(init_done);
+        bool fail = !original && ext_data_legacy_state.releaseCall(init_done, pgm, pgm_id);
         delete this;
         if (fail) {
             ExceptionSink xsink;
@@ -544,10 +584,30 @@ public:
 private:
     bool original;
     bool init_done = false;
+    // the Program that the copy was made for
+    QoreProgram* pgm = nullptr;
+    qore_program_id_t pgm_id = 0;
 
-    FailingExtDataLegacy(bool original) : original(original) {
+    // a copy for the given Program
+    FailingExtDataLegacy(QoreProgram* pgm) : original(false), pgm(pgm), pgm_id(pgm->getProgramId()) {
     }
 };
+
+// counts the calls of the Program cleanup callbacks, and those for the Programs that hold a copy of the failing data
+// (qore#8772)
+void ext_data_fail_cleanup_callback(QoreProgram* pgm) {
+    ext_data_ex_state.anyCleanupCall();
+    if (FailingExtDataEx* d = dynamic_cast<FailingExtDataEx*>(pgm->getExternalData(ExtDataExOwner))) {
+        if (d->isCopy()) {
+            ext_data_ex_state.cleanupCall();
+        }
+    }
+    if (FailingExtDataLegacy* d = dynamic_cast<FailingExtDataLegacy*>(pgm->getExternalData(ExtDataLegacyOwner))) {
+        if (d->isCopy()) {
+            ext_data_legacy_state.cleanupCall();
+        }
+    }
+}
 
 // sets the external data of an owner in the current Program
 int ext_data_fail_set(const char* owner, AbstractQoreProgramExternalData* data, ExtDataFailState& state,
@@ -565,9 +625,15 @@ int ext_data_fail_set(const char* owner, AbstractQoreProgramExternalData* data, 
         return -1;
     }
     state.set(opts);
+    // registered once; the module is never unloaded while the test runs
+    qore_register_program_cleanup_callback(ext_data_fail_cleanup_callback);
     pgm->setExternalData(owner, data);
     return 0;
 }
+}
+
+void cppapiuser_ext_data_module_delete() {
+    qore_deregister_program_cleanup_callback(ext_data_fail_cleanup_callback);
 }
 
 /** @defgroup cppapiuser_functions cppapiuser Test Module Functions
@@ -2464,7 +2530,10 @@ bool cpp_api_ext_data_ex_remove() [dom=PROCESS] {
 
 //! returns the counters of the copies of the data set by cpp_api_ext_data_ex_set()
 /** @return a hash with the keys \c copy_calls, \c made, \c released, \c released_uninit (copies released whose
-    init() had not been called), \c inits and \c live (copies made and not released)
+    init() had not been called), \c inits, \c live (copies made and not released), \c released_registered (copies
+    released while the Program that they were copied for was registered), \c cleanup_calls (calls of the Program
+    cleanup callbacks for a Program that held a copy) and \c any_cleanup_calls (calls of the Program cleanup callbacks
+    for any Program)
 */
 hash<auto> cpp_api_ext_data_ex_counters() [flags=RET_VALUE_ONLY] {
     return ext_data_ex_state.counters();

@@ -773,13 +773,13 @@ hash<IsoWeekInfo> <date>::isoWeekHash() [const;flags=CONSTANT] {
     int week, day;
     dt->getISOWeek(year, week, day);
 
-    QoreHashNode* h = new QoreHashNode(hashdeclIsoWeekInfo, xsink);
-    qore_hash_private* ph = qore_hash_private::get(*h);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashdeclIsoWeekInfo, xsink), xsink);
+    qore_hash_private* ph = qore_hash_private::get(**h);
     ph->setKeyValueIntern("year", year);
     ph->setKeyValueIntern("week", week);
     ph->setKeyValueIntern("day", day);
 
-    return h;
+    return h.release();
 }
 
 //! Returns a string representing the ISO-8601 calendar week information for the @ref absolute_dates "absolute date" (ex: 2006-01-01 = "2005-W52-7")
