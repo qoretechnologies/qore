@@ -5358,8 +5358,6 @@ enum class QoreValueLimit {
     Depth,
     //! too many values
     Values,
-    //! one of them (the walk does not tell which)
-    Either,
 };
 
 //! the remedy of a value that the whole process shares (a registration, a publication, a new value of a registered
@@ -5393,10 +5391,6 @@ std::string qore_value_limit_desc(QoreValueLimit limit, size_t max_depth, size_t
             break;
         case QoreValueLimit::Values:
             rv += plural ? " hold too many values" : " holds too many values";
-            break;
-        case QoreValueLimit::Either:
-            rv += plural ? " are nested too deeply or hold too many values"
-                : " is nested too deeply or holds too many values";
             break;
     }
     rv += " to be ";
@@ -5527,6 +5521,11 @@ public:
     //! true if the check failed because a lock was held (see setPublication())
     bool busy() const {
         return busy_found;
+    }
+
+    //! true if the check failed because the value exceeded a depth or value-count limit (qore#8245)
+    bool failedByLimit() const {
+        return failed_by_limit;
     }
 
     //! the description of a value that exceeds a limit names the limits without the remedy, for a message that
@@ -5719,6 +5718,8 @@ private:
     bool pub_host = false;
     //! see busy()
     bool busy_found = false;
+    //! see failedByLimit()
+    bool failed_by_limit = false;
 
     //! a lock that another thread holds: the check fails as busy (a publication, qore#6945)
     bool failBusy(const char* what) {
@@ -5753,6 +5754,7 @@ private:
     //! a value that exceeds a limit of the check: refused, with the limits and the remedy (unless
     //! setNoLimitRemedy() was called); may throw std::bad_alloc
     bool failLimit(QoreValueLimit limit) {
+        failed_by_limit = true;
         if (desc) {
             *desc = qore_value_limit_desc(limit, MaxDepth, MaxValues, "checked", limit_remedy);
         }
@@ -7481,10 +7483,15 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
     return check.check(v, 0);
 }
 
-bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy) {
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy,
+        bool* limit_exceeded) {
     QoreDetachedValueCheck check(&desc, deep);
     check.setLimitRemedy(limit_remedy);
-    return check.check(v, 0);
+    bool rv = check.check(v, 0);
+    if (limit_exceeded) {
+        *limit_exceeded = check.failedByLimit();
+    }
+    return rv;
 }
 
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
@@ -7812,7 +7819,7 @@ private:
     //! see exceeded()
     bool exceeded_limit = false;
     //! see limit()
-    QoreValueLimit exceeded_kind = QoreValueLimit::Either;
+    QoreValueLimit exceeded_kind = QoreValueLimit::Depth;
 
     //! the value exceeds a limit of the comparison: it is taken as one that drops what it held (fails closed)
     void exceed(QoreValueLimit kind) {
@@ -7953,10 +7960,14 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
                 // remedied by changing fewer members at a time
                 bool together = false;
                 if (old_limit == QoreValueLimit::Values && old_count_before) {
-                    // the member's current value alone, with no limit of the caller's sandbox checked again
+                    // check whether the member's current value alone exceeds MaxValues, with the same cancellation
+                    // and sandbox-limit checks as the other walks
                     std::unordered_set<const void*> alone;
-                    QoreRegisteredHeldCollector c(alone, nullptr);
+                    QoreRegisteredHeldCollector c(alone, xsink);
                     c.collect(old_values[i], 0);
+                    if (c.stoppedByLimit()) {
+                        return -2;
+                    }
                     together = !c.exceeded();
                 }
                 if (together) {

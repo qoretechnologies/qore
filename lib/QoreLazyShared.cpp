@@ -244,22 +244,31 @@ private:
     the members of objects and the values of closures) that sandboxed code created or that records the restrictions of
     the code that created it, or of a class of a sandboxed Program, is refused, so that no value that a tenant made
     becomes the value of every caller; a value nested too deeply or holding too many values to be checked is refused
-    too (fails closed).  The description of the refused value names the cause: the origin that it records, or the
-    limit that it exceeds with the limits and a remedy for a lazy value (qore#8245)
+    too (fails closed).  A provenance refusal keeps the origin clause; a limit refusal names the limit that the value
+    exceeds, the limits of the check and a remedy for a lazy value (qore#8245)
 */
 int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, ExceptionSink* xsink) {
     // the rule of the process-wide registrations of trusted (governed) code (qore#7745): no sandbox provenance, no
     // restrictions of the creating code, no code of a sandboxed Program; fails closed
     try {
         std::string desc;
+        bool limit_exceeded = false;
         if (qore_sandbox_value_is_detached(v, desc, deep, "split the value into smaller values that are built "
-                "separately, for example the entries of a LazySharedMap")) {
+                "separately, for example the entries of a LazySharedMap", &limit_exceeded)) {
             return 0;
         }
-        // the description names the cause: the origin that the value records, or why it could not be checked (a
-        // value that exceeds a limit of the check can be one that no sandboxed or restricted code touched)
-        xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
-            desc.c_str());
+        if (limit_exceeded) {
+            // a value that exceeds a limit of the check can be one that no sandboxed or restricted code touched,
+            // and desc already names the limit and the remedy
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s; it is not published", what,
+                desc.c_str());
+        } else {
+            // desc names only the offending value (e.g. "an object of class 'X'" or "a closure"), so keep the origin
+            // clause explaining why it is refused
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
+                "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
+                desc.c_str());
+        }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
     }

@@ -80,6 +80,16 @@ code sub host_created_builder() {
     return host_builder(sub () {});
 }
 
+#! a class of the tenant
+class TenantObj {}
+
+#! a builder of the tenant that returns an object of a tenant class
+code sub own_object_builder() {
+    return sub () {
+        return new TenantObj();
+    };
+}
+
 #! a builder of the tenant that puts only data into the host's object
 code sub own_data_builder() {
     return sub () {
@@ -93,6 +103,7 @@ code sub own_data_builder() {
 
     constructor() : QUnit::Test("SandboxLazyBuilderProvenanceTest", "1.0") {
         addTestCase("a governed builder's value is checked in depth", \governedBuilderTest());
+        addTestCase("a provenance refusal names the origin of the refused object or closure", \provenanceMessageTest());
         addTestCase("a governed builder's data is published", \governedDataTest());
         addTestCase("a host builder's value is checked as before", \hostBuilderTest());
         addTestCase("a host builder's value that is too large to be checked", \hostLimitTest());
@@ -133,6 +144,49 @@ code sub own_data_builder() {
             assertThrows("SHARED-INIT-ERROR", \v.get(), NOTHING, func + ": again");
         }
         remove holder;
+    }
+
+    #! a provenance refusal names both the refused value (object or closure) and the origin clause (qore#8245)
+    provenanceMessageTest() {
+        const string OriginClause = " that code that is sandboxed or restricted created, or that runs the code of a "
+            "sandboxed Program; it is not published";
+        SandboxManager sm = manager();
+        Program p = tenant(sm);
+
+        # closure provenance refusal
+        holder = new HostHolder();
+        LazySharedValue cv(p.callFunction("own_builder"), True);
+        try {
+            cv.get();
+            fail("closure: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "closure");
+            assertEq("the builder of a lazy shared value returned a closure" + OriginClause, ex.desc, "closure");
+        }
+        remove holder;
+
+        # object provenance refusal (LazySharedValue)
+        LazySharedValue ov(p.callFunction("own_object_builder"), True);
+        try {
+            ov.get();
+            fail("object: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "object");
+            assertEq("the builder of a lazy shared value returned an object of class 'TenantObj'" + OriginClause,
+                ex.desc, "object");
+        }
+
+        # object provenance refusal (LazySharedMap)
+        code obj_builder = p.callFunction("own_object_builder");
+        LazySharedMap om(auto sub (string key) { return obj_builder(); }, 0, True);
+        try {
+            om.get("k");
+            fail("map object: not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SHARED-INIT-ERROR", ex.err, "map object");
+            assertEq("the builder of the lazy shared value of key 'k' returned an object of class 'TenantObj'"
+                + OriginClause, ex.desc, "map object");
+        }
     }
 
     governedDataTest() {

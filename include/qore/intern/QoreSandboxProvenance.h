@@ -246,10 +246,13 @@ DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string* des
     @param deep also what objects, closures and the private data of builtin classes hold
     @param limit_remedy the remedy that the description of a value that exceeds a limit of the check (it is nested too
     deeply or holds too many values) names after the limits; not nullptr
+    @param limit_exceeded if not nullptr, set to true when the check failed because the value exceeded a limit of the
+    check (and false otherwise, including when it passed or failed for provenance)
 
     @return true if the value passes; may throw std::bad_alloc
 */
-DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy);
+DLLLOCAL bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy,
+    bool* limit_exceeded = nullptr);
 
 //! The publication of qore_freeze_published_objects() with the IDs of the classes selected (qore#6945)
 /** @param trusted_build true for the process-shared commit of a lazy value (LazySharedValue::setPublicationClasses()),
