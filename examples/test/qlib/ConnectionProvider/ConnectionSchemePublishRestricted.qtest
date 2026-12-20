@@ -152,6 +152,7 @@ auto sub load(string scheme, Counter entered, Counter gate, timeout bound) {
                 bindCase(\parkedLoaderTest(), kind));
         }
         addTestCase("trusted: the publisher excludes registration", \trustedExclusionTest());
+        addTestCase("trusted: either or both threads detect the cycle", \exclusionOrdersTest());
         set_return_value(main());
     }
 
@@ -365,10 +366,9 @@ auto sub load(string scheme, Counter entered, Counter gate, timeout bound) {
     #! after the publisher returns
     /** The other thread holds a Mutex that the publisher takes once the other thread has it: with the lock of the
         registry held by the publisher, the registration waits for that lock while the publisher waits for the Mutex,
-        so Qore's deadlock detection raises THREAD-DEADLOCK in the thread whose lock call closes the cycle, whichever
-        it is, and the registration does not complete before the publisher returns.  Without the exclusion, the
-        registration completes and releases the Mutex, and only then does the publisher return.  Which thread blocks
-        first is not controlled; either way, the order of the events decides, not a timeout.
+        so Qore's deadlock detection raises THREAD-DEADLOCK. Both threads can observe the cycle because each
+        publishes its wait before reading the other thread's wait (qore#9571). Without exclusion, registration
+        completes and releases the Mutex before the publisher returns.
     */
     trustedExclusionTest() {
         string scheme = prefix + (++seq) + "-trusted";
@@ -425,16 +425,32 @@ auto sub load(string scheme, Counter entered, Counter gate, timeout bound) {
             }
         }();
         list<auto> order = (tryGet(events), tryGet(events));
-        if (order[0] == "publisher returned: THREAD-DEADLOCK") {
-            # the publisher's lock call closed the cycle: the registration completes after it returns
-            assertEq(("publisher returned: THREAD-DEADLOCK", "registered"), order,
-                "trusted: the registration completes after the publisher returns");
-            assertTrue(ConnectionSchemeCache::get().hasKey(scheme), "trusted: the scheme is registered");
-        } else {
-            # the registration's lock call closed the cycle: it raises, and the publisher then takes the Mutex
-            assertEq(("registration raised: THREAD-DEADLOCK", "publisher returned: locked"), order,
-                "trusted: the registration waited for the lock of the registry that the publisher holds");
-            assertFalse(ConnectionSchemeCache::get().hasKey(scheme), "trusted: the scheme is not registered");
+        bool registered = ConnectionSchemeCache::get().hasKey(scheme);
+        assertTrue(validExclusion(order, registered),
+            sprintf("trusted: expected exclusion, got %y, registered=%y", order, registered));
+    }
+
+    private static bool validExclusion(list<auto> order, bool registered) {
+        string publisher = "publisher returned: THREAD-DEADLOCK";
+        string registration = "registration raised: THREAD-DEADLOCK";
+        if (registered) {
+            # The registration can succeed only after the publisher releases the registry lock.
+            return order == (publisher, "registered");
+        }
+        # If both lock calls raised, neither event has to precede the other.
+        return order == (registration, "publisher returned: locked")
+            || order == (registration, publisher) || order == (publisher, registration);
+    }
+
+    private exclusionOrdersTest() {
+        string p = "publisher returned: THREAD-DEADLOCK";
+        string r = "registration raised: THREAD-DEADLOCK";
+        assertTrue(validExclusion((p, "registered"), True));
+        assertFalse(validExclusion(("registered", "publisher returned: locked"), True));
+        assertFalse(validExclusion((p, "registered"), False));
+        foreach list<auto> order in ((r, "publisher returned: locked"), (r, p), (p, r)) {
+            assertTrue(validExclusion(order, False));
+            assertFalse(validExclusion(order, True));
         }
     }
 
