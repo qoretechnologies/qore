@@ -588,11 +588,13 @@ hash<string, string> sub run(AbstractTable t) {
                 assertEq((map {$1: "ok"}, keys res), res, kind);
                 continue;
             }
-            assertEq(kind == "no-database" ? "PERMISSION-DENIED" : "ok", res.describe, kind);
+            # Option C (qore#9562): borrowers of a lent Table (both PO_NO_DATABASE and sandboxed tenant) may call
+            # describe(); for a sandboxed tenant the core still refuses the private *ForLibrary() accessors
+            assertEq("ok", res.describe, kind);
             foreach string k in (keys res) {
                 if (kind == "no-database") {
-                    # each accessor of the drivers refuses it as describe() does
-                    assertEq(res.describe, res{k}, kind + ": " + k);
+                    # each accessor of the drivers matches describe() under Option C
+                    assertEq("ok", res{k}, kind + ": " + k);
                 } else if (k != "describe") {
                     # the private accessors of the library
                     assertNeq("ok", res{k}, kind + ": " + k);

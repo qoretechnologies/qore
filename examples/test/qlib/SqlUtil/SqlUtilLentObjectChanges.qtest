@@ -2309,8 +2309,10 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
         foreach string kind in (Kinds) {
             Program p = program(name, kind);
             if (kind == "no database") {
+                # Option C (qore#9562): a PO_NO_DATABASE borrower of a lent Table may read its description (describe()),
+                # while direct datasource extraction (getDatasource()) and raw SQL (tryExecRaw()) stay refused
                 assertEq({"getDatasource": "PERMISSION-DENIED", "tryExecRaw": "PERMISSION-DENIED",
-                    "describe": "PERMISSION-DENIED", "select": "ok"}, p.callFunction("db_table", adb), kind);
+                    "describe": "ok", "select": "ok"}, p.callFunction("db_table", adb), kind);
             } else {
                 assertEq({"getDatasource": "ok", "tryExecRaw": "ok", "describe": "ok", "select": "ok"},
                     p.callFunction("db_table", adb), kind);
