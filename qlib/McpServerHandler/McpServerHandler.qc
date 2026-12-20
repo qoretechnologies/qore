@@ -677,6 +677,19 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     }
 
     private:internal {
+%ifdef QoreDebug
+        #! @cond nodoc
+        #! the test hook of getMaskedClientError() (see dbgSetMaskHook()); a debug build of the library only
+        static *code<nothing()> mask_hook;
+        #! @endcond
+%endif
+
+        #! the summary of a REST error response that throwClientError() made, by thread ID (see getRestResponseSummary())
+        static hash<string, string> own_summaries;
+
+        #! protects \a own_summaries
+        static Mutex own_summaries_m();
+
         #! The cancel handlers of the requests in progress; see @ref addCallCancelHandler()
         McpCallCancelRegistry cancel_registry();
 
@@ -2206,11 +2219,14 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         *string summary = McpServerHandler::getRestResponseSummary(ex);
         if (summary) {
             ex.desc = summary;
+            McpServerHandler::setOwnSummary(summary);
         }
         hash<auto> cex = getClientError(ex);
         string tid = gettid().toString();
         if (logged_client_errors.hasKey(tid)) {
-            logged_client_errors{tid} = cex.err;
+            # a mark that exists says that the error was logged, whatever its code is: an error without a code is
+            # marked too (qore#9390)
+            logged_client_errors{tid} = {"err": cex.err};
         }
         throw cex.err, cex.desc, cex.arg;
     }
@@ -2223,7 +2239,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         hash<auto> outer = {
             "tid": tid,
             "active": logged_client_errors.hasKey(tid),
-            "err": logged_client_errors{tid},
+            "mark": logged_client_errors{tid},
         };
         logged_client_errors{tid} = NOTHING;
         return outer;
@@ -2231,16 +2247,41 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
 
     #! Ends a scope that @ref enterClientErrorScope() started, and restores the enclosing one
     private:internal nothing exitClientErrorScope(hash<auto> outer) {
+        McpServerHandler::clearOwnSummary();
         if (outer.active) {
-            logged_client_errors{outer.tid} = outer.err;
+            logged_client_errors{outer.tid} = outer.mark;
         } else {
             remove logged_client_errors{outer.tid};
         }
     }
 
+    #! Notes the summary of a REST error response that throwClientError() made, for the current thread
+    private:internal static nothing setOwnSummary(string summary) {
+        AutoLock al(own_summaries_m);
+        own_summaries{gettid().toString()} = summary;
+    }
+
+    #! Forgets the summary that setOwnSummary() noted for the current thread
+    private:internal static nothing clearOwnSummary() {
+        AutoLock al(own_summaries_m);
+        remove own_summaries{gettid().toString()};
+    }
+
+    #! Returns @ref True if the text is the summary that throwClientError() made on the current thread
+    /** The text is compared with the summary itself, not recognized by its form, so text from upstream cannot take
+        its place
+    */
+    private:internal static bool isOwnSummary(string text) {
+        AutoLock al(own_summaries_m);
+        return own_summaries{gettid().toString()} === text;
+    }
+
     #! Returns @ref True if the error is the client form of an error that throwClientError() logged in the scope
     private:internal bool clientErrorLogged(hash<auto> scope, hash<ExceptionInfo> ex) {
-        return logged_client_errors{scope.tid} === ex.err;
+        # the scope has a mark only if throwClientError() logged an error in it; the mark holds the error code, which
+        # can be nothing (qore#9390)
+        *hash<auto> mark = logged_client_errors{scope.tid};
+        return exists mark && mark.err === ex.err;
     }
 
     private *hash<auto> toolsCall(hash<auto> cx, *hash<auto> params) {
@@ -2999,6 +3040,13 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         @see getSafeClientError(), which never throws
     */
     private:internal static hash<auto> getMaskedClientError(hash<auto> ex) {
+%ifdef QoreDebug
+        # test hook (debug build of the library only): makes the masking fail, to test the fallback (qore#9390); it is
+        # given no part of the exception, which is not masked yet
+        if (McpServerHandler::mask_hook) {
+            McpServerHandler::mask_hook();
+        }
+%endif
         # a hash without a type: the error code and the description can have any type (qore#9390)
         hash<auto> rv = {};
         if (ex.err.typeCode() == NT_STRING) {
@@ -3020,6 +3068,34 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         return rv;
     }
 
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that getMaskedClientError() calls before it masks an exception; a debug build of the library
+    #! only
+    /** For tests (qore#9390): an exception that the hook raises makes the masking fail, so that the error that the
+        client gets is the fallback error (see @ref getFallbackClientError()).  The hook is process-wide (it is called
+        for every error that the handlers of the process mask) and is given no part of the exception, so only trusted
+        code with process control can set it, and the method exists only in a debug build of the library
+
+        @param hook the hook, or @ref nothing to remove it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
+    */
+    static dbgSetMaskHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the masking hook of McpServerHandler", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the masking hook of McpServerHandler from a context with "
+                "restricted process control";
+        }
+        mask_hook = hook;
+    }
+    #! @endcond
+%endif
+
     #! Returns a summary of an HTTP error response for a \c REST-RESPONSE-ERROR exception, without its body
     /** The REST client gives the body of an error response that it cannot deserialize, or a description with the
         body, as the description of a \c REST-RESPONSE-ERROR exception; its text can hold a credential that no
@@ -3031,6 +3107,11 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     private:internal static *string getRestResponseSummary(hash<auto> ex) {
         if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH) {
             return;
+        }
+        # the description of an error that throwClientError() already summarized is that summary: another summary of it
+        # would give the size of the first one, not the size of the body of the response (qore#9390)
+        if (ex.desc.typeCode() == NT_STRING && McpServerHandler::isOwnSummary(ex.desc)) {
+            return McpServerHandler::getClientErrorText(ex.desc);
         }
         hash<auto> arg = {} + ex.arg;
         *hash<auto> rhdr = arg."response-headers".typeCode() == NT_HASH ? arg."response-headers" : NOTHING;
