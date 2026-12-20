@@ -2468,7 +2468,7 @@ nothing Program::parseRollback() {
         return QoreValue();
     }
     // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
-    QoreRegisteredAttach ra(self, "roll back the pending code of", xsink);
+    QoreRegisteredAttach ra(self, "roll back the pending code of", xsink, false);
     if (ra.check()) {
         return QoreValue();
     }
@@ -2801,7 +2801,7 @@ int Program::skipPendingStatements() {
         return QoreValue();
     }
     // dropping the pending code of a Program that a process-wide registration accepted is a change of it (qore#6948)
-    QoreRegisteredAttach ra(self, "skip the pending statements of", xsink);
+    QoreRegisteredAttach ra(self, "skip the pending statements of", xsink, false);
     if (ra.check()) {
         return QoreValue();
     }
@@ -5487,7 +5487,7 @@ bool Program::unsubscribeThreadEvents(int id) [dom=THREAD_CONTROL,EMBEDDED_LOGIC
         return QoreValue();
     }
     // removing a queue that a Program that a process-wide registration accepted uses is a change of it (qore#6948)
-    QoreRegisteredAttach ra(self, "remove a thread event subscription from", xsink);
+    QoreRegisteredAttach ra(self, "remove a thread event subscription from", xsink, false);
     if (ra.check()) {
         return QoreValue();
     }
@@ -6286,7 +6286,7 @@ nothing Program::saveObject(object obj) {
 */
 bool Program::clearObject(object obj) {
     // a change of an object that a process-wide registration accepted is checked (qore#6948)
-    QoreRegisteredAttach ra(self, "clear a saved object of", xsink);
+    QoreRegisteredAttach ra(self, "clear a saved object of", xsink, false);
     if (ra.check()) {
         return QoreValue();
     }
@@ -6328,7 +6328,7 @@ int Program::clearObjectCache() {
         return QoreValue();
     }
     // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
-    QoreRegisteredAttach ra(self, "clear the object cache of", xsink);
+    QoreRegisteredAttach ra(self, "clear the object cache of", xsink, false);
     if (ra.check()) {
         return QoreValue();
     }
@@ -6350,7 +6350,7 @@ int Program::clearObjectCache(date cutoff) {
         return QoreValue();
     }
     // dropping the objects that a Program that a process-wide registration accepted holds is a change of it (qore#6948)
-    QoreRegisteredAttach ra(self, "clear the object cache of", xsink);
+    QoreRegisteredAttach ra(self, "clear the object cache of", xsink, false);
     if (ra.check()) {
         return QoreValue();
     }

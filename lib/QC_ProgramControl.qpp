@@ -664,8 +664,9 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
         return QoreValue();
     }
     // the breakpoint is first unassigned from the Program that it is assigned to, which is checked as by
-    // Breakpoint::unassignProgram() (qore#6536, qore#6948)
-    {
+    // Breakpoint::unassignProgram() (qore#6536, qore#6948); the assignment is made only if the breakpoint is still
+    // assigned to the Program checked, else that of another thread is checked in turn (qore#9569)
+    for (unsigned tries = 0; ; ++tries) {
         ReferenceHolder<QoreProgram> old_pgm(qore_breakpoint_ops(*breakpoint).getReferencedProgram(), xsink);
         if (*old_pgm && *old_pgm != p) {
             if (qore_sandbox_check_program_isolation(*old_pgm, xsink, "accessing a Program")
@@ -673,10 +674,17 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
                 return QoreValue();
             }
         }
+        int rc = qore_program_private::get(*p)->assignBreakpointIf(*breakpoint,
+            *old_pgm ? qore_program_private::get(**old_pgm) : nullptr, xsink);
+        if (rc <= 0) {
+            return QoreValue();
+        }
+        if (tries == 1000) {
+            xsink->raiseException("BREAKPOINT-ERROR", "the breakpoint was assigned to another Program by another "
+                "thread %d times while it was assigned to this one; it was not assigned", tries + 1);
+            return QoreValue();
+        }
     }
-   if (!p->checkAllowDebugging(xsink))
-      return QoreValue();
-   p->assignBreakpoint(*breakpoint, xsink);
 }
 
 //! delete all breakpoints from instance

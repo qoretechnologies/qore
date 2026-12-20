@@ -9335,6 +9335,76 @@ public:
         return rv;
     }
 
+    //! Assigns \a bkpt to the Program if it is still assigned to \a expected_old, the Program that the caller checked
+    //! (ProgramControl::assignBreakpoint(); qore#9569)
+    /** @param expected_old the Program that the caller checked (it holds a reference to it), or nullptr if the
+        breakpoint was assigned to no Program or to one that is not registered (whose last reference was released):
+        then a registered Program that it is assigned to now was not checked
+
+        @return 0 if the breakpoint was assigned (or is already assigned to the Program), -1 if an exception was
+        raised, 1 if the breakpoint was assigned to another Program meanwhile (nothing changed but, possibly, its
+        unassignment from \a expected_old): the caller checks the Program that it is assigned to now and calls again
+    */
+    DLLLOCAL int assignBreakpointIf(QoreBreakpoint* bkpt, qore_program_private* expected_old, ExceptionSink* xsink) {
+        if (!checkAllowDebugging(xsink)) {
+            return -1;
+        }
+        if (expected_old) {
+            if (expected_old == this) {
+                return bkpt->getPgm() == this ? 0 : 1;
+            }
+            // the Program of the breakpoint is written with the breakpoint lock of that Program held: it cannot
+            // change from expected_old while the lock is held
+            QoreAutoRWWriteLocker al(&expected_old->lck_breakpoint);
+            if (bkpt->getPgm() != expected_old) {
+                return 1;
+            }
+            {
+                // fork() waits for the change (see recordLock())
+                std::lock_guard<std::mutex> rl(expected_old->threadContainerLock());
+                expected_old->breakpointList.remove(bkpt);
+                qore_breakpoint_ops(bkpt).unassignAllStatements();
+            }
+            bkpt->pgm = nullptr;
+            // the caller holds a reference to the breakpoint: not the last one
+            bkpt->deref();
+        } else {
+            qore_program_private* old;
+            {
+                // a Program read from a breakpoint with the registry lock held exists until it is released (see
+                // qore_breakpoint_ops::getReferencedProgramImpl())
+                QoreAutoRWReadLocker al(&lck_programMap);
+                old = bkpt->getPgm();
+                if (old == this) {
+                    return 0;
+                }
+                // assigned meanwhile to a Program that the caller did not check
+                if (old && isRegisteredIntern(old->pgm)) {
+                    return 1;
+                }
+            }
+            // a Program that is not registered (its last reference was released): unassigned as before
+            if (old) {
+                bkpt->assignProgram(nullptr, nullptr);
+            }
+        }
+        QoreAutoRWWriteLocker al(&lck_breakpoint);
+        {
+            // fork() waits for the change (see recordLock())
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            // assigned by another thread meanwhile: the caller checks that Program first
+            qore_program_private* none = nullptr;
+            if (!bkpt->pgm.compare_exchange_strong(none, this, std::memory_order_acq_rel)) {
+                return 1;
+            }
+            QORE_DBG_RECORD_CHANGE(QPRS_BREAKPOINTS, this);
+            breakpointList.push_back(bkpt);
+            // the record and its reference are one change for fork()
+            bkpt->ref();
+        }
+        return 0;
+    }
+
     DLLLOCAL void assignBreakpoint(QoreBreakpoint* bkpt, ExceptionSink *xsink) {
         if (!bkpt || this == bkpt->pgm) return;
         if (!checkAllowDebugging(xsink))

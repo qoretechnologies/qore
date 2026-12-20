@@ -85,6 +85,14 @@ string sub program_import_global() {
     return run(sub () { host_program().importGlobalVariable('tg'); return 'done'; });
 }
 
+#! a function of the tenant, which it imports into the Program that its host lends it
+string sub tenant_fn() { return 'TENANT-FN-RAN'; }
+
+#! the tenant imports its function into the Program that its host lends it
+string sub program_import_fn() {
+    return run(sub () { host_program().importFunction('tenant_fn'); return 'done'; });
+}
+
 #! the tenant loads a module into the Program that its host lends it
 string sub program_load_module() {
     return run(sub () { host_program().loadModule('Util'); return 'done'; });
@@ -109,6 +117,14 @@ string sub program_load_module() {
             \attachLoadRaceTest());
         addTestCase("a registration of another thread waits for an import of the host", \attachHostRaceTest());
         addTestCase("every registration that waits for an import of tenant code fails", \attachImportTwoWaitersTest());
+        addTestCase("a registration of another thread fails when tenant code imports a function meanwhile",
+            \attachImportFnRaceTest());
+        addTestCase("a registration fails when tenant code ends an import after the walk marked the Program",
+            \attachEndsBeforeReadTest());
+        addTestCase("a walk that waited fails when a refusal record that it could need is lost",
+            \refusalLostSlowPathTest());
+        addTestCase("a walk that reads an object after a refusal record that it could need was lost fails",
+            \refusalLostFastPathTest());
         set_return_value(main());
     }
 
@@ -130,7 +146,29 @@ string sub program_load_module() {
         sm.setUncontrolledApiPolicy(True);
         p.setSandboxManager(sm);
         p.parse(TenantSource, "tenant");
+        # initializes the tenant's global variables
+        p.run();
         return p;
+    }
+
+    #! registers \a v and returns the exception of the registration, if any
+    private *hash<ExceptionInfo> registerEx(string name, auto v) {
+        try {
+            register(name, v);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! checks that \a ex is the refusal of a registration of a Program that the code of the tenant \a t attached code
+    #! to with the change \a what, naming the change and the tenant's Program (qore#9569)
+    private assertGovernedAttach(*hash<ExceptionInfo> ex, string what, Program t, *string label) {
+        string l = label ?? "registration";
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, l + " refused");
+        assertRegex("class 'Program'.*code that a sandbox governs attached code to", ex.desc ?? "",
+            l + ": the cause");
+        assertRegex("made the change \"" + what + "\" \\(the code of Program " + t.getProgramId() + "\\)",
+            ex.desc ?? "", l + ": the change and the governed Program");
     }
 
     #! registers \a v in the process-wide app registry under a key of this test
@@ -294,18 +332,22 @@ string sub program_load_module() {
 
     #! another thread of the host registers the Program that it lends its tenant between the check and the import of
     #! the tenant's global variable: the walk does not read what an import attaches by name, so the import pins the
-    #! Program as a store does, and its end judges the import as for a registered Program: the tenant gets the
-    #! refusal, and the registration, which waited for the import, fails with it (qore#6948)
+    #! Program as a store does, and its end marks the Program as one that governed code attached code to before it
+    #! releases the pin: the import is made, as the Program was not registered when it was checked, and the
+    #! registration, which waited for the import, fails with the cause, as does every later one (qore#6948, qore#9569)
     attachImportRaceTest() {
 %ifdef QoreDebug
         Program t = tenant();
         Program hp = hostProgram();
         hash<auto> r = registerDuringStore(t, "attach-import", hp, "program_import_global");
         assertTrue(r.hooked, "the import made a pinned check (the race window: a bare check has none, so the base stops here)");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
-        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
-        assertRegex("builtin method is storing a value", r.reg_ex.desc);
+        # not refused: what the tenant is told is what happened
+        assertEq("\"done\"", r.store);
+        assertEq("tenant", hp.getGlobalVariable("tg"));
+        assertGovernedAttach(r.reg_ex, "import a global variable into", t);
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-import-%d", getpid())));
+        # a later registration is refused too: the mark is never cleared
+        assertGovernedAttach(registerEx("attach-import-later", hp), "import a global variable into", t);
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
@@ -318,16 +360,17 @@ string sub program_load_module() {
         Program hp = hostProgram();
         hash<auto> r = registerDuringStore(t, "attach-load", hp, "program_load_module");
         assertTrue(r.hooked, "the load made a pinned check (the race window: a bare check has none, so the base stops here)");
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
-        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertEq("\"done\"", r.store);
+        assertGovernedAttach(r.reg_ex, "load a module in", t);
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-load-%d", getpid())));
+        assertGovernedAttach(registerEx("attach-load-later", hp), "load a module in", t);
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
     }
 
-    #! two threads of the host register the Program while tenant code imports into it: the refusal of the import
-    #! fails both registrations, not only the first that sees it (qore#6948)
+    #! two threads of the host register the Program while tenant code imports into it: the mark that the import sets
+    #! fails both registrations, not only the first that sees it, each with the cause (qore#6948, qore#9569)
     attachImportTwoWaitersTest() {
 %ifdef QoreDebug
         Program t = tenant();
@@ -338,19 +381,172 @@ string sub program_load_module() {
         }, 2);
         assertTrue(r.hooked, "the import made a pinned check (the race window: a bare check has none, so the base stops here)");
         assertEq(NOTHING, r.call_ex);
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", store);
+        assertEq("\"done\"", store);
         assertEq(2, r.reg_exs.size());
+        # each registration fails with the cause, which tells it from a registration that did not run (NOTHING) and
+        # from one that failed for another reason
         foreach *hash<ExceptionInfo> ex in (r.reg_exs) {
-            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "registration " + $# + " refused");
+            assertGovernedAttach(ex, "import a global variable into", t, "registration " + $#);
         }
         # neither registration is in the registry (the marking walk marked the Program before it waited, and the
         # mark is never cleared: isRegisteredObject() does not tell a refused registration)
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-import-2-0-%d", getpid())));
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-import-2-1-%d", getpid())));
-        # the tenant's global was not imported
-        assertEq(NOTHING, hp.getGlobalVariable("tg"));
+        # the tenant's global was imported, into a Program that no registration accepts
+        assertEq("tenant", hp.getGlobalVariable("tg"));
+        assertGovernedAttach(registerEx("attach-import-2-later", hp), "import a global variable into", t);
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the reviewer's case (qore#9569): two threads of the host register the Program while tenant code imports a
+    #! function into it; the tenant is not told that the import was refused while its function stays in the Program
+    #! and runs: the import is made, and no registration accepts the Program, then or later
+    attachImportFnRaceTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        *string store;
+        hash<auto> r = registerDuringCall("attach-fn", hp, sub () { store = t.callFunction("program_import_fn"); }, 2);
+        assertTrue(r.hooked, "the import made a pinned check");
+        assertEq(NOTHING, r.call_ex);
+        assertEq("\"done\"", store);
+        foreach *hash<ExceptionInfo> ex in (r.reg_exs) {
+            assertGovernedAttach(ex, "import a function into", t, "registration " + $#);
+        }
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-fn-0-%d", getpid())));
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-fn-1-%d", getpid())));
+        # the function is in the Program, which no registry holds
+        assertTrue(hp.existsFunction("tenant_fn"));
+        assertEq("TENANT-FN-RAN", hp.callFunction("tenant_fn"));
+        # a registration made after the import is refused too (the base accepted it: the refusal record of the import
+        # was sampled when each walk was created)
+        assertGovernedAttach(registerEx("attach-fn-later", hp), "import a function into", t);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-fn-later-%d", getpid())));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! tenant code imports into the Program while a registration of the host checks it, and the import ends after the
+    #! marking walk marked the Program and before it reads it: the walk reads it unpinned and finds the mark
+    #! (qore_registered_store_wait_unpinned() without a wait; qore#9569)
+    attachEndsBeforeReadTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        Queue go();
+        Queue proceed();
+        Counter imported(1);
+        *hash<ExceptionInfo> reg_ex;
+        bool read_hooked;
+        Counter reg_done(1);
+        background sub () {
+            on_exit reg_done.dec();
+            if (!go.get()) {
+                return;
+            }
+            # before the walk reads the Program that it marked, the import ends
+            dbg_registration_contents_hook(bool sub (object obj) {
+                if (obj == hp && !read_hooked) {
+                    read_hooked = True;
+                    proceed.push(True);
+                    imported.waitForZero();
+                }
+                return False;
+            });
+            on_exit dbg_registration_contents_hook();
+            try {
+                register("ends-before-read", hp);
+            } catch (hash<ExceptionInfo> ex) {
+                reg_ex = ex;
+            }
+        }();
+        bool hooked;
+        dbg_registered_store_hook(sub () {
+            hooked = True;
+            go.push(True);
+            # the import is checked (and pinned); it goes on once the walk marked the Program
+            if (!proceed.get(60000)) {
+                throw "TEST-ERROR", "the registration did not mark the Program";
+            }
+        });
+        *string store;
+        {
+            on_exit dbg_registered_store_hook();
+            on_exit imported.dec();
+            store = t.callFunction("program_import_fn");
+        }
+        if (!hooked) {
+            go.push(False);
+        }
+        reg_done.waitForZero();
+        assertTrue(hooked, "the import made a pinned check");
+        assertTrue(read_hooked, "the walk marked the Program before the import ended");
+        assertEq("\"done\"", store);
+        assertGovernedAttach(reg_ex, "import a function into", t);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-ends-before-read-%d", getpid())));
+        assertTrue(hp.existsFunction("tenant_fn"));
+%else
+        testSkip("needs a debug build (dbg_registration_contents_hook())");
+%endif
+    }
+
+    #! a registration waits for the store of plain data, which it would accept, while more refusals than the entry of
+    #! the pin table of the object keeps are recorded: it cannot tell whether one of the records lost was a refusal of
+    #! the object, and fails closed (QoreRegisteredStorePinStripe::refusedSince(); qore#6948, qore#9569)
+    refusalLostSlowPathTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        *string store;
+        hash<auto> r = registerDuringCall("lost-slow", hp, sub () { store = t.callFunction("program_set_global", 42); },
+            1, sub () { dbg_registered_store_stripe(hp, True); });
+        assertTrue(r.hooked);
+        assertEq("\"set\"", store);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertRegex("builtin method is storing a value", r.reg_ex.desc);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-lost-slow-%d", getpid())));
+        # the walks created after the loss accept it
+        register("lost-slow-2", hp);
+        assertEq(42, get_app_registry(sprintf("q6948fu8-lost-slow-2-%d", getpid())).getGlobalVariable("g"));
+%else
+        testSkip("needs a debug build (dbg_registered_store_stripe())");
+%endif
+    }
+
+    #! a registration of a list of two Programs waits for the store of plain data in the first, while more refusals
+    #! than the entry of the second keeps are recorded; the second is not pinned when the walk reads it, and the walk
+    #! fails closed there (the test of the refusals when no store is pending; qore#6948, qore#9569)
+    refusalLostFastPathTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        # the second Program, in another entry of the pin table than the first, so that the walk reads no lost
+        # record when it waits for the first
+        Program second;
+        Program hp;
+        for (int i = 0; i < 64; ++i) {
+            second = hostProgram();
+            hp = hostProgram();
+            if (dbg_registered_store_stripe(hp) != dbg_registered_store_stripe(second)) {
+                break;
+            }
+        }
+        if (dbg_registered_store_stripe(hp) == dbg_registered_store_stripe(second)) {
+            testSkip("no two Programs in different entries of the pin table");
+        }
+        *string store;
+        hash<auto> r = registerDuringCall("lost-fast", (hp, second), sub () {
+                store = t.callFunction("program_set_global", 42);
+            }, 1, sub () { dbg_registered_store_stripe(second, True); });
+        assertTrue(r.hooked);
+        assertEq("\"set\"", store);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertRegex("builtin method is storing a value", r.reg_ex.desc);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-lost-fast-%d", getpid())));
+%else
+        testSkip("needs a debug build (dbg_registered_store_stripe())");
 %endif
     }
 
@@ -391,7 +587,7 @@ string sub program_load_module() {
     #! runs \a call with the hook that lets \a count threads of the host, started before, register \a obj, and
     #! returns once those registrations wait for the store of the first builtin method that \a call runs that checks
     #! it; returns whether the hook ran, the registrations' exceptions (\c reg_ex: the first one's) and the call's
-    private hash<auto> registerDuringCall(string name, auto obj, code call, int count = 1) {
+    private hash<auto> registerDuringCall(string name, auto obj, code call, int count = 1, *code after_wait) {
         Counter done(count);
         Queue go();
         list<*hash<ExceptionInfo>> reg_exs = map NOTHING, xrange(count);
@@ -430,6 +626,9 @@ string sub program_load_module() {
                     throw "TEST-ERROR", "the registration did not wait for the store";
                 }
                 usleep(1ms);
+            }
+            if (after_wait) {
+                after_wait();
             }
         });
         on_exit dbg_registered_store_hook();

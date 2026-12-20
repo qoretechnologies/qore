@@ -6136,16 +6136,27 @@ private:
             // the list is held with the other copies until the check is destroyed (see held); the entry first, so that
             // a failed allocation leaves no reference behind
             held.values.push_back(QoreValue());
+            // governed code attached code to the object by name: no registration accepts it, also one that did not
+            // mark it yet (qore#9569)
+            if (qore_object_private::get(*obj)->hasGovernedAttach()) {
+                return failGovernedAttach(obj);
+            }
             // an object that a registration marked is read after a builtin method of another thread that is storing
             // a value in it that it did not check (as the object was not registered then) has ended its store, as the
             // marking walk reads it (qore#6948; see QoreRegisteredStore); refused if it cannot wait, as a visitor
             // that finds a lock held is
-            if (qore_object_private::get(*obj)->isRegistered()
-                    && qore_registered_store_wait_unpinned(obj, no_wait, refused_since)) {
-                if (publication) {
-                    busy_found = true;
+            if (qore_object_private::get(*obj)->isRegistered()) {
+                int wrc = qore_registered_store_wait_unpinned(obj, no_wait, refused_since);
+                if (wrc == -4) {
+                    // governed code attached code to the object: no registration accepts it (qore#9569)
+                    return failGovernedAttach(obj);
                 }
-                return failStorePending(obj);
+                if (wrc) {
+                    if (publication) {
+                        busy_found = true;
+                    }
+                    return failStorePending(obj);
+                }
             }
             qore_private_data_visit_busy = false;
             qore_private_data_visit_decl_values = false;
@@ -6235,6 +6246,20 @@ private:
             *desc += "' in which a builtin method is storing a value that it did not check, as the object was not "
                 "registered then (busy: the store runs the code that made this change, or did not end in time; the "
                 "change can be made again once it has ended)";
+        }
+        return false;
+    }
+
+    //! code that a sandbox governs attached code to the object by name when it was not registered: no registration
+    //! accepts it (qore#9569; see qore_object_mark_governed_attach())
+    bool failGovernedAttach(const QoreObject* obj) {
+        if (desc) {
+            *desc = "an object of class '";
+            *desc += obj->getClassName();
+            *desc += "' that code that a sandbox governs attached code to (";
+            std::string cause = qore_object_governed_attach_desc(obj);
+            *desc += cause.empty() ? std::string("the cause was not kept") : cause;
+            *desc += "), which no registration accepts";
         }
         return false;
     }
@@ -7670,6 +7695,17 @@ private:
                 obj->ref();
                 return 1;
             }
+            if (rc == -4) {
+                // governed code attached code to the object: no registration accepts it (qore#9569)
+                setFailure(QRMR_GOVERNED_ATTACH, obj);
+                if (fail.reason == QRMR_GOVERNED_ATTACH) {
+                    try {
+                        fail.cause = qore_object_governed_attach_desc(obj);
+                    } catch (...) {
+                    }
+                }
+                return -1;
+            }
             setFailure(QRMR_STORE_PENDING, obj);
             return -1;
         }
@@ -8447,6 +8483,11 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
                 "code that made this change, or of another thread that did not end its store in time or whose recheck "
                 "refused the value that it stored, as the object was registered meanwhile; the change can be made "
                 "again once that store has ended";
+        case QRMR_GOVERNED_ATTACH:
+            return "it holds an object of class '" + fail.class_name + "' that code that a sandbox governs attached "
+                "code to (an import, a module load or a parse into it) when it was not registered, which no "
+                "registration accepts, as the registry would then hold that code: " + (fail.cause.empty()
+                ? std::string("the cause was not kept") : fail.cause);
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";

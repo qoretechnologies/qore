@@ -2060,10 +2060,20 @@ authenticate();
       @ref Qore::Breakpoint "Breakpoint" and @ref Qore::DebugProgram "DebugProgram") that change a %Program that no
       sandbox governs or cancel one of its threads (with \c SANDBOX-ACCESS-ERROR, as their objects are not the
       registered one); @ref Qore::ProgramControl::assignBreakpoint() "ProgramControl::assignBreakpoint()" checks the
-      %Program that the breakpoint is assigned to as well, which it unassigns it from.  A registration
-      that accepts the %Program while such a method runs waits for its end, and fails if the method was refused then;
-      it waits at most 5 seconds, so a registration made while such a method runs longer (a long parse or module load
-      into the %Program) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried
+      %Program that the breakpoint is assigned to as well, which it unassigns it from (and assigns the breakpoint only
+      if it is still assigned to the %Program checked).  A %Program that such code attached code or storage to while
+      it was not registered (with a method of @ref Qore::Program "Program" that imports, parses, commits or loads into
+      it) is never accepted by a registration, then or later, also when it is lent to such code and registered by the
+      host afterwards, as the registry would then hold the code that a sandbox governs attached: the registration
+      fails with \c SANDBOX-REGISTRATION-ERROR, naming the change and the governed %Program that made it (since
+      %Qore 3.0); a %Program that host code attached code to, or that such code only removed something from (a
+      rollback of its pending code, a saved object), is accepted, as is one that sandboxed code parsed code into,
+      which makes it a sandboxed %Program: a registration of host code accepts it as a handle (see
+      @ref sandbox_process_wide_registries), while the parse is refused in a %Program registered before it.  A registration that accepts the %Program while
+      such a method runs waits for its end, and fails if the method attached code then (the method is not refused: it
+      was made to a %Program that was not registered); it waits at most 5 seconds, so a registration made while such a
+      method runs longer (a long parse or module load into the %Program) fails as busy
+      (\c SANDBOX-REGISTRATION-ERROR) and can be retried
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
       its use, which stays allowed
