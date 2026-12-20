@@ -250,9 +250,18 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             "https://good.example%25evil/",
             "https://good.example%20evil/",
             "https://good%5Bx%5D.example/",
+            "https://good%5Devil.example/",
             "https://good%3Cevil%3E.example/",
+            "https://good%3Eevil.example/",
             "https://good%5Eevil.example/",
             "https://good%7Cevil.example/",
+            # Host-list negatives: forbidden chars inside an element or percent-encoded colon/bracket/comma+colon
+            "https://h1,h2%2Fevil:80/",
+            "https://h1%3A27017,h2:27018/",
+            "https://h1:27017%2Fevil,h2:27018/",
+            "https://h1,%5B::1%5D:80/",
+            "https://h1,[::2]:8080%2Fevil,h3:80/",
+            "https://evil%3A80%2Cgood/",
         );
         foreach string url in (decoded_host_urls) {
             foreach int opt in ((QURL_DECODE, QURL_DECODE_PATH)) {
@@ -262,15 +271,28 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
                 assertEq(-1, ex.desc.find("good.example"), "decoded host refusal error does not leak host text");
             }
         }
-        # Positive controls under QURL_DECODE: percent-encoded userinfo, UTF-8 host, comma host list, socket=, file://
+        # Positive controls under QURL_DECODE and QURL_DECODE_PATH: percent-encoded userinfo, UTF-8 host,
+        # comma-separated host lists (plain, per-element ports, IPv6 literals, IPv6 zone), socket=, file://
         assertEq({"protocol": "https", "username": "u\\x", "password": "p\\y", "host": "good.example", "path": "/p"},
             parse_url("https://u%5Cx:p%5Cy@good.example/p", QURL_DECODE));
         assertEq({"protocol": "https", "host": "münchen.example", "path": "/"},
             parse_url("https://m%C3%BCnchen.example/", QURL_DECODE));
-        assertEq({"protocol": "https", "host": "host1.example,host2.example", "path": "/"},
-            parse_url("https://host1.example,host2.example/", QURL_DECODE));
-        assertEq({"protocol": "http", "host": "/tmp/foo.sock", "path": "/p"},
-            parse_url("http://socket=%2Ftmp%2Ffoo.sock/p", QURL_DECODE));
+        foreach int opt in ((QURL_DECODE, QURL_DECODE_PATH)) {
+            assertEq({"protocol": "https", "host": "host1.example,host2.example", "path": "/"},
+                parse_url("https://host1.example,host2.example/", opt));
+            assertEq({"protocol": "mongodb", "host": "h1:27017,h2", "port": 27018, "path": "/db"},
+                parse_url("mongodb://h1:27017,h2:27018/db", opt));
+            assertEq({"protocol": "mongodb", "host": "h1,[::2]", "port": 27018, "path": "/db"},
+                parse_url("mongodb://h1,[::2]:27018/db", opt));
+            assertEq({"protocol": "https", "host": "a.example,[::1]", "port": 80, "path": "/"},
+                parse_url("https://a.example,[::1]:80/", opt));
+            assertEq({"protocol": "https", "host": "a.example,[::1]:8080,[::2]", "port": 80, "path": "/"},
+                parse_url("https://a.example,[::1]:8080,[::2]:80/", opt));
+            assertEq({"protocol": "https", "host": "a.example,[fe80::1%25eth0]", "port": 80, "path": "/"},
+                parse_url("https://a.example,[fe80::1%25eth0]:80/", opt));
+        }
+        assertEq({"protocol": "http", "host": "/var/run/foo.sock", "path": "/p"},
+            parse_url("http://socket=%2Fvar%2Frun%2Ffoo.sock/p", QURL_DECODE));
         assertEq({"protocol": "file", "host": "myhost\\share", "path": "/p"},
             parse_url("file://myhost%5Cshare/p", QURL_DECODE));
     }
@@ -345,8 +367,8 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
         assertEq(<UrlInfo>{"path": "c:\\C#\\f"}, parse_url("c:\\C#\\f"));
 
         # UNIX socket host preserved
-        assertEq({"protocol": "http", "host": "/tmp/foo.sock", "path": "/path"},
-            parse_url("http://socket=%2Ftmp%2Ffoo.sock/path"));
+        assertEq({"protocol": "http", "host": "/var/run/foo.sock", "path": "/path"},
+            parse_url("http://socket=%2Fvar%2Frun%2Ffoo.sock/path"));
 
         # IPv6 with userinfo and zone preserved
         assertEq({"protocol": "http", "username": "u", "password": "p", "host": "::1", "port": 8080, "path": "/x"},
