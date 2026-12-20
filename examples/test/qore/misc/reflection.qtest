@@ -29,6 +29,9 @@ class ReflectTagged {
     }
 }
 
+class NoSpecialMethods {
+}
+
 class Base {
     public {
         int bi = 1;
@@ -249,6 +252,7 @@ class ReflectionTest inherits QUnit::Test {
         addTestCase("generic reflection tests", \genericReflectionTests());
         addTestCase("pgm tests", \pgmTests());
         addTestCase("issue 3145", \issue3145Test());
+        addTestCase("unknown method lookup errors", \unknownMethodLookupTest());
         addTestCase("issue 3141", \issue3141Test());
         addTestCase("issue 3035", \issue3035Test());
         addTestCase("reflection tests", \reflectionTests());
@@ -2681,8 +2685,45 @@ class ReflectionTest inherits QUnit::Test {
         assertEq("public", i.access_string);
         assertEq("c", i.method.getName());
         assertEq("Test", i.method.getClass().getName());
+    }
 
+    unknownMethodLookupTest() {
+        Class c("Test");
+        assertThrows("UNKNOWN-METHOD", \c.getMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.getNormalMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.getStaticMethod(), "invalid");
         assertThrows("UNKNOWN-METHOD", \c.findMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.findNormalMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.findStaticMethod(), "invalid");
+
+        # Variant lookup reports a missing method before matching any argument types.
+        assertThrows("METHOD-ERROR", \c.getVariant(), "invalid");
+        assertThrows("METHOD-ERROR", \c.getVariantArgs(), ("invalid", NOTHING));
+        assertThrows("METHOD-ERROR", \c.getNormalVariant(), "invalid");
+        assertThrows("METHOD-ERROR", \c.getNormalVariantArgs(), ("invalid", NOTHING));
+        assertThrows("METHOD-ERROR", \c.getStaticVariant(), "invalid");
+        assertThrows("METHOD-ERROR", \c.getStaticVariantArgs(), ("invalid", NOTHING));
+
+        Class bare("NoSpecialMethods");
+        assertThrows("UNKNOWN-METHOD", \bare.getConstructorMethod());
+        assertThrows("UNKNOWN-METHOD", \bare.getDestructorMethod());
+        assertThrows("UNKNOWN-METHOD", \bare.getCopyMethod());
+        assertThrows("METHOD-ERROR", \bare.getConstructorVariant());
+        assertThrows("METHOD-ERROR", sub () { bare.getConstructorVariantArgs(NOTHING); });
+        assertThrows("METHOD-ERROR", \bare.getDestructorVariant());
+        assertThrows("METHOD-ERROR", \bare.getCopyVariant());
+
+        # Method wrappers accept either a Class object or its name.
+        assertThrows("UNKNOWN-METHOD", sub () { new NormalMethod(bare, "invalid"); });
+        assertThrows("UNKNOWN-METHOD", sub () { new NormalMethod("NoSpecialMethods", "invalid"); });
+        assertThrows("UNKNOWN-METHOD", sub () { new StaticMethod(bare, "invalid"); });
+        assertThrows("UNKNOWN-METHOD", sub () { new StaticMethod("NoSpecialMethods", "invalid"); });
+        assertThrows("UNKNOWN-METHOD", sub () { new ConstructorMethod(bare); });
+        assertThrows("UNKNOWN-METHOD", sub () { new ConstructorMethod("NoSpecialMethods"); });
+        assertThrows("UNKNOWN-METHOD", sub () { new DestructorMethod(bare); });
+        assertThrows("UNKNOWN-METHOD", sub () { new DestructorMethod("NoSpecialMethods"); });
+        assertThrows("UNKNOWN-METHOD", sub () { new CopyMethod(bare); });
+        assertThrows("UNKNOWN-METHOD", sub () { new CopyMethod("NoSpecialMethods"); });
     }
 
     issue3035Test() {
