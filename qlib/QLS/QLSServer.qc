@@ -1721,6 +1721,10 @@ public class QLSServer {
     }
 
     #! "workspace/didChangeWatchedFiles" notification method handler
+    /** The URI of an event can be a file or a folder: a client that watches folders reports a deleted or created
+        folder with one event for the folder, not one for each file in it, so a deleted folder removes the index of
+        the files under it, and a created folder indexes the files under it.
+    */
     private *string meth_ws_didChangeWatchedFiles(hash<auto> request) {
         # validate request
         if (!request.hasKey("params")) {
@@ -1743,6 +1747,9 @@ public class QLSServer {
                     if (documents{uri}) {
                         break;
                     }
+                    if (indexWorkspaceFolder(uri)) {
+                        break;
+                    }
                     if (!isIndexedWorkspaceFile(uri)) {
                         remove workspaceIndex{uri};
                         delete indexedClassGraph;
@@ -1758,6 +1765,8 @@ public class QLSServer {
                     break;
                 case FileChangeType.Deleted:
                     remove workspaceIndex{uri};
+                    # a deleted folder: the files under it
+                    removeWorkspaceFilesUnder(uri);
                     delete indexedClassGraph;
                     break;
                 default:
@@ -1769,6 +1778,77 @@ public class QLSServer {
             refreshWorkspaceDiagnostics();
         }
         return NOTHING;
+    }
+
+    #! Removes the index of the workspace files under a folder
+    /** The index of documents open in the editor, which the editor keeps up to date, is removed like that of other
+        files, but the documents stay open.
+
+        @param uri the URI of a deleted folder (or file, which has no files under it)
+
+        @return the number of files whose index was removed
+    */
+    private:internal int removeWorkspaceFilesUnder(string uri) {
+        if (uri !~ /^file:\//) {
+            return 0;
+        }
+        # paths are compared, as the URIs of the client can be encoded differently; "/ws/sub2/x.q" is not under
+        # "/ws/sub"
+        string prefix = regex_subst(Document::getFilePath(uri), "(.)/+$", "$1") + DirSep;
+        int count = 0;
+        foreach string fileUri in (keys workspaceIndex) {
+            if (Document::getFilePath(fileUri).equalPartial(prefix)) {
+                remove workspaceIndex{fileUri};
+                treeCache.invalidate(fileUri);
+                ++count;
+            }
+        }
+        if (count) {
+            log(1, "removed the index of %d files under deleted folder %y", count, uri);
+        }
+        return count;
+    }
+
+    #! Indexes the workspace files under a created or changed folder
+    /** Files that are open in the editor, excluded or not in a workspace folder are not indexed.
+
+        @param uri the URI of a created or changed file or folder
+
+        @return @ref True if the URI is a folder, @ref False if it is not (a file, or a path that does not exist)
+    */
+    private:internal bool indexWorkspaceFolder(string uri) {
+        if (uri !~ /^file:\//) {
+            return False;
+        }
+        string path = regex_subst(Document::getFilePath(uri), "(.)/+$", "$1");
+        if (!is_dir(path)) {
+            return False;
+        }
+        list<string> files;
+        try {
+            files = Files::find_qore_files(path, scanOptions);
+        } catch (hash<ExceptionInfo> ex) {
+            log(0, "WARNING: cannot read folder %y: %s", path, get_exception_string(ex));
+            return True;
+        }
+        int count = 0;
+        foreach string file in (files) {
+            string fileUri = Document::getFileUri(file);
+            treeCache.invalidate(fileUri);
+            if (documents{fileUri} || !isIndexedWorkspaceFile(fileUri)) {
+                continue;
+            }
+            *FileIndex index = indexFile(fileUri);
+            if (index) {
+                workspaceIndex{fileUri} = index;
+                ++count;
+            } else {
+                remove workspaceIndex{fileUri};
+            }
+        }
+        delete indexedClassGraph;
+        log(1, "indexed %d files under folder %y", count, uri);
+        return True;
     }
 
     #! "workspace/willRenameFiles" method handler
@@ -2404,20 +2484,29 @@ public class QLSServer {
         # types of their receivers instead of by name
         *hash<auto> builtinHover = getBuiltinHover(doc, request.params.position);
         if (builtinHover) {
-            return make_jsonrpc_response(jsonRpcVer, request.id, builtinHover);
+            return make_jsonrpc_response(jsonRpcVer, request.id, formatHover(builtinHover));
         }
 
         # members of the classes in the source are resolved by their definitions, as their symbols have qualified
         # names
         *hash<auto> memberHover = getMemberDefinitionHover(doc, request.params.position);
         if (memberHover) {
-            return make_jsonrpc_response(jsonRpcVer, request.id, memberHover);
+            return make_jsonrpc_response(jsonRpcVer, request.id, formatHover(memberHover));
         }
 
         # find requested symbol in the document
         *hash<auto> symbolInfo = doc.findSymbolInfo(request.params.position);
         if (!symbolInfo) {
-            return make_jsonrpc_response(jsonRpcVer, request.id, doc.hover(request.params.position));
+            return make_jsonrpc_response(jsonRpcVer, request.id, formatHover(doc.hover(request.params.position)));
+        }
+
+        # a basic type in a declaration, such as the "float" of "float x", is a keyword and not a symbol; builtin
+        # functions such as float() have the same names
+        if (TypeUsageKinds{string(symbolInfo.usage)} && PrimitiveTypes{symbolInfo.name}) {
+            return make_jsonrpc_response(jsonRpcVer, request.id, formatHover({
+                "range": symbolInfo.range,
+                "contents": (),
+            }));
         }
 
         # prepare search query
@@ -2492,7 +2581,119 @@ public class QLSServer {
             }
         }
 
-        return make_jsonrpc_response(jsonRpcVer, request.id, result);
+        return make_jsonrpc_response(jsonRpcVer, request.id, formatHover(result));
+    }
+
+    #! Returns a hover in the content format that the client asked for
+    /** The contents of the hovers are Markdown strings; a client that gives the content formats that it supports
+        (\c textDocument.hover.contentFormat) gets them in one \c MarkupContent of its preferred format, converted
+        to plain text if that is \c "plaintext", and a client that gives none gets them as \c MarkedString values,
+        which are Markdown.
+
+        @param hover the hover, whose \c contents are a list of Markdown strings or a string
+
+        @return the hover for the client
+    */
+    private:internal hash<auto> formatHover(hash<auto> hover) {
+        *string kind = QLSServer::getMarkupKind(clientCapabilities.textDocument.hover.contentFormat);
+        if (!kind || !hover.hasKey("contents")) {
+            return hover;
+        }
+        string value = (hover.contents.typeCode() == NT_LIST ? hover.contents : (hover.contents,))
+            .join("\n\n---\n\n");
+        # a new hash, as the values of the hover can have types
+        hash<auto> result = {};
+        result.contents = QLSServer::makeMarkupContent(value, kind);
+        if (hover.hasKey("range")) {
+            result.range = hover.range;
+        }
+        return result;
+    }
+
+    #! Returns the markup kind that the client prefers
+    /** @param formats the markup kinds that the client supports in the order of its preference, as given in its
+        capabilities (for example \c textDocument.hover.contentFormat)
+
+        @return the first of \c "markdown" and \c "plaintext" in the list, or NOTHING if the client gave neither
+
+        @par Example:
+        @code{.py}
+# "plaintext"
+*string kind = QLSServer::getMarkupKind(("plaintext", "markdown"));
+        @endcode
+    */
+    static *string getMarkupKind(auto formats) {
+        if (formats.typeCode() != NT_LIST) {
+            return NOTHING;
+        }
+        foreach auto format in (formats) {
+            if (format == "markdown" || format == "plaintext") {
+                return format;
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Returns an LSP \c MarkupContent value
+    /** @param markdown the content as Markdown
+        @param kind \c "markdown" or \c "plaintext"; the content is converted to plain text for \c "plaintext"
+
+        @return the \c MarkupContent value
+    */
+    static hash<auto> makeMarkupContent(string markdown, string kind) {
+        return {
+            "kind": kind,
+            "value": kind == "plaintext" ? QLSServer::markdownToPlainText(markdown) : markdown,
+        };
+    }
+
+    #! Returns documentation for a client that gives its supported formats in a capability
+    /** For documentation values that are a \c string or a \c MarkupContent, such as the documentation of completion
+        items and of signatures, where a string is plain text.
+
+        @param markdown the documentation as Markdown
+        @param formats the markup kinds that the client supports in the order of its preference, as given in its
+        capabilities
+
+        @return a \c MarkupContent of the client's preferred format, or the documentation converted to plain text if
+        the client gave no supported format
+    */
+    static auto makeDocumentation(string markdown, auto formats) {
+        *string kind = QLSServer::getMarkupKind(formats);
+        return kind
+            ? QLSServer::makeMarkupContent(markdown, kind)
+            : QLSServer::markdownToPlainText(markdown);
+    }
+
+    #! Converts the Markdown of hovers and documentation to plain text
+    /** Removes the code fences around signatures, the markers of bold text and the backticks around code spans;
+        the lines of code blocks are kept as they are.
+
+        @param markdown the Markdown text
+
+        @return the plain text
+
+        @par Example:
+        @code{.py}
+# "int size()\n\nReturns: the size"
+string text = QLSServer::markdownToPlainText("```qore\nint size()\n```\n\n**Returns:** the size");
+        @endcode
+    */
+    static string markdownToPlainText(string markdown) {
+        list<string> lines = ();
+        bool code = False;
+        foreach string line in (markdown.split("\n")) {
+            if (line =~ /^\s*```/) {
+                code = !code;
+                continue;
+            }
+            if (!code) {
+                line = regex_subst(line, "\\*\\*([^*]+)\\*\\*", "$1", RE_Global);
+                line = regex_subst(line, "`([^`]+)`", "$1", RE_Global);
+            }
+            lines += line;
+        }
+        return lines.join("\n");
     }
 
     #! Returns the hover of the builtin symbol of an expression at a position
@@ -2629,14 +2830,11 @@ public class QLSServer {
             if (validKinds) {
                 int kind = metaSymbolTypeToKind(entry.symbol_type);
                 if (kind && !validKinds.contains(kind)) {
+                    # a symbol of another kind, such as the function float() for a type, is a different symbol
                     continue;
                 }
             }
             filtered += entry;
-        }
-        if (!filtered.size()) {
-            # if filtering removed everything, try all entries
-            filtered = entries;
         }
 
         list<string> parts = ();
@@ -3072,7 +3270,8 @@ string param_doc = doc.params[0].description;
     /** @param item the completion
         @param snippets whether the client supports snippets; callables with arguments are then inserted with
         parentheses and the cursor between them; callables without arguments are always inserted with parentheses
-        @param markdown whether the client supports Markdown documentation
+        @param markdown whether the client supports Markdown documentation; the documentation is otherwise converted
+        to plain text
         @param editorCommands whether the client is VS Code or a compatible editor, whose commands show parameter
         hints after a callable and suggestions after a namespace are inserted
 
@@ -3088,13 +3287,18 @@ string param_doc = doc.params[0].description;
                 "symbolKind": item.kind,
             },
         };
+        if (item.builtinName) {
+            # identifies the builtin symbol whose documentation completionItem/resolve adds
+            lspItem.data.builtinName = item.builtinName;
+        }
         if (exists item.detail) {
             lspItem.detail = item.detail;
         }
         if (item.documentation) {
+            # a string is plain text
             lspItem.documentation = markdown
                 ? {"kind": "markdown", "value": item.documentation}
-                : item.documentation;
+                : QLSServer::markdownToPlainText(item.documentation);
         }
         if (item.isCallable && item.noArgsOnly) {
             # nothing to enter between the parentheses
@@ -3137,7 +3341,10 @@ string param_doc = doc.params[0].description;
     }
 
     #! "completionItem/resolve" method handler
-    /** Enriches a completion item with documentation from builtin metadata.
+    /** Adds the documentation of the builtin symbol that a completion item completes, which the item identifies by
+        its qualified name; items of the symbols in the source code have their documentation already, and other
+        items are returned as they are.
+
         @param request LSP request with params: the CompletionItem to resolve
         @return JSON-RPC response with enriched CompletionItem
     */
@@ -3153,43 +3360,14 @@ string param_doc = doc.params[0].description;
             return make_jsonrpc_response(jsonRpcVer, request.id, item);
         }
 
-        # try to enrich from metadata
-        if (builtinMetadata && item.data.name) {
-            string name = item.data.name;
-            *list<hash<auto>> entries = metaByName{name};
-            if (entries) {
-                # find best match by symbol kind
-                *hash<auto> best;
-                string targetKind = item.data.symbolKind ?? "";
-                foreach hash<auto> entry in (entries) {
-                    if (targetKind == "class" && entry.symbol_type == "class") {
-                        best = entry;
-                        break;
-                    } else if (targetKind == "function" && entry.symbol_type == "function") {
-                        best = entry;
-                        break;
-                    } else if (targetKind == "method"
-                            && (entry.symbol_type == "method"
-                                || entry.symbol_type == "static_method")) {
-                        best = entry;
-                        break;
-                    } else if (targetKind == "constant" && entry.symbol_type == "constant") {
-                        best = entry;
-                        break;
-                    } else if (!best) {
-                        best = entry;
-                    }
-                }
-
-                if (best) {
-                    *string doc = formatMetadataEntry(best);
-                    if (doc) {
-                        item.documentation = {
-                            "kind": "markdown",
-                            "value": doc,
-                        };
-                    }
-                }
+        # only the symbol that the item completes is documented: another symbol with the same name, such as a
+        # builtin method with the name of a member of a class in the source, is a different symbol
+        auto builtinName = item.data.typeCode() == NT_HASH ? item.data.builtinName : NOTHING;
+        if (builtinName.typeCode() == NT_STRING && metaByQualifiedName{builtinName}) {
+            *string doc = formatMetadataEntry(metaByQualifiedName{builtinName});
+            if (doc) {
+                item.documentation = QLSServer::makeDocumentation(doc,
+                    clientCapabilities.textDocument.completion.completionItem.documentationFormat);
             }
         }
 
@@ -3967,7 +4145,8 @@ string param_doc = doc.params[0].description;
             });
         }
 
-        # Build SignatureInformation
+        # Build SignatureInformation; the documentation is in a format that the client supports
+        auto docFormats = clientCapabilities.textDocument.signatureHelp.signatureInformation.documentationFormat;
         list<string> paramLabels = ();
         list<hash<auto>> paramInfos = ();
         foreach hash<auto> p in (params) {
@@ -3979,10 +4158,7 @@ string param_doc = doc.params[0].description;
             if (p.description) {
                 paramInfos += {
                     "label": plabel,
-                    "documentation": {
-                        "kind": "markdown",
-                        "value": string(p.description),
-                    },
+                    "documentation": QLSServer::makeDocumentation(string(p.description), docFormats),
                 };
             } else {
                 paramInfos += {"label": plabel};
@@ -3999,10 +4175,7 @@ string param_doc = doc.params[0].description;
             "parameters": paramInfos,
         };
         if (methodDoc) {
-            signature.documentation = {
-                "kind": "markdown",
-                "value": string(methodDoc),
-            };
+            signature.documentation = QLSServer::makeDocumentation(string(methodDoc), docFormats);
         }
 
         return make_jsonrpc_response(jsonRpcVer, request.id, {
@@ -4164,6 +4337,28 @@ string param_doc = doc.params[0].description;
         "data": True, "reference": True, "object": True, "void": True,
     };
 
+    #! Returns the name of the class or type of a type without its nullability and its type arguments
+    /** @param typeName a type, such as \c "*Item" or \c "Stack<int>"
+
+        @return the name of the class or type, such as \c "Item" or \c "Stack"
+
+        @par Example:
+        @code{.py}
+# "Stack"
+string name = QLSServer::getBaseTypeName("*Stack<int>");
+        @endcode
+    */
+    static string getBaseTypeName(string typeName) {
+        if (typeName[0] == "*") {
+            typeName = typeName.substr(1);
+        }
+        int angleBracket = typeName.find("<");
+        if (angleBracket >= 0) {
+            typeName = typeName.substr(0, angleBracket);
+        }
+        return typeName;
+    }
+
     #! "textDocument/typeDefinition" method handler
     /** Jumps from a variable/parameter to its type's declaration.
         @param request LSP request with params: textDocument, position
@@ -4198,15 +4393,8 @@ string param_doc = doc.params[0].description;
             return make_jsonrpc_response(jsonRpcVer, request.id, ());
         }
 
-        # Strip any leading * (nullable prefix)
-        if (typeName[0] == "*") {
-            typeName = typeName.substr(1);
-        }
-        # Strip any generic params (e.g., "hash<string>" → "hash")
-        int angleBracket = typeName.find("<");
-        if (angleBracket >= 0) {
-            typeName = typeName.substr(0, angleBracket);
-        }
+        # "*Item" -> "Item", "hash<string>" -> "hash"
+        typeName = QLSServer::getBaseTypeName(typeName);
 
         # Check again after stripping
         if (PrimitiveTypes{typeName}) {
@@ -5510,16 +5698,35 @@ string param_doc = doc.params[0].description;
         },);
     }
 
-    #! Build an "Add %modern" code action if %modern is missing
-    /** @return single-element list with the CodeAction, or NOTHING if already has %modern
+    #! Returns the code action that adds a %modern directive to a document that Qore does not parse in %modern mode
+    /** Qore parses a file in %modern mode unless its name ends in \c ".q", so the action is offered only for such a
+        document without a \c %modern directive (see isParsedModernByName()); the directive is added after a \c "#!"
+        line, which must stay the first line of a script.
+
+        @param uri the URI of the document
+        @param text the text of the document
+
+        @return a list with the code action, or NOTHING if the document is parsed in %modern mode
     */
     private *list<auto> buildAddModernAction(string uri, string text) {
-        # Check if %modern is already present
-        if (text =~ /^%modern$/m) {
+        if (QLSServer::isParsedModernByName(uri) || text =~ /^%modern\b/m) {
             return NOTHING;
         }
 
-        # Add %modern at the beginning of the file
+        # the directive is added at the beginning of the file or after a "#!" line
+        hash<auto> position = {"line": 0, "character": 0};
+        string newText = "%modern\n";
+        if (text.equalPartial("#!")) {
+            int nl = text.find("\n");
+            if (nl >= 0) {
+                position.line = 1;
+            } else {
+                # the "#!" line is the only line and has no line end
+                position.character = QLSServer::getUtf16Length(text);
+                newText = "\n%modern\n";
+            }
+        }
+
         return ({
             "title": "Add %modern directive",
             "kind": "source",
@@ -5527,14 +5734,47 @@ string param_doc = doc.params[0].description;
                 "changes": {
                     uri: ({
                         "range": {
-                            "start": {"line": 0, "character": 0},
-                            "end": {"line": 0, "character": 0},
+                            "start": position,
+                            "end": position,
                         },
-                        "newText": "%modern\n",
+                        "newText": newText,
                     },),
                 },
             },
         },);
+    }
+
+    #! Returns @ref True if Qore parses a source file in %modern mode by its name
+    /** As the interpreter does, a file is parsed in %modern mode without a directive unless the name of the file ends
+        in \c ".q" or the \c QORE_OLD_STYLE_DEFAULT environment variable is set to a value other than \c "0" (see
+        @ref Qore::Program::applySourceDefaults() "Program::applySourceDefaults()").
+
+        @param uri the URI or path of the file
+
+        @return @ref True if the file is parsed in %modern mode without a directive
+
+        @par Example:
+        @code{.py}
+# False
+bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
+        @endcode
+    */
+    static bool isParsedModernByName(string uri) {
+        *string oldStyle = getenv("QORE_OLD_STYLE_DEFAULT");
+        if (oldStyle && oldStyle != "0") {
+            return False;
+        }
+        # the extension of the last path component
+        return !(uri =~ /\.q$/);
+    }
+
+    #! Returns the length of a string in UTF-16 code units, the unit of the characters of LSP positions
+    private:internal static int getUtf16Length(string text) {
+        int units = 0;
+        for (int i = 0; i < text.length(); ++i) {
+            units += text[i].getUnicode() > 0xffff ? 2 : 1;
+        }
+        return units;
     }
 
     #! Find the type of the most specific CST node at the given position
@@ -6154,6 +6394,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                         "label": name,
                         "kind": kind,
                         "isCallable": callable,
+                        "builtinName": entry.full_name,
                     };
                 }
             }
@@ -6201,6 +6442,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                         "label": name,
                         "kind": "class",
                         "isCallable": True,
+                        "builtinName": it.getValue().full_name,
                     };
                 }
             }
@@ -6221,7 +6463,8 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
             typeName = target;
         }
 
-        *list<auto> members = doc.findTypeMembers(typeName, True);
+        # the members of "*Item" and "Stack<int>" are those of the classes Item and Stack
+        *list<auto> members = doc.findTypeMembers(QLSServer::getBaseTypeName(typeName), True);
 
         list<hash<QoreCodeCompletion::CompletionItem>> result = ();
         hash<string, bool> seen;
@@ -6278,6 +6521,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                             "detail": entry.signature,
                             "documentation": entry.description,
                             "isCallable": method,
+                            "builtinName": entry.full_name,
                         };
                     }
                 }
@@ -6330,6 +6574,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                             "detail": entry.signature,
                             "documentation": entry.description,
                             "isCallable": entry.symbol_type == "function",
+                            "builtinName": entry.full_name,
                         };
                     }
                 }
@@ -6348,6 +6593,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                         "label": name,
                         "kind": "method",
                         "isCallable": True,
+                        "builtinName": m.full_name,
                     };
                 }
             }
@@ -6363,6 +6609,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                         "label": name,
                         "kind": "method",
                         "isCallable": True,
+                        "builtinName": m.full_name,
                     };
                 }
             }
@@ -6375,6 +6622,7 @@ class CSTCompletionProvider inherits QoreCodeCompletion::AbstractCompletionProvi
                         "label": name,
                         "kind": "constant",
                         "isCallable": False,
+                        "builtinName": c.full_name,
                     };
                 }
             }

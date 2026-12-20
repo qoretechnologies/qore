@@ -1,0 +1,480 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  EditorClients.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires QoreCodeCompletion
+%requires QLS
+
+%exec-class EditorClientsTest
+
+#! Tests of the results of QLS for the capabilities and requests of editor clients (qore#9591)
+class EditorClientsTest inherits QUnit::Test {
+    private {
+        int reqId = 0;
+
+        #! The URI prefix of the documents of the tests, which are not files
+        const UriPrefix = "file:///qls-editor-clients-test/";
+
+        #! A class with documented members, used with a closure parameter
+        const InventoryText = "class Item {\n"                                      # 0
+            "    public {\n"                                                        # 1
+            "        string name;\n"                                                # 2
+            "        float price;\n"                                                # 3
+            "        int count = 0;\n"                                              # 4
+            "    }\n"                                                               # 5
+            "\n"                                                                    # 6
+            "    #! Returns the total value of the item\n"                          # 7
+            "    /** @param factor the factor of the price */\n"                    # 8
+            "    float total(float factor = 1.0) { return price * count * factor; }\n"   # 9
+            "}\n"                                                                   # 10
+            "\n"                                                                    # 11
+            "float tax = 0.2;\n"                                                    # 12
+            "code gross = float sub (Item i) { return i.total(1.0) * (1 + tax); };\n"   # 13
+            ;
+
+        #! The members of Item that can be completed after "."
+        const ItemMembers = ("count", "name", "price", "total");
+
+        #! The class of the member completion tests
+        const ItemClass = "class Item {\n"
+            "    public {\n"
+            "        string name;\n"
+            "        float price;\n"
+            "        int count = 0;\n"
+            "    }\n"
+            "    constructor(string name, float price) {\n"
+            "        self.name = name;\n"
+            "        self.price = price;\n"
+            "    }\n"
+            "    float total() { return price * count; }\n"
+            "}\n";
+
+        #! A generic class
+        const StackClass = "class Stack<T> {\n"
+            "    private {\n"
+            "        list<T> items = ();\n"
+            "    }\n"
+            "    push(T v) { items += v; }\n"
+            "    int size() { return items.size(); }\n"
+            "}\n";
+    }
+
+    constructor() : Test("QLS editor clients", "1.0") {
+        addTestCase("hovers in the content format of the client", \testHoverContentFormat());
+        addTestCase("documentation in the formats of the client", \testDocumentationFormats());
+        addTestCase("Markdown to plain text", \testMarkdownToPlainText());
+        addTestCase("completion items resolve the documentation of their own symbols", \testCompletionResolve());
+        addTestCase("hover on type names", \testTypeNameHover());
+        addTestCase("member completion of top-level locals, self and generic classes", \testMemberCompletion());
+        addTestCase("%modern code action", \testModernCodeAction());
+        addTestCase("%modern by file name", \testParsedModernByName());
+
+        set_return_value(main());
+    }
+
+    #
+    # helpers
+    #
+
+    #! Sends a message and returns the parsed messages returned by the server
+    private list<hash<auto>> send(QLS::QLSServer server, string method, *hash<auto> params, bool notification) {
+        hash<auto> msg = {"jsonrpc": "2.0", "method": method, "params": params};
+        if (!notification) {
+            msg.id = ++reqId;
+        }
+        return map parse_json($1), server.handleRequest(make_json(msg)) ?? ();
+    }
+
+    #! Sends a request and returns its result
+    private auto request(QLS::QLSServer server, string method, hash<auto> params) {
+        list<hash<auto>> response = select send(server, method, params, False), exists $1.id && !exists $1.method;
+        assertEq(1, response.size(), "one response to " + method);
+        assertNothing(response[0].error, method + " succeeds");
+        return response[0].result;
+    }
+
+    #! Returns a server initialized with the given client capabilities
+    private QLS::QLSServer startServer(hash<auto> capabilities = {}) {
+        QLS::QLSServer server();
+        send(server, "initialize", {"processId": getpid(), "capabilities": capabilities}, False);
+        send(server, "initialized", NOTHING, True);
+        return server;
+    }
+
+    #! Opens a document and returns its URI
+    private string open(QLS::QLSServer server, string name, string text) {
+        string uri = UriPrefix + name;
+        send(server, "textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "qore", "version": 1,
+            "text": text}}, True);
+        return uri;
+    }
+
+    private auto hover(QLS::QLSServer server, string uri, int line, int character) {
+        return request(server, "textDocument/hover", {"textDocument": {"uri": uri},
+            "position": {"line": line, "character": character}});
+    }
+
+    private list<auto> complete(QLS::QLSServer server, string uri, int line, int character) {
+        return request(server, "textDocument/completion", {"textDocument": {"uri": uri},
+            "position": {"line": line, "character": character}}).items ?? ();
+    }
+
+    private list<string> completeLabels(QLS::QLSServer server, string uri, int line, int character) {
+        return sort(map $1.label, complete(server, uri, line, character));
+    }
+
+    #! Returns the "Add %modern directive" code action of a document, if offered
+    private *hash<auto> getModernAction(QLS::QLSServer server, string name, string text) {
+        string uri = open(server, name, text);
+        list<auto> actions = request(server, "textDocument/codeAction", {"textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+            "context": {"diagnostics": ()}}) ?? ();
+        return (select actions, $1.title == "Add %modern directive")[0];
+    }
+
+    #
+    # tests
+    #
+
+    testHoverContentFormat() {
+        # the hover of the method total() at "i.total"
+        int line = 13;
+        int character = 44;
+
+        # a client that gives no content format gets MarkedString values, which are Markdown
+        QLS::QLSServer server = startServer();
+        string uri = open(server, "inventory.qr", InventoryText);
+        hash<auto> result = hover(server, uri, line, character);
+        assertEq(Type::List, result.contents.type(), "MarkedString values without a content format");
+        assertRegex("^```qore\nfloat total\\(float factor = 1.0\\)\n```", result.contents[0]);
+
+        # a client that prefers Markdown gets one MarkupContent with the same Markdown
+        server = startServer({"textDocument": {"hover": {"contentFormat": ("markdown", "plaintext")}}});
+        uri = open(server, "inventory.qr", InventoryText);
+        hash<auto> markdown = hover(server, uri, line, character);
+        assertEq("markdown", markdown.contents.kind);
+        assertEq(result.contents.join("\n\n---\n\n"), markdown.contents.value, "the same Markdown");
+        assertEq(result.range, markdown.range);
+
+        # a client that supports only plain text gets plain text: no code fences, bold markers or code spans
+        server = startServer({"textDocument": {"hover": {"contentFormat": ("plaintext",)}}});
+        uri = open(server, "inventory.qr", InventoryText);
+        hash<auto> plain = hover(server, uri, line, character);
+        assertEq("plaintext", plain.contents.kind);
+        assertEq("float total(float factor = 1.0)\n\nReturns the total value of the item\n\n\nParameters:\n\n"
+            "- factor — the factor of the price", plain.contents.value);
+        # the first line is the signature, which eglot shows in the echo area
+        assertEq("float total(float factor = 1.0)", plain.contents.value.split("\n")[0]);
+
+        # the client's order of preference is used
+        server = startServer({"textDocument": {"hover": {"contentFormat": ("plaintext", "markdown")}}});
+        uri = open(server, "inventory.qr", InventoryText);
+        assertEq("plaintext", hover(server, uri, line, character).contents.kind, "plain text is preferred");
+
+        # a position without a symbol has empty contents in the client's format
+        server = startServer({"textDocument": {"hover": {"contentFormat": ("plaintext",)}}});
+        uri = open(server, "inventory.qr", InventoryText);
+        assertEq({"kind": "plaintext", "value": ""}, hover(server, uri, 11, 0).contents, "no symbol");
+
+        # the error of a document that cannot be parsed
+        uri = open(server, "broken.qr", "class {\n");
+        hash<auto> broken = hover(server, uri, 0, 0);
+        assertEq("plaintext", broken.contents.kind, "the hover of a parse error is in the client's format");
+
+        # unknown formats are ignored
+        assertEq("markdown", QLS::QLSServer::getMarkupKind(("html", "markdown")));
+        assertNothing(QLS::QLSServer::getMarkupKind(("html",)));
+        assertNothing(QLS::QLSServer::getMarkupKind("plaintext"), "not a list");
+        assertNothing(QLS::QLSServer::getMarkupKind(NOTHING));
+    }
+
+    testDocumentationFormats() {
+        # in "x.total(2.0)"
+        string text = InventoryText + "sub s(Item x) { x.total(2.0); }\n";
+
+        # signature help documentation: a string of plain text without a documentation format
+        QLS::QLSServer server = startServer();
+        string uri = open(server, "inventory.qr", text);
+        hash<auto> params = {"textDocument": {"uri": uri}, "position": {"line": 14, "character": 24}};
+        hash<auto> sig = request(server, "textDocument/signatureHelp", params).signatures[0];
+        assertEq("Returns the total value of the item", sig.documentation, "plain text documentation");
+        assertEq("the factor of the price", sig.parameters[0].documentation);
+
+        # MarkupContent in the preferred format
+        hash<auto> caps = {"textDocument": {"signatureHelp": {"signatureInformation": {
+            "documentationFormat": ("markdown", "plaintext"),
+        }}}};
+        server = startServer(caps);
+        uri = open(server, "inventory.qr", text);
+        sig = request(server, "textDocument/signatureHelp", params).signatures[0];
+        assertEq({"kind": "markdown", "value": "Returns the total value of the item"}, sig.documentation);
+        assertEq({"kind": "markdown", "value": "the factor of the price"}, sig.parameters[0].documentation);
+
+        caps.textDocument.signatureHelp.signatureInformation.documentationFormat = ("plaintext",);
+        server = startServer(caps);
+        uri = open(server, "inventory.qr", text);
+        sig = request(server, "textDocument/signatureHelp", params).signatures[0];
+        assertEq({"kind": "plaintext", "value": "Returns the total value of the item"}, sig.documentation);
+
+        # completion items: Markdown documentation is converted to plain text for a client without Markdown
+        hash<QoreCodeCompletion::CompletionItem> item = <QoreCodeCompletion::CompletionItem>{
+            "label": "add_values", "kind": "function", "documentation": "Adds `values` **twice**",
+            "isCallable": True,
+        };
+        assertEq("Adds values twice", QLS::QLSServer::makeCompletionItem(item, False, False, False).documentation);
+        assertEq({"kind": "markdown", "value": "Adds `values` **twice**"},
+            QLS::QLSServer::makeCompletionItem(item, False, True, False).documentation);
+
+        # makeDocumentation()
+        assertEq("a b", QLS::QLSServer::makeDocumentation("a `b`", NOTHING));
+        assertEq({"kind": "plaintext", "value": "a b"}, QLS::QLSServer::makeDocumentation("a `b`", ("plaintext",)));
+        assertEq({"kind": "markdown", "value": "a `b`"}, QLS::QLSServer::makeDocumentation("a `b`",
+            ("markdown",)));
+    }
+
+    testMarkdownToPlainText() {
+        assertEq("int size()\n\nReturns: the size",
+            QLS::QLSServer::markdownToPlainText("```qore\nint size()\n```\n\n**Returns:** the size"));
+        # the lines of code blocks are kept as they are
+        assertEq("x = `ls`;\n**y**\nz", QLS::QLSServer::markdownToPlainText("```qore\nx = `ls`;\n**y**\n```\n**z**"));
+        assertEq("- inv — the invoice", QLS::QLSServer::markdownToPlainText("- `inv` — the invoice"));
+        assertEq("", QLS::QLSServer::markdownToPlainText(""));
+        assertEq("a * b and 2 ** 3", QLS::QLSServer::markdownToPlainText("a * b and 2 ** 3"),
+            "single and unmatched markers are kept");
+    }
+
+    testCompletionResolve() {
+        QLS::QLSServer server = startServer({"textDocument": {"completion": {"completionItem": {
+            "documentationFormat": ("markdown", "plaintext"),
+        }}}});
+        string uri = open(server, "inventory.qr", InventoryText);
+
+        # the members of Item at "i."
+        list<auto> items = complete(server, uri, 13, 43);
+        assertEq(ItemMembers, sort(map $1.label, items));
+        hash<auto> count = (select items, $1.label == "count")[0];
+        assertNothing(count.data.builtinName, "a member in the source is not a builtin symbol");
+        # the member count has no documentation; Regex::count() and other builtin methods with the same name are
+        # other symbols
+        hash<auto> resolved = request(server, "completionItem/resolve", count);
+        assertNothing(resolved.documentation, "no documentation of another symbol");
+        assertEq(count, resolved, "the item is returned as it is");
+        # an item as created before the builtin name was in the data
+        resolved = request(server, "completionItem/resolve", {"label": "count", "kind": 5,
+            "data": {"name": "count", "symbolKind": "member"}});
+        assertNothing(resolved.documentation, "an item without a builtin name is not documented by its name");
+        # a keyword that is also the name of a builtin function
+        resolved = request(server, "completionItem/resolve", {"label": "float", "kind": 14,
+            "data": {"name": "float", "symbolKind": "keyword"}});
+        assertNothing(resolved.documentation, "a keyword is not the function of the same name");
+        # invalid data
+        resolved = request(server, "completionItem/resolve", {"label": "x", "data": "x"});
+        assertNothing(resolved.documentation, "data that is not a hash");
+        resolved = request(server, "completionItem/resolve", {"label": "x", "data": {"builtinName": 1}});
+        assertNothing(resolved.documentation, "a builtin name that is not a string");
+        resolved = request(server, "completionItem/resolve", {"label": "x",
+            "data": {"builtinName": "Qore::NoSuchFunction9591"}});
+        assertNothing(resolved.documentation, "an unknown builtin name");
+
+        # a builtin function is documented by its qualified name
+        string fileUri = open(server, "builtin.qr", "get_script_pa");
+        hash<auto> builtin = (select complete(server, fileUri, 0, 13), $1.label == "get_script_path")[0];
+        if (!builtin) {
+            testSkip("builtin metadata not available");
+        }
+        assertEq("Qore::get_script_path", builtin.data.builtinName);
+        resolved = request(server, "completionItem/resolve", builtin);
+        assertEq("markdown", resolved.documentation.kind);
+        assertRegex("get_script_path\\(\\)", resolved.documentation.value);
+        # in the client's format
+        server = startServer({"textDocument": {"completion": {"completionItem": {
+            "documentationFormat": ("plaintext",),
+        }}}});
+        resolved = request(server, "completionItem/resolve", builtin);
+        assertEq("plaintext", resolved.documentation.kind);
+        assertFalse(resolved.documentation.value =~ /```/, "no code fences in plain text");
+        assertRegex("get_script_path\\(\\)", resolved.documentation.value);
+    }
+
+    testTypeNameHover() {
+        string text = "hashdecl Price {\n"            # 0
+            "    float value;\n"                      # 1
+            "}\n"                                     # 2
+            "class Item {\n"                          # 3
+            "}\n"                                     # 4
+            "float tax = 0.2;\n"                      # 5
+            "Item it();\n"                            # 6
+            "hash<Price> p = <Price>{};\n"            # 7
+            "string sub label() { return \"x\"; }\n"  # 8
+            "int n = int(\"1\");\n"                   # 9
+            ;
+        QLS::QLSServer server = startServer();
+        string uri = open(server, "types.qr", text);
+
+        # a basic type in a declaration is not the builtin function of the same name
+        foreach list<int> pos in ((5, 1), (1, 6), (8, 2), (9, 1)) {
+            hash<auto> result = hover(server, uri, pos[0], pos[1]);
+            assertEq((), result.contents, sprintf("no hover for the type at %y", pos));
+        }
+        # the range is the type name
+        assertEq({"start": {"line": 5, "character": 0}, "end": {"line": 5, "character": 5}},
+            hover(server, uri, 5, 1).range);
+
+        # but a call of the function is
+        string call = (hover(server, uri, 9, 9).contents ?? ()).join("\n");
+        if (call) {
+            assertRegex("int\\(", call, "the hover of a call of int()");
+        }
+
+        # classes and hashdecls in types are hovered
+        assertEq(("```qore\nclass Item\n```",), hover(server, uri, 6, 1).contents, "a class in a declaration");
+        assertRegex("Price", (hover(server, uri, 7, 6).contents ?? ()).join("\n"), "a hashdecl in a type");
+
+        # the definition of a hashdecl in a type is found
+        list<auto> definition = request(server, "textDocument/definition", {"textDocument": {"uri": uri},
+            "position": {"line": 7, "character": 6}}) ?? ();
+        assertEq(1, definition.size(), "the definition of a hashdecl in a type");
+        assertEq(0, definition[0].range.start.line);
+        definition = request(server, "textDocument/definition", {"textDocument": {"uri": uri},
+            "position": {"line": 6, "character": 1}}) ?? ();
+        assertEq(1, definition.size(), "the definition of a class in a type");
+        assertEq(3, definition[0].range.start.line);
+    }
+
+    testMemberCompletion() {
+        QLS::QLSServer server = startServer();
+
+        # a top-level local with a constructor call, at "it."
+        string uri = open(server, "top.qr", ItemClass + "Item it(\"x\", 1.0);\nit.");
+        assertEq(ItemMembers, completeLabels(server, uri, 13, 3), "a top-level local");
+        # and with a prefix, at "it.n"
+        uri = open(server, "top-prefix.qr", ItemClass + "Item it(\"x\", 1.0);\nit.n");
+        assertEq(("name",), completeLabels(server, uri, 13, 4), "a top-level local with a prefix");
+        # assigned with new
+        uri = open(server, "top-new.qr", ItemClass + "Item it = new Item(\"x\", 1.0);\nit.");
+        assertEq(ItemMembers, completeLabels(server, uri, 13, 3), "a top-level local assigned with new");
+        # in a top-level closure
+        uri = open(server, "top-closure.qr", ItemClass + "Item it(\"x\", 1.0);\ncode c = sub () {\n    it.\n};\n");
+        assertEq(ItemMembers, completeLabels(server, uri, 14, 7), "a top-level local in a closure");
+        # in a block of a statement
+        uri = open(server, "block.qr", ItemClass + "if (True) {\n    Item b(\"x\", 1.0);\n    b.\n}\n");
+        assertEq(ItemMembers, completeLabels(server, uri, 14, 6), "a local in a block");
+        # but not in a function: a top-level local is not visible there
+        uri = open(server, "function.qr", ItemClass + "Item it(\"x\", 1.0);\nsub f() {\n    it.\n}\n");
+        assertEq((), completeLabels(server, uri, 14, 7), "a top-level local is not visible in a function");
+
+        # self in a method
+        uri = open(server, "self.qr", "class Item {\n"
+            "    public {\n"
+            "        string name;\n"
+            "        int count = 0;\n"
+            "    }\n"
+            "    int twice() {\n"
+            "        return self.\n"
+            "    }\n"
+            "}\n");
+        assertEq(("count", "name", "twice"), completeLabels(server, uri, 6, 20), "self in a method");
+
+        # an instance of a generic class: its members are those of the class
+        uri = open(server, "generic.qr", StackClass + "Stack<int> st();\nst.");
+        list<string> labels = completeLabels(server, uri, 8, 3);
+        assertTrue(labels.contains("push") && labels.contains("size"),
+            "a top-level generic instance: " + labels.join(","));
+        uri = open(server, "generic-function.qr", StackClass + "sub g() {\n    Stack<int> st();\n    st.\n}\n");
+        labels = completeLabels(server, uri, 9, 7);
+        assertTrue(labels.contains("push") && labels.contains("size"),
+            "a generic instance in a function: " + labels.join(","));
+        # and of a type that can be NOTHING
+        uri = open(server, "nullable.qr", ItemClass + "sub g(*Item it) {\n    it.\n}\n");
+        assertEq(ItemMembers, completeLabels(server, uri, 13, 7), "a parameter of a type that can be NOTHING");
+
+        # QLSServer::getBaseTypeName()
+        assertEq("Stack", QLS::QLSServer::getBaseTypeName("*Stack<int>"));
+        assertEq("hash", QLS::QLSServer::getBaseTypeName("hash<string, Item>"));
+        assertEq("Item", QLS::QLSServer::getBaseTypeName("Item"));
+    }
+
+    testModernCodeAction() {
+        QLS::QLSServer server = startServer();
+
+        # files whose names do not end in ".q" are parsed in %modern mode
+        foreach string name in (("script.qr", "module.qm", "class.qc", "test.qtest", "script", "x.qx")) {
+            assertNothing(getModernAction(server, name, "#!/usr/bin/env qore\nprintf(\"x\\n\");\n"),
+                "no %modern action for " + name);
+        }
+
+        # a .q file
+        hash<auto> action = getModernAction(server, "legacy.q", "printf(\"x\\n\");\n");
+        assertEq("source", action.kind);
+        hash<auto> edit = action.edit.changes{UriPrefix + "legacy.q"}[0];
+        assertEq({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, edit.range);
+        assertEq("%modern\n", edit.newText);
+
+        # after a #! line, which stays the first line
+        action = getModernAction(server, "shebang.q", "#!/usr/bin/env qore\nprintf(\"x\\n\");\n");
+        edit = action.edit.changes{UriPrefix + "shebang.q"}[0];
+        assertEq({"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}, edit.range);
+        assertEq("%modern\n", edit.newText);
+
+        # after a #! line without a line end
+        action = getModernAction(server, "shebang-only.q", "#!/usr/bin/env qore");
+        edit = action.edit.changes{UriPrefix + "shebang-only.q"}[0];
+        assertEq({"start": {"line": 0, "character": 19}, "end": {"line": 0, "character": 19}}, edit.range);
+        assertEq("\n%modern\n", edit.newText);
+
+        # a .q file with %modern
+        assertNothing(getModernAction(server, "modern.q", "#!/usr/bin/env qore\n%modern\nprintf(\"x\\n\");\n"));
+        assertNothing(getModernAction(server, "modern-comment.q", "%modern # modern semantics\n"),
+            "a directive with a comment");
+        # a directive that only starts with "%modern" is another directive
+        assertNeq(NOTHING, getModernAction(server, "other.q", "%modernx\n"));
+    }
+
+    testParsedModernByName() {
+        *string old = getenv("QORE_OLD_STYLE_DEFAULT");
+        on_exit {
+            if (exists old) {
+                setenv("QORE_OLD_STYLE_DEFAULT", old);
+            } else {
+                unsetenv("QORE_OLD_STYLE_DEFAULT");
+            }
+        }
+        unsetenv("QORE_OLD_STYLE_DEFAULT");
+        assertFalse(QLS::QLSServer::isParsedModernByName("file:///home/user/legacy.q"));
+        assertFalse(QLS::QLSServer::isParsedModernByName("/home/user/.q"));
+        assertTrue(QLS::QLSServer::isParsedModernByName("file:///home/user/script.qr"));
+        assertTrue(QLS::QLSServer::isParsedModernByName("file:///home/user/script.qm"));
+        assertTrue(QLS::QLSServer::isParsedModernByName("file:///home/user/script"));
+        assertTrue(QLS::QLSServer::isParsedModernByName("file:///home/user/x.qa"), "only .q is legacy");
+        assertTrue(QLS::QLSServer::isParsedModernByName("file:///home/user/x.q.qr"));
+
+        setenv("QORE_OLD_STYLE_DEFAULT", "0");
+        assertTrue(QLS::QLSServer::isParsedModernByName("file:///home/user/script.qr"), "\"0\" keeps the default");
+        setenv("QORE_OLD_STYLE_DEFAULT", "1");
+        assertFalse(QLS::QLSServer::isParsedModernByName("file:///home/user/script.qr"),
+            "QORE_OLD_STYLE_DEFAULT disables %modern by file name");
+    }
+}
