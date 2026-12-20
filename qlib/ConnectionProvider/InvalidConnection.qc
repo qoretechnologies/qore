@@ -135,10 +135,9 @@ public class InvalidConnection inherits AbstractConnection {
         cannot be found reliably (qore#8959)
     */
     private string getSafeUrl(hash<auto> urlh) {
-        # parseUrl() gives a hash without a host and a path only for a URL that parse_url() refuses
-        if (!urlh.host && !urlh.path) {
-            return "<masked>";
-        }
+        # the base implementation gives "<masked>" for a hash without a host and a path, which parseUrl() gives only
+        # for a URL that parse_url() refuses; it is always called, so that the url_hash of the information is made by
+        # the same rules (qore#9317)
         return AbstractConnection::getSafeUrl(urlh);
     }
 

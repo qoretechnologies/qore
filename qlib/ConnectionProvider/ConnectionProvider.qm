@@ -257,6 +257,81 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     An option whose name looks like a credential but that holds none is given, with the reason, in the \c allowed
     argument.
 
+    @subsection connectionprovider_safe_urls Safe Connection URLs
+    The safe URL of a connection
+    (@ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()") and the \c url and
+    \c url_hash of its information without passwords
+    (@ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()") are rebuilt from the
+    parts that @ref Qore::parse_url() "parse_url()" gives for the connection URL, never by editing the text of the URL,
+    as <tt>scheme://[user:&lt;masked&gt;\@]host[:port][path][?query][\#fragment]</tt>:
+    - a URL that @ref Qore::parse_url() "parse_url()" refuses is given as \c "<masked>", and its \c url_hash is empty,
+      also when the \c parseUrl() of the connection accepts it
+    - the password is masked as \c "<masked>" and is not in the \c url_hash
+    - the query, the fragment and the \c ";" parameters of the path, the user name and the host (the text after their
+      first \c ";") are sections of parameters separated by \c "&" (query and fragment) or \c ";"
+    - a parameter is sensitive if its name is one that
+      @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()" (the rule of
+      @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()") calls sensitive, also with each
+      \c "+" read as a space, or if its value has such a name before a \c "=", as text or once percent-decoded, or
+      has user information (a \c ":" before an \c "\@") once decoded; a value that still has percent-encoding once
+      decoded is decoded again, up to three times, and is taken as sensitive if it still has it then
+    - the value of the first sensitive parameter of a section is masked (an empty value stays empty) and so is all
+      that follows it, as it can be a part of the value: the rest of the section as \c "<masked>" and all the
+      sections, the port and the path after it (ex: <tt>?token=t&page=2#f</tt> gives
+      <tt>?token=&lt;masked&gt;&&lt;masked&gt;\#&lt;masked&gt;</tt>); the parameters before it are given as they are
+    - a section that cannot be split unambiguously is given as \c "<masked>" as a whole, after its separator, and
+      all that follows it is masked too: a section with a \c "#" or a \c "?", a query or fragment with a \c ";",
+      \c ";" parameters with a \c "/" or a \c "&", a \c ":" before an \c "\@", a value with a \c "=" other than
+      the padding of base64 text (one or two \c "=" at the end of a value of only ASCII letters, digits and
+      \c "+/_-": <tt>?cursor=YWJj==</tt> is given as it is), a name that is empty or that has other characters than
+      ASCII letters and digits and \c "-._~$!'()*,[]" (a \c "%" or a \c "+" can be decoded to another name), or
+      a parameter without a \c "=" whose decoded text has a sensitive parameter; parameters without a \c "=" are
+      otherwise given as they are (ex: <tt>?debug&page=2</tt>)
+    - @ref Qore::parse_url() "parse_url()" takes the user information up to the last \c "\@", so what it takes for
+      the host, the port and the path can be the rest of a value of the user information: they are masked after a
+      user name with \c ";" parameters (ex: <tt>gen://h;password=p\@x:1/y</tt> gives
+      <tt>gen://h;password=&lt;masked&gt;\@&lt;masked&gt;/&lt;masked&gt;</tt>) and after a password with an \c "\@",
+      a \c ";", a \c "&" or a \c "=", also in a URL without \c "//", whose scheme parse_url() takes for the user
+      name (ex: <tt>jdbc:h;password=\@x</tt> gives <tt>://jdbc:&lt;masked&gt;\@&lt;masked&gt;</tt>); the path is
+      masked after a host with \c ";" parameters when it has an \c "\@", where another reader ends the user
+      information
+    - a user name or a host of another syntax is given as \c "<masked>", followed by the masked port and path: one
+      with a \c "&", with a \c "=" before its first \c ";", or with percent-encoding before its first \c ";" whose
+      decoded text has a sensitive parameter or user information as a value does (ex: <tt>gen://h%3Btoken%3Dx/p</tt>
+      gives <tt>gen://&lt;masked&gt;/&lt;masked&gt;</tt>), a user name with a \c ":" once decoded (a password for a
+      reader that decodes it first), or one that is not valid text; and a host with a character
+      that no URL has in a host (\c "{", \c "}", \c "|", \c "^", \c "<", \c ">", \c "`", a backslash, a double quote
+      or a space)
+    - a password or a port without a host before a path with an \c "\@" (ex: <tt>gen://u:p\@:8080/a\@b</tt> or
+      <tt>gen://:8080/a\@b</tt>), which @ref Qore::get_masked_url() "get_masked_url()" reads as user information up to
+      that \c "\@": the port is left out and the path is given as \c "/<masked>"
+    - a path with a \c ":" before an \c "\@" (also in its query or fragment) can hold user information, which
+      %Qore 2 read in it, and one with a \c "{" or a \c "}" (also in its query or fragment) is of another syntax,
+      such as the options of a datasource: only the whole segments before the first \c ":" (or the first \c "{" or
+      \c "}"), \c "?", \c "#" or \c ";" are given, followed by \c "<masked>" (ex:
+      <tt>https://host/v1/m:gen?email=a\@b&key=k</tt> gives <tt>https://host/v1/&lt;masked&gt;</tt>)
+    - the segments of a path before its first \c ";", \c "?" or \c "#" are not parameters, but a sensitive name
+      before a \c "=" in them, as text or once percent-decoded, is a sensitive parameter for another reader: the
+      path is given as above up to the segment with the first \c "=" or \c "%" (ex: <tt>gen://h/v1/token=t/x</tt>
+      gives <tt>gen://h/v1/&lt;masked&gt;</tt>)
+
+    The user name before its first \c ";" (unless it is of another syntax as above) and the values of the
+    parameters that come before the first sensitive one of a URL are shown as they are, whatever they hold.
+
+    A connection type with a URL syntax of its own, whose reimplementation of \c getSafeUrl(hash) makes the safe URL
+    without calling the base implementation (ex: \c DbDataProvider::DatasourceConnection and the JDBC connections of
+    the \c jni module), gives its own safe URL, and the \c url_hash of its information is the hash that its
+    \c parseUrl() returns, without the password, as before these rules; it masks the credentials of its syntax in
+    them itself (or reimplements \c getInfo()).  A connection type that reimplements \c getSafeUrl(hash) and calls
+    the base implementation, or that reimplements only \c parseUrl(), has the \c url_hash of these rules.
+
+    When a connection is deserialized, its parsed URL is made again from its URL (it is empty if that fails), and a
+    connection with a URL syntax of its own makes its safe URL again.  For another one, the safe URL that these rules
+    make of its URL is the most that is shown: a serialized safe URL is kept if it is that one with parts of it
+    masked (as when a subclass masks a secret path segment after the connection is created), else it is masked again
+    by these rules and kept if that gives such a form, else the safe URL is \c "<masked>"; the safe URL of data
+    serialized before these rules shows so no more than the safe URL of a new connection.
+
     @subsection connectionprovider_presentation Connection Form Translations
 
     Define scheme constants with @ref connection_scheme_presentation() before reusing their options:
@@ -295,6 +370,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
+    - security fix: the safe URL of a connection
+      (@ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()") and the \c url
+      and \c url_hash of its information are rebuilt from the parsed URL, with the values of sensitive query and
+      \c ";" parameters and what follows them masked, an ambiguous section masked as a whole, and a URL that
+      @ref Qore::parse_url() "parse_url()" refuses given as \c "<masked>" (see @ref connectionprovider_safe_urls;
+      <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
       header options whose values the connection information redacts, for the clients of a connection to redact in
       their diagnostics
