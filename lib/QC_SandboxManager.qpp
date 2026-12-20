@@ -3705,7 +3705,9 @@ static bool SandboxManager::isProcessWideRegistrationAllowed() [flags=RET_VALUE_
     - code that no sandbox governs is not affected, as with checkProcessWideRegistration()
 
     Code that a sandbox with an isolation domain governs (or a mixed one) is refused, also for a setting with no value,
-    and so is a value that is nested too deeply or holds too many values to be checked, or one with an object whose
+    and so is a value that is nested too deeply or holds too many values to be checked (more than 256 levels of
+    nesting below it, or more than 1000000 values in all, the value itself included; see
+    @ref sandbox_published_objects), or one with an object whose
     members cannot be read at the time of the call (fails closed).  A registry or setting that stores no code and no
     object (a flag, a number, a string) passes no value: then restricted code and code under an isolation domain are
     refused.

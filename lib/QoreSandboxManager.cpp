@@ -5352,6 +5352,65 @@ void qore_register_sandbox_class_descriptor(qore_classid_t cid, q_sandbox_descri
 }
 
 namespace {
+//! the limit that a value exceeds (qore_value_limit_desc())
+enum class QoreValueLimit {
+    //! nested too deeply
+    Depth,
+    //! too many values
+    Values,
+    //! one of them (the walk does not tell which)
+    Either,
+};
+
+//! the remedy of a value that the whole process shares (a registration, a publication, a new value of a registered
+//! object) that is refused for its size (qore_value_limit_desc())
+const char* const QoreSharedValueLimitRemedy = "keep large or deeply nested data out of a value that the whole "
+    "process shares, and create it in the code that uses it, for example when a registered factory creates its "
+    "object";
+
+//! Returns the description of a value that exceeds a limit of the check of a value that the whole process shares (a
+//! registration, a publication, a change of a registered object, the value of a lazy shared value), with the limits
+//! and the remedy (qore#8245); may throw std::bad_alloc
+/** The depth is counted below the value itself: the value is at depth 0, and a value with \a max_depth levels of
+    nesting below it passes; the count of values includes the value itself
+
+    @param limit the limit that the value exceeds
+    @param max_depth the deepest nesting that the check follows
+    @param max_values the most values that the check visits, over the whole value
+    @param what what the value is too large for, ex: \c "checked"
+    @param remedy the remedy that follows the limits, or nullptr for a description that a message continues with a
+    remedy of its own
+    @param subject the value described, followed by the limit that it exceeds
+    @param plural true if \a subject names several values (\c "are nested", \c "hold")
+*/
+std::string qore_value_limit_desc(QoreValueLimit limit, size_t max_depth, size_t max_values,
+        const char* what = "checked", const char* remedy = QoreSharedValueLimitRemedy,
+        const char* subject = "a value that", bool plural = false) {
+    std::string rv = subject;
+    switch (limit) {
+        case QoreValueLimit::Depth:
+            rv += plural ? " are nested too deeply" : " is nested too deeply";
+            break;
+        case QoreValueLimit::Values:
+            rv += plural ? " hold too many values" : " holds too many values";
+            break;
+        case QoreValueLimit::Either:
+            rv += plural ? " are nested too deeply or hold too many values"
+                : " is nested too deeply or holds too many values";
+            break;
+    }
+    rv += " to be ";
+    rv += what;
+    rv += " (the check follows at most " + std::to_string(max_depth) + " levels of nesting below the value itself "
+        "and visits at most " + std::to_string(max_values) + " values in all";
+    if (remedy) {
+        rv += "; ";
+        rv += remedy;
+    }
+    rv += ")";
+    return rv;
+}
+
 //! The check of the values of a process-wide registration (qore_sandbox_value_is_detached(); qore#7745)
 /** Walks the value and everything that it holds: the elements of lists and hashes, the members of objects at every
     access level (from their internal storage), and the objects of method references; each object and call reference
@@ -5470,11 +5529,25 @@ public:
         return busy_found;
     }
 
+    //! the description of a value that exceeds a limit names the limits without the remedy, for a message that
+    //! continues after the description with a remedy of its own (the registered marking walk)
+    void setNoLimitRemedy() {
+        limit_remedy = nullptr;
+    }
+
+    //! the description of a value that exceeds a limit names \a remedy after the limits (a lazy shared value)
+    void setLimitRemedy(const char* remedy) {
+        assert(remedy);
+        limit_remedy = remedy;
+    }
     //! returns true if the value passes; may throw std::bad_alloc
     bool check(const QoreValue v, size_t depth) {
         size_t& n = shared_count ? *shared_count : count;
-        if (depth > MaxDepth || ++n > MaxValues) {
-            return fail("a value that is nested too deeply or holds too many values to be checked");
+        if (depth > MaxDepth) {
+            return failLimit(QoreValueLimit::Depth);
+        }
+        if (++n > MaxValues) {
+            return failLimit(QoreValueLimit::Values);
         }
         if (shared_count && !(n % 4096) && qore_check_cancel(nullptr, "registered object check")) {
             stopped_by_limit = true;
@@ -5673,6 +5746,15 @@ private:
         origin_restricted = false;
         if (desc) {
             *desc = what;
+        }
+        return false;
+    }
+
+    //! a value that exceeds a limit of the check: refused, with the limits and the remedy (unless
+    //! setNoLimitRemedy() was called); may throw std::bad_alloc
+    bool failLimit(QoreValueLimit limit) {
+        if (desc) {
+            *desc = qore_value_limit_desc(limit, MaxDepth, MaxValues, "checked", limit_remedy);
         }
         return false;
     }
@@ -5970,6 +6052,9 @@ private:
         }
     }
 
+    //! the remedy that the description of a value that exceeds a limit names; nullptr for none (setNoLimitRemedy(),
+    //! setLimitRemedy())
+    const char* limit_remedy = QoreSharedValueLimitRemedy;
     bool checkCallReference(const QoreValue v, size_t depth) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
         if (seen(ref)) {
@@ -6478,6 +6563,8 @@ private:
         if (!queue_check) {
             queue_check.reset(new QoreDetachedValueCheck(&queue_desc, true));
             queue_check->shareBudget(&steps);
+            // the description is continued by the failure's message (qore_registered_mark_failure_desc())
+            queue_check->setNoLimitRemedy();
         }
         // the copy of the contents is kept with the visited nodes until the walk is released, as the check keeps the
         // addresses of what it visited (a list released here could be allocated again at the same address for the
@@ -6517,6 +6604,8 @@ private:
     bool passesRegistrationTest(const QoreValue v, const QoreObject* obj) {
         std::string desc;
         QoreDetachedValueCheck check(&desc, false);
+        // the description is continued by the failure's message (qore_registered_mark_failure_desc())
+        check.setNoLimitRemedy();
         if (check.check(v, 0)) {
             return true;
         }
@@ -6603,7 +6692,9 @@ private:
         if (checked && steps >= QoreDetachedValueCheck::MaxValues) {
             setFailure(QRMR_NOT_DETACHED, nullptr);
             try {
-                fail.class_name = "a value that holds too many values to be checked";
+                // the message of the failure continues after it (qore_registered_mark_failure_desc())
+                fail.class_name = qore_value_limit_desc(QoreValueLimit::Values, QoreDetachedValueCheck::MaxDepth,
+                    QoreDetachedValueCheck::MaxValues, "checked", nullptr);
             } catch (...) {
             }
             return true;
@@ -7390,6 +7481,12 @@ bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool d
     return check.check(v, 0);
 }
 
+bool qore_sandbox_value_is_detached(const QoreValue v, std::string& desc, bool deep, const char* limit_remedy) {
+    QoreDetachedValueCheck check(&desc, deep);
+    check.setLimitRemedy(limit_remedy);
+    return check.check(v, 0);
+}
+
 void QoreRegisteredObjectList::release(ExceptionSink* xsink) {
     if (objects.empty() && cells.empty()) {
         return;
@@ -7469,8 +7566,11 @@ public:
     //! returns true if \a v passes as data; each list and hash is visited once over all the values that the check is
     //! given (the caller keeps them referenced while it runs), and MaxValues bounds them all together
     bool check(const QoreValue v, size_t depth) {
-        if (depth > MaxDepth || ++count > MaxValues) {
-            return fail("a value that is nested too deeply or holds too many values to be checked");
+        if (depth > MaxDepth) {
+            return failLimit(QoreValueLimit::Depth);
+        }
+        if (++count > MaxValues) {
+            return failLimit(QoreValueLimit::Values);
         }
         if (xsink && !(count % 4096)) {
 #ifdef DEBUG
@@ -7582,6 +7682,14 @@ private:
         }
         return false;
     }
+
+    //! a value that exceeds a limit of the check: refused, with the limits and the remedy; may throw std::bad_alloc
+    bool failLimit(QoreValueLimit limit) {
+        if (desc) {
+            *desc = qore_value_limit_desc(limit, MaxDepth, MaxValues);
+        }
+        return false;
+    }
 };
 
 //! Collects the objects (strongly held) and code that a value holds, also in its lists and hashes, for the drop rule
@@ -7607,10 +7715,24 @@ public:
         return stopped_by_limit;
     }
 
+    //! true if the value exceeds a limit of the comparison: it is nested too deeply, or the count of values exceeds
+    //! the bound (see limit())
+    bool exceeded() const {
+        return exceeded_limit;
+    }
+
+    //! the limit that the value exceeds, if exceeded()
+    QoreValueLimit limit() const {
+        return exceeded_kind;
+    }
+
     void collect(const QoreValue v, size_t depth) {
-        if (depth > QoreRegisteredValueCheck::MaxDepth || ++count > QoreRegisteredValueCheck::MaxValues) {
-            nodes.insert(nullptr);
-            stopped = true;
+        if (depth > QoreRegisteredValueCheck::MaxDepth) {
+            exceed(QoreValueLimit::Depth);
+            return;
+        }
+        if (++count > QoreRegisteredValueCheck::MaxValues) {
+            exceed(QoreValueLimit::Values);
             return;
         }
         // with no sink, no limit is checked (the caller raised an exception already, or wants no limit checked)
@@ -7687,6 +7809,18 @@ private:
     size_t& count;
     bool stopped = false;
     bool stopped_by_limit = false;
+    //! see exceeded()
+    bool exceeded_limit = false;
+    //! see limit()
+    QoreValueLimit exceeded_kind = QoreValueLimit::Either;
+
+    //! the value exceeds a limit of the comparison: it is taken as one that drops what it held (fails closed)
+    void exceed(QoreValueLimit kind) {
+        nodes.insert(nullptr);
+        stopped = true;
+        exceeded_limit = true;
+        exceeded_kind = kind;
+    }
 };
 
 #ifdef DEBUG
@@ -7797,12 +7931,47 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
             continue;
         }
         std::unordered_set<const void*> old_nodes;
+        // the limit that the current value exceeds, if it does
+        bool old_exceeded;
+        QoreValueLimit old_limit;
+        // the values that the current values of the members before this one hold
+        size_t old_count_before = old_count;
         {
             QoreRegisteredHeldCollector c(old_nodes, xsink, &old_count);
             c.collect(old_values[i], 0);
             if (c.stoppedByLimit()) {
                 return -2;
             }
+            old_exceeded = c.exceeded();
+            old_limit = c.limit();
+        }
+        if (old_exceeded) {
+            if (desc) {
+                // the current value is the cause, not the new one: code that a sandbox governs cannot change it as
+                // it is, and the remedy is for code that no sandbox governs, which changes the member without this
+                // rule; a count of values that only the current values of several members exceed together is
+                // remedied by changing fewer members at a time
+                bool together = false;
+                if (old_limit == QoreValueLimit::Values && old_count_before) {
+                    // the member's current value alone, with no limit of the caller's sandbox checked again
+                    std::unordered_set<const void*> alone;
+                    QoreRegisteredHeldCollector c(alone, nullptr);
+                    c.collect(old_values[i], 0);
+                    together = !c.exceeded();
+                }
+                if (together) {
+                    *desc = qore_value_limit_desc(QoreValueLimit::Values, QoreRegisteredValueCheck::MaxDepth,
+                        QoreRegisteredValueCheck::MaxValues, "compared with their new values", "change fewer members "
+                        "at a time, or code that no sandbox governs can change the members", "new values for members "
+                        "whose current values together", true);
+                } else {
+                    *desc = qore_value_limit_desc(old_limit, QoreRegisteredValueCheck::MaxDepth,
+                        QoreRegisteredValueCheck::MaxValues, "compared with its new value", "code that no sandbox "
+                        "governs can change the member", count == 1 ? "a new value, as the member's current value"
+                        : "a new value for a member whose current value");
+                }
+            }
+            return -1;
         }
         if (old_nodes.empty()) {
             continue;
@@ -7816,10 +7985,12 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
             }
         }
         for (const void* n : old_nodes) {
+            // a current value that exceeds a limit was refused above, and a stopped collection returned
+            assert(n);
             if (!n) {
+                // fails closed
                 if (desc) {
-                    *desc = "a value that is nested too deeply or holds too many values to be compared with the new "
-                        "value";
+                    *desc = "a new value for a member whose current value cannot be compared with it";
                 }
                 return -1;
             }

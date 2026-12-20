@@ -409,6 +409,11 @@ string sub merge_into_desc(string key, hash<auto> h) {
     return run_desc(sub () { kept{key} += h; return 'changed'; });
 }
 
+#! the tenant assigns a value to a member of the object that it kept; returns the error and its description if refused
+string sub assign_member_desc(string key, string m, auto v) {
+    return run_desc(sub () { kept{key}{m} = v; return 'changed'; });
+}
+
 #! the tenant calls the merge method of the object that it kept
 string sub merge_in(string key, hash<auto> h) {
     return run_desc(sub () { kept{key}.mergeIn(h); return 'changed'; });
@@ -727,6 +732,12 @@ public namespace %s {
         addTestCase("a governed change of a member whose value shares its lists", \sharedListsChangeTest());
         addTestCase("a governed merge is bounded in one check", \mergeBudgetTest());
         addTestCase("a governed merge is checked once and stops at a checkpoint", \mergeLimitTest());
+        addTestCase("a governed change of a member whose current value is too large to be compared",
+            \currentValueLimitTest());
+        addTestCase("a governed merge of several members, one of whose current values is too large to be compared",
+            \currentValueSeveralTest());
+        addTestCase("a governed merge of members whose current values are too large to be compared together",
+            \currentValueTogetherTest());
         addTestCase("a governed merge that fails partway drops no object", \partialMergeTest());
         addTestCase("a governed write through a weak container reference of a member", \weakContainerWriteTest());
         addTestCase("governed in-place changes through a weak container reference of a member",
@@ -1092,13 +1103,179 @@ public namespace %s {
         # a governed merge is checked in one check for all its values, bounded as the value of a registration is: 400
         # members of 3,000 values each are too many together (one check for each member would pass each of them)
         hash<auto> m = map {"m" + $1: map $1, xrange(3000)}, xrange(400);
-        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("merge_into", k, m));
+        # the refusal names the cause, the limits of the check and the remedy
+        const string Limits = " to be checked (the check follows at most 256 levels of nesting below the value itself "
+            "and visits at most 1000000 values in all; keep large or deeply nested data out of a value that the whole "
+            "process shares, and create it in the code that uses it, for example when a registered factory creates its "
+            "object)";
+        string rv = p.callFunction("merge_into_desc", k, m);
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: ", rv);
+        assertNeq(-1, rv.find("a value that holds too many values" + Limits), "too many: the limits and the remedy");
         assertNothing(h.m0, "not merged");
+        # a value nested too deeply
+        list<auto> deep = ();
+        for (int i = 0; i < 300; ++i) {
+            deep = (deep,);
+        }
+        rv = p.callFunction("merge_into_desc", k, {"d": deep});
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: ", rv);
+        assertNeq(-1, rv.find("a value that is nested too deeply" + Limits), "too deep: the limits and the remedy");
+        assertNothing(h.d, "not merged");
+        # the boundary: a new value with 256 levels of nesting below it is checked and merged, one with 257 is not
+        rv = p.callFunction("merge_into_desc", k, {"d257": nest(257)});
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: ", rv, "257 levels");
+        assertNeq(-1, rv.find("a value that is nested too deeply" + Limits), "257 levels: the limits and the remedy");
+        assertNothing(h.d257, "257 levels: not merged");
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"d256": nest(256)}), "256 levels");
+        assertEq(nest(256), h.d256, "256 levels: merged");
         # 400 members that share one list of 900,000 values: the list is checked once, and the merge is made
         list<int> big = map $1, xrange(900000);
         hash<auto> shared = map {"s" + $1: big}, xrange(400);
         assertEq("\"changed\"", p.callFunction("merge_into", k, shared));
         assertEq(900000, h.s399.size());
+    }
+
+    #! a list with \a n levels of lists below it
+    static list<auto> nest(int n) {
+        list<auto> rv = ();
+        for (int i = 0; i < n; ++i) {
+            rv = (rv,);
+        }
+        return rv;
+    }
+
+    #! the limits of the drop rule that a refusal for a member's current value names
+    const CurrentLimits = " (the check follows at most 256 levels of nesting below the value itself and visits at most "
+        "1000000 values in all; ";
+    #! the remedy of a refusal for a single member's current value
+    const CurrentMemberRemedy = "code that no sandbox governs can change the member)";
+
+    #! registers a HostDyn object of the host under \a name for \a p; the host stores the values of \a members in it
+    private object currentValueObject(Program p, string name, hash<auto> members) {
+        string k = key(name);
+        registerIn(p, k, "host_dyn");
+        object h = get_app_registry(k);
+        foreach hash<auto> i in (members.pairIterator()) {
+            h{i.key} = i.value;
+        }
+        return h;
+    }
+
+    #! host code stores a value in a member of a registered object that is too large for the drop rule to compare
+    #! with a new value: a governed change of the member alone (an assignment, a merge of one member) is refused, and
+    #! the refusal names the member's current value, not the new one, as the cause, with the limit that it exceeds,
+    #! the limits, and that code which no sandbox governs can change it; the boundaries are 256 levels of nesting below
+    #! the value, and 1000000 values, the value itself included (qore#8245)
+    currentValueLimitTest() {
+        Program p = tenant();
+        string k = key("current-value-limit");
+        object h = currentValueObject(p, "current-value-limit", {
+            "big": (map $1, xrange(1000001)),
+            "v1000000": (map $1, xrange(1000000)),
+            "v999999": (map $1, xrange(999999)),
+            "deep": nest(300),
+            "d255": nest(255),
+            "d256": nest(256),
+            "d257": nest(257),
+        });
+        # the cause, by the limit that the member's current value exceeds
+        hash<string, string> causes = {
+            "deep": "with a new value, as the member's current value is nested too deeply to be compared with its new "
+                "value" + CurrentLimits + CurrentMemberRemedy,
+            "values": "with a new value, as the member's current value holds too many values to be compared with its "
+                "new value" + CurrentLimits + CurrentMemberRemedy,
+        };
+        hash<string, string> kinds = {"big": "values", "v1000000": "values", "deep": "deep", "d257": "deep"};
+        foreach hash<auto> i in (kinds.pairIterator()) {
+            string m = i.key;
+            string rv = p.callFunction("merge_into_desc", k, {m: 1});
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot merge members into "
+                "an object of class 'HostDyn' ", rv, m + ": merge");
+            assertNeq(-1, rv.find(causes{i.value}), m + ": merge: the current value is the cause");
+            # the new value is not blamed, nor is the tenant told to keep large data out
+            assertEq(-1, rv.find("keep large"), m + ": merge: no remedy for the tenant's value");
+            rv = p.callFunction("assign_member_desc", k, m, 1);
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot change member '"
+                + m + "' of an object of class 'HostDyn' ", rv, m + ": assignment");
+            assertNeq(-1, rv.find(causes{i.value}), m + ": assignment: the current value is the cause");
+            assertEq(-1, rv.find("keep large"), m + ": assignment: no remedy for the tenant's value");
+            assertEq(-1, rv.find("other members"), m + ": assignment: no other members");
+        }
+        assertEq(1000001, h.big.size(), "big: unchanged");
+        assertEq(1000000, h.v1000000.size(), "v1000000: unchanged");
+        assertEq(NT_LIST, h.deep.typeCode(), "deep: unchanged");
+        assertEq(NT_LIST, h.d257.typeCode(), "d257: unchanged");
+        # a value with 255 or 256 levels below it, or one of 1000000 values in all, is compared: the change drops no
+        # object, and is made
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"d255": 1}), "d255");
+        assertEq(1, h.d255, "d255: changed");
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"d256": 1}), "d256");
+        assertEq(1, h.d256, "d256: changed");
+        assertEq("\"changed\"", p.callFunction("assign_member_desc", k, "v999999", 1), "v999999");
+        assertEq(1, h.v999999, "v999999: changed");
+        # code that no sandbox governs changes the members
+        h.big = 1;
+        h.v1000000 = 1;
+        h.deep = 1;
+        h.d257 = 1;
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"big": 2, "v1000000": 2, "deep": 2,
+            "d257": 2}));
+        assertEq((2, 2, 2, 2), (h.big, h.v1000000, h.deep, h.d257));
+    }
+
+    #! a governed merge of several members, one of whose current values is too large to be compared on its own: the
+    #! refusal names that member's current value and the remedy of a single member, as no merge of fewer members
+    #! helps (qore#8245)
+    currentValueSeveralTest() {
+        Program p = tenant();
+        string k = key("current-value-several");
+        object h = currentValueObject(p, "current-value-several", {
+            "small": 0,
+            "v1000000": (map $1, xrange(1000000)),
+            "d257": nest(257),
+        });
+        hash<string, string> causes = {
+            "d257": "with a new value for a member whose current value is nested too deeply to be compared with its "
+                "new value" + CurrentLimits + CurrentMemberRemedy,
+            "v1000000": "with a new value for a member whose current value holds too many values to be compared "
+                "with its new value" + CurrentLimits + CurrentMemberRemedy,
+        };
+        foreach hash<auto> i in (causes.pairIterator()) {
+            string m = i.key;
+            # the small member first, so that its value is counted before the member's own
+            string rv = p.callFunction("merge_into_desc", k, {"small": 1, m: 1});
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot merge members into "
+                "an object of class 'HostDyn' ", rv, m);
+            assertNeq(-1, rv.find(i.value), m + ": the member's current value is the cause");
+            assertEq(-1, rv.find("fewer members"), m + ": no merge of fewer members");
+            assertEq(-1, rv.find("keep large"), m + ": no remedy for the tenant's value");
+        }
+        assertEq(0, h.small, "small: unchanged");
+        assertEq(1000000, h.v1000000.size(), "v1000000: unchanged");
+        assertEq(NT_LIST, h.d257.typeCode(), "d257: unchanged");
+    }
+
+    #! a governed merge of several members whose current values are each small enough to be compared, but exceed the
+    #! count of values together: the refusal names the current values together and that fewer members can be changed
+    #! at a time, which passes (qore#8245)
+    currentValueTogetherTest() {
+        Program p = tenant();
+        string k = key("current-value-together");
+        object h = currentValueObject(p, "current-value-together", {
+            "a": (map $1, xrange(600000)),
+            "b": (map $1, xrange(600000)),
+        });
+        string rv = p.callFunction("merge_into_desc", k, {"a": 1, "b": 1});
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot merge members into an "
+            "object of class 'HostDyn' ", rv);
+        assertNeq(-1, rv.find("with new values for members whose current values together hold too many values to be "
+            "compared with their new values" + CurrentLimits + "change fewer members at a time, or code that no "
+            "sandbox governs can change the members)"), "the cause and the remedy");
+        assertEq(600000, h.a.size(), "a: unchanged");
+        assertEq(600000, h.b.size(), "b: unchanged");
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"a": 1}), "a alone");
+        assertEq("\"changed\"", p.callFunction("merge_into_desc", k, {"b": 1}), "b alone");
+        assertEq((1, 1), (h.a, h.b), "changed one at a time");
     }
 
     mergeLimitTest() {
