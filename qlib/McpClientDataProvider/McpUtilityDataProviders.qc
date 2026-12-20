@@ -89,6 +89,7 @@ public class McpCompletionDataProvider inherits McpClientDataProviderBase {
             "value": req.argument_value,
         };
 
+        initializeMcpClient();
         hash<auto> result = mcp.complete(ref, argument);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -145,6 +146,7 @@ public class McpPingDataProvider inherits McpClientDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @debug("Pinging MCP server");
+        initializeMcpClient();
         mcp.ping();
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -205,6 +207,7 @@ public class McpDiscoverDataProvider inherits McpClientDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @debug("Discovering MCP server capabilities");
+        initializeMcpClient();
         return mcp.discover();
     }
 

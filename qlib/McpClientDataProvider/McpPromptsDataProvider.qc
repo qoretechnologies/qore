@@ -115,6 +115,7 @@ public class McpPromptsListDataProvider inherits McpClientDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @debug("Listing prompts");
+        initializeMcpClient();
         list<auto> prompts = mcp.listPrompts();
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -178,6 +179,7 @@ public class McpPromptGetDataProvider inherits McpClientDataProviderBase {
             debug("Getting prompt %y with arguments: %s", http_mask_value(req.name),
                 http_get_value_summary(req.arguments));
         }
+        initializeMcpClient();
         hash<auto> result = mcp.getPrompt(req.name, req.arguments);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
