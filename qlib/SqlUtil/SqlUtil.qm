@@ -409,8 +409,9 @@ module SqlUtil {
     own either (since %SqlUtil 3.14.0, qore#9385).  A callback that trusted code registered is the trusted code's: it
     gets the datasource of every query that reaches it, also of the host's tables that restricted code, a tenant or a
     mounted group was lent, as before.  A host that registers a closure of a %Program restricted only from external
-    information (which no sandbox governs) gives that %Program the datasources that the callback gets; the library
-    cannot yet tell such code from trusted code (qore#9492).
+    information (which no sandbox governs) gives that %Program the datasources that the callback gets, by design:
+    registering the callback passes that capability to it (a host that must refuse such callbacks can tell them with
+    @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom() "SandboxManager::isCodeFromProgramRestrictedFrom()").
 
     @anchor sqlutil_sandbox_connection_sql_text
     @par SQL Text and Description Objects of a Lent Object
@@ -10491,8 +10492,11 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         that is under way.  The check covers code that a sandbox restricts: the code of a %Program that is restricted
         only by its parse options (such as @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or
         @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") and that no sandbox governs is not detected, so a host that
-        registers a callback of such a %Program gives it the connections that the callback gets (no API tells the
-        parse options of the %Program of a closure or call reference yet: qore#9492).  The function is for the
+        registers a callback of such a %Program gives it the connections that the callback gets, by design:
+        registering the callback passes that capability to it (a host that must refuse such callbacks can tell them
+        with @ref Qore::SandboxManager::isCodeFromProgramRestrictedFrom()
+        "SandboxManager::isCodeFromProgramRestrictedFrom()", which also checks the parse options of the %Program of
+        the callback's code).  The function is for the
         classes of the library: an application does not call it
 
         @param callback the registered callback that the library would call

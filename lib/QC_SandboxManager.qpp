@@ -3370,6 +3370,11 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
 
     A reference to builtin code, which has no %Program, is restricted only when restricted code created it.
 
+    A function reference counts as code of the %Program that it was made in: a function that sandboxed code imported
+    into another %Program (Program::importFunction(), given that %Program's object by the host, which passes the
+    capabilities of that %Program to it) counts as that %Program's code, though a call of it runs the sandboxed code;
+    isCodeFromProgramRestrictedFrom() checks the %Program that defines the function.
+
     It reveals only whether the code of a callable that the caller holds is restricted, so it is not restricted
     itself.
 
@@ -3418,14 +3423,15 @@ static bool SandboxManager::isCodeFromRestrictedProgram(code c) [flags=RET_VALUE
     Library code that hands data to code that another component registered with it uses it to leave out callbacks of
     code that may not see the data, also when trusted code registered them and also when no sandbox governs that code.
 
-    For a %Program that is restricted only by its parse options (no sandbox governs it), it is no boundary against that
-    %Program's code: a call reference that its code makes to builtin or host code is not restricted, also when the call
-    delivers the data into an object that the %Program holds (a reference to the \c push() method of a
+    For a %Program that is restricted only by its parse options (no restricting sandbox governs it), it is no boundary
+    against that %Program's code: a call reference that its code makes to builtin or host code is not restricted, also
+    when the call delivers the data into an object that the %Program holds (a reference to the \c push() method of a
     @ref Qore::Thread::Queue "Queue" that it created, or to a method of an object of a host class that holds one of its
-    closures), and neither is a closure of host code that wraps one of its closures.  Code that must refuse such
-    callbacks when the restricted code registers them checks the code that registers them (isCallerRestricted());
-    otherwise it relies on a sandbox, whose check of the code that created a reference covers the references that the
-    sandboxed code creates (not a closure that host code builds on its own around one of its closures).
+    closures), and neither is a closure of host code that wraps one of its closures.  Library code that must refuse
+    such callbacks when the restricted code registers them checks the code that registers them (isCallerRestricted(),
+    which looks past the frames of library modules to their caller); otherwise it relies on a sandbox, whose check of
+    the code that created a reference covers the references that the sandboxed code creates (not a closure that host
+    code builds on its own around one of its closures).
 
     It reveals only whether the code of a callable that the caller holds is restricted, so it is not restricted
     itself.
