@@ -4675,6 +4675,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - security fix: @ref function_param_no_argument "a call without arguments" of a builtin with an untyped first
+      parameter and others that accept no value (@ref Qore::Serializable::serialize() "Serializable::serialize()") or
+      with only variable arguments (@ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()") no longer crashes the
+      process, also from sandboxed code (<a href="https://github.com/qoretechnologies/qore/issues/9594">issue 9594</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

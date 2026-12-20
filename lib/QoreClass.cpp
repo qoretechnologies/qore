@@ -19096,7 +19096,8 @@ const BuiltinConstructorValueVariant* BuiltinConstructorValueVariant::getDirectB
     // see the declaration: what the variant search and CodeEvaluationHelper check at run time for a call without
     // arguments, other than the functional domains, cannot refuse the variant
     if (signature.numParams() || signature.declaresTypeParameters() || signature.needsTypeParameterSubstitution()
-            || (getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_DOMAIN_THROW))
+            // (a variant that reads extra arguments gets an argument list from CodeEvaluationHelper: qore#9594)
+            || (getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_DOMAIN_THROW | QCF_USES_EXTRA_ARGS))
             // (the external-information domain, which a call for a borrower restricted from it refuses, qore#7678)
             || (getFunctionality() & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))
             || getAccess() != Public) {

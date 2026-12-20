@@ -791,6 +791,11 @@ void init_qore_types() {
     piNumber       = qore_number_private::getPi();
 
     emptyList      = new QoreListNode;
+    // a second permanent reference, released in delete_qore_types(): the empty list is given to a builtin that reads
+    // its argument list as the list of a call with no argument (CodeEvaluationHelper::setBuiltinNoArgs()), and is
+    // therefore never unique (QoreListNode::is_unique()), so that no code takes it for a list that it can edit in place
+    // (qore#9594)
+    emptyList->ref();
     emptyHash      = new QoreHashNode;
 
     do_maps(NT_INT,             "int", bigIntTypeInfo, bigIntOrNothingTypeInfo);
@@ -6154,6 +6159,8 @@ void delete_qore_types() {
     ZeroNumber->deref();
     OneDate->deref();
     ZeroDate->deref();
+    // (the empty list has a second permanent reference: see init_qore_types())
+    emptyList->deref(nullptr);
     emptyList->deref(nullptr);
     emptyHash->deref(nullptr);
 

@@ -1,0 +1,672 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+# the builtins of these functional domains are called as well
+%allow-debugger
+%allow-injection
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+# the binary modules of this repository, whose builtins are called as well (make_json(), YamlStreamWriter, ...)
+%requires astparser
+%requires avro
+%requires dataframe
+%requires dbitest
+%requires i18n
+%requires json
+%requires krb5
+%requires linenoise
+%requires logger_bin
+%requires ml
+%requires protobuf
+%requires sshutil
+%requires tokenizer
+%requires yaml
+# the modules of this repository that a build makes only with their optional dependencies (as the other tests that
+# use them load them)
+%try-module mongodb
+%endtry
+%try-module ocr
+%endtry
+
+%exec-class BuiltinNoArgsSweepTest
+
+#! a global variable for the GlobalVar::setValue() call of the sweep
+our auto sweep_global_var;
+
+#! an enum for the Enum::isValidValue() call of the sweep
+enum SweepEnum {
+    SweepValue = 1,
+}
+
+#! a class with a static member for the StaticMember::setValue() call of the sweep
+class SweepStaticMemberHolder {
+    public {
+        static auto sweep_static_member;
+    }
+}
+
+#! a logger pattern for the LoggerPattern::format() call of the sweep
+class SweepLoggerPattern inherits Qore::Logger::LoggerPattern {
+    constructor() : Qore::Logger::LoggerPattern("%m") {
+    }
+
+    private *string resolveField(auto data, string key, *string option) {
+        return key;
+    }
+}
+
+#! the outcome of a call, as compared between the call paths
+hashdecl SweepOutcome {
+    #! True if the call returned
+    bool ok;
+    #! the value that it returned, as compared (see BuiltinNoArgsSweepTest::comparable())
+    auto value;
+    #! the error of the exception that it raised
+    *string err;
+    #! the description of the exception that it raised
+    *string desc;
+}
+
+#! a function, static method, normal method, pseudo-method or constructor of the sweep, as called with no arguments
+hashdecl SweepTarget {
+    #! "function", "static", "method", "pseudo" or "constructor"
+    string kind;
+    #! the path of the class (or the value of the pseudo-class), if any
+    *string cls;
+    #! the name of the function or method
+    string name;
+    #! the name for the messages of the test
+    string label;
+    #! "refused": no variant accepts a call with no argument; "executed": the call is made and compared
+    string disposition;
+    #! the variants of the target
+    list<AbstractVariant> variants = ();
+    #! the value of a pseudo-method call
+    auto pseudo_value;
+}
+
+/** Calls every builtin function, static method, pseudo-method and constructor that this Program can reach (Qore and
+    the binary modules that it loads) with no argument, in each call path, and the normal methods of the builtin
+    classes of the shape of qore#9594 on an object of their class.
+
+    A call with no argument whose arguments no variant accepts raises the normal argument error in every path
+    (RUNTIME-OVERLOAD-ERROR at run time, a parse exception for a direct call).  A call with no argument got no
+    argument list, and the builtin crashed when it read the list without a check, for two shapes of variants
+    (qore#9594):
+    - a variant whose first parameter has no type and whose other parameters have no default and accept no value,
+      which read a typed parameter from the list (static binary Serializable::serialize(auto value, *int flags))
+    - a variant without parameters that reads extra arguments ("(...)"), which reads the list itself
+      (SQLStatement::bind(...))
+
+    Those calls are made in every path, also from a sandboxed Program with PO_LOCKDOWN, and give the result of the
+    call with an empty argument list.
+
+    The other calls that a variant accepts with no argument are not made: a typed first parameter or a default
+    argument creates the argument list, a variant without parameters that reads no extra argument reads no list, and
+    the calls have side effects (exit(), close_all_fd()).
+
+    The targets are those that this Program reaches: Qore's, and those of the binary modules of this repository that
+    it loads.  A builtin of either shape added later is called by the sweep with no argument, which none of the current
+    ones affects the test process with (print() prints nothing, delete_thread_data() deletes nothing); a normal method
+    of either shape needs a factory of the objects of its class (see the constructor).
+*/
+class BuiltinNoArgsSweepTest inherits QUnit::Test {
+    public {
+        #! the representative values of the pseudo-classes whose methods are called
+        const PseudoValues = (
+            NOTHING, NULL, "str", 1, 1.5, 1.5n, True, 2026-12-20, <00>, (1,), {"a": 1}, \printf(), sub () {},
+        );
+
+        #! the runtime errors of a call with no argument that no variant accepts
+        const RefusedRuntimeErrors = ("RUNTIME-OVERLOAD-ERROR",);
+
+        #! the parse options of the Programs of the direct calls: every builtin is visible
+        const DirectPo = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION;
+
+        #! the parse errors of a direct call with no argument that no variant accepts
+        const RefusedParseErrors = ("PARSE-TYPE-ERROR", "PARSE-EXCEPTION",);
+    }
+
+    private {
+        #! the targets by disposition
+        hash<string, list<hash<SweepTarget>>> targets;
+
+        #! the number of variants with the named-arguments flag covered
+        int named_variants = 0;
+
+        #! the number of variants whose call with no argument is not made (see the class description)
+        int skipped_variants = 0;
+
+        #! factories of the objects whose normal methods are called, by class path
+        hash<string, code> factories;
+
+        #! the classes with a normal method of the issue's shape that have no factory
+        list<string> missing_factories = ();
+
+        #! the statements of the SQLStatement factory, whose transactions are rolled back after the calls
+        list<SQLStatement> statements = ();
+    }
+
+    constructor() : Test("BuiltinNoArgsSweepTest", "1.0", \ARGV) {
+        factories = {
+            "Qore::Program": Program sub () { return new Program(PO_NEW_STYLE); },
+            # the mock dbitest driver: a statement prepared on a connection of no database
+            "Qore::SQL::SQLStatement": object sub () {
+                SQLStatement stmt(new Datasource("dbitest:u/p@db"));
+                stmt.prepare("select * from t");
+                # the transaction that a call starts is rolled back after the calls (see normalMethodTest())
+                statements += stmt;
+                return stmt;
+            },
+            # objects of the reflection classes whose methods read extra arguments: their calls with no argument call
+            # a builtin of the issue's shape, or one without parameters, with no argument
+            "Qore::Reflection::Function": object sub () { return Function::forName("type"); },
+            "Qore::Reflection::FunctionVariant": object sub () { return Function::forName("type").getVariants()[0]; },
+            "Qore::Reflection::Class": object sub () { return Class::forName("Qore::Thread::Mutex"); },
+            "Qore::Reflection::AbstractMethod": object sub () {
+                return Class::forName("Qore::Reflection::Type").getStaticMethod("getType");
+            },
+            "Qore::Reflection::StaticMethod": object sub () {
+                return Class::forName("Qore::Reflection::Type").getStaticMethod("getType");
+            },
+            "Qore::Reflection::StaticMethodVariant": object sub () {
+                return Class::forName("Qore::Reflection::Type").getStaticMethod("getType").getVariants()[0];
+            },
+            "Qore::Reflection::ConstructorMethod": object sub () {
+                return Class::forName("Qore::Thread::Mutex").getConstructorMethod();
+            },
+            "Qore::Reflection::ConstructorMethodVariant": object sub () {
+                return Class::forName("Qore::Thread::Mutex").getConstructorVariants()[0];
+            },
+            # the classes of the binary modules
+            "Qore::Avro::AvroSchema": object sub () { return new Qore::Avro::AvroSchema("\"string\""); },
+            "Qore::Avro::AvroFileWriter": object sub () {
+                return new Qore::Avro::AvroFileWriter(new BinaryOutputStream(),
+                    new Qore::Avro::AvroSchema("\"string\""));
+            },
+            "Qore::DataFrame::DataFrame": object sub () { return new Qore::DataFrame::DataFrame(); },
+            "Qore::Logger::LoggerPattern": object sub () { return new SweepLoggerPattern(); },
+            "Qore::SQL::ColumnarResult": object sub () {
+                return Qore::SQL::ColumnarResult::fromRows(({"a": 1},));
+            },
+            "Qore::Reflection::Enum": object sub () { return Enum::forName("SweepEnum"); },
+            "Qore::Reflection::GlobalVar": object sub () { return GlobalVar::forName("sweep_global_var"); },
+            "Qore::Reflection::StaticMember": object sub () {
+                return (select Class::forName("SweepStaticMemberHolder").getMembers(),
+                    $1 instanceof StaticMember)[0];
+            },
+            "Qore::Reflection::Type": object sub () { return Reflection::AutoType; },
+            "Qore::Reflection::PseudoMethod": object sub () {
+                return (select PseudoClass::forValue("str").getMethods(), $1.getName() == "size")[0];
+            },
+            "Qore::Reflection::PseudoMethodVariant": object sub () {
+                return (select PseudoClass::forValue("str").getMethods(), $1.getName() == "size")[0]
+                    .getVariants()[0];
+            },
+            "Qore::Json::JsonSchema": object sub () { return new Qore::Json::JsonSchema({"type": "string"}); },
+            "Qore::Json::JsonStreamWriter": object sub () {
+                return new Qore::Json::JsonStreamWriter(new BinaryOutputStream());
+            },
+            "Qore::YAML::YamlStreamWriter": object sub () {
+                return new Qore::YAML::YamlStreamWriter(new BinaryOutputStream());
+            },
+            # the classes of the debug hooks of a debug build (lib/ql_debug.cpp)
+            "Qore::DbgConditionalAccess": object sub () { return create_object("Qore::DbgConditionalAccess", "x"); },
+            "Qore::DbgConditionalAccessNoCheck": object sub () {
+                return create_object("Qore::DbgConditionalAccessNoCheck", "x");
+            },
+        };
+
+        enumerate();
+
+        addTestCase("enumeration", \enumerationTest());
+        addTestCase("functions", \functionTest());
+        addTestCase("static methods", \staticMethodTest());
+        addTestCase("normal methods", \normalMethodTest());
+        addTestCase("pseudo-methods", \pseudoMethodTest());
+        addTestCase("constructors", \constructorTest());
+        addTestCase("direct calls", \directCallTest());
+        addTestCase("sandboxed calls", \sandboxTest());
+        set_return_value(main());
+    }
+
+    #! the sweep found the targets of the issue and covers the named-arguments variants
+    enumerationTest() {
+        # every class with a normal method of the issue's shape has a factory of the objects for its calls
+        assertEq((), missing_factories);
+        list<string> executed = map $1.label, targets.executed;
+        foreach string label in (("Qore::Serializable::serialize", "Qore::Serializable::serializeToData",
+                "Qore::Serializable::serializeTrusted", "Qore::Serializable::serializeTrustedToData",
+                "Qore::Program::serialize", "Qore::Program::serializeToData", "make_json",
+                "Qore::YAML::YamlStreamWriter::writeScalar", "Qore::SQL::SQLStatement::bind",
+                "Qore::SQL::SQLStatement::bindPlaceholders", "Qore::SQL::SQLStatement::bindValues", "list",
+                "Qore::Reflection::Function::call", "Qore::Avro::AvroSchema::encode",
+                "Qore::DataFrame::DataFrame::fillna", "Qore::Logger::LoggerPattern::format")) {
+            assertTrue(inlist(label, executed), label);
+        }
+        # the sweep reaches the variants of Qore and of the modules: hundreds of them opt in to named arguments
+        assertGt(500, named_variants);
+        assertGt(500, targets.refused.size());
+        # every target is a function, method or constructor that a call reaches
+        assertEq(0, (select targets.executed + targets.refused, !$1.variants).size());
+        printf("%d refused, %d executed targets; %d named-arguments variants; %d variants not called\n",
+            targets.refused.size(), targets.executed.size(), named_variants, skipped_variants);
+    }
+
+    functionTest() {
+        foreach hash<SweepTarget> t in (select targets.refused + targets.executed, $1.kind == "function") {
+            Function f = Function::forName(t.name);
+            list<hash<SweepOutcome>> outcomes = (
+                outcome(auto sub () { return call_function(t.name); }),
+                outcome(auto sub () { return call_function_args(t.name); }),
+                outcome(auto sub () { return call_function_args(t.name, ()); }),
+                outcome(auto sub () { return call_builtin_function(t.name); }),
+                outcome(auto sub () { return call_builtin_function_args(t.name); }),
+                outcome(auto sub () { return f.call(); }),
+                outcome(auto sub () { return f.callArgs(); }),
+            );
+            foreach AbstractVariant av in (variantsToCall(t)) {
+                FunctionVariant v = cast<FunctionVariant>(av);
+                outcomes += outcome(auto sub () { return v.call(); });
+                outcomes += outcome(auto sub () { return v.callArgs(); });
+            }
+            checkOutcomes(t, outcomes);
+        }
+    }
+
+    staticMethodTest() {
+        foreach hash<SweepTarget> t in (select targets.refused + targets.executed, $1.kind == "static") {
+            StaticMethod m = Class::forName(t.cls).getStaticMethod(t.name);
+            list<hash<SweepOutcome>> outcomes = (
+                outcome(auto sub () { return call_static_method(t.cls, t.name); }),
+                outcome(auto sub () { return call_static_method_args(t.cls, t.name); }),
+                outcome(auto sub () { return call_static_method_args(t.cls, t.name, ()); }),
+                outcome(auto sub () { return m.call(); }),
+                outcome(auto sub () { return m.callArgs(); }),
+            );
+            foreach AbstractVariant av in (variantsToCall(t)) {
+                StaticMethodVariant v = cast<StaticMethodVariant>(av);
+                outcomes += outcome(auto sub () { return v.call(); });
+                outcomes += outcome(auto sub () { return v.callArgs(); });
+            }
+            checkOutcomes(t, outcomes);
+        }
+    }
+
+    normalMethodTest() {
+        on_exit {
+            map $1.rollback(), statements;
+            statements = ();
+        }
+        foreach hash<SweepTarget> t in (select targets.refused + targets.executed, $1.kind == "method") {
+            code factory = factories{t.cls};
+            NormalMethod m = Class::forName(t.cls).getNormalMethod(t.name);
+            list<hash<SweepOutcome>> outcomes = (
+                outcome(auto sub () { return call_object_method(factory(), t.name); }),
+                outcome(auto sub () { return call_object_method_args(factory(), t.name); }),
+                outcome(auto sub () { return call_object_method_args(factory(), t.name, ()); }),
+                outcome(auto sub () { return m.call(factory()); }),
+                outcome(auto sub () { return m.callArgs(factory()); }),
+            );
+            foreach AbstractVariant av in (variantsToCall(t)) {
+                NormalMethodVariant v = cast<NormalMethodVariant>(av);
+                outcomes += outcome(auto sub () { return v.call(factory()); });
+                outcomes += outcome(auto sub () { return v.callArgs(factory()); });
+            }
+            checkOutcomes(t, outcomes);
+        }
+    }
+
+    pseudoMethodTest() {
+        foreach hash<SweepTarget> t in (select targets.refused + targets.executed, $1.kind == "pseudo") {
+            auto v = t.pseudo_value;
+            list<hash<SweepOutcome>> outcomes = (
+                outcome(auto sub () { return call_pseudo_args(v, t.name); }),
+                outcome(auto sub () { return call_pseudo_args(v, t.name, ()); }),
+            );
+            foreach AbstractVariant av in (variantsToCall(t)) {
+                PseudoMethodVariant pv = cast<PseudoMethodVariant>(av);
+                # a variant of a pseudo-class that the value's inherits is not called through reflection, which
+                # refuses the value (the type of a closure for <callref>::exec())
+                if (pv.getMethod().getClass().getName() != t.cls) {
+                    continue;
+                }
+                outcomes += outcome(auto sub () { return pv.call(v); });
+                outcomes += outcome(auto sub () { return pv.callArgs(v); });
+            }
+            checkOutcomes(t, outcomes);
+        }
+    }
+
+    constructorTest() {
+        foreach hash<SweepTarget> t in (select targets.refused + targets.executed, $1.kind == "constructor") {
+            list<hash<SweepOutcome>> outcomes = (
+                outcome(auto sub () { return create_object(t.cls); }),
+                outcome(auto sub () { return create_object_args(t.cls); }),
+                outcome(auto sub () { return create_object_args(t.cls, ()); }),
+            );
+            foreach AbstractVariant av in (variantsToCall(t)) {
+                ConstructorMethodVariant v = cast<ConstructorMethodVariant>(av);
+                outcomes += outcome(auto sub () { return v.call(); });
+                outcomes += outcome(auto sub () { return v.callArgs(); });
+            }
+            checkOutcomes(t, outcomes);
+        }
+    }
+
+    #! direct calls and call references parsed in a Program: refused at parse time or made as the dynamic calls
+    directCallTest() {
+        list<hash<SweepTarget>> direct = select targets.refused + targets.executed,
+            $1.kind == "function" || $1.kind == "static";
+        list<hash<SweepTarget>> refused = select direct, $1.disposition == "refused";
+        # the refused calls that are parsed, and refused at run time
+        list<string> parsed;
+        foreach hash<SweepTarget> t in (refused) {
+            # a direct call is refused at parse time: a Program of its own for each, as its parse fails
+            Program p(DirectPo);
+            hash<SweepOutcome> rv = outcome(auto sub () {
+                p.parse(sprintf("auto sub t() { return %s(); }", callName(t)), "direct");
+            });
+            if (rv.ok) {
+                # the call of an overloaded function of a module that this Program loaded is resolved at run time
+                parsed += t.label;
+                rv = outcome(auto sub () { return p.callFunction("t"); });
+                assertFalse(rv.ok, t.label);
+                assertTrue(inlist(rv.err, RefusedRuntimeErrors), sprintf("%s: %y", t.label, rv));
+                continue;
+            }
+            assertTrue(inlist(rv.err, RefusedParseErrors), sprintf("%s: %y", t.label, rv));
+        }
+        if (parsed) {
+            printf("direct calls refused at run time: %y\n", parsed);
+        }
+        # a call reference is created at run time, and its call with no argument refused
+        {
+            Program p(DirectPo);
+            string src;
+            map src += sprintf("auto sub t%d() { code c = \\%s(); return c(); }\n", $#, callName($1)), refused;
+            p.parse(src, "callref");
+            foreach hash<SweepTarget> t in (refused) {
+                string f = "t" + $#;
+                hash<SweepOutcome> cr = outcome(auto sub () { return p.callFunction(f); });
+                assertFalse(cr.ok, t.label);
+                assertTrue(inlist(cr.err, RefusedRuntimeErrors), sprintf("%s: %y", t.label, cr));
+            }
+        }
+        list<hash<SweepTarget>> executed = select direct, $1.disposition == "executed";
+        Program p(DirectPo);
+        p.parse(executedSource(executed), "direct");
+        foreach hash<SweepTarget> t in (executed) {
+            string i = $#.toString();
+            # the reference: the call with an empty argument list in the same Program
+            hash<SweepOutcome> expected = outcome(auto sub () { return p.callFunction("e" + i); });
+            assertEq(expected, outcome(auto sub () { return p.callFunction("d" + i); }), t.label + " direct");
+            assertEq(expected, outcome(auto sub () { return p.callFunction("r" + i); }), t.label + " call ref");
+            assertEq(expected, outcome(auto sub () { return p.callFunction("c" + i); }), t.label + " dynamic");
+        }
+    }
+
+    #! the executed calls of a sandboxed Program with PO_LOCKDOWN
+    sandboxTest() {
+        list<hash<SweepTarget>> executed = select targets.executed, $1.kind == "function" || $1.kind == "static";
+        int made = 0;
+        list<string> sandboxed;
+        foreach hash<SweepTarget> t in (executed) {
+            # a Program of its own for each call, as the functions of the modules that this Program loaded are not
+            # visible in it: their calls are refused at parse time
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS | PO_LOCKDOWN);
+            p.setSandboxManager(new SandboxManager());
+            try {
+                p.parse(executedSource((t,)), "sandboxed");
+            } catch (hash<ExceptionInfo> ex) {
+                # the sandbox refuses a builtin of a functional domain that it restricts at parse time; the builtins
+                # of the modules that this Program loaded are not visible in the sandboxed Program
+                AbstractReflectionFunction f = t.kind == "static"
+                    ? Class::forName(t.cls).getStaticMethod(t.name)
+                    : Function::forName(t.name);
+                assertTrue(exists f.getModuleName() || ex.desc =~ /functional domain/,
+                    sprintf("%s: %s: %s", t.label, ex.err, ex.desc));
+                continue;
+            }
+            sandboxed += t.label;
+            # the reference: the call with an empty argument list in the sandboxed Program
+            hash<SweepOutcome> expected = outcome(auto sub () { return p.callFunction("e0"); });
+            foreach string f in (("d0", "r0", "c0")) {
+                hash<SweepOutcome> rv = outcome(auto sub () { return p.callFunction(f); });
+                # a call that the sandbox refuses is refused before the builtin runs
+                if (!rv.ok && rv.err != expected.err && rv.err =~ /PARSE-OPTION|PERMISSION|SANDBOX|ILLEGAL/) {
+                    continue;
+                }
+                ++made;
+                assertEq(expected, rv, sprintf("%s sandboxed %s", t.label, f));
+            }
+        }
+        # the calls of Serializable::serialize() and of the other static methods of the issue are made
+        foreach string label in (("Qore::Serializable::serialize", "Qore::Serializable::serializeToData",
+                "Qore::Serializable::serializeTrusted", "Qore::Serializable::serializeTrustedToData")) {
+            assertTrue(inlist(label, sandboxed), label);
+        }
+        assertGt(8, made);
+    }
+
+    #! enumerates the targets
+    private enumerate() {
+        targets = {"refused": (), "executed": ()};
+        foreach Function f in (Function::findAllRegex("")) {
+            addTarget(<SweepTarget>{
+                "kind": "function",
+                "name": f.getName(),
+                "label": f.getName(),
+                "disposition": "",
+            }, f.getVariants());
+        }
+        foreach Class c in (Class::findAllRegex("")) {
+            string cls = c.getPathName();
+            if (!c.getVariants() || (select c.getVariants(), $1.isUser())) {
+                continue;
+            }
+            hash<string, list<AbstractVariant>> static_methods;
+            map static_methods{$1.getMethod().getName()} += ($1,), c.getStaticVariants();
+            foreach hash<auto> i in (static_methods.pairIterator()) {
+                addTarget(<SweepTarget>{
+                    "kind": "static",
+                    "cls": cls,
+                    "name": i.key,
+                    "label": cls + "::" + i.key,
+                    "disposition": "",
+                }, i.value);
+            }
+            # the normal methods of the classes with a variant of the issue's shape, which are called on an object of
+            # the class from a factory of the test
+            hash<string, list<AbstractVariant>> normal_methods;
+            map normal_methods{$1.getMethod().getName()} += ($1,), c.getNormalVariants();
+            if (!factories{cls}
+                    && (select normal_methods.iterator(), (select builtinVariants($1), isUnlistedShape($1)))) {
+                missing_factories += cls;
+            }
+            if (factories{cls}) {
+                foreach hash<auto> i in (normal_methods.pairIterator()) {
+                    if (i.key == "copy" || i.key == "destructor") {
+                        continue;
+                    }
+                    addTarget(<SweepTarget>{
+                        "kind": "method",
+                        "cls": cls,
+                        "name": i.key,
+                        "label": cls + "::" + i.key,
+                        "disposition": "",
+                    }, i.value);
+                }
+            }
+            if (c.getConstructorVariants() && !(c.getModifiers() & Reflection::MC_ABSTRACT)) {
+                addTarget(<SweepTarget>{
+                    "kind": "constructor",
+                    "cls": cls,
+                    "name": "constructor",
+                    "label": cls + "::constructor",
+                    "disposition": "",
+                }, c.getConstructorVariants());
+            }
+        }
+        foreach auto v in (PseudoValues) {
+            PseudoClass pc = PseudoClass::forValue(v);
+            # a call takes the variants of the pseudo-class and of the pseudo-classes that it inherits
+            hash<string, list<AbstractVariant>> methods = pseudoMethods(pc);
+            foreach hash<auto> i in (methods.pairIterator()) {
+                addTarget(<SweepTarget>{
+                    "kind": "pseudo",
+                    "cls": pc.getName(),
+                    "name": i.key,
+                    "label": pc.getName() + "::" + i.key,
+                    "disposition": "",
+                    "pseudo_value": v,
+                }, i.value);
+            }
+        }
+    }
+
+    #! the variants of the methods of a pseudo-class and of the pseudo-classes that it inherits, by method name
+    private static hash<string, list<AbstractVariant>> pseudoMethods(AbstractClass pc) {
+        hash<string, list<AbstractVariant>> rv;
+        foreach AbstractMethod m in (pc.getMethods()) {
+            rv{m.getName()} += cast<list<AbstractVariant>>(m.getVariants());
+        }
+        foreach hash<ClassAccessInfo> parent in (pc.getParentClasses()) {
+            map rv{$1.key} += $1.value, pseudoMethods(parent.cls).pairIterator();
+        }
+        return rv;
+    }
+
+    #! classifies a target and adds it with its builtin variants
+    private addTarget(hash<SweepTarget> t, list<AbstractVariant> variants) {
+        variants = builtinVariants(variants);
+        if (!variants) {
+            return;
+        }
+        named_variants += (select variants, $1.getCodeFlags() & CF_NAMED_ARGS).size();
+        list<AbstractVariant> no_args = select variants, acceptsNoArgs($1);
+        if (!no_args) {
+            t.disposition = "refused";
+        } else if (!(select no_args, !isUnlistedShape($1))) {
+            # every variant that a call with no argument can take has the shape of the issue
+            t.disposition = "executed";
+        } else {
+            # a variant without parameters, a typed first parameter or a default argument: not called (see the class
+            # description)
+            skipped_variants += variants.size();
+            return;
+        }
+        t.variants = variants;
+        targets{t.disposition} += t;
+    }
+
+    #! the builtin variants that a call can take
+    /** a variant that does nothing at run time reads no argument, and is not visible with %strict-args; an abstract
+        variant has no code
+    */
+    private static list<AbstractVariant> builtinVariants(list<AbstractVariant> variants) {
+        return select variants, $1.isBuiltin() && !($1.getCodeFlags() & (CF_NOOP | CF_RUNTIME_NOOP))
+            && !($1.getModifiers() & MC_ABSTRACT);
+    }
+
+    #! the variants that are called one by one: those of a refused target, and those of the issue's shape
+    private list<AbstractVariant> variantsToCall(hash<SweepTarget> t) {
+        return t.disposition == "refused" ? t.variants : select t.variants, isUnlistedShape($1);
+    }
+
+    #! returns True if a call with no argument matches the variant
+    private static bool acceptsNoArgs(AbstractVariant v) {
+        list<Type> types = v.getParamTypes();
+        list<auto> defaults = v.getDefaultArgs();
+        foreach Type t in (types) {
+            if (!exists defaults[$#] && !acceptsNothing(t)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! returns True if a parameter of the type accepts no value
+    private static bool acceptsNothing(Type t) {
+        return !t.hasType() || t.isAssignableFrom(Reflection::NothingType);
+    }
+
+    #! returns True for a variant to which a call with no argument gave no argument list (qore#9594)
+    /** It has parameters, but none with a default argument, its first parameter has no type and the others accept no
+        value: the argument list was created by a default argument or by the check of a typed parameter, and none of
+        them needs a value; or it has no parameter and reads extra arguments
+    */
+    private static bool isUnlistedShape(AbstractVariant v) {
+        if (!v.numParams()) {
+            return (v.getCodeFlags() & CF_USES_EXTRA_ARGS) != 0;
+        }
+        list<Type> types = v.getParamTypes();
+        return !types[0].hasType() && !(select v.getDefaultArgs(), exists $1) && acceptsNoArgs(v);
+    }
+
+    #! checks the outcomes of the call paths of a target
+    private checkOutcomes(hash<SweepTarget> t, list<hash<SweepOutcome>> outcomes) {
+        if (t.disposition == "refused") {
+            foreach hash<SweepOutcome> rv in (outcomes) {
+                assertFalse(rv.ok, sprintf("%s path %d", t.label, $#));
+                assertTrue(inlist(rv.err, RefusedRuntimeErrors), sprintf("%s path %d: %y", t.label, $#, rv));
+            }
+            return;
+        }
+        # the reference: the call with an empty argument list, which the builtin always got (the third path of each
+        # kind but the pseudo-methods', which is the second)
+        hash<SweepOutcome> expected = outcomes[t.kind == "pseudo" ? 1 : 2];
+        foreach hash<SweepOutcome> rv in (outcomes) {
+            assertEq(expected, rv, sprintf("%s path %d", t.label, $#));
+        }
+    }
+
+    #! the name of a direct call of a function or static method
+    private static string callName(hash<SweepTarget> t) {
+        return t.kind == "static" ? sprintf("%s::%s", t.cls, t.name) : t.name;
+    }
+
+    #! the source of the calls of each target: d<n>() direct, r<n>() by call reference, c<n>() dynamic with no
+    #! argument list, e<n>() dynamic with an empty argument list (the reference)
+    private static string executedSource(list<hash<SweepTarget>> executed) {
+        string src;
+        foreach hash<SweepTarget> t in (executed) {
+            src += sprintf("auto sub d%d() { return %s(); }\n", $#, callName(t));
+            src += sprintf("auto sub r%d() { code c = \\%s(); return c(); }\n", $#, callName(t));
+            if (t.kind == "static") {
+                src += sprintf("auto sub c%d() { return call_static_method_args(%y, %y); }\n", $#, t.cls, t.name);
+                src += sprintf("auto sub e%d() { return call_static_method_args(%y, %y, ()); }\n", $#, t.cls,
+                    t.name);
+            } else {
+                src += sprintf("auto sub c%d() { return call_function_args(%y); }\n", $#, t.name);
+                src += sprintf("auto sub e%d() { return call_function_args(%y, ()); }\n", $#, t.name);
+            }
+        }
+        return src;
+    }
+
+    #! returns the outcome of a call
+    private static hash<SweepOutcome> outcome(code c) {
+        try {
+            return <SweepOutcome>{"ok": True, "value": comparable(c())};
+        } catch (hash<ExceptionInfo> ex) {
+            return <SweepOutcome>{"ok": False, "err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! a value that compares equal for the results of two calls: an object by its class
+    private static auto comparable(auto v) {
+        switch (v.typeCode()) {
+            case NT_OBJECT: return sprintf("<object of class %s>", v.className());
+            case NT_LIST: return map comparable($1), v;
+            case NT_HASH: return map {$1.key: comparable($1.value)}, v.pairIterator();
+        }
+        return v;
+    }
+}

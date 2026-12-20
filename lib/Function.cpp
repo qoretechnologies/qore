@@ -2815,6 +2815,12 @@ CodeEvaluationHelper::PreparedCall AbstractQoreFunctionVariant::prepareLexicalIn
         LexicalNativeArgumentFilter{invocation_policy}, invocation_policy);
 }
 
+QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::setBuiltinNoArgs(const AbstractFunctionSignature* sig) {
+    if (sig->needsBuiltinArgList() && !tmp) {
+        tmp.assign(false, emptyList);
+    }
+}
+
 template <bool LexicalInvocation, typename FilterPolicy>
 CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImpl(const QoreFunction* func,
         const AbstractQoreFunctionVariant*& variant, AbstractFunctionSignature* sig, bool is_copy,
@@ -2907,6 +2913,7 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         if (processDefaultArgs(xsink, func, variant, sig, is_copy, self)) {
             return {};
         }
+        setBuiltinNoArgs(sig);
         return {sig->getReturnTypeInfo(), true};
     }
     // the variant was found at run time, which checked its domains: a sandbox that governs the call refuses an
@@ -2920,6 +2927,7 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
     if (processDefaultArgs(xsink, func, variant, sig, is_copy, self)) {
         return {};
     }
+    setBuiltinNoArgs(sig);
     // Reuse this signature instead of a second virtual getSignature() dispatch at the end of init().
     return {sig->getReturnTypeInfo(), true};
 }
