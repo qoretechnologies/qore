@@ -4,6 +4,7 @@
 
 %modern
 %no-child-restrictions
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -21,6 +22,14 @@
       a Promise and its Future: a value that a registered Future refuses rejects it with
       \c SANDBOX-REGISTRATION-ERROR, and its readers never get it
 */
+
+#! an object of the host that a test registers and then changes, so that the change walks what it stores
+class StoreRaceHolder {
+    public {
+        auto m;
+        list<auto> l = ();
+    }
+}
 
 #! the host lends its caller the registered value under \a key
 auto sub host_registry_get(string key) {
@@ -137,6 +146,10 @@ string sub program_load_module() {
             \attachImportFnRaceTest());
         addTestCase("a thread that stores waits for no store of another thread", \pinHolderWaitsForNoneTest());
         addTestCase("a store that raises an exception releases its pin", \storeThrowsUnpinsTest());
+        addTestCase("every kind of marking walk waits for an import of tenant code and refuses its Program",
+            \walkKindsTest());
+        addTestCase("a registration of a cyclic graph that holds a pinned Program waits once and refuses it",
+            \cyclicGraphTest());
         set_return_value(main());
     }
 
@@ -605,6 +618,86 @@ string sub program_load_module() {
     /** the registering thread is the host's, not one that the tenant's call starts (the hook runs in the call of the
         tenant: a thread started there would register as the tenant)
     */
+    #! each kind of marking walk (the change of a registered value that marks the values that it stores) reaches a
+    #! Program that a tenant of another thread is importing a function into: the walk waits for the import before it
+    #! marks the Program, sees the mark that the import left, and refuses the change, which stores nothing (qore#9569;
+    #! the registration and the store of a builtin method into a registered object are attachImportFnRaceTest() and
+    #! storeIntoRegisteredWaitsTest())
+    walkKindsTest() {
+%ifdef QoreDebug
+        # a member write of a registered object (LValueHelper::markRegisteredWrite())
+        {
+            StoreRaceHolder h();
+            register("kind-member", h);
+            walkKind("member", sub (string key, auto obj) { h.m = obj; }, auto sub () { return h.m; });
+        }
+        # a write of an element of a list in a member of a registered object (the same walk, through a container)
+        {
+            StoreRaceHolder h();
+            register("kind-element", h);
+            walkKind("element", sub (string key, auto obj) { h.l[0] = obj; }, auto sub () { return h.l[0]; });
+        }
+        # a merge into a registered object (qore_object_private::merge())
+        {
+            StoreRaceHolder h();
+            register("kind-merge", h);
+            walkKind("merge", sub (string key, auto obj) { h += {"m": obj}; }, auto sub () { return h.m; });
+        }
+        # a write through a weak reference to a hash that a member of a registered object holds
+        # (LValueHelper::markWeakRegisteredCopies())
+        {
+            StoreRaceHolder h();
+            h.m = hash<auto>{"a": 1};
+            hash<auto> w := h.m;
+            register("kind-weak", h);
+            walkKind("weak", sub (string key, auto obj) { w.p = obj; }, auto sub () { return h.m.p; });
+        }
+        # a write of a variable that a closure registered process-wide captured
+        # (LValueHelper::markRegisteredCellWrite())
+        {
+            auto c;
+            register("kind-cell", auto sub () { return c; });
+            walkKind("cell", sub (string key, auto obj) { c = obj; }, auto sub () { return c; });
+        }
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the host registers a graph with a cycle (an object that holds itself) that holds the Program that a tenant of
+    #! another thread is importing a function into: the walk marks each object once, waits for the import once and
+    #! refuses the Program (qore#9569)
+    cyclicGraphTest() {
+%ifdef QoreDebug
+        StoreRaceHolder h();
+        walkKind("cycle", sub (string key, auto obj) {
+            h.m = h;
+            h.l = (h, obj, {"h": h});
+            register(key, h);
+        }, auto sub () { return get_app_registry(sprintf("q6948fu8-kind-cycle-%d", getpid())); });
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+%ifdef QoreDebug
+    #! runs the change \a change that marks the value that it stores while a tenant imports a function into the Program
+    #! that it stores, and checks that the change waited for the import and was refused with the cause, and that
+    #! \a stored returns nothing (qore#9569)
+    private walkKind(string name, code change, code stored) {
+        Program t = tenant();
+        Program hp = hostProgram();
+        *string store;
+        hash<auto> r = registerDuringCall("kind-" + name, hp, sub () { store = t.callFunction("program_import_fn"); },
+            1, NOTHING, change);
+        assertTrue(r.hooked, name + ": the import made a pinned check");
+        assertEq("\"done\"", store, name + ": the import was made, as the Program was not registered");
+        assertGovernedAttach(r.reg_ex, "import a function into", t, name);
+        assertEq(NOTHING, stored(), name + ": nothing stored");
+        assertFalse(SandboxManager::isRegisteredObject(hp), name + ": the Program is not registered");
+    }
+%endif
+
     private hash<auto> registerDuringStore(Program t, string name, auto obj, string func, auto arg) {
         *string store;
         hash<auto> r = registerDuringCall(name, obj, sub () {
