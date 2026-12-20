@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - iconv conversions for UTF-16, UTF-32, KOI8-R, WINDOWS-1251 and EUC-JP
 
 # Copyright 2026 Qore Technologies, s.r.o.
 
@@ -12,6 +13,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires QUnit
+%requires ../../EncodingCapability.qm
 %requires HttpServer
 %requires RestClient
 %requires RestClientIo
@@ -136,6 +138,12 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
             addTestCase("JSON escapes of some characters of " + pass, \jsonMixedTest(), pass);
         }
         addTestCase("JSON escapes of some characters in a KOI8-R string", \jsonKoi8Test());
+        addTestCase("JSON escapes of ASCII punctuation and letters", \jsonAsciiEscapeTest());
+        addTestCase("narrow-view scrubbing of a Latin-1 secret in ISO-8859-1 and binary bodies",
+            \narrowViewLatin1Test());
+        addTestCase("narrow-view scrubbing of an invalid WINDOWS-1251 string", \narrowViewInvalidCp1251Test());
+        addTestCase("non-UTF-8 secrets matched against UTF-8, JSON escapes, encoded forms, and raw binary",
+            \nonUtf8SecretTest());
         addTestCase("JSON escapes of other text are kept", \jsonKeptTest());
         addTestCase("a match across the characters of an EUC-JP string", \splitCharacterTest());
         foreach string enc in (("UTF-16LE", "UTF-32BE")) {
@@ -487,6 +495,10 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
     # the UTF-8 bytes of a secret are found in the bytes of a string in any encoding, where they can span the
     # characters of a multi-byte encoding: a marker there would leave a string that is not valid in its encoding
     splitCharacterTest() {
+        if (*string reason = EncodingCapability::encoding_cannot_decode("EUC-JP", <c6fc>, "日")
+                ?? EncodingCapability::encoding_cannot_encode("EUC-JP", "日")) {
+            testSkip(reason);
+        }
         string subject = binary_to_string(<41a4c3bcc3bcc3bcc3bca442>, "EUC-JP");
         assertTrue(subject.isEncodingValid(), "premise: valid EUC-JP");
         assertEq(binary("üüüü"), <c3bcc3bcc3bcc3bc>, "premise: the UTF-8 bytes of the secret");
@@ -501,6 +513,96 @@ class RestDiagnosticsWideEncodingsTest inherits QUnit::Test {
     jsonKeptTest() {
         string json = "{\"error\": \"\\u0441\\u0435 \\u043F\"}";
         assertEq(json, RestDiagnostics::redact(json, NOTHING, NOTHING, NOTHING, Cyrillic));
+    }
+
+    # JSON \uXXXX escapes of ASCII punctuation (such as ' and ` emitted by .NET and PHP) and ASCII letters/digits
+    jsonAsciiEscapeTest() {
+        foreach list<string> tc in ((
+                ("single quote", "ab'cd1234", "{\"echo\":\"ab\\u0027cd1234\"}"),
+                ("single quote upper", "ab'cd1234", replace("{\"echo\":\"ab\\u0027cd1234\"}".upr(), "\\U", "\\u")),
+                ("backtick", "ab`cd1234", "{\"echo\":\"ab\\u0060cd1234\"}"),
+                ("other ASCII punctuation", "a!b$c@d~e",
+                    "{\"echo\":\"a\\u0021b\\u0024c\\u0040d\\u007ee\"}"),
+                ("ASCII letters and digits", "pass1234",
+                    "{\"echo\":\"p\\u0061ss\\u0031234\"}"),
+            )) {
+            string label = tc[0];
+            string secret = tc[1];
+            string echo = tc[2];
+            string expected = "{\"echo\":\"<redacted>\"}";
+            if (label == "single quote upper") {
+                # upper-cased key in echo
+                expected = "{\"ECHO\":\"<redacted>\"}";
+                secret = secret.upr();
+            }
+            assertEq(expected, RestDiagnostics::redact(echo, NOTHING, NOTHING, NOTHING, secret),
+                label + ": UTF-8 string");
+            binary b = binary(convert_encoding(echo, "UTF-16LE"));
+            auto r = RestDiagnostics::redact(b, NOTHING, NOTHING, NOTHING, secret);
+            assertEq(binary(convert_encoding(expected, "UTF-16LE")), r, label + ": UTF-16LE binary");
+        }
+    }
+
+    # narrow-view scrubbing of a Latin-1 secret in ISO-8859-1 binary and string bodies (exercises getNarrowViews)
+    narrowViewLatin1Test() {
+        string secret = "cäfë-9564";
+        binary bin_body = binary(convert_encoding("echo: " + secret + " end", "ISO-8859-1"));
+        auto r_bin = RestDiagnostics::redact(bin_body, NOTHING, NOTHING, NOTHING, secret);
+        assertEq(NT_BINARY, r_bin.typeCode(), "binary stays binary");
+        assertEq(binary("echo: <redacted> end"), r_bin, "ISO-8859-1 binary body scrubbed");
+        assertEq((), leaks(r_bin, secret), "no form of Latin-1 secret in binary body");
+
+        string str_body = convert_encoding("echo: " + secret + " end", "ISO-8859-1");
+        auto r_str = RestDiagnostics::redact(str_body, NOTHING, NOTHING, NOTHING, secret);
+        assertEq("ISO-8859-1", r_str.encoding(), "ISO-8859-1 encoding preserved");
+        assertEq("echo: <redacted> end", convert_encoding(r_str, "UTF-8"), "ISO-8859-1 string scrubbed");
+    }
+
+    # an invalid WINDOWS-1251 string (byte 0x98 is unassigned) cannot take the UTF-8 pass, so pass 1's
+    # getNarrowViews(ctx, "WINDOWS-1251") must scrub the secret
+    narrowViewInvalidCp1251Test() {
+        string secret = "пароль-9564";
+        string bad = binary_to_string(<98> + binary(convert_encoding(" " + secret + " end", "WINDOWS-1251")),
+            "WINDOWS-1251");
+        assertFalse(bad.isEncodingValid(), "premise: invalid WINDOWS-1251");
+        auto r = RestDiagnostics::redact({"body": bad}, NOTHING, NOTHING, NOTHING, secret);
+        assertEq("WINDOWS-1251", r.body.encoding(), "WINDOWS-1251 encoding preserved");
+        assertEq(-1, byteView(r.body).find(byteView(convert_encoding(secret, "WINDOWS-1251"))),
+            "no WINDOWS-1251 bytes of the secret");
+        assertEq(binary(<98>) + binary(" <redacted> end"), binary(r.body), "secret replaced in invalid WINDOWS-1251");
+    }
+
+    # secrets passed in non-UTF-8 encodings are matched against their UTF-8 echo, JSON \uXXXX escapes, UTF-8
+    # encoded forms (base64, hex, percent-encoded), and their original-encoding raw binary bytes
+    nonUtf8SecretTest() {
+        foreach list<auto> tc in ((
+                ("ISO-8859-1", "cäfë-9564", "c\\u00e4f\\u00eb-9564"),
+                ("WINDOWS-1251", "пароль-9564", "\\u043f\\u0430\\u0440\\u043e\\u043b\\u044c-9564"),
+            )) {
+            string enc = tc[0];
+            string utf8_sec = tc[1];
+            string json_esc = tc[2];
+            string native_sec = convert_encoding(utf8_sec, enc);
+            assertEq(enc, native_sec.encoding(), enc + ": premise encoding");
+
+            # UTF-8 literal echo
+            assertEq("echo: <redacted>", RestDiagnostics::redact("echo: " + utf8_sec, NOTHING, NOTHING, NOTHING,
+                native_sec), enc + ": UTF-8 echo");
+            # JSON \uXXXX escape echo
+            assertEq("{\"e\":\"<redacted>\"}", RestDiagnostics::redact("{\"e\":\"" + json_esc + "\"}", NOTHING,
+                NOTHING, NOTHING, native_sec), enc + ": JSON \\uXXXX echo");
+            # UTF-8 base64, hex, and percent-encoded echoes
+            assertEq("b64: <redacted>", RestDiagnostics::redact("b64: " + make_base64_string(utf8_sec), NOTHING,
+                NOTHING, NOTHING, native_sec), enc + ": UTF-8 base64 echo");
+            assertEq("hex: <redacted>", RestDiagnostics::redact("hex: " + make_hex_string(utf8_sec), NOTHING,
+                NOTHING, NOTHING, native_sec), enc + ": UTF-8 hex echo");
+            assertEq("url: <redacted>", RestDiagnostics::redact("url: " + encode_url(utf8_sec, True), NOTHING,
+                NOTHING, NOTHING, native_sec), enc + ": UTF-8 percent-encoded echo");
+            # native-encoding raw binary echo
+            binary raw_bin = binary("raw: ") + binary(native_sec) + binary(" end");
+            assertEq(binary("raw: <redacted> end"), RestDiagnostics::redact(raw_bin, NOTHING, NOTHING, NOTHING,
+                native_sec), enc + ": native binary echo");
+        }
     }
 
     # a JSON body is read as UTF-8 whatever its charset (RFC 8259): a UTF-16 or UTF-32 body is held in a UTF-8 string

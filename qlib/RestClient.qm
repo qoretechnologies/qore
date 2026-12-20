@@ -1103,6 +1103,7 @@ public class RestDiagnostics {
         try {
             hash<string, bool> seen = {};
             hash<string, bool> hex_seen = {};
+            list<string> raw_views = ();
             foreach hash<auto> item in (request_headers.pairIterator()) {
                 if (!RestDiagnostics::isSensitiveHeader(item.key, extra)
                         && !(value_headers && value_headers{item.key.lwr()})) {
@@ -1111,15 +1112,16 @@ public class RestDiagnostics {
                 softlist<auto> parts = item.value;
                 foreach auto part in (parts) {
                     if (part.typeCode() != NT_STRING || part.length() < MinimumEchoedSecretLength) { continue; }
-                    RestDiagnostics::collectEchoSecrets(\seen, \hex_seen, part);
+                    RestDiagnostics::collectEchoSecrets(\seen, \hex_seen, \raw_views, part);
                 }
             }
             foreach auto secret in (secret_values) {
                 if (secret.typeCode() == NT_STRING && secret.length() >= MinimumEchoedSecretLength) {
-                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, secret);
+                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, \raw_views, secret);
                 }
             }
-            return redactIntern(value, RestDiagnostics::getScrubContext(keys seen, keys hex_seen), 0, extra, False);
+            return redactIntern(value, RestDiagnostics::getScrubContext(keys seen, keys hex_seen, raw_views), 0,
+                extra, False);
         } catch () {
             return RestDiagnostics::redactAll(value, 0);
         }
@@ -1149,10 +1151,19 @@ public class RestDiagnostics {
     }
 
     # returns the forms of the secrets in which they are searched for in the bytes of a value (qore#9536, qore#9564)
-    private static hash<auto> getScrubContext(list<string> secrets, list<string> hex_secrets) {
+    private static hash<auto> getScrubContext(list<string> secrets, list<string> hex_secrets,
+            list<string> raw_views = ()) {
         # the bytes of each secret as UTF-8, read one character per byte: they are found in the bytes of a value
         # whatever its encoding, without an encoding conversion, which could fail
         hash<string, bool> views = {};
+        list<string> extra_views = ();
+        foreach string rv in (raw_views) {
+            if (rv.find("\0") >= 0) {
+                extra_views += rv;
+            } else {
+                views{rv} = True;
+            }
+        }
         # the secrets that are not ASCII, which a value in another encoding than UTF-8 can hold in that encoding
         list<string> non_ascii = ();
         # JSON-escaped forms, and the guards of those whose regexes are too large to compile
@@ -1213,7 +1224,7 @@ public class RestDiagnostics {
             };
         }
         return {
-            "views": RestDiagnostics::longestFirst(keys views),
+            "views": RestDiagnostics::longestFirst((keys views) + extra_views),
             "non_ascii": non_ascii,
             "hex": RestDiagnostics::longestFirst(hex),
             "json": RestDiagnostics::longestFirst(json),
@@ -1227,18 +1238,24 @@ public class RestDiagnostics {
     # compiles is added as a guard instead: a value that holds it is replaced whole (qore#9564)
     private static addJsonPattern(reference<list<string>> pats, reference<list<string>> guards,
             reference<hash<string, string>> cache, string secret, *string enc) {
-        *string pat = RestDiagnostics::buildJsonEscapedSecretRegex(secret, enc, \cache);
-        if (!pat) {
-            return;
-        }
-        # a regex of up to LargeRegexSize bytes compiles; only a larger one is checked, as the check compiles it
-        if (pat.size() <= LargeRegexSize || RestDiagnostics::regexCompiles(pat)) {
-            pats += pat;
-            return;
+        # each character expands to at least 12 bytes in UTF-8 (24 in UTF-16, 48 in UTF-32); for very long secrets
+        # avoid constructing multi-hundred-kilobyte patterns that PCRE2 cannot compile and start prefix halving from a
+        # bounded length (qore#9564)
+        int max_direct = enc ? (enc =~ /32/ ? 512 : 1024) : 2048;
+        if (secret.length() <= max_direct) {
+            *string pat = RestDiagnostics::buildJsonEscapedSecretRegex(secret, enc, \cache);
+            if (!pat) {
+                return;
+            }
+            # a regex of up to LargeRegexSize bytes compiles; only a larger one is checked, as the check compiles it
+            if (pat.size() <= LargeRegexSize || RestDiagnostics::regexCompiles(pat)) {
+                pats += pat;
+                return;
+            }
         }
         # an echo of the secret holds each of its prefixes in the same form; the prefix is halved until its regex
         # compiles, which one of MinimumEchoedSecretLength characters always does
-        int len = secret.length();
+        int len = min(secret.length(), max_direct * 2);
         while (len > MinimumEchoedSecretLength) {
             len = max(len / 2, MinimumEchoedSecretLength);
             string prefix = secret.substr(0, len);
@@ -1299,13 +1316,13 @@ public class RestDiagnostics {
 
     #! Collects raw, sub-token, and decoded echo variants of a credential header value (qore#9536)
     private static collectEchoSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
-            string raw_value) {
-        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, raw_value);
+            reference<list<string>> raw_views, string raw_value) {
+        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, \raw_views, raw_value);
         if (raw_value =~ /^\S+\s+\S+/) {
             # the credential of a header given with a scheme, such as "Bearer <token>"
             string credential = raw_value;
             credential =~ s/^\S+\s+//;
-            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, credential);
+            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, \raw_views, credential);
             # the password of a Basic credential ("user:pass" in base64) is a secret whatever its length from the
             # shortest echoed value
             if (raw_value =~ /^basic\s/i) {
@@ -1313,18 +1330,18 @@ public class RestDiagnostics {
                     string pair = parse_base64_string_to_string(credential, "utf-8");
                     int colon = pair.find(":");
                     if (colon >= 0 && colon < pair.length() - 1) {
-                        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, pair.substr(colon + 1));
+                        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, \raw_views, pair.substr(colon + 1));
                     }
                 } catch () {
                 }
             }
         }
-        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, raw_value);
+        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, \raw_views, raw_value);
     }
 
     #! Extracts embedded credential sub-values (e.g. "pw=<secret>", "user:<pass>") from a header value
     private static collectEmbeddedSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
-            string val) {
+            reference<list<string>> raw_views, string val) {
         # key=value segments separated by whitespace, ';', ',', or '&'; a short value is a secret only in a field
         # named as one: a value such as "true" in "consent=true" would be replaced throughout a diagnostic
         foreach string seg in (regex_extract(val, "([^;,&[:space:]]+)", RE_Global) ?? ()) {
@@ -1337,7 +1354,7 @@ public class RestDiagnostics {
                 }
                 if (rhs.length() >= MinimumEmbeddedSecretLength
                         || regex(seg.substr(0, eq), SecretFieldPattern, RE_Caseless)) {
-                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, rhs);
+                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, \raw_views, rhs);
                 }
             }
         }
@@ -1345,7 +1362,7 @@ public class RestDiagnostics {
         # echoed value)
         int colon = val.find(":");
         if (colon > 0 && colon < val.length() - MinimumEmbeddedSecretLength) {
-            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, val.substr(colon + 1));
+            RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, \raw_views, val.substr(colon + 1));
         }
     }
 
@@ -1409,15 +1426,32 @@ public class RestDiagnostics {
 
     #! Adds a secret, its encoded forms, and its percent-, base64-, and hex-decoded forms when printable
     private static addSecretWithDecoded(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
-            string secret) {
+            reference<list<string>> raw_views, string secret) {
         if (secret.length() < MinimumEchoedSecretLength) {
             return;
         }
+        bool is_non_utf8 = secret.encoding() != "UTF-8";
+        if (is_non_utf8) {
+            # preserve the raw bytes of a non-UTF-8 secret so raw binary bodies match it in its native encoding
+            # (qore#9564)
+            raw_views += RestDiagnostics::byteView(secret);
+        }
         if (seen{secret}) {
+            if (is_non_utf8) {
+                RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, secret);
+            }
             return;
         }
         seen{secret} = True;
         RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, secret);
+        if (is_non_utf8) {
+            # also add UTF-8 encoded forms (base64, hex, percent-encoded) so a non-UTF-8 secret echoed in UTF-8
+            # encoded form is scrubbed too (qore#9564)
+            string utf8 = convert_encoding(secret, "UTF-8");
+            if (binary(utf8) != binary(secret)) {
+                RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, utf8);
+            }
+        }
         # percent-decoded form
         if (secret =~ /%[0-9a-fA-F]{2}/) {
             try {
@@ -1427,7 +1461,7 @@ public class RestDiagnostics {
                     if (!seen{dec}) {
                         seen{dec} = True;
                         RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
-                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, \raw_views, dec);
                     }
                 }
             } catch () {
@@ -1443,7 +1477,7 @@ public class RestDiagnostics {
                     if (!seen{dec}) {
                         seen{dec} = True;
                         RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
-                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, \raw_views, dec);
                     }
                 }
             } catch () {
@@ -1469,7 +1503,7 @@ public class RestDiagnostics {
                     if (!seen{dec}) {
                         seen{dec} = True;
                         RestDiagnostics::addEncodedSecretForms(\seen, \hex_seen, dec);
-                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, dec);
+                        RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, \raw_views, dec);
                     }
                 }
             } catch () {
@@ -1477,46 +1511,43 @@ public class RestDiagnostics {
         }
     }
 
-    #! Builds a regex matching a secret when JSON-escaped (e.g. '\/' for '/', '\u002b' for '+', '\u043f' for 'п')
+    #! Builds a regex matching a secret when JSON-escaped (e.g. '\/' for '/', '\u0027' for "'", '\u0061' for 'a',
+    #! '\u043f' for 'п')
     /** The regex matches the bytes of a value read one character per byte (see @ref byteView()), as UTF-8 or, with
-        \a enc, in that encoding: a character that is not ASCII is matched as its bytes or as its \c \\uXXXX escape, a
-        character outside of the Basic Multilingual Plane as the escapes of its UTF-16 surrogate pair, with hex digits
-        in either case (qore#9564)
+        \a enc, in that encoding: every character is matched as its bytes or as its JSON \c \\uXXXX escape (and short
+        escape for \c /, \c \\, \c ", and control characters), and a character outside of the Basic Multilingual Plane
+        as the escapes of its UTF-16 surrogate pair, with hex digits in either case (qore#9564)
     */
     private static *string buildJsonEscapedSecretRegex(string secret, *string enc,
             *reference<hash<string, string>> cache) {
-        if (secret.size() == secret.length() && secret !~ /[\/+=\\"<>\&[:cntrl:]]/) {
+        if (secret.encoding() != "UTF-8") {
+            try {
+                secret = convert_encoding(secret, "UTF-8");
+            } catch () {
+                return NOTHING;
+            }
+        }
+        if (!secret.val()) {
             return NOTHING;
         }
         string pat = "";
-        # runs of ASCII characters that a JSON escape does not change, and single other characters: indexing the
-        # characters of a long secret one by one would take quadratic time
-        foreach string tok in (regex_extract(secret, "([^/+=\\\\\"<>&[:^ascii:][:cntrl:]]+|[\\s\\S])", RE_Global)
-                ?? ()) {
+        # every character can be JSON-escaped as \uXXXX (including ASCII punctuation such as ' and ` as emitted by
+        # .NET/PHP encoders, ASCII letters/digits, control characters, and non-ASCII characters); extract single
+        # characters in one pass so indexing a long secret does not take quadratic time
+        foreach string tok in (regex_extract(secret, "([\\s\\S])", RE_Global) ?? ()) {
             switch (tok) {
                 case "/": pat += RestDiagnostics::getCharRegex(\cache, tok, ("/", "\\/"), enc); break;
                 case "\\": pat += RestDiagnostics::getCharRegex(\cache, tok, ("\\", "\\\\"), enc); break;
                 case "\"": pat += RestDiagnostics::getCharRegex(\cache, tok, ("\"", "\\\""), enc); break;
-                case "+":
-                case "=":
-                case "<":
-                case ">":
-                case "&": pat += RestDiagnostics::getCharRegex(\cache, tok, (tok,), enc); break;
                 # control characters: their short escapes, if any, or \u00XX
                 case "\b": pat += RestDiagnostics::getCharRegex(\cache, tok, (tok, "\\b"), enc); break;
                 case "\f": pat += RestDiagnostics::getCharRegex(\cache, tok, (tok, "\\f"), enc); break;
                 case "\n": pat += RestDiagnostics::getCharRegex(\cache, tok, (tok, "\\n"), enc); break;
                 case "\r": pat += RestDiagnostics::getCharRegex(\cache, tok, (tok, "\\r"), enc); break;
                 case "\t": pat += RestDiagnostics::getCharRegex(\cache, tok, (tok, "\\t"), enc); break;
-                default: {
-                    if ((tok.size() > 1 && tok.length() == 1) || tok =~ /^[[:cntrl:]]$/) {
-                        # a character that is not ASCII or a control character: its bytes or its escape
-                        pat += RestDiagnostics::getCharRegex(\cache, tok, (tok,), enc);
-                    } else {
-                        pat += RestDiagnostics::regexText(tok, enc);
-                    }
+                default:
+                    pat += RestDiagnostics::getCharRegex(\cache, tok, (tok,), enc);
                     break;
-                }
             }
         }
         return pat;
@@ -1651,12 +1682,9 @@ public class RestDiagnostics {
             string utf8 = convert_encoding(str, "UTF-8");
             string result = RestDiagnostics::scrubString(utf8, "UTF-8", ctx, in_body);
             if (result != utf8) {
-                # in the encoding of the value, or as UTF-8 if that encoding cannot hold the result
-                try {
-                    str = convert_encoding(result, enc);
-                } catch () {
-                    return result;
-                }
+                # convert back to the value's encoding; if back-conversion fails, the exception propagates to
+                # redactIntern()'s fail-closed catch which returns "<redacted>" (qore#9564)
+                str = convert_encoding(result, enc);
             }
             # the bytes of the value can be text in another encoding than its own, such as a UTF-8 body sent with a
             # UTF-16 charset, whose bytes are valid UTF-16: they are searched as those of binary data, and a string
@@ -1687,11 +1715,9 @@ public class RestDiagnostics {
         if (scrubbed == utf8) {
             return result;
         }
-        try {
-            return convert_encoding(scrubbed, enc);
-        } catch () {
-            return scrubbed;
-        }
+        # convert back to the value's encoding; if back-conversion fails, redactIntern()'s catch fails closed to
+        # "<redacted>" (qore#9564)
+        return convert_encoding(scrubbed, enc);
     }
 
     # replaces the secrets in the bytes of a string in an ASCII-compatible encoding (qore#9536, qore#9564)
@@ -1743,8 +1769,8 @@ public class RestDiagnostics {
                     work = replace(work, view, w.marker);
                 }
             }
-            RestDiagnostics::checkGuards(work, w.guards);
             if (work.find(w.backslash) >= 0) {
+                RestDiagnostics::checkGuards(work, w.guards);
                 foreach string pat in (w.json) {
                     work = regex_subst(work, pat, w.marker, RE_Global);
                 }
@@ -1765,8 +1791,8 @@ public class RestDiagnostics {
         foreach string hsecret in (ctx.hex) {
             work = regex_subst(work, hsecret, "<redacted>", RE_Caseless | RE_Global);
         }
-        RestDiagnostics::checkGuards(work, ctx.guards);
         if (work.find("\\") >= 0) {
+            RestDiagnostics::checkGuards(work, ctx.guards);
             foreach string pat in (ctx.json) {
                 work = regex_subst(work, pat, "<redacted>", RE_Global);
             }
@@ -1799,6 +1825,9 @@ public class RestDiagnostics {
 
     # returns True if an encoding holds the printable ASCII characters as their ASCII bytes (qore#9564)
     private static bool isAsciiCompatible(string enc) {
+        if (enc == "UTF-8" || enc == "ISO-8859-1" || enc == "US-ASCII" || enc == "ASCII") {
+            return True;
+        }
         try {
             return binary(convert_encoding(AsciiProbe, enc)) == binary(AsciiProbe);
         } catch () {
@@ -8045,8 +8074,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     form_secrets),
                 RestDiagnostics::redact(info."response-headers-raw", req_hdrs, extra_sens,
                     redacted_value_headers, form_secrets),
-                RestDiagnostics::redact(http_get_masked_excerpt(info."response-body"), req_hdrs, extra_sens,
-                    redacted_value_headers, form_secrets));
+                http_get_masked_excerpt(RestDiagnostics::redact(info."response-body", req_hdrs, extra_sens,
+                    redacted_value_headers, form_secrets)));
             # the exception and the information of the request, which the send path redacted for the request
             # headers, have the echoed form secrets redacted too
             if (form_secrets) {
