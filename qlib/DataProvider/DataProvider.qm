@@ -2249,6 +2249,35 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c HashDataType and the file type name an unsupported field of a value that is not valid in its encoding the same
       way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - fixed a type registration that was refused or failed to leave the entries of its path in the type cache, so
+      that a lookup of the path reported an intermediate node and a type loader for it was no longer called; a
+      registration in the type cache is now atomic (see
+      @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+    - fixed the size and the ID and path lookups of the type cache to list exactly the types of its tree: changes
+      made through its entries (@ref DataProvider::DataProviderTypeEntry::setType() "DataProviderTypeEntry::setType()"
+      and the other changes) are made through the cache, under its write lock (a thread that holds its read lock gets
+      \c LOCK-ERROR, see @ref DataProvider::DataProviderTypeCache::getLock() "DataProviderTypeCache::getLock()"),
+      @ref DataProvider::DataProviderTypeCache::clear() "DataProviderTypeCache::clear()" and the removal of a type
+      update them, and a replaced type's ID no longer finds its entry
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+    - a type set through an entry of a type cache (@ref DataProvider::DataProviderTypeEntry::setType()
+      "DataProviderTypeEntry::setType()", @ref DataProvider::DataProviderTypeEntry::setOrReplaceType()
+      "DataProviderTypeEntry::setOrReplaceType()") gets the entry's path and raises \c TYPE-ARG-ERROR if it already
+      has another path, as with @ref DataProvider::DataProviderTypeCache::registerType()
+      "DataProviderTypeCache::registerType()"; a copy of a cache is a separate cache with copies of the entries, and
+      @ref DataProvider::DataProviderTypeEntry::copy() "DataProviderTypeEntry::copy()" copies the entries below the
+      entry (in 2.x both copies shared the entries)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+    - fixed a failed registration of a type at the path that it is registered at to keep the type's path (see
+      @ref DataProvider::DataProviderTypeCache::registerType() "DataProviderTypeCache::registerType()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/8950">issue 8950</a>)
+    - fixed the rollback of a type registration of a module whose initialization fails to remove the entries of the
+      path that the registration created and the type's index entries, also when registrations on other threads roll
+      back in another order, and no longer to remove an existing entry with its children;
+      @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()" runs the
+      rollback code in the reverse order of the registrations
+      (<a href="https://github.com/qoretechnologies/qore/issues/8961">issue 8961</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective

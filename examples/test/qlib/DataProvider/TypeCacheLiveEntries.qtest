@@ -1,0 +1,766 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires DataProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class TypeCacheLiveEntriesTest
+
+#! A change made through an entry of a type cache is made through the cache, which indexes it (qore#8950)
+/** DataProviderTypeEntry::setType(), DataProviderTypeEntry::setOrReplaceType(), DataProviderTypeEntry::removeChild(),
+    DataProviderTypeEntry::clear() and DataProviderTypeEntry::lockAll() on an entry of a cache (its root and the
+    entries below it) are made by the cache, under its lock, so that its size and its ID and path lookups list exactly
+    the types of its tree; an entry that is not in a cache, or no longer is, is changed alone.  An entry holds its cache
+    with a weak reference, so that the cache and its entries are destroyed when the last reference to the cache goes.
+*/
+
+#! a hash type whose getFields() runs code once
+class HookType inherits HashDataType {
+    public {
+        #! the code to run in the next call of getFields()
+        *code on_fields;
+    }
+
+    constructor(string name) : HashDataType(name) {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        if (on_fields) {
+            code c = on_fields;
+            remove on_fields;
+            c();
+        }
+        return HashDataType::getFields();
+    }
+}
+
+#! a hash type that counts its destruction
+class CountedType inherits HashDataType {
+    public {
+        static int destroyed = 0;
+    }
+
+    constructor(string name) : HashDataType(name) {
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+#! a type cache whose destructor runs code before the cache's own destructor runs
+class HookCache inherits DataProviderTypeCache {
+    public {
+        #! the number of caches destroyed
+        static int destroyed = 0;
+
+        #! the code to run in the destructor
+        *code on_destroy;
+    }
+
+    destructor() {
+        ++destroyed;
+        if (on_destroy) {
+            on_destroy();
+        }
+    }
+}
+
+#! the result of setType() called by another thread while the cache of the entry is being destroyed
+our *hash<auto> late_result;
+
+#! sets a type on the given entry on its own thread, while the entry's cache is being destroyed
+sub late_set_type(DataProviderTypeEntry entry, AbstractDataProviderType type, Counter done) {
+    on_exit done.dec();
+    try {
+        late_result = {"result": entry.setType(type)};
+    } catch (hash<ExceptionInfo> ex) {
+        late_result = {"err": ex.err, "desc": ex.desc};
+    }
+}
+
+class TypeCacheLiveEntriesTest inherits QUnit::Test {
+    public {
+        #! a script that destroys caches whose entries were changed, without the garbage collector (qore -g), so that
+        #! a reference cycle between a cache and its entries would keep them
+        const LeakScript = "%%modern
+%%prepend-module-path \"%s\"
+%%requires DataProvider
+
+class CountedType inherits HashDataType {
+    public {
+        static int destroyed = 0;
+    }
+    constructor(string name) : HashDataType(name) {
+    }
+    destructor() {
+        ++destroyed;
+    }
+}
+
+class CountedCache inherits DataProviderTypeCache {
+    public {
+        static int destroyed = 0;
+    }
+    destructor() {
+        ++destroyed;
+    }
+}
+
+{
+    CountedCache c();
+    c.registerType('/a/b', new CountedType('b'));
+    DataProviderTypeEntry a = c.getRoot().getChild('a');
+    a.getCreateChild('d').setType(new CountedType('d'));
+    a.getChild('d').setOrReplaceType(new CountedType('e'));
+    a.getCreateChild('f').setType(new CountedType('f'));
+    a.removeChild('f');
+    a.lockAll();
+}
+printf(\"gc=%%y cache=%%d types=%%d\\n\", HAVE_DETERMINISTIC_GC, CountedCache::destroyed, CountedType::destroyed);
+DataProviderTypeEntry kept;
+{
+    CountedCache c();
+    c.registerType('/x/y', new CountedType('y'));
+    kept = c.getRoot().getChild('x');
+}
+printf(\"cache=%%d types=%%d\\n\", CountedCache::destroyed, CountedType::destroyed);
+kept.getChild('y').setOrReplaceType(new CountedType('z'));
+printf(\"types=%%d\\n\", CountedType::destroyed);
+remove kept;
+printf(\"types=%%d\\n\", CountedType::destroyed);
+";
+
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+    }
+
+    private {
+        #! the directory of the script of the child processes
+        TmpDir tmp("q8950-live-entries-");
+    }
+
+    constructor() : QUnit::Test("TypeCacheLiveEntriesTest", "1.0") {
+        addTestCase("setType() on entries of a cache", \setTypeTest());
+        addTestCase("setOrReplaceType() on an entry of a cache", \setOrReplaceTypeTest());
+        addTestCase("removeChild() on an entry of a cache", \removeChildTest());
+        addTestCase("clear() on an entry of a cache and on the cache", \clearTest());
+        addTestCase("lockAll() on an entry of a cache", \lockAllTest());
+        addTestCase("an entry that is not in a cache is changed alone", \unattachedTest());
+        addTestCase("an entry that the code of its type detaches gets the type alone", \detachedByCodeTest());
+        addTestCase("a type that the code of a type registers in the cache", \reentrantTest());
+        addTestCase("an entry that a removal of its typed ancestor detaches", \removedTypeEntryTest());
+        addTestCase("an entry that a rollback left and that a removal prunes", \prunedOrphanTest());
+        addTestCase("an attribute of a type cannot be removed through the cache", \attributeRemovalTest());
+        addTestCase("the entries of a deserialized cache are entries of the cache", \deserializedTest());
+        addTestCase("the entries of a cache of a class that inherits it", \subclassTest());
+        addTestCase("an entry of a destroyed cache is changed alone", \destroyedCacheTest());
+        addTestCase("an entry changed while its cache is being destroyed", \destroyingCacheTest());
+        addTestCase("a copy of a cache has entries and indexes of its own", \copyTest());
+        addTestCase("a copy waits for a change of the cache that another thread makes", \copyLockTest());
+        addTestCase("lock(), addChild() and getCreateChild() on entries of a cache", \simpleChangesTest());
+        addTestCase("getCreateChild() while another thread removes the parent", \createWhileRemovedTest());
+        addTestCase("a type set through an entry of a cache has the entry's path", \typePathTest());
+        addTestCase("concurrent changes through the entries of a cache", \concurrentTest());
+        addTestCase("a cache and its entries are destroyed with no garbage collector", \noCycleTest());
+        set_return_value(main());
+    }
+
+    #! checks that the size and the lookups of the cache list exactly the given paths, with their entries
+    private checkIndexed(DataProviderTypeCache cache, list<string> paths, string label) {
+        assertEq(paths.size(), cache.size(), label + ": size");
+        assertEq(sort(paths), sort(cache.listRegisteredTypes() ?? ()), label + ": the path index");
+        foreach string path in (paths) {
+            DataProviderTypeEntry entry = cache.lookupTypeEntryFromPathEx(path);
+            assertEq(path, entry.getPath(), label + ": " + path);
+            assertTrue(entry.hasType(), label + ": " + path + " has a type");
+            assertEq(entry, cache.lookupTypeEntryFromId(entry.getEpheremalTypeId()), label + ": the ID of " + path);
+        }
+    }
+
+    setTypeTest() {
+        DataProviderTypeCache cache();
+        HashDataType b("b");
+        # an entry that getCreateChild() creates below the root
+        DataProviderTypeEntry entry = cache.getRoot().getCreateChild("a").getCreateChild("b");
+        assertTrue(entry.setType(b));
+        checkIndexed(cache, ("/a/b",), "a new entry");
+        assertEq(b, cache.lookupTypeFromPath("/a/b"));
+        # the same type again adds nothing
+        assertFalse(entry.setType(b));
+        checkIndexed(cache, ("/a/b",), "the same type");
+        # another type is refused, and the cache is unchanged
+        assertThrows("TYPE-ERROR", \entry.setType(), (new HashDataType("other"),));
+        checkIndexed(cache, ("/a/b",), "a refused type");
+        assertEq(b, entry.getType());
+
+        # an entry below an entry that a registration created
+        cache.registerType("/p/q", new HashDataType("q"));
+        DataProviderTypeEntry r = cache.getRoot().getChild("p").getCreateChild("r");
+        assertTrue(r.setType(new HashDataType("r"), True));
+        assertTrue(r.isLocked());
+        checkIndexed(cache, ("/a/b", "/p/q", "/p/r"), "below a registered path");
+
+        # the root entry
+        assertTrue(cache.getRoot().setType(new HashDataType("root")));
+        checkIndexed(cache, ("/", "/a/b", "/p/q", "/p/r"), "the root");
+    }
+
+    setOrReplaceTypeTest() {
+        DataProviderTypeCache cache();
+        DataProviderTypeEntry entry = cache.getRoot().getCreateChild("a");
+        HashDataType t1("t1");
+        assertNothing(entry.setOrReplaceType(t1, NOTHING, {"x": 1}));
+        checkIndexed(cache, ("/a",), "a new type");
+        int id1 = entry.getEpheremalTypeId();
+
+        HashDataType t2("t2");
+        assertEq(t1, entry.setOrReplaceType(t2));
+        checkIndexed(cache, ("/a",), "a replaced type");
+        int id2 = entry.getEpheremalTypeId();
+        assertTrue(id1 != id2);
+        assertNothing(cache.lookupTypeEntryFromId(id1), "the ID of the replaced type");
+        assertEq(t2, cache.lookupTypeFromId(id2));
+
+        # the same type keeps its ID
+        assertEq(t2, entry.setOrReplaceType(t2));
+        assertEq(id2, entry.getEpheremalTypeId());
+        checkIndexed(cache, ("/a",), "the same type");
+
+        # a given ID
+        DataProviderTypeEntry b = cache.getRoot().getCreateChild("b");
+        b.setOrReplaceType(new HashDataType("b"), -895001);
+        assertEq(-895001, b.getEpheremalTypeId());
+        checkIndexed(cache, ("/a", "/b"), "a given ID");
+
+        # a locked entry refuses another type, and the cache is unchanged
+        entry.lock();
+        assertThrows("TYPE-LOCK-ERROR", \entry.setOrReplaceType(), (new HashDataType("t3"),));
+        checkIndexed(cache, ("/a", "/b"), "a locked entry");
+        assertEq(t2, entry.getType());
+    }
+
+    removeChildTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b", new HashDataType("b"));
+        cache.registerType("/a/b/c", new HashDataType("c"));
+        cache.registerType("/a/d", new HashDataType("d"));
+        int id_b = cache.lookupTypeEntryFromPathEx("/a/b").getEpheremalTypeId();
+        int id_c = cache.lookupTypeEntryFromPathEx("/a/b/c").getEpheremalTypeId();
+        DataProviderTypeEntry a = cache.getRoot().getChild("a");
+
+        DataProviderTypeEntry removed = a.removeChild("b");
+        assertEq("/a/b", removed.getPath());
+        checkIndexed(cache, ("/a/d",), "a removed child");
+        assertNothing(cache.lookupTypeEntryFromId(id_b));
+        assertNothing(cache.lookupTypeEntryFromId(id_c));
+
+        # the removed entries are no longer entries of the cache
+        removed.getChild("c").setOrReplaceType(new HashDataType("c2"));
+        removed.getCreateChild("e").setType(new HashDataType("e"));
+        checkIndexed(cache, ("/a/d",), "a change of the removed entries");
+
+        # a locked child is not removed
+        a.getChild("d").lock();
+        assertThrows("TYPE-LOCK-ERROR", \a.removeChild(), ("d",));
+        checkIndexed(cache, ("/a/d",), "a locked child");
+        # the root's child
+        cache.getRoot().removeChild("a");
+        checkIndexed(cache, (), "the root's child");
+    }
+
+    clearTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/x", new HashDataType("x"));
+        cache.registerType("/a/y", new HashDataType("y"), True);
+        cache.registerType("/a/w/v", new HashDataType("v"));
+        cache.registerType("/b/z", new HashDataType("z"));
+        int id_x = cache.lookupTypeEntryFromPathEx("/a/x").getEpheremalTypeId();
+        DataProviderTypeEntry a = cache.getRoot().getChild("a");
+        DataProviderTypeEntry x = a.getChild("x");
+
+        # the locked type stays
+        assertFalse(a.clear());
+        checkIndexed(cache, ("/a/y", "/b/z"), "a cleared entry");
+        assertNothing(cache.lookupTypeEntryFromId(id_x));
+        assertEq(("y",), a.getChildNames());
+        # the removed entry is no longer an entry of the cache
+        x.setType(new HashDataType("x2"));
+        checkIndexed(cache, ("/a/y", "/b/z"), "a change of a removed entry");
+
+        # the cache
+        cache.clear();
+        checkIndexed(cache, ("/a/y",), "a cleared cache");
+        assertEq(("a",), cache.getRoot().getChildNames());
+    }
+
+    lockAllTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b", new HashDataType("b"));
+        cache.registerType("/a/c/d", new HashDataType("d"));
+        cache.registerType("/e", new HashDataType("e"));
+        DataProviderTypeEntry a = cache.getRoot().getChild("a");
+
+        # the types are locked under the cache's write lock, which a thread that holds its read lock cannot take
+        RWLock lock = cache.getLock();
+        {
+            lock.readLock();
+            on_exit lock.readUnlock();
+            assertThrows("LOCK-ERROR", \a.lockAll());
+        }
+        assertFalse(a.getChild("b").isLocked());
+
+        a.lockAll();
+        assertTrue(a.getChild("b").isLocked());
+        assertTrue(a.getChild("c").getChild("d").isLocked());
+        assertFalse(cache.getRoot().getChild("e").isLocked());
+        checkIndexed(cache, ("/a/b", "/a/c/d", "/e"), "locked types");
+
+        # the cache's lockAll() takes the lock too
+        {
+            lock.readLock();
+            on_exit lock.readUnlock();
+            assertThrows("LOCK-ERROR", \cache.lockAll());
+        }
+        cache.lockAll();
+        assertTrue(cache.getRoot().getChild("e").isLocked());
+        checkIndexed(cache, ("/a/b", "/a/c/d", "/e"), "all locked");
+    }
+
+    unattachedTest() {
+        DataProviderTypeEntry root();
+        DataProviderTypeEntry a = root.getCreateChild("a");
+        assertTrue(a.setType(new HashDataType("a")));
+        assertTrue(a.hasType());
+        HashDataType b("b");
+        assertNothing(a.getCreateChild("b").setOrReplaceType(b));
+        assertEq(b, a.getChild("b").getType());
+        a.lockAll();
+        assertTrue(a.isLocked());
+        assertTrue(a.getChild("b").isLocked());
+        assertFalse(root.clear());
+        assertEq("/a/b", root.getChild("a").getChild("b").getPath());
+    }
+
+    detachedByCodeTest() {
+        DataProviderTypeCache cache();
+        DataProviderTypeEntry entry = cache.getRoot().getCreateChild("a").getCreateChild("b");
+        HookType t("t");
+        # the code of the type removes the entry's parent from the cache
+        t.on_fields = sub () {
+            cache.getRoot().removeChild("a");
+        };
+        assertTrue(entry.setType(t));
+        assertEq(t, entry.getType());
+        checkIndexed(cache, (), "a detached entry");
+        assertEq((), cache.getRoot().getChildNames() ?? ());
+
+        # the same with a replacement
+        DataProviderTypeEntry c = cache.getRoot().getCreateChild("c").getCreateChild("d");
+        c.setOrReplaceType(new HashDataType("d"));
+        checkIndexed(cache, ("/c/d",), "before the replacement");
+        HookType t2("t2");
+        t2.on_fields = sub () {
+            cache.getRoot().removeChild("c");
+        };
+        c.setOrReplaceType(t2);
+        assertEq(t2, c.getType());
+        checkIndexed(cache, (), "a detached entry with a replaced type");
+    }
+
+    reentrantTest() {
+        DataProviderTypeCache cache();
+        DataProviderTypeEntry entry = cache.getRoot().getCreateChild("a").getCreateChild("b");
+        HookType t("t");
+        t.on_fields = sub () {
+            cache.registerType("/a/c", new HashDataType("c"));
+        };
+        assertTrue(entry.setType(t));
+        checkIndexed(cache, ("/a/b", "/a/c"), "a registration in the code of the type");
+
+        # the code of the type sets a type on the entry itself: the entry refuses the type afterwards
+        DataProviderTypeEntry d = cache.getRoot().getCreateChild("d");
+        HookType t2("t2");
+        HashDataType other("other");
+        t2.on_fields = sub () {
+            cache.registerType("/d", other);
+        };
+        assertThrows("TYPE-ERROR", "already contains a type of class", \d.setType(), (t2,));
+        assertEq(other, d.getType());
+        checkIndexed(cache, ("/a/b", "/a/c", "/d"), "a type set on the entry by the code of the type");
+    }
+
+    removedTypeEntryTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a", new HashDataType("a"));
+        DataProviderTypeEntry b = cache.getRoot().getChild("a").getCreateChild("b");
+        cache.removeType("/a");
+        checkIndexed(cache, (), "a removed type");
+        # the entry below the removed one is no longer an entry of the cache
+        b.setType(new HashDataType("b"));
+        checkIndexed(cache, (), "a change of an entry below a removed one");
+    }
+
+    prunedOrphanTest() {
+        DataProviderTypeCache cache();
+        # a registration that is rolled back while another type is below its entry leaves its entries marked
+        int sp = ImplicitModuleTransaction::savepoint();
+        cache.registerType("/o/p", new HashDataType("p"), False, True);
+        cache.registerType("/o/p/q", new HashDataType("q"));
+        ImplicitModuleTransaction::rollback(sp);
+        checkIndexed(cache, ("/o/p/q",), "a rolled-back registration");
+        DataProviderTypeEntry p = cache.getRoot().getChild("o").getChild("p");
+        # the removal of the last child prunes the marked entries
+        cache.removeType("/o/p/q");
+        checkIndexed(cache, (), "pruned entries");
+        assertEq((), cache.getRoot().getChildNames() ?? ());
+        # the pruned entry is no longer an entry of the cache
+        p.setType(new HashDataType("p2"));
+        checkIndexed(cache, (), "a change of a pruned entry");
+    }
+
+    attributeRemovalTest() {
+        DataProviderTypeCache cache();
+        HashDataType t("t");
+        t.addField(new QoreDataField("f", "a field", AbstractDataProviderTypeMap."string"));
+        cache.registerType("/a/t", t);
+        assertThrows("TYPE-LOCK-ERROR", "is an attribute of the type", \cache.removeTypeEntry(), ("/a/t/f",));
+        checkIndexed(cache, ("/a/t",), "a refused removal of an attribute");
+        assertThrows("TYPE-LOCK-ERROR", "is an attribute of the type", \cache.getRoot().getChild("a").getChild("t")
+            .removeChild(), ("f",));
+        checkIndexed(cache, ("/a/t",), "a refused removal of an attribute of an entry");
+    }
+
+    deserializedTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b", new HashDataType("b"));
+        DataProviderTypeCache copy = Serializable::deserialize(cache.serialize());
+        checkIndexed(copy, ("/a/b",), "the deserialized cache");
+        copy.getRoot().getChild("a").getCreateChild("c").setType(new HashDataType("c"));
+        checkIndexed(copy, ("/a/b", "/a/c"), "a type set on an entry of the deserialized cache");
+        checkIndexed(cache, ("/a/b",), "the original cache");
+        copy.getRoot().getChild("a").removeChild("b");
+        checkIndexed(copy, ("/a/c",), "a child removed from an entry of the deserialized cache");
+    }
+
+    subclassTest() {
+        HookCache cache();
+        DataProviderTypeEntry entry = cache.getRoot().getCreateChild("a");
+        assertTrue(entry.setType(new HashDataType("a")));
+        checkIndexed(cache, ("/a",), "a type set on an entry");
+        cache.getRoot().removeChild("a");
+        checkIndexed(cache, (), "a removed child");
+    }
+
+    destroyedCacheTest() {
+        DataProviderTypeEntry kept;
+        int destroyed = HookCache::destroyed;
+        {
+            HookCache cache();
+            cache.registerType("/a/b", new HashDataType("b"));
+            kept = cache.getRoot().getChild("a");
+        }
+        # the entry does not keep its cache
+        assertEq(destroyed + 1, HookCache::destroyed);
+        # the entries are changed alone
+        assertTrue(kept.getCreateChild("c").setType(new HashDataType("c")));
+        HashDataType b2("b2");
+        assertEq("b", kept.getChild("b").setOrReplaceType(b2).getName());
+        assertEq("/a/b", kept.removeChild("b").getPath());
+        kept.lockAll();
+        assertTrue(kept.getChild("c").isLocked());
+        assertFalse(kept.clear());
+        assertEq(("c",), kept.getChildNames());
+    }
+
+    destroyingCacheTest() {
+        DataProviderTypeEntry kept;
+        HashDataType late("late");
+        remove late_result;
+        {
+            HookCache cache();
+            kept = cache.getRoot().getCreateChild("a");
+            # another thread changes the entry while the cache is being destroyed, before its own destructor
+            # detaches its entries: the cache refuses the call, and the entry is changed alone
+            cache.on_destroy = sub () {
+                Counter done(1);
+                background late_set_type(kept, late, done);
+                done.waitForZero();
+            };
+        }
+        assertEq({"result": True}, late_result);
+        assertEq(late, kept.getType());
+    }
+
+    copyTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b", new HashDataType("b"), True);
+        int id_b = cache.lookupTypeEntryFromPathEx("/a/b").getEpheremalTypeId();
+        {
+            DataProviderTypeCache copy = cache.copy();
+            assertTrue(cache.getRoot() != copy.getRoot(), "the copy has entries of its own");
+            assertTrue(cache.getLock() != copy.getLock(), "the copy has a lock of its own");
+            assertTrue(cache.lookupTypeEntryFromPathEx("/a/b") != copy.lookupTypeEntryFromPathEx("/a/b"));
+            checkIndexed(copy, ("/a/b",), "the copy");
+            assertEq(cache.getType("/a/b"), copy.getType("/a/b"), "the same type");
+            assertTrue(copy.lookupTypeEntryFromPathEx("/a/b").isLocked(), "the lock");
+            assertEq(id_b, copy.lookupTypeEntryFromPathEx("/a/b").getEpheremalTypeId(), "the ID");
+
+            # a change through the copy changes the copy only
+            copy.getRoot().getChild("a").getCreateChild("c").setType(new HashDataType("c"));
+            checkIndexed(copy, ("/a/b", "/a/c"), "a change through the copy");
+            checkIndexed(cache, ("/a/b",), "the cache after a change through the copy");
+            # and the reverse
+            cache.getRoot().getCreateChild("d").setType(new HashDataType("d"));
+            checkIndexed(cache, ("/a/b", "/d"), "a change through the cache");
+            checkIndexed(copy, ("/a/b", "/a/c"), "the copy after a change through the cache");
+            copy.getRoot().getChild("a").removeChild("c");
+            checkIndexed(copy, ("/a/b",), "a removal through the copy");
+        }
+        # the destruction of the copy leaves the cache's entries attached to it
+        assertTrue(cache.getRoot().getChild("a").getCreateChild("e").setType(new HashDataType("e")));
+        checkIndexed(cache, ("/a/b", "/d", "/a/e"), "a change after the copy was destroyed");
+
+        # a copy of an entry of the cache is in no cache, with copies of the entries below it
+        DataProviderTypeEntry a = cache.getRoot().getChild("a");
+        DataProviderTypeEntry a2 = a.copy();
+        assertTrue(a.getChild("b") != a2.getChild("b"));
+        assertEq(a.getChild("b").getType(), a2.getChild("b").getType());
+        a2.getCreateChild("f").setType(new HashDataType("f"));
+        a2.getChild("e").setOrReplaceType(new HashDataType("e2"));
+        a2.removeChild("e");
+        checkIndexed(cache, ("/a/b", "/d", "/a/e"), "changes of a copy of an entry");
+        assertEq(("b", "e"), sort(a.getChildNames()));
+        assertEq("e", cache.getType("/a/e").getName());
+
+        # the entries of the fields of a type are copied too
+        HashDataType h("h");
+        h.addField(new QoreDataField("f", "a field", AbstractDataProviderTypeMap."string"));
+        cache.registerType("/h", h);
+        DataProviderTypeEntry h2 = cache.getRoot().getChild("h").copy();
+        assertTrue(h2.getChild("f") != cache.getRoot().getChild("h").getChild("f"));
+        assertEq("/h/f", h2.getChild("f").getPath());
+    }
+
+    copyLockTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b", new HashDataType("b"));
+        DataProviderTypeEntry a = cache.getRoot().getChild("a");
+        RWLock lock = cache.getLock();
+        foreach string what in (("cache", "entry")) {
+            string name = "c-" + what;
+            *object copy;
+            Queue started();
+            Counter done(1);
+            # the outcome is deterministic: the copy, made under the read lock, can only read after this thread
+            # releases the write lock, so it has the change whenever the other thread starts it; that the other thread
+            # waits on the lock when the change is made is not observed, as no call tells that a thread waits on a
+            # lock without polling (RWLock::getReadWaiting() can only be polled), so a copy that took no lock is
+            # caught only when it runs before the change, which it did in every run of the mutant (qore#8950)
+            {
+                # this thread holds the write lock while another thread copies the cache or an entry of it, and changes
+                # the entry before it releases the lock: the copy, made under the read lock, has the change
+                lock.writeLock();
+                on_exit lock.writeUnlock();
+                background sub () {
+                    on_exit done.dec();
+                    started.push(True);
+                    copy = (what == "cache") ? cache.copy() : a.copy();
+                }();
+                started.get();
+                a.getCreateChild(name).setType(new HashDataType(name));
+            }
+            done.waitForZero();
+            assertTrue(exists copy, what + ": the copy was made");
+            *DataProviderTypeEntry ca;
+            if (copy) {
+                ca = (what == "cache") ? copy.getRoot().getChild("a") : copy;
+            }
+            *DataProviderTypeEntry cc = ca ? ca.getChild(name) : NOTHING;
+            *AbstractDataProviderType ct = cc ? cc.getType() : NOTHING;
+            assertEq(name, ct ? ct.getName() : NOTHING, what + ": the copy has the change");
+            assertTrue(ca != a, what + ": a copy");
+        }
+    }
+
+    simpleChangesTest() {
+        DataProviderTypeCache cache();
+        cache.registerType("/a/b", new HashDataType("b"));
+        DataProviderTypeEntry a = cache.getRoot().getChild("a");
+        DataProviderTypeEntry b = a.getChild("b");
+
+        # the changes are made under the cache's write lock, which a thread that holds its read lock cannot take
+        RWLock lock = cache.getLock();
+        {
+            lock.readLock();
+            on_exit lock.readUnlock();
+            assertThrows("LOCK-ERROR", \b.lock());
+            assertThrows("LOCK-ERROR", \a.addChild(), ("x",));
+            assertThrows("LOCK-ERROR", \a.getCreateChild(), ("y",));
+            # an existing child is returned without a change
+            assertEq(b, a.getCreateChild("b"));
+        }
+        assertFalse(b.isLocked());
+        assertEq(("b",), a.getChildNames());
+
+        assertFalse(b.lock());
+        assertTrue(b.isLocked());
+        assertTrue(b.lock());
+        assertThrows("TYPE-LOCK-ERROR", "does not have a type", \a.lock());
+        a.addChild("x");
+        assertThrows("CHILD-ERROR", \a.addChild(), ("x",));
+        DataProviderTypeEntry y = a.getCreateChild("y");
+        assertEq(y, a.getCreateChild("y"));
+        # the children are entries of the cache
+        a.getChild("x").setType(new HashDataType("x"));
+        y.setType(new HashDataType("y"));
+        checkIndexed(cache, ("/a/b", "/a/x", "/a/y"), "children created through an entry");
+
+        # an entry in no cache
+        DataProviderTypeEntry alone = new DataProviderTypeEntry().getCreateChild("z");
+        alone.addChild("c");
+        alone.getCreateChild("d").setType(new HashDataType("d"));
+        assertFalse(alone.getChild("d").lock());
+        assertEq(("c", "d"), sort(alone.getChildNames()));
+    }
+
+    createWhileRemovedTest() {
+        DataProviderTypeCache cache();
+        DataProviderTypeEntry p = cache.getRoot().getCreateChild("p");
+        # a registration on another thread holds the cache's write lock while the code of its type runs; the code
+        # removes p when the test lets it go on
+        Queue in_code();
+        Queue go();
+        *list<string> names_at_removal;
+        HookType t("q");
+        t.on_fields = sub () {
+            in_code.push(True);
+            go.get();
+            names_at_removal = p.getChildNames() ?? ();
+            cache.getRoot().removeChild("p");
+        };
+        Counter registered(1);
+        background sub () {
+            on_exit registered.dec();
+            cache.registerType("/q", t);
+        }();
+        in_code.get();
+
+        # a child of p is created while the registration holds the lock: it waits for it
+        *DataProviderTypeEntry c;
+        Counter created(1);
+        background sub () {
+            on_exit created.dec();
+            c = p.getCreateChild("c");
+        }();
+        go.push(True);
+        registered.waitForZero();
+        created.waitForZero();
+
+        assertEq((), names_at_removal, "no child is created while the lock is held");
+        assertEq("/p/c", c.getPath());
+        assertEq(c, p.getChild("c"), "the child of the detached entry");
+        # the child is in no cache: a type set on it is not indexed
+        c.setType(new HashDataType("c"));
+        checkIndexed(cache, ("/q",), "a type set on the child of a removed entry");
+        assertNothing(cache.getRoot().getChild("p"));
+    }
+
+    typePathTest() {
+        DataProviderTypeCache cache();
+        HashDataType t("t");
+        cache.registerType("/a", t);
+        # a type registered at another path is refused, as by registerType()
+        DataProviderTypeEntry b = cache.getRoot().getCreateChild("b");
+        assertThrows("TYPE-ARG-ERROR", \b.setType(), (t,));
+        assertThrows("TYPE-ARG-ERROR", \b.setOrReplaceType(), (t,));
+        assertEq("/a", t.getPath());
+        assertNothing(b.getType());
+        checkIndexed(cache, ("/a",), "a type registered at another path");
+
+        # a type set through an entry gets its path
+        HashDataType u("u");
+        b.setType(u);
+        assertEq("/b", u.getPath());
+        HashDataType v("v");
+        cache.getRoot().getCreateChild("c").setOrReplaceType(v);
+        assertEq("/c", v.getPath());
+        checkIndexed(cache, ("/a", "/b", "/c"), "types set through entries");
+
+        # a failure leaves the type without a path
+        HookType w("w");
+        w.on_fields = sub () {
+            throw "Q8950-FAIL", "the fields fail";
+        };
+        assertThrows("Q8950-FAIL", \cache.getRoot().getCreateChild("d").setType(), (w,));
+        assertNothing(w.getPath());
+        checkIndexed(cache, ("/a", "/b", "/c"), "a failed type");
+
+        # a replacement that the locked entry refuses leaves the type without the path that it set
+        DataProviderTypeEntry e = cache.getRoot().getCreateChild("e");
+        e.setType(new HashDataType("e"), True);
+        HashDataType x("x");
+        assertThrows("TYPE-LOCK-ERROR", \e.setOrReplaceType(), (x,));
+        assertNothing(x.getPath(), "a refused replacement");
+        assertEq("e", e.getType().getName());
+        # and a refused set leaves it without it too
+        assertThrows("TYPE-ERROR", \e.setType(), (x,));
+        assertNothing(x.getPath(), "a refused set");
+        checkIndexed(cache, ("/a", "/b", "/c", "/e"), "refused types");
+
+        # an entry in no cache sets no path
+        new DataProviderTypeEntry().getCreateChild("z").setType(t);
+        assertEq("/a", t.getPath());
+    }
+
+    concurrentTest() {
+        DataProviderTypeCache cache();
+        DataProviderTypeEntry root = cache.getRoot();
+        int threads = 4;
+        int per_thread = 25;
+        Counter done(threads);
+        list<string> paths = ();
+        # each thread changes the children of a parent of its own
+        for (int t = 0; t < threads; ++t) {
+            root.getCreateChild(sprintf("t%d", t));
+        }
+        for (int t = 0; t < threads; ++t) {
+            for (int i = 0; i < per_thread; ++i) {
+                paths += sprintf("/t%d/e%d", t, i);
+            }
+            background sub (int t) {
+                on_exit done.dec();
+                DataProviderTypeEntry parent = root.getChild(sprintf("t%d", t));
+                for (int i = 0; i < per_thread; ++i) {
+                    parent.getCreateChild(sprintf("e%d", i)).setType(new HashDataType(sprintf("e%d", i)));
+                }
+            }(t);
+        }
+        done.waitForZero();
+        checkIndexed(cache, paths, "concurrent changes");
+    }
+
+    noCycleTest() {
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        string script = tmp.path + DirSep + "leak.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(LeakScript, qlib));
+        f.close();
+        string qore_bin = TestInterpreter::qore_interpreter();
+        foreach string mode in (ExecModes) {
+            string cmd = sprintf("'%s' -g --exec-mode=%s '%s' 2>&1", qore_bin, mode, script);
+            int rc;
+            string out = backquote(cmd, \rc) ?? "";
+            assertEq(0, rc, sprintf("%s: %s", cmd, out));
+            # every cache and its types are destroyed when the last reference to them goes; a kept entry keeps its
+            # types but not its cache
+            assertEq("gc=False cache=1 types=4\ncache=2 types=4\ntypes=5\ntypes=6\n", out, mode);
+        }
+    }
+}

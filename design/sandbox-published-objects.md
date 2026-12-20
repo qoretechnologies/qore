@@ -183,6 +183,69 @@ does not act for restricted code), which the module shares, or do not register i
 afterwards does not help (its schema objects stay unshared and its methods run as the restricted Program), and
 `freezePublishedObjects()` refuses an object with the provenance of a sandbox.
 
+## DataProvider type cache: atomic registration and changes through entries (qore#8950, qore#8961)
+
+- **Atomic registration.** A refused registration, like any other failure in `setType()` or `setOrReplaceType()`,
+  leaves the cache as it was (qore#8950): the cache sets the type on a new entry for the path that is not attached
+  (`DataProviderTypeCache::newPathEntry()`), and only once the type is accepted does it store it on the entry that the
+  cache has at the path (`DataProviderTypeEntryPrivate::commitType()`, `commitReplaceType()`: the type, its lock, ID,
+  information and the entries of its fields, after the entry's checks) or attach the new entry with the entries that
+  its path needs (`attachPathEntry()`).  An entry computes everything that can fail before it changes: the entries of
+  the type's fields first, then the freezing of the type (`freezeShared()`), so that a type whose fields fail is not frozen.  So a refusal
+  leaves no intermediate entry that would hide the path from its type loader.  The code of the type (`getFields()`,
+  `freeze()`) runs once, on the new entry, and can register, remove or roll back types in the same cache on the same
+  thread (the cache's write lock is reentrant), so nothing of the cache is resolved before it and used after it: the
+  path is resolved after it, and the type stored with no code running in between, also when the entry refuses it (the
+  refusal names the type's name read before its code ran and the class of the entry's type).  An entry that has
+  another type, or a locked one, refuses a type before any code of the type runs, and a refusal calls no method of
+  either type: the name of the type that is set (`getName()`) is read once, first, and the refusal names it and the
+  class of the entry's type (`DataProviderTypeEntryPrivate::canSetType()`); a type that its own code made the
+  cache refuse (it set a type at the path) stays frozen, which is harmless, as only trusted code stores types in
+  the process-wide cache and the type is not in it.  The size and the path and ID indexes of the cache list exactly
+  the types of its tree: a replacement removes the replaced type's ID, and the removal of a typed entry removes the
+  types of the entries below it.  The rollback of a registration of a module whose initialization fails
+  (`rollbackRegistration()`, qore#8961) removes the type and, from its entry up, the entries that the registration
+  created while they hold nothing; `ImplicitModuleTransaction` undoes the registrations in reverse
+  order.  An entry that still holds something is marked (`DataProviderTypeEntry::orphan`) and removed once its last
+  child goes (by a rollback, also one on another thread, or a removal of a type), unless a registration accepted
+  since uses it, which takes it over; the marked entries that a registration takes over are, like its path, resolved
+  only after the code of its type ran (`getPathOrphans()`), as that code can roll back or make registrations.
+- **Changes through entries.** An entry of a type cache (its root and the entries below it) holds the cache with a
+  weak reference (`DataProviderTypeEntry::type_cache`, set by `DataProviderTypeEntryPrivate::link()` when the cache
+  attaches the entry and inherited by the children that the entry creates), so it does not keep the cache: a cache and
+  its entries are destroyed when the last reference to the cache goes, and the cache's destructor detaches the entries
+  that code still holds.  Every change of such an entry is made by the cache, under its write lock, which is taken in
+  the same order as by a registration (no lock of the entry is held): `setType()`, `setOrReplaceType()`,
+  `removeChild()`, `clear()` and `lockAll()` (`DataProviderTypeCache::setEntryTypeIntern()` and the other `*Intern()`
+  methods), and `lock()`, `addChild()` and `getCreateChild()` (`changeEntryIntern()`, which runs the entry's own
+  change under the lock, so that a child is created and attached while no removal of its parent can run).  A type is
+  set as `registerType()` or `registerOrReplaceType()` sets it for the entry's path: a type registered at another path
+  is refused (`TYPE-ARG-ERROR`), the type gets the entry's path, and it is indexed; it is not recorded for the
+  rollback of a module's registrations (`ImplicitModuleTransaction`), which only `registerType()` with its rollback
+  flag does.  A removed or cleared type leaves the size and the indexes with the entries below it, which are detached.
+  `lockAll()` and `lock()` change no index; they hold the lock so that no registration or removal runs at the same
+  time.  The cache checks under its lock that the entry is still attached, and again after the code of the type ran:
+  an entry that another thread or that code detached is changed alone, as an entry that is not in a cache is.
+  `lock()`, `addChild()` and `getCreateChild()` make their change under the lock also for an entry detached since the
+  caller read its cache: its link was cleared under the lock when it was detached, so it makes the change as an entry
+  in no cache does.  A call that the cache refuses because another thread is destroying it (`OBJECT-ALREADY-DELETED`
+  before the call entered it, `DataProviderTypeCache::route()`) also changes the entry alone.  A deserialized cache
+  attaches its entries (`deserializeMembers()`), and a copy of a cache (`copy()`) has copies of the entries, attached
+  to it, and its own indexes and lock, as a copy of an entry is an entry in no cache with copies of the entries below
+  it; the entries are copied under the read lock of the cache of the entry (`readEntryIntern()`), and keep the mark of
+  an entry that a rolled-back registration left, so that the copy of a cache removes it as the cache does; as a class
+  that declares `copy()` gives sandboxed code a copy of a shared object (qore#7667), both refuse a copy of the
+  process-wide cache or of its entries first with the library's rule for a copy of a shared object
+  (`DataProviderTypeEntryPrivate::checkSharedCopy()`, `SHARED-OBJECT-ERROR`): restricted code is refused
+  (`SandboxManager::isRestricted() || !SandboxManager::createsSharedObjects()`, the pair of `HttpServer`'s
+  `checkAnyOwner()`: the second also classifies the code of a Program that is restricted for good with no restricting
+  sandbox, qore#7737, and the first fails closed when a sandbox cannot be resolved), and code that a trusted
+  (governed) sandbox governs gets a copy, which is not shared.  A removal through the cache of an attribute of a type
+  (the entry of a field) is refused before the cache changes.  As a change through an entry takes the write lock, it
+  waits while another thread holds the lock (a registration running the code of its type, or a type loader that
+  `getTypeImpl()` runs with the lock held), and a thread that holds the read lock gets `LOCK-ERROR`, as
+  `registerType()` does: code that holds the lock must not wait for a thread that makes such a change.
+
 ## Test hooks (DEBUG builds, `lib/ql_debug.cpp`)
 
 - `dbg_publication_busy_next(int n)`: the n-th try-lock of the next publication of the thread reports busy (counted in

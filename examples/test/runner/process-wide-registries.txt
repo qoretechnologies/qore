@@ -416,9 +416,12 @@ helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState:
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::attachPathEntry
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::runTenantTypeBuild
 helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::checkChange
+helper - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getPathEntries
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::clear
+gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::copy
 gate - qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getLock
 getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getRoot
 getter handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::getType
@@ -445,7 +448,9 @@ entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderT
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeCache.qc DataProviderTypeCache::removeTypeEx
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::addChild
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::checkChange
+helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntryPrivate::checkSharedCopy
 entry handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::clear
+gate - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::copy
 helper - qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::freezeShared
 getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChild
 getter handed-out-live:a qlib/DataProvider/DataProviderTypeEntry.qc DataProviderTypeEntry::getChildEx
