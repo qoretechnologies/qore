@@ -272,17 +272,29 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a parameter is sensitive if its name is one that
       @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()" (the rule of
       @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()") calls sensitive, also with each
-      \c "+" read as a space, or if a part of a name with brackets or dots is such a name: every run of text between
-      the \c "[", \c "]" and \c "." characters of the name, also a text after a \c "]", which PHP, Rails, qs,
-      Spring, ASP.NET and other frameworks read as a parameter with keys (ex: <tt>?pwd[a]=p</tt>,
-      <tt>?key[]=k</tt>, <tt>?code[a][b]=c</tt>, <tt>?user[password]=p</tt> and <tt>?pwd.a=p</tt>); a name of which
+      \c "+" read as a space, or if a part of a name split at its \c "[", \c "]", \c ".", \c "+", space and NUL
+      characters is such a name, or two adjacent parts joined with \c "_" (ex: <tt>?sess[id]=s</tt> is read as
+      \c "sess_id"): every run of text between these characters, also a text after a \c "]", which PHP, Rails,
+      qs, Spring, ASP.NET and other frameworks read as a parameter with keys (ex: <tt>?pwd[a]=p</tt>,
+      <tt>?key[]=k</tt>, <tt>?code[a][b]=c</tt>, <tt>?user[password]=p</tt> and <tt>?pwd.a=p</tt>), or if it has
+      more than 32 such parts, which are not checked one by one, or if it is checked when the checks of names by
+      the rule for the URL, which cost much more than the rest of the work, are used up (1024 checks; a text, as
+      a name or a part of one, is checked once for a URL): the rest of the URL is then masked; a name of which
       only a key is such a name is masked too (ex: <tt>?filter[state]=open</tt> gives
       <tt>?filter[state]=&lt;masked&gt;</tt>), as a part cannot be known not to be a secret: each part is judged
       alone, so a name with dots or brackets with a sensitive part is masked, fail-safe, also where the whole name
       would be shown (ex: <tt>?session.timeout=30</tt>, <tt>?error.code=4</tt> and <tt>?sort.key=name</tt>); or if
-      its value has such a name before a \c "=", or such a name without a value before a \c "&", a \c ";", a
-      \c "#" or a \c "?" (the last segment of a path in it: ex: <tt>/cb?password&p</tt>, while the host of
-      <tt>https://key.example.com/cb?x=1</tt> is not a name), as text or once percent-decoded, or has user
+      its value has such a name before a \c "=", also after a \c "=", as a name of a query in a value (ex:
+      <tt>?next=%2Fcb%3Fu%3Dpassword%253Dp</tt>, decoded twice), or such a name without a value before a \c "&", a
+      \c ";", a \c "#" or a \c "?" (the last segment of a path in it: ex: <tt>/cb?password&p</tt>, while the host
+      of <tt>https://key.example.com/cb?x=1</tt> is not a name), as text or once percent-decoded, or at the end of
+      the value or of the decoded value after a \c "?", \c "&", \c ";", \c "#", \c "/" or \c "=" (ex:
+      <tt>?u=/reset/password&b=1</tt>), as the parameters after it can be read as its value, while a whole value is
+      a word, not a name (ex: <tt>?q=reset%20password&page=2</tt> and <tt>?a=pass%77ord&b=1</tt> are given as they
+      are; <tt>/login?redirect=%2Foauth%2Fauth&lang=en</tt> gives
+      <tt>/login?redirect=&lt;masked&gt;&&lt;masked&gt;</tt>, and so do, fail-safe, values that hold no secret,
+      as <tt>?next=/api/token&lang=en</tt> and
+      <tt>?return_to=https://app.example.com/oauth/authorize&lang=en</tt>), or has user
       information (a \c ":" before an \c "\@") once decoded, as the password of a URL in it (ex:
       <tt>?url=https%3A%2F%2Fu%3Ap%40h%2F</tt>); a value that still has percent-encoding once decoded is decoded
       again, up to three times, and is taken as sensitive if it still has it then; these rules are the same for
@@ -302,7 +314,10 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a parameter without a \c "=" whose name is sensitive, as text or once percent-decoded (up to three times, as a
       value), is a sensitive parameter without a value: it is given as it is, and all that follows it is masked, as
       the text after it can be read as its value (ex: <tt>?a&pass%77ord&p</tt> gives
-      <tt>?a&pass%77ord&&lt;masked&gt;</tt>)
+      <tt>?a&pass%77ord&&lt;masked&gt;</tt>), and so is one whose decoded text ends in such a name (ex:
+      <tt>?x%26state&p</tt> gives <tt>?x%26state&&lt;masked&gt;</tt>)
+    - a section with a NUL character, which no URL has but the \c parseUrl() method of a subclass can give, is given
+      as \c "<masked>" as a whole, and all that follows it is masked too
     - a URL with a part that is not valid text in its encoding (as a raw byte of invalid UTF-8, which
       @ref Qore::parse_url() "parse_url()" accepts) is refused when a connection is created; in deserialized data,
       its user name, host and path are given as \c "<masked>" and its port is not given
@@ -317,10 +332,15 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a user name or a host of another syntax is given as \c "<masked>", followed by the masked port and path: one
       with a \c "&", with a \c "=" before its first \c ";", or with percent-encoding before its first \c ";" whose
       decoded text has a sensitive parameter or user information as a value does (ex: <tt>gen://h%3Btoken%3Dx/p</tt>
-      gives <tt>gen://&lt;masked&gt;/&lt;masked&gt;</tt>), a user name with a \c ":" once decoded (a password for a
-      reader that decodes it first), or one that is not valid text; and a host with a character
-      that no URL has in a host (\c "{", \c "}", \c "|", \c "^", \c "<", \c ">", \c "`", a backslash, a double quote
-      or a space)
+      gives <tt>gen://&lt;masked&gt;/&lt;masked&gt;</tt>), or whose decoded text ends in a sensitive name after a
+      \c "?", \c "&", \c ";", \c "#" or \c "=" when text follows it that can be read as its value: always for a
+      user name, which the host follows (ex: <tt>gen://u%3Fpwd\@h?p</tt> gives
+      <tt>gen://&lt;masked&gt;\@&lt;masked&gt;?&lt;masked&gt;</tt>), and for a host when \c ";" parameters, a port
+      or a path follow it (ex: <tt>gen://h%3Fpwd?p</tt> gives <tt>gen://&lt;masked&gt;?&lt;masked&gt;</tt>, while
+      <tt>gen://h%3Fpwd</tt> is given as it is), a user name
+      with a \c ":" once decoded (a password for a reader that decodes it first), or one that is not valid text;
+      and a host with a character that no URL has in a host (\c "{", \c "}", \c "|", \c "^", \c "<", \c ">",
+      \c "`", a backslash, a double quote or a space)
     - a password or a port without a host before a path with an \c "\@" (ex: <tt>gen://u:p\@:8080/a\@b</tt> or
       <tt>gen://:8080/a\@b</tt>), which @ref Qore::get_masked_url() "get_masked_url()" reads as user information up to
       that \c "\@": the port is left out and the path is given as \c "/<masked>"
@@ -330,9 +350,15 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       \c "}"), \c "?", \c "#" or \c ";" are given, followed by \c "<masked>" (ex:
       <tt>https://host/v1/m:gen?email=a\@b&key=k</tt> gives <tt>https://host/v1/&lt;masked&gt;</tt>)
     - the segments of a path before its first \c ";", \c "?" or \c "#" are not parameters, but a sensitive name
-      before a \c "=" in them, as text or once percent-decoded, is a sensitive parameter for another reader: the
-      path is given as above up to the segment with the first \c "=" or \c "%" (ex: <tt>gen://h/v1/token=t/x</tt>
-      gives <tt>gen://h/v1/&lt;masked&gt;</tt>)
+      before a \c "=" in them, as text or once percent-decoded, is a sensitive parameter for another reader, and so
+      is one without a value before a \c "&", a \c ";", a \c "#" or a \c "?", as text or once decoded, and one at
+      their end after a \c "?", \c "&", \c ";", \c "#" or \c "=" when a query, a fragment or \c ";" parameters
+      follow them, which can be read as its value: the path is given as above up to the segment with the first
+      \c "=", \c "&" or \c "%" (ex: <tt>gen://h/v1/token=t/x</tt> gives <tt>gen://h/v1/&lt;masked&gt;</tt>, and
+      <tt>gen://h/cb%3Fpwd?x</tt> and <tt>gen://h/cb&pwd?x</tt> give <tt>gen://h/&lt;masked&gt;</tt>); a sensitive
+      name at their end after a \c "/" is not taken as a parameter, as the last segment of a REST path often is one
+      (ex: <tt>https://h/api/v1/users/john%40example.com/tokens?page=2</tt> and
+      <tt>gen://h/docs/password%20reset</tt> are given as they are)
 
     The user name before its first \c ";" (unless it is of another syntax as above), the host, the port, the
     segments of the path (other than as above) and the values of the parameters that come before the first sensitive
@@ -393,12 +419,15 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_12 ConnectionProvider 3.12
-    - security fix: a safe connection URL and the \c url and \c url_hash of the information of a connection mask the
-      value of a query or \c ";" parameter whose name is sensitive only with its brackets or dots removed (as
-      <tt>?pwd[a]=p</tt>, <tt>?key[]=k</tt> or <tt>?pwd.a=p</tt>) and all that follows a parameter without a value
-      whose name is sensitive once percent-decoded (as <tt>?a&pass%77ord&p</tt>), a URL with text that is not valid
-      in its encoding shows nothing, and the reference documents which parts of a URL are shown (see
-      @ref connectionprovider_safe_urls; <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
+    - security fix: a safe connection URL and the \c url and \c url_hash of the information of a connection mask
+      the value of a query or \c ";" parameter of which a part is sensitive once the name is split at its brackets,
+      dots, \c "+", spaces and NUL characters (as <tt>?pwd[a]=p</tt>, <tt>?key[]=k</tt> or <tt>?pwd.a=p</tt>;
+      <tt>?conn[ection][str]=x</tt> is shown), all that follows a parameter without a value, a value, path
+      segments or a host that end in a sensitive name once percent-decoded (as <tt>?a&pass%77ord&p</tt>,
+      <tt>?x%26state&p</tt>, <tt>/cb%3Fpwd?p</tt> or <tt>gen://h%3Fpwd?p</tt>), and a value with a sensitive name
+      in a query nested in it; a URL with text that is not valid in its encoding shows nothing, and the reference
+      documents which parts of a URL are shown (see @ref connectionprovider_safe_urls;
+      <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - security fix: the safe URL of a connection
