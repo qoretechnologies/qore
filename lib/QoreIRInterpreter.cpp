@@ -6157,7 +6157,7 @@ static bool methodVariantInlineEligibleForInterpreter(const AbstractQoreFunction
     return uvb && uvb->isStaticallyFastCallEligible();
 }
 
-static inline bool exactPrimitiveTypeAcceptsValue(const QoreTypeInfo* type_info, const QoreValue& value) {
+static QORE_INTERN_ALWAYS_INLINE bool exactPrimitiveTypeAcceptsValue(const QoreTypeInfo* type_info, const QoreValue& value) {
     // an enum member has the type of its base value, but is not a value of the plain type: the assignment converts it
     // to the declared type (qore#6042)
     if (value.isEnum()) {
@@ -6226,7 +6226,7 @@ static bool preserveInterpreterFastCallArg(QoreValue val) {
     reference or a weak reference, a conversion, a check of its type that can fail or the strip of its complex type
     is bound on the runtime stack, which does all of them as before (qore#8300).
 */
-static inline bool qore_ir_direct_params_accept_args_inline(const UserSignature* sig, const uint64_t* args) {
+static QORE_INTERN_ALWAYS_INLINE bool qore_ir_direct_params_accept_args_inline(const UserSignature* sig, const uint64_t* args) {
     for (unsigned i = 0, e = sig->numParams(); i < e; ++i) {
         QoreValue val = fromBits(args[i]);
         const QoreTypeInfo* ti = sig->lv[i]->getTypeInfo();
