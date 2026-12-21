@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires BflRestClient
 %requires BflDataProvider
@@ -31,6 +32,9 @@ class BflWireHandler inherits AbstractHttpRequestHandler {
         *Counter entered;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         { AutoLock lock(mutex); push calls, {"path": cx.raw_path, "method": hdr.method, "headers": hdr, "body": body}; }
         if (cx.raw_path =~ /^\/asset/) {
             if (delay) { usleep(int(delay) * 1000); }

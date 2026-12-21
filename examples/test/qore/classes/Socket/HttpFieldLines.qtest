@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # The field lines of an HTTP/1.x header or chunked body trailer are parsed as RFC 9112 requires:
@@ -17,6 +18,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpFieldLinesTest
@@ -45,7 +47,7 @@ public class HttpFieldLinesTest inherits QUnit::Test {
     list<Socket> connect() {
         Socket client();
         client.connectINET(server_info.address, server_info.port, 30s, server_info.family);
-        Socket conn = server.accept(30s);
+        Socket conn = TestConnectionCount::acceptOwn(server, 30s);
         return (client, conn);
     }
 
@@ -190,7 +192,7 @@ public class HttpFieldLinesTest inherits QUnit::Test {
         Counter served(1);
         background sub () {
             on_exit served.dec();
-            Socket s = server.accept(30s);
+            Socket s = TestConnectionCount::acceptOwn(server, 30s);
             s.readHTTPHeader(30s);
             s.send("HTTP/1.1 200 OK\r\nTransfer-Encoding : chunked\r\nContent-Length: 2\r\n\r\nok");
             # waits for the client to close the connection

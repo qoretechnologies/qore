@@ -27,6 +27,7 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../.."
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Mime
@@ -541,7 +542,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -597,7 +598,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -651,7 +652,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -705,7 +706,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -758,7 +759,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -803,7 +804,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -872,7 +873,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -917,7 +918,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -977,7 +978,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -1053,7 +1054,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             list<Counter> workers = ();
             try {
                 for (int i = 0; i < 2; ++i) {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         break;
                     }
@@ -1138,7 +1139,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -2754,7 +2755,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -2945,7 +2946,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                *Socket peer = listener.accept(5s);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!peer) {
                     return;
                 }
@@ -3002,7 +3003,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3106,7 +3107,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3208,7 +3209,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit server_done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3289,7 +3290,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit server_done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3368,7 +3369,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit server_done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3551,7 +3552,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit server_done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3605,7 +3606,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit server_done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3664,7 +3665,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
             background sub () {
                 on_exit server_done.dec();
                 try {
-                    *Socket peer = listener.accept(5s);
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                     if (!peer) {
                         return;
                     }
@@ -3791,7 +3792,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 background sub () {
                     on_exit server_done.dec();
                     try {
-                        *Socket peer = listener.accept(5s);
+                        *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                         if (!peer) {
                             return;
                         }
@@ -3843,7 +3844,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 background sub () {
                     on_exit server_done.dec();
                     try {
-                        *Socket peer = listener.accept(5s);
+                        *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
                         if (!peer) {
                             return;
                         }

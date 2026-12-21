@@ -4,6 +4,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -311,6 +312,7 @@ class AwsTest inherits QUnit::Test {
         Logger logger("test", LoggerLevel::getLevelInfo());
         HttpServer sts_http(<HttpServerOptionInfo>{"logger": logger});
         FakeStsHandler sts_handler();
+        sts_handler.child_client = True;
         sts_http.setDefaultHandler("sts", sts_handler);
         int sts_port = sts_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
         on_exit delete sts_http;
@@ -725,6 +727,9 @@ class HeaderCaptureHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_hdr = hdr;
         # the tests check the requests only: the response is JSON, which every client can decode, so that they need
         # no xml module
@@ -740,6 +745,7 @@ class FakeStsHandler inherits AbstractHttpRequestHandler {
         hash<auto> last_hdr;
         #! the number of requests received
         int requests;
+        bool child_client = False;
         #! the status code to return; errors are returned without credentials
         int status = 200;
         #! a body and content type to return instead of the credentials, if set
@@ -748,6 +754,9 @@ class FakeStsHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (!child_client && TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_hdr = hdr;
         ++requests;
         if (status != 200) {
@@ -805,6 +814,9 @@ class FakeImdsHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string path = cx.raw_path;
         string method = hdr.method;
         # IMDSv2: PUT /latest/api/token issues the session token

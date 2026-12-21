@@ -50,6 +50,7 @@
 %enable-all-warnings
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires Logger
@@ -71,6 +72,9 @@ class CountingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (hdr.method == "POST") {
             posts.inc();
         }
@@ -100,6 +104,9 @@ class HoldingHandler inherits CountingHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests.inc();
         bool hold = False;
         if (hdr.path == "hold") {
@@ -256,6 +263,10 @@ class H2cServer {
                 if (stopping) {
                     conn.close();
                     return;
+                }
+                # stop() wakes accept with a connection it closes immediately.
+                if (TestConnectionCount::rejectForeign(conn)) {
+                    continue;
                 }
                 if (recycle_armed) {
                     recycle_this = True;
@@ -1340,7 +1351,7 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     break;
                 }
-                if (!s) {
+                if (!s || TestConnectionCount::rejectForeign(s)) {
                     continue;
                 }
                 m.lock();

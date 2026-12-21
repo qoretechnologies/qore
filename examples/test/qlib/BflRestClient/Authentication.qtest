@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires BflRestClient
@@ -19,6 +20,9 @@ class BflAuthHandler inherits AbstractHttpRequestHandler {
         hash<auto> response_headers = {};
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock lock(mutex);
         push calls, {"path": cx.raw_path, "method": hdr.method, "headers": hdr, "body": body};
         int code = hdr."x-key" == "bfl-fixture-key" ? status : 401;

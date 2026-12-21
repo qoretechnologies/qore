@@ -15,6 +15,7 @@
 %requires HttpServer
 %requires WebUtil
 
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/FtpServer.qc
 
 %exec-class FileLocationHandlerEncodingErrorsTest

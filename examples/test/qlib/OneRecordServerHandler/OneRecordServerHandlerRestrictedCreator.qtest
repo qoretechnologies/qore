@@ -9,6 +9,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires QUnit
 %requires HttpServer
@@ -29,6 +30,9 @@ class RestrictedCreatorCallback inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests.push({"path": cx.raw_path, "body": body ? parse_json(body.typeCode() == NT_BINARY
             ? body.toString("UTF-8") : body) : NOTHING});
         return makeResponse(204, NOTHING);

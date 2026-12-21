@@ -13,6 +13,7 @@
 %requires FsUtil
 %requires FtpClientDataProvider
 
+%requires ../../TestConnectionCount.qm
 %include  ../../qore/classes/FtpServer.qc
 
 %exec-class FtpClientDataProviderTest

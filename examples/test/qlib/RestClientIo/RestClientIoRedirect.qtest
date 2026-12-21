@@ -30,6 +30,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires Logger
 %requires Mime
@@ -80,6 +81,9 @@ class RoutePeer inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         *hash<auto> route;
         hash<RoutePeerRequest> req({
             "method": hdr.method,

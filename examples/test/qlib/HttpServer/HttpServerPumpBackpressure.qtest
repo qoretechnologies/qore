@@ -8,6 +8,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires HttpServerUtil
@@ -43,6 +44,9 @@ class PipeBodyHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> hi = cx."header-info";
         # the HTTP/3 test case skips without a debug build of the library
         if (hi.http3 && Option::HAVE_LIBRARY_DEBUGGING) {

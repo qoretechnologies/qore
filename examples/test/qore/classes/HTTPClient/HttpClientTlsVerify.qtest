@@ -7,6 +7,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires FsUtil
@@ -383,7 +384,7 @@ WKEuKQ7xuGuAiIESuSDBsSg=
                     }
                     rethrow;
                 }
-                *Socket server_end = listener.accept(30s);
+                *Socket server_end = TestConnectionCount::acceptOwn(listener, 30s);
                 if (!server_end) {
                     throw "ACCEPT-ERROR", sprintf("the connection to %s that holds the TCP port was not accepted",
                         target);

@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires RestClientIo
 %requires ServerSentEventClient
@@ -73,7 +74,8 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
                 ServerSentEventClientIo c({"url": url, "token": "test-bearer-token", "connect_timeout": 5s});
                 c.connect();
             }, NOTHING, "SSE token: " + tmpl);
-            assertFalse(wrong_listener.isDataAvailable(0), "SSE token made no connection to wrong host: " + tmpl);
+            assertFalse(TestConnectionCount::hasOwnPending(wrong_listener),
+                "SSE token made no connection to wrong host: " + tmpl);
 
             # Explicit Authorization header path
             assertThrows("PARSE-URL-ERROR", "ambiguous authority", sub () {
@@ -84,14 +86,16 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
                 });
                 c.connect();
             }, NOTHING, "SSE Authorization header: " + tmpl);
-            assertFalse(wrong_listener.isDataAvailable(0), "SSE header made no connection to wrong host: " + tmpl);
+            assertFalse(TestConnectionCount::hasOwnPending(wrong_listener),
+                "SSE header made no connection to wrong host: " + tmpl);
 
             # Basic auth / default path
             assertThrows("PARSE-URL-ERROR", "ambiguous authority", sub () {
                 ServerSentEventClientIo c({"url": url, "connect_timeout": 5s});
                 c.connect();
             }, NOTHING, "SSE default: " + tmpl);
-            assertFalse(wrong_listener.isDataAvailable(0), "SSE default made no connection to wrong host: " + tmpl);
+            assertFalse(TestConnectionCount::hasOwnPending(wrong_listener),
+                "SSE default made no connection to wrong host: " + tmpl);
         }
     }
 
@@ -151,7 +155,7 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
             background sub () {
                 on_exit srv_done.dec();
                 try {
-                    *Socket s = listener.accept(10s);
+                    *Socket s = TestConnectionCount::acceptOwn(listener, 10s);
                     if (s) {
                         on_exit s.close();
                         hash<auto> hdr = s.readHTTPHeader(10s);
@@ -240,7 +244,7 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
                     "connect_timeout": 5s,
                 });
             }, NOTHING, "constructor with credentials: " + tmpl);
-            assertFalse(wrong_listener.isDataAvailable(0),
+            assertFalse(TestConnectionCount::hasOwnPending(wrong_listener),
                 "EmpathicBuilding made no connection to wrong host: " + tmpl);
         }
     }
@@ -278,7 +282,7 @@ class SseAndEmpathicUrlAuthorityTest inherits QUnit::Test {
         background sub () {
             on_exit srv_done.dec();
             try {
-                *Socket s = listener.accept(10s);
+                *Socket s = TestConnectionCount::acceptOwn(listener, 10s);
                 if (s) {
                     on_exit s.close();
                     hash<auto> hdr = s.readHTTPHeader(10s);

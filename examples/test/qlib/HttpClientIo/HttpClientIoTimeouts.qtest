@@ -29,6 +29,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -106,6 +107,9 @@ class TrickleServer {
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(peer)) {
+                continue;
             }
             background trickle(peer);
         }

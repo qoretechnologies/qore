@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires Logger
@@ -153,6 +154,9 @@ class DrainSseSourceHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string path = cx.raw_path;
         if (hold) {
             entered.push(path);
@@ -267,6 +271,9 @@ class DrainSocketSseHandler inherits ServerSentEventHandler::ServerSentEventHand
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string path = cx.raw_path;
         if (path == "/ping") {
             return <HttpResponseInfo>{"code": 200, "body": "pong", "hdr": {"Content-Type": "text/plain"}};

@@ -12,6 +12,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpServerUtil
 %requires HttpServer
@@ -273,6 +274,9 @@ class EchoAuthProxyHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         *string auth = hdr."proxy-authorization";
         string got = auth ?? "<none>";
         string want = "Basic " + expected.toBase64();
@@ -296,6 +300,9 @@ class DigestAuthProxyHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         *string auth = hdr."proxy-authorization";
         AutoLock al(m);
         ++requests;

@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires FsUtil
 %requires Logger
@@ -348,7 +349,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         bool server_joined = False;
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
@@ -482,7 +483,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
@@ -617,7 +618,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         Queue server_exit();
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 on_exit s.close();
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
@@ -736,7 +737,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
@@ -891,7 +892,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
@@ -1030,7 +1031,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
@@ -1183,7 +1184,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();
@@ -1397,7 +1398,7 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
 
         background sub () {
             try {
-                Socket s = ls.accept(10s);
+                Socket s = TestConnectionCount::acceptOwn(ls, 10s);
                 s.setAlpnProtocols(("h2",));
                 s.upgradeServerToSSL(10s);
                 AbstractPollOperation read_op = s.startPollReadHttp2Request();

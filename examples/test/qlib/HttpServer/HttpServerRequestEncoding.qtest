@@ -1,7 +1,9 @@
 #!/usr/bin/env qore
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpServer
 %requires Mime
@@ -12,6 +14,9 @@ class RequestEncodingHandler inherits HttpServer::AbstractHttpRequestHandler {
         Queue requests();
     }
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         requests.push({"body": body, "context_encoding": cx.char_encoding, "content_type": hdr."_qore_orig_content_type",
             "body_encoding": body.typeCode() == NT_STRING ? get_encoding(cast<string>(body)) : NOTHING});
         return <HttpResponseInfo>{"code": 200, "body": "ok"};
@@ -21,6 +26,9 @@ class RequestEncodingHandler inherits HttpServer::AbstractHttpRequestHandler {
 #! Returns a body in the charset and with the Content-Type given in the request's X-Enc and X-Ct headers
 class ResponseCharsetHandler inherits HttpServer::AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         # a binary body is sent as-is, so the server adds no charset of its own
         return <HttpResponseInfo>{
             "code": 200,
@@ -126,7 +134,7 @@ class HttpServerRequestEncodingTest inherits QUnit::Test {
         Socket sender();
         sender.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), 5000);
         on_exit sender.close();
-        Socket receiver = listener.accept(5000);
+        Socket receiver = TestConnectionCount::acceptOwn(listener, 5000);
         on_exit receiver.close();
         foreach string encoding in ("UTF-8", "ISO-8859-1", "UTF-16LE", "UTF-16BE") {
             foreach bool response in (False, True) {

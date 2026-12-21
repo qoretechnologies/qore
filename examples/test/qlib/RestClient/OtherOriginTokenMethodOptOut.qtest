@@ -16,6 +16,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires QUnit
 %requires HttpServer
@@ -43,6 +44,9 @@ class TokenHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (hdr.path !~ /^\/?token/) {
             return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
         }
@@ -222,8 +226,8 @@ class OtherOriginTokenMethodOptOutTest inherits QUnit::Test {
     #! set with a method still turns verification on for a token endpoint of another origin
     tolerant() {
         checkPki();
-        TlsVerifyMode mode = get_global_tls_verify_mode();
-        on_exit set_global_tls_verify_mode(mode);
+        TlsVerifyMode original_mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(original_mode);
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
         hash<string, code> settings = optOuts() + {
             "setSslPinnedCertificate()": sub (RestClient rc) { rc.setSslPinnedCertificate(api.pki.localhost_cert); },

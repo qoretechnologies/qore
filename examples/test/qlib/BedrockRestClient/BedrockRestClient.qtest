@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires ConnectionProvider
 %requires QUnit
@@ -60,6 +61,9 @@ class FakeBedrockHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_path = cx.raw_path;
         last_authorization = hdr."authorization" ?? "";
         last_headers = hdr;

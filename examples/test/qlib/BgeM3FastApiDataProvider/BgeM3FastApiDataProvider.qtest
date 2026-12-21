@@ -8,6 +8,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires Mime
 %requires QUnit
@@ -39,6 +40,9 @@ class FakeBgeM3Handler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         m.lock();
         on_exit m.unlock();
         hash<auto> body_parsed = body.val() && hdr."content-type" =~ /json/ ? parse_json(body) : {};

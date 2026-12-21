@@ -35,6 +35,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 %requires AsyncSocketIo
@@ -79,7 +80,7 @@ class UpgradeServer {
         Socket s;
         try {
             # bounded, so the thread ends when the client never connects (stop() waits for it)
-            s = listener.accept(30s);
+            s = TestConnectionCount::acceptOwn(listener, 30s);
         } catch (hash<ExceptionInfo> ex) {
             events.push(sprintf("%s: %s", ex.err, ex.desc));
             return;

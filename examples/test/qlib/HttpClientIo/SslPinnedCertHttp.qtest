@@ -8,6 +8,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires FsUtil
@@ -56,6 +57,9 @@ class ProtocolEndpoint inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string proto = (cx."header-info".http3 ?? False) ? "h3" : ((cx."header-info".http2 ?? False) ? "h2" : "h1");
         {
             AutoLock al(m);

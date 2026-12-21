@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 %modern
 
 # Load the bundled JSON and YAML modules
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires yaml
 
@@ -73,7 +75,7 @@ class HttpTestServer {
 
     private startListener(Socket s) {
         on_exit listener_done.dec();
-        Socket s1 = s.accept();
+        Socket s1 = TestConnectionCount::acceptOwn(s, 30s);
         hash h = s1.readHTTPHeader();
         if (h."content-length") {
             body = s1.recv(h."content-length");

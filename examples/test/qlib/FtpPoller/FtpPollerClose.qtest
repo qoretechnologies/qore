@@ -6,6 +6,7 @@
 %modern
 %no-child-restrictions
 
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/FtpServer.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"

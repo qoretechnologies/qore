@@ -39,6 +39,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestConnectionCount.qm
 %requires ../../../PortHolder.qm
 
 %exec-class SocketWildcardBindTest
@@ -84,7 +85,7 @@ class SocketWildcardBindTest inherits QUnit::Test {
         int port = probe.getSocketInfo(False).port;
         Socket client();
         client.connect(sprintf("127.0.0.1:%d", port), 5s);
-        Socket peer = probe.accept(5s);
+        Socket peer = TestConnectionCount::acceptMatching(probe, client, 5s);
         return (port, client, peer);
     }
 
@@ -177,7 +178,7 @@ class SocketWildcardBindTest inherits QUnit::Test {
             Socket client();
             on_exit client.close();
             client.connect(sprintf("127.0.0.1:%d", port), 5s);
-            *Socket accepted = s.accept(5s);
+            *Socket accepted = TestConnectionCount::acceptMatching(s, client, 5s);
             assertTrue(exists accepted, sprintf("%s: an IPv4 client of port %d reaches the socket", i.key, port));
             if (accepted) {
                 accepted.close();
@@ -194,7 +195,7 @@ class SocketWildcardBindTest inherits QUnit::Test {
             port = server.getSocketInfo(False).port;
             Socket client();
             client.connect(sprintf("127.0.0.1:%d", port), 5s);
-            Socket accepted = server.accept(5s);
+            Socket accepted = TestConnectionCount::acceptMatching(server, client, 5s);
             # the server closes first, so its end of the connection enters TIME_WAIT
             accepted.close();
             assertThrows("SOCKET-CLOSED", \client.recv(), (1, 5s), "the client reads the end of the connection");
@@ -317,6 +318,6 @@ class SocketWildcardBindTest inherits QUnit::Test {
         Socket client();
         on_exit client.close();
         client.connect(sprintf("127.0.0.1:%d", port), 5s);
-        assertTrue(exists s.accept(5s), "an IPv4 client reaches the socket");
+        assertTrue(exists TestConnectionCount::acceptMatching(s, client, 5s), "an IPv4 client reaches the socket");
     }
 }

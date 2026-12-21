@@ -8,6 +8,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestConnectionCount.qm
 
 %exec-class Http1ConnectionDomainTest
 
@@ -22,11 +23,12 @@ class Http1ConnectionDomainTest inherits QUnit::Test {
 
         #! creates a connection dynamically and waits until it is connected
         const Dynamic = "%modern
+our *object held;
 string sub dyn(int port) {
     try {
         object c = create_object(\"Qore::Http1Connection\", \"127.0.0.1\", port);
         c.waitForReady(5000);
-        c.close();
+        held = c;
         return \"connected\";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err + \": \" + ex.desc;
@@ -68,7 +70,7 @@ string sub dyn(int port) {
         p.parse(Dynamic, "dynamic");
         assertRegex("^CREATE-OBJECT-ERROR: .*'Http1Connection' class", p.callFunction("dyn", port),
             "create_object(), " + mode);
-        assertFalse(exists listener.accept(0), "no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection, " + mode);
     }
 
     #! a sandbox's network policy applies to the connection of code that may use the class
@@ -80,7 +82,7 @@ string sub dyn(int port) {
         p.setSandboxManager(sm);
         p.parse(Dynamic, "dynamic");
         assertRegex("^NETWORK-ACCESS-DENIED", p.callFunction("dyn", port), "sandbox, " + mode);
-        assertFalse(exists listener.accept(0), "no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection, " + mode);
     }
 
     #! unrestricted code connects
@@ -89,7 +91,7 @@ string sub dyn(int port) {
         p.setExecMode(Modes{mode});
         p.parse(Dynamic, "dynamic");
         assertEq("connected", p.callFunction("dyn", port), "unrestricted, " + mode);
-        *Socket s = listener.accept(5s);
+        *Socket s = TestConnectionCount::acceptOwn(listener, 5s);
         assertTrue(exists s, "connection accepted, " + mode);
         if (s) {
             s.close();

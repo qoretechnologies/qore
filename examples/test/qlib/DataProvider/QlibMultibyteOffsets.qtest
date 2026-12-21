@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -7,6 +8,7 @@
 %allow-debugger
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires FsUtil
@@ -627,7 +629,7 @@ public class QlibMultibyteOffsetsTest inherits QUnit::Test {
                     listener.close();
                     server_done.dec();
                 }
-                *Socket srv = listener.accept(5s);
+                *Socket srv = TestConnectionCount::acceptOwn(listener, 5s);
                 if (!srv) {
                     return;
                 }

@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Mime
 %requires Logger
@@ -181,6 +182,9 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string cid = (cx."header-info".http2 || cx."header-info".http3) && exists cx."header-info".stream_id
             ? sprintf("%d:%d", cx.id, cx."header-info".stream_id)
             : string(cx.id);
@@ -254,6 +258,9 @@ class MissingSetupSseHandler inherits HttpServer::AbstractHttpSocketHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string cid = (cx."header-info".http2 || cx."header-info".http3) && exists cx."header-info".stream_id
             ? sprintf("%d:%d", cx.id, cx."header-info".stream_id)
             : string(cx.id);
@@ -370,6 +377,9 @@ class CustomH2SseHandler inherits HttpServer::AbstractHttpSocketHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         entered.push(sprintf("%d:%d", cx.id, cx."header-info".stream_id));
         hash<HttpResponseInfo> rv = <HttpResponseInfo>{
             "code": 200,
@@ -419,6 +429,9 @@ class NonSocketSseHandler inherits HttpServer::AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         entered.push(string(cx.id));
         return {
             "code": 200,
@@ -439,6 +452,9 @@ class AlreadyRespondedSseHandler inherits HttpServer::AbstractHttpRequestHandler
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         entered.push(string(cx.id));
         s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain"}, "already sent");
         throw "SSE-HANDLER-ERROR", "simulated post-write SSE failure";
@@ -465,6 +481,9 @@ class AlreadyRespondedMultiplexedSseHandler inherits HttpServer::AbstractHttpReq
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         entered.push(sprintf("%d:%d", cx.id, cx."header-info".stream_id));
         server.sendHttpError(listener, cx, s, 503, "already sent", NOTHING, {"Content-Type": "text/plain"},
             NOTHING, False);

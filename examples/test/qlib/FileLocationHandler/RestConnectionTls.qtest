@@ -60,6 +60,9 @@ class CountingPeer inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hits.inc();
         return makeResponse(200, "{\"access_token\":\"diagnostic-token\",\"token_type\":\"Bearer\"}",
             {"Content-Type": "application/json"});

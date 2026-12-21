@@ -11,6 +11,7 @@
 %requires FsUtil
 %requires FtpClientIo
 
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/FtpServer.qc
 
 %exec-class FtpClientIoTest

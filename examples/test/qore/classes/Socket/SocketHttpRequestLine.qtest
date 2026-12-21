@@ -1,8 +1,10 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class SocketHttpRequestLineTest
@@ -27,7 +29,7 @@ class SocketHttpRequestLineTest inherits QUnit::Test {
         server.listen();
         Socket client();
         client.connect("127.0.0.1:" + server.getSocketInfo().port, HangGuard);
-        Socket peer = server.accept(HangGuard);
+        Socket peer = TestConnectionCount::acceptOwn(server, HangGuard);
         server.close();
         return (client, peer);
     }

@@ -5,6 +5,7 @@
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires RestClientIo
 %requires QoreRagTypes
 %requires HttpServer
@@ -47,6 +48,9 @@ class FakeVoyageHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         hash<auto> req = body ? parse_json(body) : {};
         *hash<auto> step;
         {

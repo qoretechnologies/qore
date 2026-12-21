@@ -13,6 +13,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires QUnit
 %requires HttpServer
@@ -38,6 +39,9 @@ class DeploymentHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hits.inc();
         if (!accept) {
             return makeResponse(401, make_json({"detail": "API key is invalid"}), {"Content-Type": MimeTypeJson});

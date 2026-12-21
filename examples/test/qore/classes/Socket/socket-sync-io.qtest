@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class SocketSyncIoTest
@@ -51,7 +52,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         for (int i = 0; i < 200; ++i) {
             Socket c();
             c.connect("127.0.0.1:" + port);
-            Socket a = s.accept(Timeout);
+            Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
             string req = "request " + i;
             c.send(req);
             assertEq(req, a.recv(req.size(), Timeout));
@@ -67,7 +68,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         Queue q();
         Counter started(1);
         int tid = background sub () {
@@ -85,7 +86,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         hash<ExceptionInfo> ex;
         try {
             a.recv(1, 50ms);
@@ -100,11 +101,17 @@ class SocketSyncIoTest inherits QUnit::Test {
 
     testAcceptTimeout() {
         Socket s = listener();
-        assertNothing(s.accept(50ms), "accept with no connection times out and returns nothing");
+        date deadline = microseconds(clock_get_monotonic_us()) + 50ms;
+        *Socket accepted = s.accept(50ms);
+        while (accepted && TestConnectionCount::rejectForeign(accepted)) {
+            date left = deadline - microseconds(clock_get_monotonic_us());
+            accepted = left > 0us ? s.accept(left) : NOTHING;
+        }
+        assertNothing(accepted, "accept with no connection times out and returns nothing");
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        assertTrue(s.accept(Timeout).isOpen(), "the next connection is accepted");
+        assertTrue(TestConnectionCount::acceptMatching(s, c, Timeout).isOpen(), "the next connection is accepted");
     }
 
     testLargeSend() {
@@ -112,7 +119,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         # larger than the socket buffers, so the send waits for the reader
         const int Size = 16 * 1024 * 1024;
         string data = strmul("0123456789abcdef", Size / 16);
@@ -153,14 +160,14 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         *hash<ExceptionInfo> ex = cancelled(sub () { a.recv(1, Timeout); });
         assertEq("THREAD-CANCELLED", ex.err);
     }
 
     testCancelAccept() {
         Socket s = listener();
-        *hash<ExceptionInfo> ex = cancelled(sub () { s.accept(Timeout); });
+        *hash<ExceptionInfo> ex = cancelled(sub () { TestConnectionCount::acceptOwn(s, Timeout); });
         assertEq("THREAD-CANCELLED", ex.err);
     }
 
@@ -174,7 +181,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         *hash<ExceptionInfo> ex = cancelled(sub () { a.recv(4, Timeout); });
         assertEq("THREAD-CANCELLED", ex.err);
         c.send("data");
@@ -186,12 +193,12 @@ class SocketSyncIoTest inherits QUnit::Test {
     testAcceptAfterCancelledAccept() {
         Socket s = listener();
         int port = s.getPort();
-        *hash<ExceptionInfo> ex = cancelled(sub () { s.accept(Timeout); });
+        *hash<ExceptionInfo> ex = cancelled(sub () { TestConnectionCount::acceptOwn(s, Timeout); });
         assertEq("THREAD-CANCELLED", ex.err);
         Socket c();
         c.connect("127.0.0.1:" + port);
         # with the cancelled operation still waiting, it would take the connection and this accept would time out
-        *Socket a = s.accept(10s);
+        *Socket a = TestConnectionCount::acceptMatching(s, c, 10s);
         assertTrue(exists a, "the accept gets the connection");
         if (!a) {
             return;
@@ -205,7 +212,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         Queue ready();
         Queue res();
         int tid = background sub () {
@@ -232,7 +239,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         int port = s.getPort();
         Socket c();
         c.connect("127.0.0.1:" + port);
-        Socket a = s.accept(Timeout);
+        Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
         c.send("bye");
         c.close();
         assertEq("bye", a.recv(3, Timeout));
@@ -271,7 +278,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         {
             Socket c();
             c.connect("127.0.0.1:" + port);
-            Socket a = s.accept(Timeout);
+            Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
             c.send("x");
             a.recv(1, Timeout);
         }
@@ -279,7 +286,7 @@ class SocketSyncIoTest inherits QUnit::Test {
         for (int i = 0; i < 100; ++i) {
             Socket c();
             c.connect("127.0.0.1:" + port);
-            Socket a = s.accept(Timeout);
+            Socket a = TestConnectionCount::acceptMatching(s, c, Timeout);
             c.send("x");
             a.recv(1, Timeout);
             a.close();

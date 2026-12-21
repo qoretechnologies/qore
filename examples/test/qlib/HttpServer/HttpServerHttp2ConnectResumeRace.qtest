@@ -32,6 +32,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -273,6 +274,9 @@ class GateHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string peer = sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port);
         *int stream_id = cx."header-info".stream_id;
         if (hdr.path =~ /^\/?gate/) {
@@ -319,6 +323,9 @@ class RefuseHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         meta.push({
             "peer": sprintf("%s:%d", cx."peer-info".address, cx."peer-info".port),
             "stream_id": cx."header-info".stream_id,

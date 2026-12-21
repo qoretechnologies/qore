@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP client ownership and raw HTTP request capture
 
 /*  HttpClientSendStartUnsent.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -35,6 +36,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestForeignHttp.qm
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 
@@ -57,6 +60,10 @@ class RecordingPeer {
         listener.bind("127.0.0.1:0");
         listener.listen();
         background run();
+    }
+
+    int getPort() {
+        return listener.getSocketInfo().port;
     }
 
     string getUrl() {
@@ -92,6 +99,9 @@ class RecordingPeer {
             }
             if (!c || stopping) {
                 break;
+            }
+            if (TestConnectionCount::rejectForeign(c)) {
+                continue;
             }
             handlers.inc();
             background serve(c, handlers);
@@ -144,6 +154,7 @@ class HttpClientSendStartUnsentTest inherits QUnit::Test {
         requireDebugHooks();
         RecordingPeer peer();
         on_exit peer.stop();
+        assertEq(0, TestForeignHttp::request(peer.getPort()), "foreign client connected");
         HTTPClient hc({"url": peer.getUrl(), "http_version": "1.1"});
         on_exit hc.disconnect();
 

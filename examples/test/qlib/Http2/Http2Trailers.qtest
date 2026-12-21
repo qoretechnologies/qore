@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -11,6 +12,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -80,7 +82,7 @@ class Http2TrailersTest inherits QUnit::Test {
 
     #! Helper: accept and upgrade server connection to HTTP/2
     private Socket acceptHttp2(Socket server_sock) {
-        Socket client = server_sock.accept();
+        Socket client = TestConnectionCount::acceptOwn(server_sock, 30s);
         client.setNoDelay(True);
         client.setAlpnProtocols(("h2",));
         client.upgradeServerToSSL();

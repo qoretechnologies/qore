@@ -11,6 +11,7 @@
 %requires FsUtil
 %requires Util
 
+%requires ../../../TestConnectionCount.qm
 %include ../FtpServer.qc
 
 const Opts = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_STRONG_ENCAPSULATION;

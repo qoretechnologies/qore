@@ -17,6 +17,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -266,7 +267,7 @@ public class WebSocketClientPollOperationSendWakeTest inherits QUnit::Test {
         listener.listen();
         Socket client();
         client.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
-        *Socket accepted = listener.accept(HangGuard);
+        *Socket accepted = TestConnectionCount::acceptOwn(listener, HangGuard);
         if (!accepted) {
             throw "TEST-ERROR", "the connection was not accepted";
         }

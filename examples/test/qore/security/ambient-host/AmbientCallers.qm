@@ -5,6 +5,7 @@
 # server of the clouds
 
 %modern
+%requires ../../../TestConnectionCount.qm
 %requires HttpServerUtil
 %requires HttpServer
 %requires Logger
@@ -191,6 +192,9 @@ public namespace AmbientCallers {
         }
 
         hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return <HttpResponseInfo>{"code": 404};
+            }
             ++calls;
             string path = cx.raw_path;
             if (hdr.method == "PUT" && path == "/latest/api/token") {

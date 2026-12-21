@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP client ownership and raw HTTP request capture
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -11,6 +12,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestForeignHttp.qm
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../../EncodingCapability.qm
 
@@ -67,6 +70,9 @@ class RecordingHttpServer {
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(ns)) {
+                continue;
             }
             running.inc();
             background serve(ns);
@@ -137,7 +143,7 @@ class ProxyPeer {
         on_exit done.dec();
         Socket ns;
         try {
-            ns = listener.accept(30s);
+            ns = TestConnectionCount::acceptOwn(listener, 30s);
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
@@ -247,6 +253,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     valueTest() {
         RecordingHttpServer server();
         on_exit server.stop();
+        assertEq(0, TestForeignHttp::request(server.getPort()), "foreign client connected");
+        assertEq(0, server.getReceived().size(), "only local bytes are captured");
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
         hash<string, bool> skipped = {};
@@ -501,6 +509,15 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     #! the Proxy-Authorization value of the poll operations is checked as the other header values are, as bytes and
     #! as text in any encoding; a value that is refused is not sent with the CONNECT request
     proxyAuthorizationTest() {
+        {
+            ProxyPeer peer();
+            on_exit peer.close();
+            assertEq(0, TestForeignHttp::request(peer.getPort()), "foreign proxy client connected");
+            Socket client();
+            client.connect("127.0.0.1:" + peer.getPort(), 30s);
+            client.send("CONNECT example.test:443 HTTP/1.1\r\n\r\n");
+            assertEq(0, peer.getReceived().find(binary("CONNECT ")));
+        }
         list<list<auto>> bad = Bad + (
             ("UTF-8 VT", <610b>, "UTF-8"),
             ("UTF-8 FF", <610c>, "UTF-8"),

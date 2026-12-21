@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -32,6 +33,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Mime
@@ -83,6 +85,9 @@ class RawResponseServer {
         on_exit running.dec();
         while (True) {
             Socket s = listener.accept();
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
+            }
             hash<auto> hdr = s.readHTTPHeader(30s);
             if (hdr.path == "/stop") {
                 break;

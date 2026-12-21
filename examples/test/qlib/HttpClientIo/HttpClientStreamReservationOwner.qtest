@@ -12,6 +12,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -143,6 +144,9 @@ class H2ProbeServer {
                     conn.close();
                     return;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(conn)) {
+                continue;
             }
             running.inc();
             background serve(conn);

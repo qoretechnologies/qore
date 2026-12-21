@@ -1,5 +1,6 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 
+%requires ../../TestConnectionCount.qm
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The cases of the WebSocketClientStaleShutdown-<n>.qtest tests (see addPartCase()), so that each part fits the time
@@ -3325,7 +3326,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
         }
         background TestThreads::run(sub () {
             # the connection is accepted, and no ServerHello is ever sent
-            *Socket s = srv.accept(LifecycleWsClient::HandoffTimeout);
+            *Socket s = TestConnectionCount::acceptOwn(srv, LifecycleWsClient::HandoffTimeout);
             accepted.push(exists s);
             server_done.waitForZero(LifecycleWsClient::HandoffTimeout * 4);
         });
@@ -4879,7 +4880,7 @@ class WebSocketClientStaleShutdownBase inherits QUnit::Test {
             }
         }
         background TestThreads::run(sub () {
-            *Socket s = srv.accept(LifecycleWsClient::HandoffTimeout);
+            *Socket s = TestConnectionCount::acceptOwn(srv, LifecycleWsClient::HandoffTimeout);
             if (!s) {
                 server_events.push("no-connection");
                 return;

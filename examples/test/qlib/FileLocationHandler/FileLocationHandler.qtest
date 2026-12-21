@@ -19,6 +19,7 @@
 %requires RestClient
 %requires RestHandler
 
+%requires ../../TestConnectionCount.qm
 %include  ../../qore/classes/FtpServer.qc
 
 %try-module xml >= 1.3

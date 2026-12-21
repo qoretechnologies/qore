@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -32,6 +33,9 @@ class FakeVertexHandler inherits AbstractHttpRequestHandler {
         *hash<auto> last_body;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_path = cx.raw_path;
         last_authorization = hdr."authorization" ?? "";
         string body_str = body ? (body.typeCode() == NT_BINARY

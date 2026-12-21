@@ -19,6 +19,7 @@
 %requires Util
 %requires FsUtil
 
+%requires ../../TestConnectionCount.qm
 %include ../classes/FtpServer.qc
 
 %exec-class SandboxOpenedFilePolicyTest

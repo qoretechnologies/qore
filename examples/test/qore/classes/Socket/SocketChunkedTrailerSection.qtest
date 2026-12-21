@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener and client socket ownership
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -32,6 +33,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 
@@ -98,7 +100,7 @@ class SocketChunkedTrailerSectionTest inherits QUnit::Test {
                 string label = sprintf("%s: %y", reader, end);
                 hash<auto> client = startClient(reader, FirstChunk + end + NextRequest);
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 *hash<auto> trailers;
                 *hash<ExceptionInfo> ex = readBody(conn, reader, \trailers);
@@ -120,7 +122,7 @@ class SocketChunkedTrailerSectionTest inherits QUnit::Test {
                 string label = sprintf("%s: %s", reader, i.key);
                 hash<auto> client = startClient(reader, FirstChunk + i.value + NextRequest);
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 *hash<ExceptionInfo> ex = readBody(conn, reader);
                 assertEq("READ-HTTP-CHUNK-ERROR", ex.err, label);

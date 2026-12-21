@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires StabilityAiRestClient
 %requires StabilityAiDataProvider
@@ -36,6 +37,9 @@ class StabilityMediaHandler inherits AbstractHttpRequestHandler {
         int hold_job_requests = 0;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         *Counter hold;
         {
             AutoLock lock(mutex);

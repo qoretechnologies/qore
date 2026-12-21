@@ -10,6 +10,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -36,6 +37,9 @@ class FakeSmartSheetHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> params = parse_uri_query(cx.raw_path);
         if (params.method !~ /^\/?2\.0\/sheets\/1$/) {
             return makeResponse(404, "unknown path " + cx.raw_path);

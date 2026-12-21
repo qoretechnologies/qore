@@ -3,6 +3,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires ConnectionProvider
 %requires QUnit
 %requires ../../LiveProviderTest.qm
@@ -22,6 +23,9 @@ class StabilityAuthHandler inherits AbstractHttpRequestHandler {
         hash<auto> response_headers = {};
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock lock(mutex);
         push calls, {"path": cx.raw_path, "method": hdr.method, "headers": hdr, "body": body};
         int code = hdr.authorization == "Bearer stability-fixture-key" ? status : 401;
