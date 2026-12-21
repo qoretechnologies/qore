@@ -22,7 +22,8 @@
     gives to the generic class that declares the member, through any number of levels and for each parent class.
     Every mode, qcc executables included, must print the output of the AST.
 
-    The program is in \c generic-inherited-member-init/.
+    The defaults programs also check reflection and construction from a generic caller (qore#9271).
+    The programs are in \c generic-inherited-member-init/.
 */
 class GenericInheritedMemberInitTest inherits QUnit::Test {
     private {
@@ -30,11 +31,11 @@ class GenericInheritedMemberInitTest inherits QUnit::Test {
         string dir = get_script_dir() + "/generic-inherited-member-init";
 
         const Modes = ("ast", "ir", "jit", "tiered");
-        const Programs = ("inherited",);
+        const Programs = ("inherited", "defaults");
 
         #! programs that %modern does not allow, which only the AST interpreter runs: %strict-bool-eval gives the
         #! member initializers an initializer filter, which substitutes the type arguments itself
-        const AstPrograms = ("inherited-strict-boolean",);
+        const AstPrograms = ("inherited-strict-boolean", "defaults-strict");
     }
 
     constructor() : QUnit::Test("GenericInheritedMemberInitTest", "1.0", \ARGV) {

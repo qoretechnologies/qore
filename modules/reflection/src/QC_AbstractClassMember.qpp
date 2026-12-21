@@ -254,5 +254,5 @@ AbstractClass AbstractClassMember::getClass() [flags=RET_VALUE_ONLY] {
     if (*xsink) {
         return QoreValue();
     }
-    return get_class_object(m->pgm, m->cls);
+    return get_class_object(m->pgm, m->cls, m->receiver);
 }

@@ -1883,6 +1883,11 @@ public:
         initializer_type_info = initializer_filter ? initializer_filter.get() : typeInfo;
     }
 
+    //! For object-free reflection, which cannot use the instance filter that reads the stack object
+    DLLLOCAL LexicalSemanticPolicy getInitializerPolicy() const {
+        return initializer_policy;
+    }
+
     DLLLOCAL const QoreTypeInfo* getInitializerTypeInfo() const {
         return initializer_type_info;
     }

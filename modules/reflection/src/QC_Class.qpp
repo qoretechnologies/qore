@@ -1884,7 +1884,7 @@ AbstractClassMember Class::getMember(string name) [flags=RET_VALUE_ONLY] {
         const QoreExternalMemberVarBase* mi = c->cls->findLocalMember(tname->c_str());
         if (mi) {
             return new QoreObject(QC_NORMALMEMBER, c->pgm, new QoreReflectionClassMember(c->pgm, c->cls,
-                tname->c_str(), mi, false));
+                tname->c_str(), mi, false, c->receiver));
         }
     }
 
@@ -1939,7 +1939,7 @@ NormalMember Class::getNormalMember(string name) [flags=RET_VALUE_ONLY] {
     const QoreExternalMemberVarBase* mi = c->cls->findLocalMember(tname->c_str());
     if (mi) {
         return new QoreObject(QC_NORMALMEMBER, c->pgm, new QoreReflectionClassMember(c->pgm, c->cls, tname->c_str(),
-            mi, false));
+            mi, false, c->receiver));
     }
 
     xsink->raiseException("UNKNOWN-NORMAL-MEMBER", "normal (non-static) member '%s' is not defined in class '%s'",
@@ -2018,7 +2018,7 @@ list<AbstractClassMember> Class::getMembers() [flags=RET_VALUE_ONLY] {
     QoreClassMemberIterator mi(*c->cls);
     while (mi.next()) {
         l->push(new QoreObject(QC_NORMALMEMBER, c->pgm, new QoreReflectionClassMember(c->pgm, c->cls, mi.getName(),
-            &mi.getMember(), false)), xsink);
+            &mi.getMember(), false, c->receiver)), xsink);
     }
 
     QoreClassStaticMemberIterator smi(*c->cls);
@@ -2344,7 +2344,7 @@ Class cls = Class::getClass(obj);
  */
 static Class Class::getClass(object obj) [flags=CONSTANT] {
     QoreProgram* pgm = obj->getProgram();
-    return new QoreObject(QC_CLASS, pgm, new QoreReflectionClass(pgm, obj->getClass()));
+    return new QoreObject(QC_CLASS, pgm, new QoreReflectionClass(pgm, obj->getClass(), obj->getInstantiatedTypeInfo()));
 }
 
 //! Returns a list of classes matching the regular expression pattern argument or an empty list if no classes match

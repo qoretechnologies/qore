@@ -38,11 +38,13 @@
 class QoreReflectionClass : public AbstractReflectionObject {
 public:
     const QoreClass* cls;
+    const QoreTypeInfo* receiver = nullptr;
+    QoreExternalTypeDeclRefs receiver_refs{nullptr};
 
     DLLLOCAL QoreReflectionClass(ExceptionSink* xsink, const char* name, QoreProgram* pgm = getProgram(),
         const QoreProgramLocation* loc = nullptr);
 
-    DLLLOCAL QoreReflectionClass(QoreProgram* pgm, const QoreClass* cls);
+    DLLLOCAL QoreReflectionClass(QoreProgram* pgm, const QoreClass* cls, const QoreTypeInfo* receiver = nullptr);
 };
 
 #define FV_NORMAL (1 << 0)
@@ -56,7 +58,7 @@ public:
 QoreObject* find_variant(const QoreReflectionClass* c, const char* name, unsigned which, const QoreListNode* args, size_t offset, ExceptionSink* xsink);
 QoreObject* find_variant(const QoreReflectionClass* c, const QoreStringNode* name, unsigned which, const QoreListNode* args, size_t offset, ExceptionSink* xsink);
 
-DLLLOCAL QoreObject* get_class_object(QoreProgram* pgm, const QoreClass* cls);
+DLLLOCAL QoreObject* get_class_object(QoreProgram* pgm, const QoreClass* cls, const QoreTypeInfo* receiver = nullptr);
 DLLLOCAL QoreObject* get_method_object(ReferenceHolder<QoreReflectionMethod>& m, ExceptionSink* xsink);
 
 DLLEXPORT extern qore_classid_t CID_ABSTRACTCLASS;
