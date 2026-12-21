@@ -6547,8 +6547,9 @@ private:
                 return failObject(obj, " of a builtin class whose changes are not checked, created by sandboxed code");
             }
             // the check of a restricted origin accepts the private data of a class with no rule only if it holds no
-            // values (qore#8245)
-            if (!rule && restricted_origin && qore_private_data_holds_no_values(i.first)) {
+            // values (qore#8245), as the check of code that no sandbox governs does: what holds no values reaches
+            // nothing that records a sandbox or runs a sandboxed Program's code (qore#6948)
+            if (!rule && (restricted_origin || !governedCaller()) && qore_private_data_holds_no_values(i.first)) {
                 continue;
             }
             // a Program is judged by its own restrictions, as code that it runs is: its values are its global state,
@@ -8633,7 +8634,10 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
         if (refuse_tenant_made) {
             check->setRefuseTenantMade();
         }
-        check->setGovernedRegistration();
+        // only code that a sandbox governs is refused a callback bound to an object (qore#8245)
+        if (sandboxed) {
+            check->setGovernedRegistration();
+        }
         for (size_t i = 0; i < count; ++i) {
             if (!check->check(values[i], 0)) {
                 if (check->busy()) {
@@ -9601,10 +9605,11 @@ int qore_publication_check(const QoreValue* values, size_t count, bool governed,
 //! qore_process_wide_registration_decision(), 6 for a value that kept changing, or 9 for a governed publication of a
 //! detached object whose creator cannot be compared with the publisher (qore#8574)
 /** \a cause, if given, is the cause of a refusal for the origin of a value (\a rc 3), which the exception gives as
-    \c arg.cause (qore#8245)
+    \c arg.cause (qore#8245); \a governed is false for the first check of a registration of code that no sandbox
+    governs, whose refusal does not name a sandbox (qore#6948)
 */
 void qore_registration_raise(int rc, const char* what, const std::string& desc, bool publication,
-        ExceptionSink* xsink, const char* cause = nullptr) {
+        ExceptionSink* xsink, const char* cause = nullptr, bool governed = true) {
     switch (rc) {
         case 1:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that is restricted or acts for restricted code "
@@ -9630,8 +9635,9 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                     desc.c_str());
                 return;
             }
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s: a process-wide registry is shared "
-                "by the code of every Program in the process", what, desc.c_str());
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "%scannot %s with %s: a process-wide registry is "
+                "shared by the code of every Program in the process", governed ? "code that a sandbox governs " : "",
+                what, desc.c_str());
             return;
         case 6:
             xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "code that a sandbox governs cannot %s: the value "
@@ -9641,9 +9647,10 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
                 QoreRegistrationMaxRounds + 1);
             return;
         case 5:
-            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "cannot %s with %s: its "
-                "private data cannot be walked, so the registration check cannot see what it holds; a process-wide "
-                "registry is shared by the code of every Program in the process", what, desc.c_str());
+            xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "%scannot %s with %s: its private data cannot be "
+                "walked, so the registration check cannot see what it holds; a process-wide registry is shared by the "
+                "code of every Program in the process", governed ? "code that a sandbox governs " : "", what,
+                desc.c_str());
             return;
         case 7:
             // a lock that another thread holds: the publication waits for none (qore#6945)
@@ -9990,7 +9997,7 @@ int qore_process_wide_registration_of_intern(const char* what, const QoreValue* 
     } else {
         walked.release(xsink);
     }
-    qore_registration_raise(rc, what, desc, (bool)pub, xsink);
+    qore_registration_raise(rc, what, desc, (bool)pub, xsink, nullptr, governed);
     return -1;
 }
 }

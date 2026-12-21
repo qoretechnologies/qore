@@ -2036,11 +2036,13 @@ public class DataProviderActionCatalog {
         @since DataProvider 3.0
     */
     static registerPendingApp(string app, code init, *string module_context) [dom=PROCESS_CONTROL] {
+        # an initialization that runs as trusted code records no restrictions (qore#8245); checked first, so that the
+        # refusal of one that reaches what restricted code created says so; the check below then walks and marks what
+        # the initialization holds (qore#6948)
+        DataProviderActionCatalog::checkTrustedInit("application", app, init);
         # an app name taken by restricted code would be denied to the module that owns it; code that a sandbox governs
         # registers only an initialization that records no sandbox (qore#7745)
-        DataProviderSandboxState::checkRegistrationOf("application", app, init);
-        # an initialization that runs as trusted code records no restrictions (qore#8245)
-        DataProviderActionCatalog::checkTrustedInit("application", app, init);
+        DataProviderSandboxState::checkDeferredInitOf("application", app, init);
         # the module that the app is attributed to: the caller's own, unless trusted code names another (qore#8245)
         *string module_path = DataProviderActionCatalog::checkModuleContext(app, module_context);
         # without a catalog worker (see initLazyWorker()), and for code that a sandbox governs, the registration runs
@@ -2113,10 +2115,12 @@ public class DataProviderActionCatalog {
         @since DataProvider 3.0
     */
     static registerPendingAppAction(string app, string action, code init) [dom=PROCESS_CONTROL] {
-        # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
-        DataProviderSandboxState::checkRegistrationOf("action", app + "/" + action, init);
-        # an initialization that runs as trusted code records no restrictions (qore#8245)
+        # an initialization that runs as trusted code records no restrictions (qore#8245); checked first, so that the
+        # refusal of one that reaches what restricted code created says so; the check below then walks and marks what
+        # the initialization holds (qore#6948)
         DataProviderActionCatalog::checkTrustedInit("action", app + "/" + action, init);
+        # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
+        DataProviderSandboxState::checkDeferredInitOf("action", app + "/" + action, init);
         # without a catalog worker, for code that a sandbox governs, and for code with restrictions and no sandbox,
         # the registration runs now, on this thread (see registerPendingApp())
         if (DataProviderActionCatalog::registersNow()) {
@@ -2212,10 +2216,12 @@ DataProviderActionCatalog::registerLazyAppActions(AppName, sub () {
         @since %DataProvider 3.11
     */
     static registerLazyAppActions(string app, code init) [dom=PROCESS_CONTROL] {
-        # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
-        DataProviderSandboxState::checkRegistrationOf("lazy action registration", app, init);
-        # an initialization that runs as trusted code records no restrictions (qore#8245)
+        # an initialization that runs as trusted code records no restrictions (qore#8245); checked first, so that the
+        # refusal of one that reaches what restricted code created says so; the check below then walks and marks what
+        # the initialization holds (qore#6948)
         DataProviderActionCatalog::checkTrustedInit("lazy action registration", app, init);
+        # code that a sandbox governs registers only an initialization that records no sandbox (qore#7745)
+        DataProviderSandboxState::checkDeferredInitOf("lazy action registration", app, init);
         # without a catalog worker (see initLazyWorker()), for code that a sandbox governs (a module that sandboxed
         # code loads, also under a policy barrier), and for code with restrictions and no sandbox (see
         # isRestrictedRegistrant()), the registration runs now, on this thread, as it did when it was not lazy: no code

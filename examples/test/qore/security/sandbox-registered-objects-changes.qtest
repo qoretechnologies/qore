@@ -1589,8 +1589,8 @@ string sub weak_swap(string key) {
         string k2 = key("host-mark-failure-reg");
         HostHolder h2();
         h2.v = deep;
-        assertThrows("SANDBOX-REGISTRATION-ERROR", "nested more than 256 levels deep \\(the depth limit of the "
-            "registration check\\)", sub () { set_app_registry(k2, h2); });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "nested too deeply to be checked \\(the check follows at most 256 "
+            "levels of nesting", sub () { set_app_registry(k2, h2); });
         assertNothing(get_app_registry(k2));
         assertFalse(SandboxManager::isRegisteredObject(h2), "the holder is not marked");
     }

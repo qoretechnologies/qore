@@ -123,6 +123,8 @@ auto sub write_code() {
         assertEq("accepted", p.callFunction("check_closure"));
         assertEq("accepted", p.callFunction("check_registration"));
         assertTrue(p.callFunction("allowed_registration"));
-        assertEq("kept", p.callFunction("static_init"));
+        # an initializer that runs later, for another caller, records no restrictions: the static initializer of
+        # restricted code runs at once (qore#8245)
+        assertEq("ran at once", p.callFunction("static_init"));
     }
 }

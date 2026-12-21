@@ -337,7 +337,8 @@ string sub check_object(string what) {
         foreach string what in ("Class", "Type", "TypedHash", "TypedHashMember", "NormalMethod", "Namespace",
                 "Function") {
             string rv = pgm.callFunction("check_object", what);
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: cannot probe with an object of class '" + what + "'", rv, what);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot probe with an object of "
+                "class '" + what + "'", rv, what);
             if (m_options.verbose > 1) {
                 printf("governed %s: %s\n", what, rv);
             }
@@ -346,10 +347,9 @@ string sub check_object(string what) {
         # (governed code has no rule for these)
         foreach string what in ("host Type", "host Class", "detached Type", "detached Class") {
             string rv = pgm.callFunction("check_object", what);
-            assertEq(sprintf("SANDBOX-REGISTRATION-ERROR: cannot probe with an object of class '%s' (records the "
-                "provenance of a sandbox, runs the code of a sandboxed Program, or cannot be checked): a process-wide "
-                "registry is shared by the code of every Program in the process; create the value in "
-                "SandboxManager::callDetached()", what.split(" ")[1]), rv, what);
+            assertRegex(sprintf("^SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot probe with an "
+                "object of class '%s'.*: a process-wide registry is shared by the code of every Program in the "
+                "process$", what.split(" ")[1]), rv, what);
         }
         # the data provider catalog refuses every registration of the tenant, before and after the change
         string path = sprintf("probe/6948r-tenant/%d", getpid());
@@ -393,7 +393,8 @@ hash<CH6948r> sub make_ch() { return <CH6948r>{}; }
         map assertNothing(SandboxManager::checkProcessWideRegistrationOf("probe", $1.value), $1.key),
             objs.pairIterator();
         delete cp;
-        map assertRefused($1.key + " of a deleted Program", $1.value, "cannot be checked"), objs.pairIterator();
+        map assertRefused($1.key + " of a deleted Program", $1.value, "cannot be (checked|identified)"),
+            objs.pairIterator();
     }
 
     #! a static variable that holds a hash and a weak reference to it: the values of the declarations hold what the

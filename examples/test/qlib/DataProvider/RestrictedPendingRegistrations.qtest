@@ -926,17 +926,17 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         code reg = s.getCallReference("reg");
         hash<auto> app = newApp("trusted-sandboxed");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
-        bool ran;
-        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
-            ran = True;
-            reg(app);
-        });
+        # an initialization that runs the code of a sandboxed Program is refused when it is registered, for any
+        # registrant: it would run that code later on the thread of another caller (qore#6948)
+        bool ran = False;
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED",
+            "provenance of a sandbox|runs the code of a sandboxed Program",
+            \DataProviderActionCatalog::registerPendingApp(), (app.name, sub () {
+                ran = True;
+                reg(app);
+            }), "sandboxed");
         assertEq("none", read("host", app.name), "sandboxed: not registered");
-        assertTrue(ran, "sandboxed: run");
-        list<hash<DataProviderInitializationFailureInfo>> failures =
-            DataProviderActionCatalog::getInitializationFailures((app.name,));
-        assertEq(1, failures.size(), "sandboxed: failure recorded");
-        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", failures[0].error, "sandboxed: failure");
+        assertFalse(ran, "sandboxed: not run");
 
         # library code that restricted code reached: a call reference to DataProviderActionCatalog::registerApp() that
         # the code of a sandboxed Program with restrictions created, which the initialization reaches when it runs
@@ -963,7 +963,8 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         assertEq("none", read("host", rreader.name), "restricted reference: the initialization failed");
         assertTrue(ran, "restricted reference: run");
         assertEq("none", read("host", rapp.name), "restricted reference: not registered");
-        failures = DataProviderActionCatalog::getInitializationFailures((rreader.name,));
+        list<hash<DataProviderInitializationFailureInfo>> failures =
+            DataProviderActionCatalog::getInitializationFailures((rreader.name,));
         assertEq(1, failures.size(), "restricted reference: failure recorded");
         # the name has no regular expression metacharacters (see newName())
         assertRegex("^code that is restricted or acts for restricted code cannot register application \""
@@ -981,18 +982,18 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
                 ran = True;
                 reg(other);
             };
+            # refused when it is registered, as an application's is (qore#6948)
             if (kind == "action") {
-                DataProviderActionCatalog::registerPendingAppAction(owner.name, "a1", init);
+                assertThrows("DATA-PROVIDER-REGISTRATION-DENIED",
+                    "provenance of a sandbox|runs the code of a sandboxed Program",
+                    \DataProviderActionCatalog::registerPendingAppAction(), (owner.name, "a1", init), kind);
             } else {
-                DataProviderActionCatalog::registerLazyAppActions(owner.name, init);
+                assertThrows("DATA-PROVIDER-REGISTRATION-DENIED",
+                    "provenance of a sandbox|runs the code of a sandboxed Program",
+                    \DataProviderActionCatalog::registerLazyAppActions(), (owner.name, init), kind);
             }
-            # reading the actions of the app runs the initialization
-            try {
-                DataProviderActionCatalog::getActions(owner.name);
-            } catch (hash<ExceptionInfo> ex) {
-                # a failure of the initialization is recorded, and may be raised to the reader
-            }
-            assertTrue(ran, kind + ": run");
+            DataProviderActionCatalog::getActions(owner.name);
+            assertFalse(ran, kind + ": not run");
             assertEq("none", read("host", other.name), kind + ": not registered");
         }
 
@@ -1000,15 +1001,13 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         hash<auto> st = newApp("trusted-sandboxed-static");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(st.name);
         ran = False;
-        DataProvider::registerStaticInitializer(sub () {
+        # an initializer that cannot be kept (it runs the code of a sandboxed Program, qore#6948) runs at once for its
+        # registrant, and the refusal of the sandboxed code is raised to it
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerStaticInitializer(), (sub () {
             ran = True;
             reg(st);
-        });
-        try {
-            DataProvider::checkStaticInit();
-        } catch (hash<ExceptionInfo> ex) {
-            # the refusal of the sandboxed code is raised to the caller of checkStaticInit()
-        }
+        },), "static");
+        DataProvider::checkStaticInit();
         assertTrue(ran, "static: run");
         assertEq("none", read("host", st.name), "static: not registered");
 
@@ -1020,16 +1019,15 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         }
         code reg_scheme = s.getCallReference("reg_scheme");
         ran = False;
-        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
-            ran = True;
-            reg_scheme(scheme);
-        });
-        try {
-            ConnectionSchemeCache::getScheme(scheme);
-        } catch (hash<ExceptionInfo> ex) {
-            # the refusal of the sandboxed code is raised to the reader
-        }
-        assertTrue(ran, "scheme: run");
+        # refused when it is registered, as an application's is (qore#6948)
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED",
+            "provenance of a sandbox|runs the code of a sandboxed Program",
+            \ConnectionSchemeCache::registerPendingScheme(), (scheme, sub () {
+                ran = True;
+                reg_scheme(scheme);
+            }), "scheme");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme), "scheme: not kept");
+        assertFalse(ran, "scheme: not run");
         assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme + "-sandboxed"), "scheme: not registered");
 
         # and library code that restricted code reached, as for the app above: a call reference to
@@ -1053,8 +1051,10 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         });
         Holder::restricted_ref = r.callFunction("register_scheme_ref");
         # the name has no regular expression metacharacters (see newName())
-        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^code that is restricted or acts for restricted code cannot "
-            "register connection scheme \"" + rscheme + "-restricted\"", \ConnectionSchemeCache::getScheme(),
+        # the check of the shared registry (qore#6948) or that of the scheme cache refuses it first
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED",
+            "^(code that is restricted or acts for restricted code )?cannot register connection scheme \"" + rscheme
+            + "-restricted\".*restricted", \ConnectionSchemeCache::getScheme(),
             (rscheme,), "restricted reference scheme: refused to the reader");
         assertTrue(ran, "restricted reference scheme: run");
         assertEq(NOTHING, ConnectionSchemeCache::getScheme(rscheme + "-restricted"),
@@ -1205,19 +1205,21 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         assertEq("app", read("host", app.name), "registered");
         assertEq(1, cnt.getCount(), "run");
 
-        # plain data that a weak reference in a hash designates is read, not refused as a value that cannot be checked
+        # plain data that only a weak reference in a hash designates: its holder can change it in place after the
+        # registration, where no check sees it, so it is refused when it is registered (qore#6948)
         Holder::keep = {"n": 1};
         on_exit remove Holder::keep;
         hash<auto> h = {};
         h.w := Holder::keep;
         hash<auto> app2 = newApp("value-free-weak");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
-        DataProviderActionCatalog::registerPendingApp(app2.name, sub () {
-            if (h.w.n == 1) {
-                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
-            }
-        });
-        assertEq("app", read("host", app2.name), "weak: registered");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProviderActionCatalog::registerPendingApp(),
+            (app2.name, sub () {
+                if (h.w.n == 1) {
+                    DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
+                }
+            }), "weak");
+        assertEq("none", read("host", app2.name), "weak: not registered");
 
         # a Program without restrictions (a sandboxed one that the registrant created, whose code is checked as itself
         # when it runs): its global state is not walked
@@ -1261,6 +1263,15 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
                 t.put("init", p.callFunction("pending_app_init", app));
                 return sub () { code c = t.get("init"); c(); };
             },
+            "channel-plain": code sub (hash<auto> app) {
+                Channel<int> ch(1);
+                ch.send(1);
+                return sub () {
+                    if (ch) {
+                        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+                    }
+                };
+            },
             "list-iterator-plain": code sub (hash<auto> app) {
                 ListIterator i((1, 2, 3));
                 return sub () {
@@ -1270,12 +1281,27 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
                 };
             },
         };
+        # a list iterator and a TreeMap declare how their private data is read (qore#6948): what restricted code
+        # created is found in them and refused, and plain data is accepted; a Channel declares no rule and is refused
+        # whatever it holds
+        hash<string, *string> refusals = {
+            "list-iterator-restricted": "the value holds a closure that records the restrictions",
+            "tree-map-restricted": "the value holds a closure that records the restrictions",
+            "channel-plain": "private data cannot be read",
+            "list-iterator-plain": NOTHING,
+        };
         foreach hash<auto> i in (probes.pairIterator()) {
             hash<auto> app = newApp("value-holding-" + i.key);
             on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            *string refusal = refusals{i.key};
+            if (!refusal) {
+                DataProviderActionCatalog::registerPendingApp(app.name, i.value(app));
+                assertEq("app", read("host", app.name), i.key + ": registered");
+                continue;
+            }
             assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^the initialization of application .* cannot be "
-                "registered to run later as the code of the registrant: SANDBOX-REGISTRATION-ERROR: .*private data "
-                "cannot be read", \DataProviderActionCatalog::registerPendingApp(), (app.name, i.value(app)), i.key);
+                "registered to run later as the code of the registrant: SANDBOX-REGISTRATION-ERROR: .*" + refusal,
+                \DataProviderActionCatalog::registerPendingApp(), (app.name, i.value(app)), i.key);
             assertEq("none", read("host", app.name), i.key + ": not registered");
         }
     }

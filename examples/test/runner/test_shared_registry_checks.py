@@ -53,9 +53,11 @@ MARK_CATEGORIES = {"deferred", "host-hook"}
 
 #! the helpers that check and mark a value that a registry stores; DataProviderSandboxState::checkPublicationOf() marks
 #! the value of code that a sandbox governs, and the publication that follows it (publish()) registers the value of
-#! other code (qore#8245)
+#! other code (qore#8245); DataProviderSandboxState::checkDeferredInitOf() checks a deferred initialization so, or
+#! only its caller when it runs at once as restricted code (qore#6948)
 MARK = re.compile(r"\b(checkProcessWideRegistrationOf|markProcessWideRegistrationOf|checkSharedRegistrationOf|"
-                  r"checkRegistrationOf|checkPublicationOf|mayRegisterSharedValue|markSharedValue|checkNotGoverned|checkChildRegistration|"
+                  r"checkRegistrationOf|checkDeferredInitOf|checkPublicationOf|mayRegisterSharedValue|markSharedValue|"
+                  r"checkNotGoverned|checkChildRegistration|"
                   r"checkPublishedIndexChange)\s*\(")
 #! a call of a helper and its arguments (one line)
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
@@ -79,8 +81,8 @@ CHECK = re.compile(r"isSandboxed\(\)|checkRegistration\(|checkSharedRegistration
                    r"checkNotSandboxed\(|"
                    r"checkProcessWideRegistration(Of)?\(|isProcessWideRegistrationAllowed(For)?\(|"
                    r"markProcessWideRegistrationOf\(|"
-                   r"checkRegistrationOf\(|checkPublicationOf\(|checkSharedRegistrationOf\(|mayRegisterSharedValue\(|"
-                   r"checkNotRestricted\(")
+                   r"checkRegistrationOf\(|checkDeferredInitOf\(|checkPublicationOf\(|checkSharedRegistrationOf\(|"
+                   r"mayRegisterSharedValue\(|checkNotRestricted\(")
 
 #! the child data provider registries: a child class that one caller registers is created for every caller that
 #! browses the provider, with that caller's connection, so these mutators must refuse sandboxed callers themselves

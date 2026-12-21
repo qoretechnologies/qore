@@ -532,7 +532,13 @@ public class ConnectionSchemeCache {
     static registerPendingScheme(string scheme, code init) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
         # (governed) sandbox governs only an initialization with no code or provenance of a sandbox (qore#7838)
-        ConnectionSchemeCache::checkRegistration(scheme, init);
+        if (ConnectionSchemeCache::isRestrictedDeferredRegistrant()) {
+            # the initialization of code with restrictions and no sandbox runs at once, not as trusted code, and is not
+            # kept (see below): only the caller is checked, as for a registration that stores nothing
+            ConnectionSchemeCache::checkRegistration(scheme, NOTHING);
+        } else {
+            ConnectionSchemeCache::checkRegistration(scheme, init);
+        }
         # such code registers detached from its sandbox: the wrapper that the registry creates for it does not record
         # the sandbox (qore#7838)
         if (ConnectionSchemeCache::detachRegistration()) {
@@ -710,6 +716,15 @@ public class ConnectionSchemeCache {
     /** The trust of the initialization extends only to the registrant's own code: code of a sandboxed or restricted
         Program that it calls is checked as itself (see DataProvider::DataProviderSandboxState::inTrustedDeferredInit())
     */
+    #! Returns @ref True if the caller is restricted code with no sandbox, whose pending initialization runs at once
+    /** It is not kept, so only the caller is checked (qore#8245); the same rule as
+        DataProvider::DataProviderSandboxState::isRestrictedDeferredRegistrant(), which a change of the rule changes too
+    */
+    private:internal static bool isRestrictedDeferredRegistrant() {
+        return !ConnectionSchemeCache::trustedSchemeInit() && !SandboxManager::isSandboxed()
+            && SandboxManager::isCallerRestricted(-1);
+    }
+
     private:internal static bool trustedSchemeInit() {
         return Priv::_trusted_scheme_init && !SandboxManager::isCallingCodeSandboxed()
             && !SandboxManager::isCallerRestricted(-1);

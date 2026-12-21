@@ -165,6 +165,39 @@ class DataProviderSandboxState {
         }
     }
 
+    #! Checks the initialization of a deferred registration in the process-wide catalog (qore#6948, qore#8245)
+    /** The initialization that code with restrictions and no sandbox registers runs at once, not as trusted code, and
+        is not kept: only the caller is checked.  That of other code is checked and marked as checkRegistrationOf()
+        checks and marks it: it runs later, for another caller, also on the thread of a sandboxed reader
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
+    */
+    static checkDeferredInitOf(string what, string name, code init) {
+        # the initialization of code with restrictions and no sandbox runs at once, not as trusted code, and is not
+        # kept (qore#8245): only the caller is checked, as for a registration that stores nothing
+        if (DataProviderSandboxState::isRestrictedDeferredRegistrant()) {
+            if (!SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that is restricted or acts for restricted "
+                    "code cannot register %s %y in the process-wide data provider catalog", what, name);
+            }
+            return;
+        }
+        DataProviderSandboxState::checkRegistrationOf(what, name, init);
+    }
+
+    #! Returns True if the calling code registers a deferred initialization that runs at once as restricted code
+    #! (qore#8245)
+    /** Code with restrictions and no sandbox, outside a deferred initialization and a checked registration
+
+        ConnectionProvider::ConnectionSchemeCache has the same rule for pending schemes, which a change of it changes
+        too
+    */
+    static bool isRestrictedDeferredRegistrant() {
+        return !SandboxManager::isSandboxed() && SandboxManager::isCallerRestricted(-1)
+            && !DataProviderSandboxState::inTrustedDeferredInit()
+            && !DataProviderSandboxState::inCheckedRegistration();
+    }
+
     #! Checks and marks a value that code that no sandbox governs registers in the process-wide catalog (qore#6948)
     /** Raises the error of the catalog for a refusal, as the decision that marks nothing did
 
