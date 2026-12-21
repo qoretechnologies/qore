@@ -1975,6 +1975,24 @@ public:
     };
     //! the active capability frames, innermost last
     std::vector<CapabilityFrame> capability_frames;
+    //! active method contexts of objects with lent state (qore_object_private::lent_state; qore#8774)
+    /** Pushed when a method or object context enters an object with lent_state (\c seq > 0), or masked (\c seq == 0)
+        when entering a non-lent object or a non-module Program while a lent-state method is active.  Maintained only
+        once any Program in the process has restricted a domain (qore_program_restrictions_seen); zero overhead
+        otherwise.
+    */
+    struct LentStateMethodFrame {
+        const void* helper;
+        uint64_t seq;
+    };
+    std::vector<LentStateMethodFrame> lent_state_method_frames;
+    //! the helper of the outermost lent-state method whose frame could not be recorded (std::bad_alloc), or nullptr
+    /** While it is set, the thread is treated as inside a lent-state method (fails closed); it is cleared when that
+        helper leaves its context, so that one allocation failure does not affect the later calls of the thread
+        (qore#8774).  The contexts are left in the reverse order of their entry, so a frame entered after it (whose
+        own failure is not recorded) has been left by then.
+    */
+    const void* lent_state_method_lost_helper = nullptr;
     //! a call into a host Program that a Program object lent to code restricted from external information names
     //! (qore#7678): the Program's code answers the requests of information of the host as the borrower would
     struct LentProgramInfo {
@@ -7860,6 +7878,115 @@ static ThreadLocalProgramData* get_program_context_tlpd(ThreadData* td, QoreProg
         : qore_program_private::findThreadVarDataIfEntered(pgm, td->tpd, td->tid);
 }
 
+#ifdef DEBUG
+//! the pushes of lent-state method frames left in this thread before one fails; 0: none fails (qore#8774)
+static thread_local int64 qore_dbg_lent_state_frame_fail_countdown = 0;
+
+void qore_dbg_fail_lent_state_frame(int64 n) {
+    qore_dbg_lent_state_frame_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_lent_state_frame_fails() {
+    return qore_dbg_lent_state_frame_fail_countdown && !--qore_dbg_lent_state_frame_fail_countdown;
+}
+#endif
+
+namespace {
+//! Records entry into an object's method context for lent-state derivation tracking (qore#8774)
+/** Out of line so hot call paths pay only a relaxed load of qore_program_restrictions_seen when no Program ever
+    restricted a domain.  Entering a lent-state object records a monotonic sequence number; entering a non-lent object
+    while a lent-state frame is active pushes a mask (seq == 0) so objects created on the non-lent object's behalf do
+    not inherit lent_state from an enclosing lent method.  Fails closed on std::bad_alloc.
+*/
+QORE_INTERN_NOINLINE void qore_lent_state_method_enter_slow(ThreadData* td, const void* helper,
+        const QoreObject* obj) noexcept {
+    assert(obj);
+    const qore_object_private* priv = qore_object_private::get(*obj);
+    if (priv->lent_state && td->current_pgm && qore_program_is_module_inline(td->current_pgm)) {
+        try {
+#ifdef DEBUG
+            if (qore_dbg_lent_state_frame_fails()) {
+                throw std::bad_alloc();
+            }
+#endif
+            td->lent_state_method_frames.push_back({helper, ++td->grant_seq});
+        } catch (std::bad_alloc&) {
+            // fails closed until this helper leaves its context (see qore_lent_state_method_leave_slow())
+            if (!td->lent_state_method_lost_helper) {
+                td->lent_state_method_lost_helper = helper;
+            }
+        }
+    } else if (!priv->theclass->isSystem() && !td->lent_state_method_frames.empty()
+            && td->lent_state_method_frames.back().seq != 0) {
+        // only non-builtin user/module objects mask an enclosing lent-state method: builtin helper objects such as
+        // Reflection::Class (used by Class::newObject() inside a lent method, e.g. DbDataProvider::getChildProvider())
+        // never carry lent_state themselves and must not mask the lent module method invoking them
+        try {
+            td->lent_state_method_frames.push_back({helper, 0});
+        } catch (std::bad_alloc&) {
+            // leaving the enclosing lent-state frame active fails closed
+        }
+    }
+}
+
+//! Masks an active lent-state method frame while entering a non-module Program (e.g. a guest callback; qore#8774)
+QORE_INTERN_NOINLINE void qore_lent_state_method_mask_slow(ThreadData* td, const void* helper) noexcept {
+    if (!td->lent_state_method_frames.empty() && td->lent_state_method_frames.back().seq != 0) {
+        try {
+            td->lent_state_method_frames.push_back({helper, 0});
+        } catch (std::bad_alloc&) {
+            // leaving the enclosing lent-state frame active fails closed
+        }
+    }
+}
+
+//! Removes the lent-state method frame recorded by \a helper, if any, or ends the failed state of the thread that its
+//! entry started (qore#8774)
+QORE_INTERN_NOINLINE void qore_lent_state_method_leave_slow(ThreadData* td, const void* helper) noexcept {
+    if (td->lent_state_method_lost_helper == helper) {
+        td->lent_state_method_lost_helper = nullptr;
+        return;
+    }
+    if (!td->lent_state_method_frames.empty() && td->lent_state_method_frames.back().helper == helper) {
+        td->lent_state_method_frames.pop_back();
+    }
+}
+
+QORE_INTERN_ALWAYS_INLINE void qore_lent_state_method_enter(ThreadData* td, const void* helper,
+        const QoreObject* obj) noexcept {
+    if (__builtin_expect(obj && qore_program_restrictions_seen.load(std::memory_order_relaxed), 0)) {
+        qore_lent_state_method_enter_slow(td, helper, obj);
+    }
+}
+
+QORE_INTERN_ALWAYS_INLINE void qore_lent_state_method_mask_program(ThreadData* td, const void* helper,
+        const QoreProgram* pgm) noexcept {
+    if (__builtin_expect(pgm && !td->lent_state_method_frames.empty()
+            && !qore_program_is_module_inline(pgm), 0)) {
+        qore_lent_state_method_mask_slow(td, helper);
+    }
+}
+
+QORE_INTERN_ALWAYS_INLINE void qore_lent_state_method_leave(ThreadData* td, const void* helper) noexcept {
+    if (__builtin_expect(!td->lent_state_method_frames.empty() || td->lent_state_method_lost_helper, 0)) {
+        qore_lent_state_method_leave_slow(td, helper);
+    }
+}
+
+//! Returns true if the current execution is inside a method of a lent-state object (not masked by a non-lent object,
+//! non-module Program, foreign non-module code, or module initialization; qore#8774)
+bool qore_in_lent_state_method(const ThreadData* td) {
+    if (td->lent_state_method_lost_helper) {
+        return true;
+    }
+    if (td->runtime_po_state.code_pgm && !qore_program_is_module_inline(td->runtime_po_state.code_pgm)) {
+        return false;
+    }
+    return !td->lent_state_method_frames.empty()
+        && td->lent_state_method_frames.back().seq > td->module_init_seq;
+}
+} // anonymous namespace
+
 QoreProgramContextHelper::QoreProgramContextHelper(QoreProgram* pgm) {
     // allow the program context to be skipped with a nullptr arg
     if (!pgm) {
@@ -7875,6 +8002,7 @@ QoreProgramContextHelper::QoreProgramContextHelper(QoreProgram* pgm) {
     old_pgm = td->current_pgm;
     set_thread_current_pgm(td, pgm);
     sync_runtime_config_program(td);
+    qore_lent_state_method_mask_program(td, this, pgm);
 }
 
 QoreProgramContextHelper::~QoreProgramContextHelper() {
@@ -7882,6 +8010,7 @@ QoreProgramContextHelper::~QoreProgramContextHelper() {
         return;
     }
     ThreadData* td  = thread_data.get();
+    qore_lent_state_method_leave(td, this);
     set_thread_current_pgm(td, old_pgm);
     td->popProgramContextData();
     sync_runtime_config_program(td);
@@ -8146,10 +8275,12 @@ void CalleeContextHelper::switchObjectContext(QoreObject* obj, const qore_class_
     rc->obj = obj;
     rc->cls = cls;
     qore_scope_class_enter(td, this, cls);
+    qore_lent_state_method_enter(td, this, obj);
 }
 
 void CalleeContextHelper::restoreContext() {
     assert(switched && td->rc);
+    qore_lent_state_method_leave(td, this);
     qore_scope_class_leave(td, this);
     td->current_obj = old_obj;
     td->current_class = old_class;
@@ -8186,6 +8317,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     td->current_obj = obj;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
+    qore_lent_state_method_enter(td, this, obj);
     RuntimeConfig::Impl& rc = thread_rc_impl(td);
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
@@ -8200,6 +8332,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(QoreObject* obj, const qore_c
     td->current_obj = obj;
     td->current_class = keep_class ? old_class : c;
     qore_scope_class_enter(td, this, td->current_class);
+    qore_lent_state_method_enter(td, this, obj);
     RuntimeConfig::Impl& rc = thread_rc_impl(td);
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
@@ -8223,6 +8356,7 @@ ObjectSubstitutionHelper::ObjectSubstitutionHelper(ThreadData* td, QoreObject* o
     td->current_obj = obj;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
+    qore_lent_state_method_enter(td, this, obj);
     RuntimeConfig::Impl& rc = thread_rc_impl(td);
     old_rc_obj = rc.obj;
     old_rc_class = rc.cls;
@@ -8238,6 +8372,7 @@ ObjectSubstitutionHelper::~ObjectSubstitutionHelper() {
         qore_restore_method_call_program_context(td, call_pgm_switched, old_call_pgm, referenced_class_pgm,
             call_pgm_xsink);
     }
+    qore_lent_state_method_leave(td, this);
     qore_scope_class_leave(td, this);
     td->current_obj = old_obj;
     td->current_class = old_class;
@@ -8528,6 +8663,7 @@ QORE_INTERN_ALWAYS_INLINE void CodeContextHelperBase::init(const char* code, Qor
     old_class = td->current_class;
     td->current_class = c;
     qore_scope_class_enter(td, this, c);
+    qore_lent_state_method_enter(td, this, obj);
     // the class and object context of the caller, for builtin code that applies the caller's access or ownership
     old_caller_class = td->caller_class;
     td->caller_class = old_class;
@@ -8620,6 +8756,7 @@ CodeContextHelperBase::~CodeContextHelperBase() {
         assert(td->current_obj);
         qore_object_private::get(*td->current_obj)->endCall(xsink);
     }
+    qore_lent_state_method_leave(td, this);
     qore_scope_class_leave(td, this);
     td->current_code = old_code;
     td->current_obj = old_obj;
@@ -10434,6 +10571,7 @@ void ProgramThreadCountContextHelper::restoreContext() {
     if (!td->capability_frames.empty() && td->capability_frames.back().ctx == this) {
         td->capability_frames.pop_back();
     }
+    qore_lent_state_method_leave(td, this);
 #ifdef DEBUG
     // contexts are left in the reverse order of their entry, so no frame of this context is left below the innermost
     // (a frame left behind would refer to a context that no longer exists)
@@ -10625,8 +10763,13 @@ std::atomic<bool> qore_program_restrictions_seen{false};
 */
 static constexpr int64 QORE_GRANT_LENT_DOMAINS = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_INFO;
 
+//! the domains whose restriction keeps a class declared by restricted code from reaching the non-public members and
+//! methods of an object with lent state (qore#8007, qore#8774): the domains a host grant lends, plus PO_NO_DATABASE,
+//! whose SqlUtil and driver modules declare DOM_DATABASE so PO_NO_DATABASE code can use lent database objects
+static constexpr int64 QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS = QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE;
+
 bool qore_parse_options_restrict_lent_domain(const QoreParseOptions& po) {
-    return po.hasAny(QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
+    return po.hasAny(QoreParseOptions(QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS));
 }
 
 bool qore_program_restricts_lent_domain(const QoreProgram* pgm) {
@@ -10984,6 +11127,7 @@ void ProgramThreadCountContextHelper::setOtherProgram(ThreadData* td, ExceptionS
     }
     td->current_pgm_ctx = this;
     sync_runtime_config_program(td);
+    qore_lent_state_method_mask_program(td, this, pgm);
     save_frameCount = td->tlpd->lvstack.getFrameCount();
 
     // from here on the context is switched: an exception leaves the entry as the destructor would
@@ -16862,6 +17006,9 @@ bool qore_trusted_build_hides_nothing() {
     if (!qore_get_calling_code_restrictions(td).empty() || !qore_get_lent_to_restrictions(td).empty()) {
         return false;
     }
+    if (qore_in_lent_state_method(td)) {
+        return false;
+    }
     bool in_lent_method;
     const QoreProgram* lent_pgm;
     return !qore_creation_by_lending_code(td, in_lent_method, lent_pgm);
@@ -17118,11 +17265,32 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // (they also decide whether the object's state is lent state, which code restricted from a lent domain does not
     // read as a whole: what the creating code may use, also in an object that is not a capability, such as one of
     // another module's class that a lent method creates, or one created under a host grant; qore#7983)
-    const bool lendable = code_pgm && (qore_program_is_module_inline(code_pgm) || spans)
-        && !(origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
+    // an object of a module's class (or a class spanning Programs) has lent state (qore#7983, qore#8774) when:
+    // - its creator has no lent-state private-access domain restriction (host / unrestricted creation, or creation
+    //   inside a capability method with no restricted private-access domains remaining); or
+    // - module code creates the object while executing inside a method of an existing lent-state object
+    //   (qore_in_lent_state_method(): e.g., AbstractDatabase::getTable(), AbstractTable::getSavepointHelper(),
+    //   DbDataProvider child providers, bulk helpers, iterators, or multi-hop derivations), regardless of which
+    //   subset of QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS the borrower restricts or what restrictions a non-library
+    //   module inherited from its first loader (closing partial-overlap fail-open).
+    // An object directly instantiated by restricted code itself, created on behalf of a non-lent object (such as a
+    // guest's own Table created on a lent Datasource), or created inside a guest callback invoked from a lent method
+    // does not receive lent_state, so borrowers keep full access (including serialization) to their own objects.
+    const bool module_class = code_pgm && (qore_program_is_module_inline(code_pgm) || spans);
+    const QoreParseOptions restricted_lent = origin & QoreParseOptions(QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS);
     if (lent_state) {
-        *lent_state = lendable;
+        if (!module_class) {
+            *lent_state = false;
+        } else if (!restricted_lent) {
+            *lent_state = true;
+        } else {
+            const QoreProgram* cur_pgm = getProgram();
+            ThreadData* td = thread_data.get();
+            *lent_state = cur_pgm && qore_program_is_module_inline(cur_pgm)
+                && td && qore_in_lent_state_method(td);
+        }
     }
+    const bool lendable = module_class && !(origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
     if (capability && !lendable) {
         *capability = false;
     } else if (capability) {

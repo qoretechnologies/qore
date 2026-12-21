@@ -819,10 +819,10 @@
     (see @ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/6750">issue 6750</a>).
 
     @par Subclasses of Restricted Code Do Not Reach the Private State of Lent Objects
-    The code of a class that code restricted from the file system, the network or external information declared, also
-    by parse options only, cannot use the non-public members and methods of an object of a trusted class that the host
-    lent it through inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
-    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>).
+    The code of a class declared by code restricted from the file system, network, external information or database
+    access, also by parse options only, cannot use non-public members or methods of lent host objects through
+    inheritance (\c SANDBOX-OBJECT-ACCESS-ERROR; see @ref sandbox_lent_object_private_access;
+    <a href="https://github.com/qoretechnologies/qore/issues/8007">issue 8007</a>, <a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>).
 
     @par Classes Declared by Sandboxed Code Have No Private Access to Trusted Classes
     A class declared by code that its sandbox restricts cannot use the private declarations, private constructors
