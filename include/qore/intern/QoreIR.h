@@ -1893,6 +1893,9 @@ public:
     // reference that the local holds, and it gives a container that the operation changed in place back to the local
     // without a share copy (qore#7421)
     bool paired_auto_add_store = false;
+    // The StoreLocal paired with ListPush on the same local (qore#9614): when the push mutates the local's own
+    // weakly-shared container in place and returns it, storing it back replaces the local's reference without copying
+    bool paired_list_push_store = false;
     bool string_append_local_cow = false;  // Transient: instruction belongs to a paired local append with alias guard
     // Transient: AppendStringCow whose right operand the lowering proved to be a string with a value; only such an
     // append can be marked in place, as qore_rt_string_append_in_place() requires a string (issue #6266)

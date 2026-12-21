@@ -19985,7 +19985,7 @@ load_local_done:
                     // to the local and no new holder (QoreIRInstruction::paired_auto_add_store, qore#7421)
                     if (store_mode != AssignmentMode::Weak && store_mode != AssignmentMode::Opaque
                             && qore_weak_shared_local(stored)
-                            && !(local_inst->paired_auto_add_store
+                            && !((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
                                 // raw slot: the node that the local holds
                                 && locals_slot_cache.storage(local_inst->slot_id).getInternalNode()
                                     == stored.getInternalNode())) [[unlikely]] {
@@ -20125,6 +20125,44 @@ load_local_done:
                     markParentLocalStoreDirty(local_inst);
                     ++ip;
                     break;
+                }
+
+                // A paired in-place mutation (ListPush or generic +=) that updated the local's own weakly-shared
+                // container in place returns that same container node with a second reference: assigning it back
+                // through LValueHelper::assign() would see !is_unique(), copy it, and destroy the original container
+                // under its weak aliases (qore#9614).
+                if ((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
+                        && store_mode == AssignmentMode::Normal
+                        && !local_inst->foreach_assignment
+                        && !local_inst->is_closure
+                        && qore_weak_shared(val)) [[unlikely]] {
+                    LocalVarValue* lvv = thread_try_find_lvar(local_inst->local);
+                    if (lvv && lvv->val.getInternalNode() == val.getInternalNode()
+                            && !local_inst->local->isRef()) {
+                        if (local_inst->slot_id != UINT32_MAX
+                                && local_inst->slot_id < locals_slot_cache.size()) {
+                            locals_slot_cache.release(local_inst->slot_id, xsink);
+                            locals_slot_cache.set(local_inst->slot_id, QoreValue());
+                        }
+                        if (local_inst->slot_id != UINT32_MAX
+                                && local_inst->slot_id < locals_lvar_cache.size()) {
+                            locals_lvar_cache[local_inst->slot_id] = nullptr;
+                        }
+                        if (transfer_owned_operand) {
+                            val.discard(xsink);
+                            removeCleanupEntry(cleanup, operand.id);
+                            values[operand.id] = QoreValue();
+                            markLocalOwnedSlot(operand.id, false);
+                        }
+                        if (local_inst->result.isValid()) {
+                            setValueSlot(values, local_inst->result.id, lvv->val.getReferencedValue(), xsink);
+                            if (values[local_inst->result.id].hasNode()) {
+                                cleanup.push_back(local_inst->result.id);
+                            }
+                        }
+                        ++ip;
+                        break;
+                    }
                 }
 
                 if (transfer_owned_operand) {

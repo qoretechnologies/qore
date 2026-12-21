@@ -30431,10 +30431,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // a weakly shared container is stored as a copy of its own, as by an assignment (qore#7342); a weak
                 // or opaque store keeps the container that it designates
                 if (!qore_assignment_mode_converts_value(linst->mode)) {
-                    // the store paired with a += of the local gives a container that the operation changed in place,
-                    // which the local holds still, back to it (QoreIRInstruction::paired_auto_add_store, qore#7421)
+                    // the store paired with a += or push of the local gives a container that the operation changed
+                    // in place, which the local holds still, back to it (qore#7421, qore#9614)
                     owned_boxed = emitWeakShareCheck(module, llvm_func, owned_boxed, xsink_arg,
-                        inst->paired_auto_add_store && !(linst->initial_assignment && isReferenceSlotLocal(key))
+                        (inst->paired_auto_add_store || inst->paired_list_push_store)
+                            && !(linst->initial_assignment && isReferenceSlotLocal(key))
                             ? it->second.storage() : nullptr);
                 }
                 auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
@@ -30698,8 +30699,52 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     jit_helper_throwing_name = "qore_rt_assign_int_list_local_throwing";
                 }
 
+                // A paired in-place mutation (ListPush or generic +=) that updated the runtime local's own
+                // weakly-shared container in place returns that same container with a second reference: assigning it
+                // back through qore_rt_assign_local*() would see !is_unique(), copy it, and destroy the original
+                // container under its weak aliases (qore#9614).  On the cold path where the value is weakly shared,
+                // check if the runtime local already holds the same node and skip the store if so.
+                llvm::BasicBlock* skip_same_weak_done_bb = nullptr;
+                if ((inst->paired_auto_add_store || inst->paired_list_push_store)
+                        && linst->mode == AssignmentMode::Normal
+                        && !linst->foreach_assignment
+                        && !readsThroughReference(linst->local)
+                        && !linst->local->closureUse()
+                        && !mode_store_through_runtime) {
+                    llvm::Value* is_ws = emitWeakSharedTest(module, llvm_func, boxed);
+                    llvm::BasicBlock* check_same_bb = llvm::BasicBlock::Create(ctx, "paired_weak_check", llvm_func);
+                    llvm::BasicBlock* do_assign_bb = llvm::BasicBlock::Create(ctx, "paired_weak_assign", llvm_func);
+                    skip_same_weak_done_bb = llvm::BasicBlock::Create(ctx, "paired_weak_done", llvm_func);
+                    builder->CreateCondBr(is_ws, check_same_bb, do_assign_bb,
+                        llvm::MDBuilder(ctx).createBranchWeights(1, 1000));
+
+                    builder->SetInsertPoint(check_same_bb);
+                    llvm::Value* cur_rt = nullptr;
+                    if (aot_mode) {
+                        int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
+                        auto load_fn = module.getOrInsertFunction("qore_rt_load_local_aot",
+                            llvm::FunctionType::get(i64_type, {ptr_type, i32_type, ptr_type}, false));
+                        cur_rt = builder->CreateCall(load_fn,
+                            {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
+                    } else {
+                        auto load_fn = module.getOrInsertFunction("qore_rt_load_local",
+                            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
+                        llvm::Value* var_as_ptr = builder->CreateIntToPtr(
+                            llvm::ConstantInt::get(i64_type, reinterpret_cast<uint64_t>(linst->local)), ptr_type);
+                        cur_rt = builder->CreateCall(load_fn, {var_as_ptr, xsink_arg});
+                    }
+                    llvm::Value* same_node = builder->CreateICmpEQ(cur_rt, boxed);
+                    auto decref_fn = module.getOrInsertFunction("qore_rt_decref",
+                        llvm::FunctionType::get(void_type, {i64_type, ptr_type}, false));
+                    builder->CreateCall(decref_fn, {cur_rt, xsink_arg});
+                    builder->CreateCondBr(same_node, skip_same_weak_done_bb, do_assign_bb);
+
+                    builder->SetInsertPoint(do_assign_bb);
+                }
+
+                llvm::Value* assign_boxed = boxed;
                 if (linst->mode == AssignmentMode::Normal && !linst->foreach_assignment) {
-                    boxed = emit_take_store_value(boxed, consumed_cleanup);
+                    assign_boxed = emit_take_store_value(boxed, consumed_cleanup);
                 }
                 // the value of the assignment given by a store made on the runtime stack, owned by the frame
                 llvm::Value* mode_store_value = nullptr;
@@ -30712,7 +30757,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         mode_store_value = emitMaybeInvoke(
                                 module.getOrInsertFunction("qore_rt_assign_local_mode_aot", mode_ft),
                                 module.getOrInsertFunction("qore_rt_assign_local_mode_aot_throwing", mode_ft),
-                                {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), boxed, mode_arg, xsink_arg},
+                                {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), assign_boxed, mode_arg, xsink_arg},
                                 module, llvm_func, inst);
                     } else {
                         auto mode_ft = llvm::FunctionType::get(i64_type, {ptr_type, i64_type, i32_type, ptr_type},
@@ -30722,7 +30767,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         mode_store_value = emitMaybeInvoke(
                                 module.getOrInsertFunction("qore_rt_assign_local_mode", mode_ft),
                                 module.getOrInsertFunction("qore_rt_assign_local_mode_throwing", mode_ft),
-                                {var_as_ptr, boxed, mode_arg, xsink_arg}, module, llvm_func, inst);
+                                {var_as_ptr, assign_boxed, mode_arg, xsink_arg}, module, llvm_func, inst);
                     }
                 } else if (aot_mode) {
                     auto aot_ft = llvm::FunctionType::get(void_type,
@@ -30733,7 +30778,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
                     emitMaybeInvoke(assign_helper, assign_helper_throwing,
                             {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot),
-                             boxed, xsink_arg},
+                             assign_boxed, xsink_arg},
                             module, llvm_func, inst);
                 } else {
                     auto jit_ft = llvm::FunctionType::get(void_type,
@@ -30745,11 +30790,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             reinterpret_cast<uint64_t>(linst->local));
                     llvm::Value* var_as_ptr = builder->CreateIntToPtr(var_ptr, ptr_type);
                     emitMaybeInvoke(assign_helper, assign_helper_throwing,
-                            {var_as_ptr, boxed, xsink_arg}, module, llvm_func, inst);
+                            {var_as_ptr, assign_boxed, xsink_arg}, module, llvm_func, inst);
                 }
                 // Check for exceptions from type-checked assignment (e.g. RUNTIME-TYPE-ERROR
                 // when assigning NOTHING to a typed variable like hash<ExceptionInfo>)
                 emitExceptionCheck(module, llvm_func, inst);
+                if (skip_same_weak_done_bb) {
+                    builder->CreateBr(skip_same_weak_done_bb);
+                    builder->SetInsertPoint(skip_same_weak_done_bb);
+                }
                 // qore_rt_assign_local* may normalize the stored value (for
                 // example, a heap-backed QoreBigIntNode assigned to an int local is
                 // stored as an inline scalar and the temporary node is dereferenced).
