@@ -22,8 +22,9 @@ enter(), and on a dynamic reference to the class (a string that names ServerFram
 similar take) that could reach enter() without naming it in code.  A frame method can also be reached through a
 closure that calls it or a call reference to it (the HttpServer and WebSocket frame methods are private:internal, so no
 other class can call them directly; HttpServer::handleRequest() is private and delegates to the private:internal
-handleRoutedRequest()/dispatchHandlerRequest() methods after splitting for qore#9336); the references in the server
-modules' sources are pinned in ALLOWED_REFERENCES, each of which is handed
+handleRoutedRequest()/dispatchHandlerRequest() methods after splitting for qore#9336, so its references and closures are
+pinned via FRAME_ENTRIES); the references in the server modules' sources are pinned in ALLOWED_REFERENCES, each of which
+is handed
 only to the async I/O controller or kept in a private member, and a new one fails.  In the sources of the server
 modules a dynamic call of a static method (call_static_method(), call_static_method_args(),
 Program::callStaticMethod()) and a class lookup by a name that is not a string literal (Class::forName()) fail, as a
@@ -71,10 +72,20 @@ EXPECTED = {
     ("qlib/HttpServerAsyncIo/HttpWebSocketPollOperation.qc", "HttpWebSocketPollOperation", "processServerFrame"): 1,
 }
 
+#! (source relative to the repository, class, method): entry methods that delegate to frame methods in EXPECTED
+#! without calling enter() directly; their call references and closures are pinned in ALLOWED_REFERENCES just like
+#! frame methods (qore#9336)
+FRAME_ENTRIES = {
+    ("qlib/HttpServer.qm", "HttpServer", "handleRequest"),
+}
+
 #! (source, frame class, frame method, kind, class of the reference, method of the reference) -> number of references
-#! to a frame method: a call reference ("reference") or a closure that calls it ("closure"); each is handed only to the
-#! async I/O controller, which runs it in the server's own work, or kept in a private member of server code
+#! to a frame method or frame entry: a call reference ("reference") or a closure that calls it ("closure"); each is
+#! handed only to the async I/O controller, which runs it in the server's own work, or kept in a private member of
+#! server code
 ALLOWED_REFERENCES = {
+    # the listener that the server creates keeps the request method in a private member and calls it for each request
+    ("qlib/HttpServer.qm", "HttpServer", "handleRequest", "reference", "HttpServer", "getListener"): 1,
     # the call of the after_send callback, wrapped as work of the module cleanup and run in a new thread
     ("qlib/HttpServer.qm", "ResponseAfterSendNotifier", "call", "closure", "ResponseAfterSendNotifier", "getCall"): 1,
     # a pass over the stream run synchronously as work of the module cleanup
@@ -269,7 +280,7 @@ def find_frame_references(rel, text):
     code, strings = strip_code(text)
     blocks = find_blocks(code)
     refs = []
-    for (src, fcls, fmethod) in EXPECTED:
+    for (src, fcls, fmethod) in (*EXPECTED, *FRAME_ENTRIES):
         if src != rel:
             continue
         pat = re.compile(r"(\\\s*)?(?:\b(\w+)\s*::\s*|\bself\s*\.\s*|(?<![\w.>:]))\b%s\s*\(" % re.escape(fmethod))
@@ -691,10 +702,28 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
 
     def test_flags_a_missing_allowed_reference(self):
         src = expected_sources()
-        src["qlib/WebSocketHandler.qm"] = src["qlib/WebSocketHandler.qm"].replace("\\processFrames()", "NOTHING")
+        src["qlib/HttpServer.qm"] = src["qlib/HttpServer.qm"].replace("\\handleRequest()", "NOTHING")
         problems = check_sources(src)
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("WebSocketStreamProcessor::notifyIo() has 0 references", problems[0])
+        self.assertIn("HttpServer::getListener() has 0 references", problems[0])
+
+    def test_flags_a_new_reference_to_a_frame_entry(self):
+        src = expected_sources(extra_class=(
+            "class HttpServer {\n    private:internal code leakEntry() {\n"
+            "        return \\handleRequest();\n    }\n}\n"))
+        problems = check_sources(src)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("call reference of the frame method HttpServer::handleRequest() in HttpServer::leakEntry()",
+                      problems[0])
+
+    def test_flags_a_new_closure_calling_a_frame_entry(self):
+        src = expected_sources(extra_class=(
+            "class HttpServer {\n    private:internal code leakEntry() {\n"
+            "        return sub () { handleRequest(); };\n    }\n}\n"))
+        problems = check_sources(src)
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("a closure calling of the frame method HttpServer::handleRequest() in HttpServer::leakEntry()",
+                      problems[0])
 
     def test_a_hash_in_a_regex_is_not_a_comment(self):
         problems = check_sources(expected_sources(
