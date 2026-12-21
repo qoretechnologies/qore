@@ -3141,6 +3141,42 @@ void QuicSession::accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, i
     }
 }
 
+void QuicSession::accountBodyWriteLocked(int64_t stream_id, ngtcp2_ssize ndatalen, const nghttp3_vec* vec,
+        nghttp3_ssize sveccnt) {
+    // every streamed body of a server is counted, also before the bounds are set or charge it, so that a body that
+    // they charge later does not wait for data that was written before
+    if (!is_server_ || stream_id < 0 || ndatalen <= 0) {
+        return;
+    }
+    auto sit = streaming_body_data_.find(stream_id);
+    if (sit == streaming_body_data_.end()) {
+        return;
+    }
+    QuicStreamingBodyData& sbd = sit->second;
+    // ngtcp2 wrote the first ndatalen bytes of the vectors that nghttp3 gave it for the stream; nghttp3 gives only
+    // data that was not written before, and the content in them points into sent_bufs (h3ReadDataCallback()), while
+    // the frame headers are nghttp3's own: only the bytes in sent_bufs are content.  The data not written yet is at
+    // the end of sent_bufs, so they are searched from the end
+    size_t left = static_cast<size_t>(ndatalen);
+    for (nghttp3_ssize i = 0; i < sveccnt && left; ++i) {
+        size_t n = std::min(vec[i].len, left);
+        left -= n;
+        const uint8_t* p = vec[i].base;
+        for (auto bi = sbd.sent_bufs.rbegin(), be = sbd.sent_bufs.rend(); bi != be; ++bi) {
+            if (p >= bi->data() && p < bi->data() + bi->size()) {
+                sbd.written += n;
+                break;
+            }
+        }
+    }
+    assert(sbd.written <= sbd.provided);
+    // the body stops waiting once all its data is written: the wait of the connection is closed out now, so that the
+    // time until the next write or the client's acknowledgements is not charged (qore#9520)
+    if (sbd.written >= sbd.provided && sbd.data.empty() && !bound_bodies_.empty()) {
+        endSendRateWaitIfIdleUnlocked();
+    }
+}
+
 void QuicSession::addWrittenPacketLocked(QuicPacketBatch& packets, size_t len, const ngtcp2_path& path) {
     // a client's datagrams are sent on its connected socket, which has one path
     if (is_server_ && path.remote.addrlen) {
@@ -3327,6 +3363,7 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
                                                    static_cast<uint64_t>(ndatalen));
                 }
                 accountStreamWrite(stream_id, ndatalen, fin, vec, sveccnt);
+                accountBodyWriteLocked(stream_id, ndatalen, vec, sveccnt);
                 continue;
             case NGTCP2_ERR_CLOSING:
             case NGTCP2_ERR_DRAINING:
@@ -3348,6 +3385,7 @@ int QuicSession::writePacketsLocked(QuicPacketBatch& packets, ExceptionSink* xsi
                                            static_cast<uint64_t>(ndatalen));
         }
         accountStreamWrite(stream_id, ndatalen, fin, vec, sveccnt);
+        accountBodyWriteLocked(stream_id, ndatalen, vec, sveccnt);
 
         if (nwrite == 0) {
             // No stream data to write — try sending queued datagrams (RFC 9221)
@@ -4654,8 +4692,8 @@ int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
     printd(5, "QuicSession::sendStreamData() stream_id=" QLLD " len=%d eof=%d pending=%d deferred=%d\n",
         (int64)stream_id, (int)len, end_stream, (int)sbd.data.size(), sbd.deferred);
     // Direct server-side HTTP/3 stream writes (submitQuicStreamData(), SSE, WebSocket, Connect) are charged against
-    // the connection's minimum send rate only while their data waits staged in streaming_body_data_ (qore#9520); a
-    // submission of the end of the stream alone stages no data, so it never waits
+    // the connection's minimum send rate only while they have data that ngtcp2 has not written to the network yet
+    // (isBoundBodyWaiting(); qore#9520); a submission of the end of the stream alone stages no data, so it never waits
     if (is_server_ && pump_bound_set_ && len > 0
             && bound_bodies_.find(stream_id) == bound_bodies_.end()) {
         addBoundBody(stream_id, 0, true);
@@ -8735,13 +8773,8 @@ nghttp3_ssize QuicSession::h3ReadDataCallback(nghttp3_conn* /* conn */, int64_t 
                 // Notify waitForStreamDrain() that buffer space freed up
                 session->notifyStreamDrain();
 
+                // a handler-pushed body waits until this data is written (accountBodyWriteLocked(); qore#9520)
                 sbd.provided += buf.size();
-                // A handler-pushed HTTP/3 stream stops waiting once its staged data has been handed to nghttp3/ngtcp2;
-                // close out the connection's wait window now so idle time until the next write is not charged
-                // (qore#9520).
-                if (sbd.data.empty() && !session->bound_bodies_.empty()) {
-                    session->endSendRateWaitIfIdleUnlocked();
-                }
                 if (sbd.eof) {
                     // content shorter than declared is not ended normally (qoretechnologies/qore#7212)
                     if (sbd.content_length >= 0 && sbd.provided != static_cast<uint64_t>(sbd.content_length)) {
@@ -8923,6 +8956,12 @@ void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, i
     if (stall_ms > 0) {
         pump_stall_ms_ = stall_ms;
     }
+#ifdef DEBUG
+    // tests of the stall bound set a short one (dbg_quic_stall_timeout(); qore#9520)
+    if (int64_t dbg_stall_ms = qore_dbg_quic_stall_timeout_ms.load(std::memory_order_acquire)) {
+        pump_stall_ms_ = dbg_stall_ms;
+    }
+#endif
 }
 
 void QuicSession::setSendRateUnlocked(int64_t min_rate, int64_t window_ms) {
@@ -9091,7 +9130,7 @@ uint64_t QuicSession::getBoundBodyAcked(int64_t stream_id, const BoundBody& b) c
     if (it == streaming_body_data_.end()) {
         return 0;
     }
-    return b.handler_pushed ? it->second.provided : it->second.acked_total;
+    return b.handler_pushed ? it->second.written : it->second.acked_total;
 }
 
 bool QuicSession::isBoundBodyWaiting(int64_t stream_id, const BoundBody& b) const {
@@ -9104,11 +9143,13 @@ bool QuicSession::isBoundBodyWaiting(int64_t stream_id, const BoundBody& b) cons
         return false;
     }
     if (b.handler_pushed) {
-        // A handler-pushed HTTP/3 stream (submitQuicStreamData, SSE, WebSocket, Connect) is charged only while data
-        // waits staged in streaming_body_data_ (not yet handed to nghttp3/ngtcp2), matching HTTP/2: charging the
-        // client's ACK wait in sent_bufs drains credit by RTT * min_rate on every small write and falsely resets
-        // healthy long-lived streams (qore#9520).
-        return !it->second.data.empty();
+        // A handler-pushed HTTP/3 stream (submitQuicStreamData, SSE, WebSocket, Connect) is charged while it has data
+        // that ngtcp2 has not written to the network: staged in streaming_body_data_, or provided to nghttp3 but held
+        // back by the client's flow-control credit or the congestion window, matching HTTP/2, whose chunk waits until
+        // its DATA frames are written to the socket.  The wait for the client's acknowledgements of written data is
+        // not charged: charging it drains credit by RTT * min_rate on every small write and falsely resets healthy
+        // long-lived streams (qore#9520).
+        return !it->second.data.empty() || it->second.written < it->second.provided;
     }
     // a pumped body waits while it has data that its client has not acknowledged, also after its source has ended
     // (qore#7653); with none, it waits for its source

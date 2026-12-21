@@ -451,6 +451,9 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2];
 DLLLOCAL extern std::atomic<bool> qore_dbg_h2_default_connection_window;
 //! Use equally small connection and request-stream windows for new QUIC clients in receive-credit tests.
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_small_client_stream_window;
+//! the stall timeout in ms of the bounds that QUIC server sessions set from now on, 0 for the one given; see
+//! dbg_quic_stall_timeout() (qore#9520)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stall_timeout_ms;
 //! the next QuicSession::cancelStream() in the process resets only the sending side of its stream, with H3_NO_ERROR
 //! (RESET_STREAM without STOP_SENDING; issue #8105); see dbg_quic_next_cancel_resets_send_no_error()
 DLLLOCAL extern std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error;

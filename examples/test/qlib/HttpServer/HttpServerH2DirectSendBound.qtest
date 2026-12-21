@@ -9,6 +9,9 @@
 #   (both with end_stream=False and end_stream=True);
 # - a client whose connection writes are stalled has its connection dropped within the rate window;
 # - a healthy client that reads chunks promptly is not charged for idle time between chunks.
+# On HTTP/3, a direct write is charged while it has data that ngtcp2 has not written to the network, also after its
+# data has been handed to nghttp3: one write larger than the client's flow-control credit or the congestion window is
+# reset within the window while the handler makes no further write, and its progress is the data written.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -18,6 +21,8 @@
 %requires HttpServer
 %requires HttpServerAsyncIo
 %requires HttpClientIo
+%requires WebSocketHandler
+%requires WebSocketClient
 %requires ../../TestCertificates.qm
 %requires ../../RawHttp2TestClient.qm
 
@@ -37,6 +42,13 @@ const SerializedChunkSize = 4096;
 const WriteStep = 256;
 # NGHTTP2_CANCEL (RFC 9113 section 7)
 const H2Cancel = 8;
+# the size of the one large HTTP/3 direct write of the no-credit cases: larger than the small client stream window of
+# dbg_quic_small_client_stream_window() (256 KiB) and than the congestion window of a connection without ACKs
+const H3BigWrite = 1024 * 1024;
+# the bytes that the client of the progress case reads in each of its steps
+const H3ReadStep = 128 * 1024;
+# the stall timeout of the stall cases (dbg_quic_stall_timeout())
+const H3StallMs = 1000;
 
 #! handles requests by calling submitHttp2StreamingResponseHeaders() and sendHttp2StreamData() directly on its
 #! Http2HandlerSocket
@@ -129,6 +141,7 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                 call_function("dbg_socket_hold_h2_writes", real_sock, True);
                 s.sendHttp2StreamData(sid, binary(strmul("m", SerializedChunkSize)), False);
                 # serializes the chunk's DATA frame into the held output: only the connection's writes move it on
+                # debug-builtin-guard: see the hold above (the stall cases skip without library debugging)
                 call_function("dbg_socket_hold_h2_writes", real_sock, True, True);
                 received.push("serialized");
                 end_gate.waitForZero(ClientTimeout);
@@ -171,6 +184,14 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
                                 ++sent;
                                 hi.io_wake();
                                 received.push("written");
+                                break;
+                            case "big":
+                                # one write larger than the client's credit; the handler makes no further write
+                                # until the test says so
+                                s.submitQuicStreamData(hi.session_id, hi.stream_id, binary(strmul("B", H3BigWrite)),
+                                    False);
+                                hi.io_wake();
+                                received.push("big-written");
                                 break;
                             case "end":
                                 s.submitQuicStreamData(hi.session_id, hi.stream_id, NOTHING, True);
@@ -253,6 +274,39 @@ class DirectSendHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! a WebSocket connection whose server side sends one large message when the test says so (qore#9520)
+class BigSendWsConnection inherits WebSocketConnection {
+    private {
+        BigSendWsHandler wh;
+    }
+
+    constructor(BigSendWsHandler wh) : WebSocketConnection(wh) {
+        self.wh = wh;
+    }
+
+    registered() {
+        wh.conns.push(self);
+    }
+
+    connectionClosed() {
+        wh.closed.push("closed");
+    }
+}
+
+#! records the QUIC session and the connection of each WebSocket client (qore#9520)
+class BigSendWsHandler inherits WebSocketHandler {
+    public {
+        Queue sessions();
+        Queue conns();
+        Queue closed();
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        sessions.push(cx."header-info".session_id);
+        return new BigSendWsConnection(self);
+    }
+}
+
 class DirectSendListener inherits HttpListener {
     private {
         DirectSendHandler h;
@@ -328,10 +382,20 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             \testH3StagedWaitEndsWhenSent());
         addTestCase("HTTP/3 direct submitQuicStreamData does not charge idle time between writes",
             \testH3DirectIdleGap());
+        addTestCase("HTTP/3 one direct write larger than the client's credit is reset while the handler is idle (N1)",
+            \testH3NoCreditBigWrite());
+        addTestCase("HTTP/3 one direct write to a client whose packets are lost is reset while the handler is idle",
+            \testH3BlackholedBigWrite());
+        addTestCase("HTTP/3 a direct write that is not written is reset after the stall timeout",
+            \testH3BigWriteStalled());
+        addTestCase("HTTP/3 a direct write's progress is the data written (S3)",
+            \testH3BigWriteProgress());
+        addTestCase("HTTP/3 WebSocket message to a client whose packets are lost is reset (S2)",
+            \testH3WebSocketDirectSendBound());
         set_return_value(main());
     }
 
-    private hash<auto> startServer(DirectSendHandler h) {
+    private hash<auto> startServer(DirectSendHandler h, int min_rate = MinRate) {
         DirectSendServer hs(<HttpServerOptionInfo>{}, h);
         hs.setDefaultHandler("direct", h);
         hs.waitForAsyncIo();
@@ -340,7 +404,7 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
-            "stream_send_min_rate": MinRate,
+            "stream_send_min_rate": min_rate,
             "stream_send_min_rate_window": MinRateWindow,
         }).port;
         hs.waitForAsyncIo();
@@ -937,6 +1001,207 @@ class HttpServerH2DirectSendBoundTest inherits QUnit::Test {
             }
         }
         checkH3PacedEnd(h, p.stream, writes, got);
+    }
+
+
+    #! opens a paced HTTP/3 response with the given client stream window and makes one large write in it
+    private hash<auto> startH3BigWrite(DirectSendHandler h, int port, HttpClientIo::HttpClientConnectionManager mgr) {
+        hash<auto> p = startH3Paced(h, port, mgr);
+        h.pace.push("big");
+        assertEq("big-written", h.received.get(ClientTimeout), "the handler made the large write");
+        return p;
+    }
+
+    #! lets the given time pass on the QUIC test clock in steps of 100 ms, each followed by a check of the bounds
+    private passTime(int ms) {
+        for (int i = 0; i < ms / 100; ++i) {
+            call_function("dbg_quic_advance_clock", 100);
+        }
+    }
+
+    #! ends a paced HTTP/3 response after a large write and returns the bytes that its client read and the error that
+    #! ended the read, if any
+    private hash<auto> endH3BigWrite(DirectSendHandler h, HttpClientIo::HttpClientResponseStream st, int got = 0) {
+        # the end fails if the stream was reset
+        h.pace.push("end");
+        h.received.get(ClientTimeout);
+        *string err;
+        try {
+            got += readH3(st, H3BigWrite + 1);
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ": " + ex.desc;
+        }
+        return {"got": got, "err": err};
+    }
+
+    private HttpClientIo::HttpClientConnectionManager getH3Client() {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": 15s,
+        });
+    }
+
+    #! N1: an HTTP/3 direct write that the client's flow-control credit holds back stays charged after its data has
+    #! been handed to nghttp3, and is reset within the window while the handler makes no further write; real flow
+    #! control: the client grants a small stream window and does not read
+    testH3NoCreditBigWrite() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_small_client_stream_window)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        call_function("dbg_quic_small_client_stream_window", True);
+        on_exit call_function("dbg_quic_small_client_stream_window", False);
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3BigWrite(h, srv.port, mgr);
+        # three windows pass while the client takes nothing and the handler makes no write
+        passTime(3000);
+        hash<auto> r = endH3BigWrite(h, p.stream);
+        assertRegex("RESET|CANCEL|CLOSED", r.err ?? "no error",
+            sprintf("the response was reset for its client (read %d bytes)", r.got));
+        assertLt(H3BigWrite, r.got, "the client did not receive the whole write");
+    }
+
+    #! an HTTP/3 direct write that the congestion window holds back, as when the client's packets (its
+    #! acknowledgements) are lost, is reset within the window while the handler makes no further write
+    testH3BlackholedBigWrite() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_drop_session_input)");
+        }
+        DirectSendHandler h();
+        hash<auto> srv = startServer(h);
+        on_exit srv.server.stop();
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3Paced(h, srv.port, mgr);
+        on_exit call_function("dbg_quic_drop_session_input", p.session_id, False);
+        call_function("dbg_quic_drop_session_input", p.session_id, True);
+        h.pace.push("big");
+        assertEq("big-written", h.received.get(ClientTimeout), "the handler made the large write");
+        passTime(3000);
+        call_function("dbg_quic_drop_session_input", p.session_id, False);
+        hash<auto> r = endH3BigWrite(h, p.stream);
+        assertRegex("RESET|CANCEL|CLOSED", r.err ?? "no error",
+            sprintf("the response was reset for its client (read %d bytes)", r.got));
+        assertLt(H3BigWrite, r.got, "the client did not receive the whole write");
+    }
+
+    #! with the minimum rate disabled, an HTTP/3 direct write whose data is not written is reset after the stall
+    #! timeout
+    testH3BigWriteStalled() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_stall_timeout)");
+        }
+        DirectSendHandler h();
+        call_function("dbg_quic_stall_timeout", H3StallMs);
+        on_exit call_function("dbg_quic_stall_timeout", 0);
+        hash<auto> srv = startServer(h, 0);
+        on_exit srv.server.stop();
+        call_function("dbg_quic_small_client_stream_window", True);
+        on_exit call_function("dbg_quic_small_client_stream_window", False);
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3BigWrite(h, srv.port, mgr);
+        passTime(3 * H3StallMs);
+        hash<auto> r = endH3BigWrite(h, p.stream);
+        assertRegex("RESET|CANCEL|CLOSED", r.err ?? "no error",
+            sprintf("the response was reset for its client (read %d bytes)", r.got));
+        assertLt(H3BigWrite, r.got, "the client did not receive the whole write");
+    }
+
+    #! S3: the progress of an HTTP/3 direct write is the data written, not the data handed to nghttp3: a client that
+    #! reads a part of a large write within each stall timeout receives all of it
+    testH3BigWriteProgress() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_stall_timeout)");
+        }
+        DirectSendHandler h();
+        call_function("dbg_quic_stall_timeout", H3StallMs);
+        on_exit call_function("dbg_quic_stall_timeout", 0);
+        hash<auto> srv = startServer(h, 0);
+        on_exit srv.server.stop();
+        call_function("dbg_quic_small_client_stream_window", True);
+        on_exit call_function("dbg_quic_small_client_stream_window", False);
+        HttpClientIo::HttpClientConnectionManager mgr = getH3Client();
+        on_exit delete mgr;
+
+        hash<auto> p = startH3BigWrite(h, srv.port, mgr);
+        int got = 0;
+        # more than three stall timeouts pass in all; each step is less than one, and the client's read in it lets
+        # the server write more of the data
+        int steps = 0;
+        while (got < H3BigWrite - H3ReadStep) {
+            passTime(H3StallMs * 6 / 10);
+            got += readH3(p.stream, H3ReadStep);
+            ++steps;
+        }
+        assertGt(5, steps, "the reads took more than three stall timeouts");
+        hash<auto> r = endH3BigWrite(h, p.stream, got);
+        assertNothing(r.err, "the response was not reset");
+        assertEq(H3BigWrite, r.got, "the client received the whole write");
+    }
+
+    #! S2: a WebSocket message over HTTP/3 to a client whose packets are lost is reset within the window while the
+    #! server makes no further send
+    testH3WebSocketDirectSendBound() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore (dbg_quic_drop_session_input)");
+        }
+        BigSendWsHandler wh();
+        HttpServer hs(<HttpServerOptionInfo>{});
+        on_exit hs.stop();
+        hs.setDefaultHandler("ws", wh);
+        hs.waitForAsyncIo();
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+            "stream_send_min_rate": MinRate,
+            "stream_send_min_rate_window": MinRateWindow,
+        }).port;
+        hs.waitForAsyncIo();
+
+        Queue msgs();
+        WebSocketClient wsc(sub (*data msg) {
+            if (msg) {
+                msgs.push(msg.size());
+            }
+        }, {
+            "url": "wss://127.0.0.1:" + port,
+            "http3_mode": "required",
+            "ssl_verify_cert": False,
+        });
+        wsc.connect();
+        on_exit {
+            try {
+                wsc.disconnect();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        int session_id = wh.sessions.get(ClientTimeout);
+        BigSendWsConnection conn = wh.conns.get(ClientTimeout);
+        on_exit call_function("dbg_quic_drop_session_input", session_id, False);
+        call_function("dbg_quic_drop_session_input", session_id, True);
+        conn.send(binary(strmul("W", H3BigWrite)));
+        passTime(3000);
+        call_function("dbg_quic_drop_session_input", session_id, False);
+        *string closed;
+        try {
+            closed = wh.closed.get(ClientTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            closed = ex.err;
+        }
+        assertEq("closed", closed, "the server ended the WebSocket stream of its client");
+        assertEq(0, msgs.size(), "the client did not receive the message");
     }
 
 }

@@ -54852,6 +54852,7 @@ QoreDbgStreamCreditStats& qore_dbg_stream_credit_stats = qore_dbg_stream_credit_
 std::atomic<int64_t> qore_dbg_h2_connection_window_updates[2] = {{0}, {0}};
 std::atomic<bool> qore_dbg_h2_default_connection_window{false};
 std::atomic<bool> qore_dbg_quic_small_client_stream_window{false};
+std::atomic<int64_t> qore_dbg_quic_stall_timeout_ms{0};
 std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_no_error{false};
 std::atomic<bool> qore_dbg_quic_next_cancel_resets_send_only{false};
 std::atomic<int> qore_dbg_h2_client_tls_write_waits_read{0};
@@ -54878,6 +54879,26 @@ static QoreValue f_dbg_http2_client_tls_write_waits_read(const QoreListNode* par
 static QoreValue f_dbg_quic_small_client_stream_window(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     return qore_dbg_quic_small_client_stream_window.exchange(HARD_QORE_VALUE_BOOL(params, 0));
+}
+
+//! Debug-only: sets the stall timeout of the bounds that QUIC server sessions set from now on (qore#9520)
+/** A listener of an HttpServer always sets the bounds of its sessions with HttpServer::StreamStallTimeout (30
+    minutes), which the QUIC test clock cannot reach without ending the connections for their idle timeout: a test of
+    the stall bound of a response body sets a short one here before its client connects.  The setting applies to the
+    whole process, so a test sets it back to 0 when it is done.
+
+    @param ms the stall timeout in milliseconds, from 1 ms to 1 hour; 0 uses the one that the bounds give again
+
+    @return the previous setting
+*/
+static QoreValue f_dbg_quic_stall_timeout(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t ms = HARD_QORE_VALUE_INT(params, 0);
+    if (ms < 0 || ms > 3600000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_stall_timeout(): invalid timeout %lld ms",
+            (long long)ms);
+        return QoreValue();
+    }
+    return qore_dbg_quic_stall_timeout_ms.exchange(ms);
 }
 
 //! makes the next cancel of a QUIC stream in the process reset only its sending side, with H3_NO_ERROR
@@ -63100,6 +63121,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_small_client_stream_window", f_dbg_quic_small_client_stream_window, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_stall_timeout", f_dbg_quic_stall_timeout, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_no_error", f_dbg_quic_next_cancel_resets_send_no_error,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
     qns.addBuiltinVariant("dbg_quic_next_cancel_resets_send_only", f_dbg_quic_next_cancel_resets_send_only,

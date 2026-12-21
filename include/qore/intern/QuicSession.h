@@ -287,6 +287,9 @@ struct QuicStreamingBodyData {
     int64_t content_length = -1;
     //! the bytes of the response's content provided to nghttp3 so far
     uint64_t provided = 0;
+    //! the bytes of the content provided to nghttp3 that ngtcp2 has written to the network so far (retransmissions
+    //! not counted); kept for a handler-pushed body only (see QuicSession::accountBodyWriteLocked(); qore#9520)
+    uint64_t written = 0;
     //! true once the content is longer or shorter than declared: the stream is reset instead of ended (qore#7212)
     bool length_error = false;
 };
@@ -1017,6 +1020,10 @@ public:
 
     //! Records request bytes written for a client stream (see QuicStreamInfo::tx_bytes); caller holds mtx_
     DLLLOCAL void accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, int fin, const nghttp3_vec* vec,
+        nghttp3_ssize sveccnt);
+    //! Records the content bytes of a server's handler-pushed response body that ngtcp2 has written for the first
+    //! time (QuicStreamingBodyData::written); caller holds mtx_ (qore#9520)
+    DLLLOCAL void accountBodyWriteLocked(int64_t stream_id, ngtcp2_ssize ndatalen, const nghttp3_vec* vec,
         nghttp3_ssize sveccnt);
 
     //! ngtcp2 log_printf callback that appends to the connection's stall trace ring
@@ -2712,12 +2719,13 @@ private:
         //! handler-pushed body, whose progress is tracked in streaming_body_data_
         uint64_t buffered_size = 0;
         uint64_t acked = 0;
-        //! the body's acknowledged/provided bytes when it last made progress, and the time of it on the monotonic
+        //! the body's acknowledged bytes (for a handler-pushed body: written bytes) when it last made progress, and the time of it on the monotonic
         //! clock in ms (0: not seen waiting yet)
         int64_t bound_acked = -1;
         int64_t bound_progress_ms = 0;
         //! true for direct handler-pushed writes (sendStreamData / SSE / WebSocket / Connect), which are charged only
-        //! while data waits staged in streaming_body_data_ (not while awaiting ACK in sent_bufs; qore#9520)
+        //! while they have data that ngtcp2 has not written to the network yet, staged or provided to nghttp3 (not
+        //! while their written data awaits ACK; qore#9520); their progress is the data written
         bool handler_pushed = false;
     };
     //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
