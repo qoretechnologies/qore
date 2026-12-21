@@ -1,0 +1,240 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires reflection
+
+%exec-class PublishedFieldFreezeTest
+
+#! Verifies AbstractDataField::freeze() freezes the field's type when the field was marked shared by
+#! SandboxManager::freezePublishedObjects() or SandboxManager::shareObject() before being frozen (qore#9085)
+class PublishedFieldFreezeTest inherits QUnit::Test {
+    public {
+        const PublishClasses = (
+            "DataProvider::AbstractDataProviderType",
+            "DataProvider::AbstractDataField",
+        );
+
+        const TenantCode = "
+%modern
+%requires DataProvider
+
+string sub freeze_obj(object o) {
+    try {
+        o.freeze();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + \": \" + ex.desc;
+    }
+}
+
+HashDataType sub make_type(string name) {
+    HashDataType t(name);
+    t.addField(new QoreDataField(\"x\", \"desc\", AbstractDataProviderType::get(\"string\")));
+    return t;
+}
+
+QoreDataField sub make_field(string name, AbstractDataProviderType t) {
+    return new QoreDataField(name, \"desc\", t);
+}
+";
+    }
+
+    private {
+        Reflection::NormalMember type_frozen;
+    }
+
+    constructor() : QUnit::Test("PublishedFieldFreezeTest", "1.0", \ARGV) {
+        type_frozen = cast<Reflection::NormalMember>(
+            Reflection::Class::forName("DataProvider::AbstractDataProviderType").getMember("frozen"));
+
+        addTestCase("published nested type graph freezes inner types through shared fields",
+            \publishedNestedTypeFreezeTest());
+        addTestCase("published standalone field freezes its type on direct freeze()",
+            \publishedFieldDirectFreezeTest());
+        addTestCase("shared field holding unshared or sandboxed type",
+            \sharedFieldWithUnsharedTypeTest());
+        addTestCase("cyclic published type freezes cleanly from type or field",
+            \cyclicPublishedFieldFreezeTest());
+        addTestCase("copy resets field frozen state and updateFieldType freezes on frozen field",
+            \copyAndUpdateFieldTypeTest());
+        set_return_value(main());
+    }
+
+    private Program makeTenant(string mode) {
+        Program p;
+        SandboxManager sm();
+        if (mode == "restricted") {
+            p = new Program(PO_NO_PROCESS_CONTROL);
+            sm.setMemoryLimit(256 * 1024 * 1024);
+        } else if (mode == "governed") {
+            p = new Program(0);
+            sm.setMemoryLimit(256 * 1024 * 1024);
+        } else if (mode == "isolated") {
+            p = new Program(0);
+            sm.setIsolationDomain("published-field-freeze-tenant");
+        } else {
+            throw "TEST-ERROR", sprintf("unexpected mode %y", mode);
+        }
+        p.setSandboxManager(sm);
+        p.parse(TenantCode, "tenant-" + mode);
+        return p;
+    }
+
+    private string callFreeze(string mode, object o) {
+        if (mode == "host") {
+            try {
+                o.freeze();
+                return "ok";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err + ": " + ex.desc;
+            }
+        }
+        Program p = makeTenant(mode);
+        return p.callFunction("freeze_obj", o);
+    }
+
+    publishedNestedTypeFreezeTest() {
+        foreach string mode in (("host", "restricted", "governed", "isolated")) {
+            HashDataType leaf("LeafType_" + mode);
+            leaf.addField(new QoreDataField("v", "leaf value", AbstractDataProviderType::get("string")));
+            QoreDataField f2("leaf", "leaf field", leaf);
+            HashDataType inner("InnerType_" + mode);
+            inner.addField(f2);
+            QoreDataField f1("inner", "inner field", inner);
+            HashDataType outer("OuterType_" + mode);
+            outer.addField(f1);
+
+            SandboxManager::freezePublishedObjects(outer, PublishClasses);
+
+            # Preconditions: all types and fields are marked shared, none are frozen yet
+            assertTrue(SandboxManager::isSharedObject(outer), mode + " outer shared");
+            assertTrue(SandboxManager::isSharedObject(f1), mode + " f1 shared");
+            assertTrue(SandboxManager::isSharedObject(inner), mode + " inner shared");
+            assertTrue(SandboxManager::isSharedObject(f2), mode + " f2 shared");
+            assertTrue(SandboxManager::isSharedObject(leaf), mode + " leaf shared");
+            assertFalse(type_frozen.getValue(outer) ?? False, mode + " outer initially unfrozen");
+            assertFalse(type_frozen.getValue(inner) ?? False, mode + " inner initially unfrozen");
+            assertFalse(type_frozen.getValue(leaf) ?? False, mode + " leaf initially unfrozen");
+
+            assertEq("ok", callFreeze(mode, outer), mode + " outer.freeze()");
+            assertTrue(type_frozen.getValue(outer) ?? False, mode + " outer frozen");
+            assertTrue(type_frozen.getValue(inner) ?? False, mode + " inner frozen through shared field f1");
+            assertTrue(type_frozen.getValue(leaf) ?? False, mode + " leaf frozen through shared field f2");
+
+            # Idempotent second freeze
+            assertEq("ok", callFreeze(mode, outer), mode + " outer.freeze() again");
+        }
+    }
+
+    publishedFieldDirectFreezeTest() {
+        foreach string mode in (("host", "restricted", "governed", "isolated")) {
+            HashDataType inner("DirectFieldInner_" + mode);
+            inner.addField(new QoreDataField("k", "key", AbstractDataProviderType::get("int")));
+            QoreDataField f("direct", "direct field", inner);
+
+            SandboxManager::freezePublishedObjects(f, PublishClasses);
+
+            assertTrue(SandboxManager::isSharedObject(f), mode + " f shared");
+            assertTrue(SandboxManager::isSharedObject(inner), mode + " inner shared");
+            assertFalse(type_frozen.getValue(inner) ?? False, mode + " inner initially unfrozen");
+
+            assertEq("ok", callFreeze(mode, f), mode + " f.freeze()");
+            assertTrue(type_frozen.getValue(inner) ?? False, mode + " inner frozen after direct f.freeze()");
+
+            # Idempotent second freeze
+            assertEq("ok", callFreeze(mode, f), mode + " f.freeze() again");
+        }
+    }
+
+    sharedFieldWithUnsharedTypeTest() {
+        foreach string mode in (("host", "restricted", "governed", "isolated")) {
+            HashDataType inner("UnsharedInner_" + mode);
+            inner.addField(new QoreDataField("a", "a", AbstractDataProviderType::get("string")));
+            QoreDataField f("shared_only", "field marked shared directly", inner);
+
+            SandboxManager::shareObject(f);
+            assertTrue(SandboxManager::isSharedObject(f), mode + " f shared");
+            assertFalse(SandboxManager::isSharedObject(inner), mode + " inner initially unshared");
+            assertFalse(type_frozen.getValue(inner) ?? False, mode + " inner initially unfrozen");
+
+            assertEq("ok", callFreeze(mode, f), mode + " f.freeze()");
+            assertTrue(type_frozen.getValue(inner) ?? False, mode + " inner frozen");
+            if (mode == "host") {
+                assertTrue(SandboxManager::isSharedObject(inner), "host f.freeze() marks inner shared");
+            }
+        }
+
+        # Negative test: a shared field holding a sandboxed-provenance type must be refused when host freezes it
+        Program restricted = makeTenant("restricted");
+        HashDataType sandboxed_type = restricted.callFunction("make_type", "SandboxedInner");
+        assertFalse(SandboxManager::isSharedObject(sandboxed_type), "sandboxed_type initially unshared");
+        QoreDataField f("bad_ref", "field holding sandboxed type", sandboxed_type);
+        SandboxManager::shareObject(f);
+        assertTrue(SandboxManager::isSharedObject(f), "f marked shared");
+
+        *string err;
+        try {
+            f.freeze();
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", err,
+            "host f.freeze() refuses shared field holding sandboxed-provenance type");
+    }
+
+    cyclicPublishedFieldFreezeTest() {
+        foreach string mode in (("host", "restricted", "governed", "isolated")) {
+            # Start freeze from the cyclic type
+            HashDataType cyc1("CyclicFromType_" + mode);
+            QoreDataField sf1("self_ref", "recursive", cyc1);
+            cyc1.addField(sf1);
+            SandboxManager::freezePublishedObjects(cyc1, PublishClasses);
+            assertTrue(SandboxManager::isSharedObject(cyc1), mode + " cyc1 shared");
+            assertTrue(SandboxManager::isSharedObject(sf1), mode + " sf1 shared");
+            assertFalse(type_frozen.getValue(cyc1) ?? False, mode + " cyc1 initially unfrozen");
+            assertEq("ok", callFreeze(mode, cyc1), mode + " cyc1.freeze()");
+            assertTrue(type_frozen.getValue(cyc1) ?? False, mode + " cyc1 frozen");
+
+            # Start freeze from the field inside the cyclic type
+            HashDataType cyc2("CyclicFromField_" + mode);
+            QoreDataField sf2("self_ref", "recursive", cyc2);
+            cyc2.addField(sf2);
+            SandboxManager::freezePublishedObjects(cyc2, PublishClasses);
+            assertTrue(SandboxManager::isSharedObject(cyc2), mode + " cyc2 shared");
+            assertTrue(SandboxManager::isSharedObject(sf2), mode + " sf2 shared");
+            assertFalse(type_frozen.getValue(cyc2) ?? False, mode + " cyc2 initially unfrozen");
+            assertEq("ok", callFreeze(mode, sf2), mode + " sf2.freeze()");
+            assertTrue(type_frozen.getValue(cyc2) ?? False, mode + " cyc2 frozen via sf2.freeze()");
+        }
+    }
+
+    copyAndUpdateFieldTypeTest() {
+        Program restricted = makeTenant("restricted");
+        HashDataType t1("OrigType");
+        t1.addField(new QoreDataField("x", "desc", AbstractDataProviderType::get("string")));
+        QoreDataField f("f", "desc", t1);
+        assertEq("ok", restricted.callFunction("freeze_obj", f), "restricted freezes unshared host field");
+        assertTrue(type_frozen.getValue(t1) ?? False, "t1 frozen");
+        assertFalse(SandboxManager::isSharedObject(f), "f not marked shared by restricted code");
+
+        # Copy of a frozen field is not frozen: updateFieldType() does not freeze the new type
+        QoreDataField fcopy = f.copy();
+        HashDataType t2("ReplacementForCopy");
+        assertFalse(type_frozen.getValue(t2) ?? False, "t2 initially unfrozen");
+        fcopy.updateFieldType(t2);
+        assertFalse(type_frozen.getValue(t2) ?? False, "copy of frozen field does not freeze replacement type");
+
+        # Updating the frozen (non-shared) host field itself as host freezes the replacement type
+        HashDataType t3("ReplacementForFrozen");
+        assertFalse(type_frozen.getValue(t3) ?? False, "t3 initially unfrozen");
+        f.updateFieldType(t3);
+        assertTrue(type_frozen.getValue(t3) ?? False, "frozen field updateFieldType() freezes replacement type");
+    }
+}

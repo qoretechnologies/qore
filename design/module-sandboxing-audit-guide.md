@@ -799,9 +799,11 @@ check has passed, and for code that no sandbox governs with no check
 bit `WG_WATCHED` of a data breakpoint; set with release ordering before the registry publishes the value, never
 cleared; the member-write paths, also the scalar member store of compiled code, test `WG_MEMBER_WRITE` once, so a
 shared, registered or watched object goes to the checked paths).
-It is not the shared mark: library code takes the shared mark as the state of an object that trusted code froze for
-every Program (`AbstractDataField::freeze()` returns at once for a shared field), and a graph that the host registers
-can hold an object that governed code created.  The mark is collected by the
+It is not the shared mark: library code takes the shared mark as the state of an object that trusted code shared or
+published for every Program (both `AbstractDataProviderType::freeze()` and `AbstractDataField::freeze()` track their
+own `frozen` flag separately from `WG_SHARED`, freezing a shared-but-not-yet-frozen object in its update scope and
+recursively freezing its held types and fields), and a graph that the host registers can hold an object that governed
+code created.  The mark is collected by the
 same walker as the check (`QoreDetachedValueCheck` in its collecting mode), so the check and the mark cannot diverge;
 the contents of a `Queue` are channel data, not part of the graph: they are checked, never marked.  A node that the
 walk reaches first in a `Queue`'s contents is visited again, and its objects marked, when the walk reaches it outside

@@ -330,6 +330,9 @@ public class AbstractDataField inherits Qore::Serializable {
             \c tenant_owned)
         */
         transient bool shared_object = SandboxManager::createsSharedObjects();
+
+        #! True once freeze() has frozen the field and its type; see freeze()
+        transient bool frozen;
     }
 
     #! Creates the field; a subclass's constructor calls it first
@@ -439,33 +442,55 @@ public class AbstractDataField inherits Qore::Serializable {
         if (tenant_owned) {
             Priv::refuse_tenant_owned_share("field", getName());
         }
-        # a field that is a shared object was frozen when it was marked
-        if (SandboxManager::isSharedObject(self)) {
-            # the process-wide type cache gets the field's type: what it holds must be shared objects (qore#7740)
-            if (Priv::_freeze_requires_marking) {
-                getType().freeze();
+        bool can_share = SandboxManager::canShareObjects();
+        if (frozen) {
+            if (SandboxManager::isSharedObject(self)) {
+                # the process-wide type cache gets the field's type: what it holds must be shared objects (qore#7740)
+                if (Priv::_freeze_requires_marking) {
+                    AbstractDataProviderType type = getType();
+                    type.freeze();
+                    if (!SandboxManager::isSharedObject(type)) {
+                        Priv::refuse_unmarked_member("data type", type.getName());
+                    }
+                }
+                return;
             }
-            return;
-        }
-        # a field that a process-wide registration accepted before it was frozen (with the graph of another value) and
-        # that is not shared gets no update scope: code that a sandbox governs sets the flag with the checks of a
-        # registered object, which allow plain data; code under an isolation domain, which they refuse any change,
-        # cannot set it (qore#8934)
-        if (!Priv::write_unshared_cache(self, sub () { shared_object = True; })) {
-            # the flag guards the field against changes (checkChange()): a field that already has it is left as it
-            # is; one that does not cannot be frozen here
-            if (!shared_object) {
-                throw "SANDBOX-REGISTRATION-ERROR", sprintf("a data field of class '%s' that a process-wide "
-                    "registration accepted and that is not shared cannot be frozen by code that a sandbox with an "
-                    "isolation domain governs, which cannot change it; freeze it with other code (qore#8934)",
-                    self.className());
+            # a field frozen where it could not be marked as a shared object is marked, with its type, when code that
+            # may share objects freezes it again (qore#7735)
+            if (!can_share) {
+                return;
             }
-            return;
+        } else if (SandboxManager::isSharedObject(self)) {
+            # a field that is a shared object before it is frozen (one that a publication marked: see
+            # SandboxManager::freezePublishedObjects()) is frozen in its update scope, as its reader can be
+            # restricted, and its type is frozen as well (qore#9085)
+            SandboxManager::updateSharedObject(self, sub () {
+                frozen = True;
+                shared_object = True;
+            });
+        } else {
+            # a field that a process-wide registration accepted before it was frozen (with the graph of another value)
+            # and that is not shared gets no update scope: code that a sandbox governs sets the flags with the checks
+            # of a registered object, which allow plain data; code under an isolation domain, which they refuse any
+            # change, cannot set them (qore#8934)
+            if (!Priv::write_unshared_cache(self, sub () {
+                frozen = True;
+                shared_object = True;
+            })) {
+                # the flag guards the field against changes (checkChange()): a field that already has it is left as it
+                # is; one that does not cannot be frozen here
+                if (!shared_object) {
+                    throw "SANDBOX-REGISTRATION-ERROR", sprintf("a data field of class '%s' that a process-wide "
+                        "registration accepted and that is not shared cannot be frozen by code that a sandbox with an "
+                        "isolation domain governs, which cannot change it; freeze it with other code (qore#8934)",
+                        self.className());
+                }
+                return;
+            }
         }
         # marked before its type, so that a type that holds the field is not frozen again through it; a field frozen
         # where it could not be marked is marked, with its type, when code that may share objects freezes it again
         # (qore#7735)
-        bool can_share = SandboxManager::canShareObjects();
         if (can_share) {
             SandboxManager::shareObject(self);
         }
@@ -511,6 +536,7 @@ public class AbstractDataField inherits Qore::Serializable {
     */
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
+        frozen = False;
         tenant_owned = False;
         initTenantOwnership();
     }
