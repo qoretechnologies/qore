@@ -2359,8 +2359,8 @@ void qore_dgc_node_dereferenced(AbstractQoreNode* n, ExceptionSink* xsink) {
     // Under persistent OOM, if qore_dgc_watch_node() failed to register a container-mediated cycle's external
     // container, the last external release of that cycle can be a non-final deref (e.g. refcount 2 -> 1) of a
     // watchable container with no QoreObject::customDeref() running.  Draining here while qore_dgc_retry_count > 0
-    // guarantees such cycles are still collected once memory returns; node_watch_lock is released before
-    // releaseCycleReference(), and draining_dgc_retry prevents reentrant drains (qore#9057).
+    // ensures such cycles are collected at the next release or qore_cleanup() once memory returns; node_watch_lock is
+    // released before releaseCycleReference(), and draining_dgc_retry prevents reentrant drains (qore#9057).
     if (qore_dgc_retry_count.load(std::memory_order_acquire)) {
         qore_dgc_drain_retry_list(xsink);
     }
@@ -2757,15 +2757,19 @@ bool RSetHelper::checkNode(AbstractQoreNode* n) {
 
     assert(current >= 0);
     // a value held already cannot have been freed and replaced by another at the same address;
-    // reserve and run the fail point before inserting into held so a bad_alloc never leaves an unheld entry in held
-    // across an OOM rollback and retry (qore#9057)
+    // push_back first (amortized geometric growth) and roll back on held.insert() throw so a bad_alloc never leaves
+    // an unheld entry in held across an OOM rollback and retry (qore#9057)
     if (hold_edges && !held.count(n)) {
-        held_nodes.reserve(held_nodes.size() + 1);
 #ifdef DEBUG
         qore_dbg_dgc_alloc_fail_point();
 #endif
-        held.insert(n);
         held_nodes.push_back(n);
+        try {
+            held.insert(n);
+        } catch (...) {
+            held_nodes.pop_back();
+            throw;
+        }
         n->ref();
     }
     edges.push_back(ScanEdge{current, -1, n, kind});
@@ -2812,15 +2816,19 @@ bool RSetHelper::checkNode(RObject& robj) {
         robj.tRef();
         return false;
     }
-    // reserve and run the fail point before inserting into held so a bad_alloc never leaves an unheld entry in held
-    // across an OOM rollback and retry (qore#9057)
+    // push_back first (amortized geometric growth) and roll back on held.insert() throw so a bad_alloc never leaves
+    // an unheld entry in held across an OOM rollback and retry (qore#9057)
     if (hold_edges && !held.count(&robj)) {
-        held_objects.reserve(held_objects.size() + 1);
 #ifdef DEBUG
         qore_dbg_dgc_alloc_fail_point();
 #endif
-        held.insert(&robj);
         held_objects.push_back(&robj);
+        try {
+            held.insert(&robj);
+        } catch (...) {
+            held_objects.pop_back();
+            throw;
+        }
         robj.tRef();
     }
     edges.push_back(ScanEdge{current, -1, &robj, NodeKind::Object});

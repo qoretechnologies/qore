@@ -49,6 +49,12 @@ class ChainNode {
     }
 }
 
+class MapBox {
+    public {
+        TreeMap tm();
+    }
+}
+
 class CustomDerefAllocFailureTest inherits QUnit::Test {
     constructor() : QUnit::Test("CustomDerefAllocFailureTest", "1.0", \ARGV) {
         addTestCase("direct object cycle OOM during customDeref/endCall", \directCycleOomTest());
@@ -56,6 +62,8 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
             \containerCycleOomTest());
         addTestCase("private-container held-edge OOM retry (held invariant, F1)",
             \privateContainerHeldEdgeOomTest());
+        addTestCase("private-container held-edge OOM retry concurrent replace (F1 hazard, G2)",
+            \privateContainerHeldEdgeRetryConcurrentReplaceTest());
         addTestCase("closed-set and region OOM (closed_edges + removeInvalidate + assignRegions)",
             \closedSetAndRegionOomTest());
         addTestCase("region dependency chain cleanup OOM (allocation-free RRegion::deref)",
@@ -148,6 +156,65 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
             }
             assertEq(before + 2, CycleNode::destroyed,
                 sprintf("private-container held-edge cycle collected cleanly at n=%d", n));
+        }
+    }
+
+    #! Deterministic F1 hazard check: TreeMap -> hash -> leaf -> TreeMap cycle; background scan fails at OOM
+    #! fail point n on the first pass, retries, and is held after walking the graph (dbg_hold_scan_walked).
+    #! While the retry pass holds its rsections, another thread replaces the TreeMap entry (b.tm.put("a", 1)).
+    #! With F1 fixed, the retry pass holds the hash so put("a", 1) drops refcount 2 -> 1 and reaches
+    #! dbg_hold_deref_decide("TreeMap", ...) immediately; without F1 (stale held entry on fu1 at n=2), the
+    #! retry pass does not hold the hash so put("a", 1) performs the final release of the hash and blocks
+    #! inside member teardown before reaching the TreeMap deref decision (qore#9057 F1 / G2).
+    privateContainerHeldEdgeRetryConcurrentReplaceTest() {
+        checkDebug();
+        for (int n = 1; n <= 6; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                MapBox box();
+                *CycleNode leaf = new CycleNode();
+                leaf.box = {"tm": box.tm};
+                box.tm.put("a", {"leaf": leaf});
+                Counter scan_held(1);
+                Counter scan_release(1);
+                Counter deref_held(1);
+                Counter deref_release(1);
+                Counter done(2);
+                on_exit {
+                    if (scan_release.getCount()) {
+                        scan_release.dec();
+                    }
+                    if (deref_release.getCount()) {
+                        deref_release.dec();
+                    }
+                    done.waitForZero();
+                }
+                call_function("dbg_hold_scan_walked", "TreeMap", scan_held, scan_release);
+                background sub (MapBox b, int fail_n) {
+                    on_exit {
+                        armDgcFail(0);
+                        done.dec();
+                    }
+                    armDgcFail(fail_n);
+                    call_function("dbg_rset_scan", (b.tm,), 0, True); # debug-builtin-guard: checkDebug() checks Option::HAVE_LIBRARY_DEBUGGING
+                }(box, n);
+                scan_held.waitForZero();
+                call_function("dbg_hold_deref_decide", "TreeMap", deref_held, deref_release);
+                background sub (MapBox b) {
+                    on_exit done.dec();
+                    b.tm.put("a", 1);
+                }(box);
+                bool reached = deref_held.waitForZero(5000) == 0;
+                scan_release.dec();
+                deref_release.dec();
+                done.waitForZero();
+                assertTrue(reached,
+                    sprintf("TreeMap.put() reached deref decision without blocking on unheld hash at n=%d", n));
+                remove leaf;
+                remove box;
+            }
+            assertEq(before + 1, CycleNode::destroyed,
+                sprintf("concurrent-replace held-edge cycle collected cleanly at n=%d", n));
         }
     }
 

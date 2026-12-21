@@ -1634,6 +1634,39 @@ registry lock, so it cannot hang a process stopped while another thread updates 
 Debug builds add `dbg_hold_object_lock()` and `dbg_scan_wait_notify()`, which make a wait deterministic for
 `examples/test/qore/misc/dgc-scan-accounting/dgc-scan-accounting.qtest`.
 
+### Allocation failures (OOM) during cycle collection
+
+`qore_object_private::customDeref()`, `ClosureVarValue::deref()`, and the DGC helpers they call (`RSetHelper`,
+`RSetDerefHelper::recordDecision()`, `RSet::canDelete()`, `qore_dgc_watch_node()`, `RObject::deleteOrDefer()`, and
+`RRegion::deref()`) can run from `noexcept` destructor paths (such as `~CodeContextHelperBase()`), so `std::bad_alloc`
+must never escape them (`qore#9057`):
+
+- **Allocation-free region teardown:** `RRegion::deref()` is `noexcept` and threads regions whose refcount reaches zero
+  through an intrusive `deref_next` singly linked list, avoiding any heap allocation during rollback or destruction.
+- **Strong exception safety on held edges:** when `RSetHelper::checkNode()` holds a value read from a private-data
+  container (`RSetHeldEdgeHelper`), it appends to `held_nodes`/`held_objects` (amortized geometric growth) and rolls
+  back with `pop_back()` if `held.insert()` throws, before calling `ref()`/`tRef()`. Every entry in `held` therefore
+  corresponds to an actually held reference across rollback and retry (`assert(held.size() == held_nodes.size() +
+  held_objects.size())`).
+- **Transient vs. persistent OOM and the intrusive retry list:** `RSetHelper::RSetHelper()` and
+  `RSetDerefHelper::recordDecision()` retry once immediately (`oom_attempt == 0`) on transient OOM so the last external
+  release collects an unreachable cycle without needing another dereference. Under persistent OOM (two consecutive
+  allocation failures), the object is marked `deferred_scan = true` and linked onto the allocation-free intrusive retry
+  list (`dgc_retry_head`, protected by `node_watch_lock`, holding a `tRef`). Collection then occurs on the next
+  `QoreObject::customDeref()`, `ClosureVarValue::deref()`, non-final watchable-container release
+  (`qore_dgc_node_dereferenced()`), or `qore_cleanup()` once memory is available again.
+- **Why `qore_dgc_node_dereferenced()` drains on non-final container releases:** if `qore_dgc_watch_node()` fails to
+  register a container-mediated cycle's external container under persistent OOM, the last external release of that cycle
+  can be a non-final deref (e.g. refcount `2 -> 1`) of a hash, list, or closure with no `QoreObject::customDeref()`
+  running. Draining the retry list when `qore_dgc_retry_count > 0` ensures such cycles are collected at that release (or
+  at `qore_cleanup()`); `node_watch_lock` is released before `releaseCycleReference()`, and a thread-local reentrancy
+  guard (`draining_dgc_retry`) prevents nested drains.
+- **Deferred deletion fallback:** when `RObject::deleteOrDefer()` cannot allocate a deferred-delete queue entry, it
+  reuses the current queue or falls back to direct deletion instead of throwing.
+
+`examples/test/qore/misc/alloc-failure/custom-deref-alloc-failure.qtest` covers each of these paths with
+`dbg_fail_allocation(..., -10)`.
+
 ## Related files
 
 - `include/qore/intern/RSet.h` — `RObject`, `RSet`, field declarations, `edge_gen`, `rclosed`, `rset` and
