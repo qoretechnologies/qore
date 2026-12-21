@@ -8971,7 +8971,15 @@ public:
     }
 
     DLLLOCAL bool parseCheckPrivateClassAccess(const qore_class_private* qc = parse_get_class_priv()) const;
+    //! Returns true if \a opc is this class or an accessible subclass of this class (qore#9344)
+    DLLLOCAL bool parseCheckSelfClassAccess(const qore_class_private* opc) const;
+    //! Returns true if this class or any resolved ancestor has an unresolved base class (qore#9344)
+    DLLLOCAL bool parseHasUnresolvedBase() const;
     DLLLOCAL bool runtimeCheckPrivateClassAccess(const qore_class_private* qc = runtime_get_class()) const;
+    //! Returns true if \a qc is this class or an accessible subclass of this class at runtime (qore#9344)
+    DLLLOCAL bool runtimeCheckSelfClassAccess(const qore_class_private* qc = runtime_get_class()) const;
+    //! Returns true if \a qc is this class or derives from this class through any inheritance edge (qore#9344)
+    DLLLOCAL bool runtimeCheckSelfClassMembership(const qore_class_private* qc = runtime_get_class()) const;
 
     // this = class to find in "oc"
     DLLLOCAL qore_type_result_e parseCheckCompatibleClass(const qore_class_private& oc) const {
@@ -9573,9 +9581,27 @@ public:
         return qc.priv->parseCheckPrivateClassAccess(oqc);
     }
 
+    //! Returns true if \a oqc is \a qc or an accessible subclass of \a qc (qore#9344)
+    DLLLOCAL static bool parseCheckSelfClassAccess(const QoreClass& qc,
+            const qore_class_private* oqc = parse_get_class_priv()) {
+        return qc.priv->parseCheckSelfClassAccess(oqc);
+    }
+
     DLLLOCAL static bool runtimeCheckPrivateClassAccess(const QoreClass& qc,
             const qore_class_private* oqc = runtime_get_class()) {
         return qc.priv->runtimeCheckPrivateClassAccess(oqc);
+    }
+
+    //! Returns true if \a oqc is \a qc or an accessible subclass of \a qc at runtime (qore#9344)
+    DLLLOCAL static bool runtimeCheckSelfClassAccess(const QoreClass& qc,
+            const qore_class_private* oqc = runtime_get_class()) {
+        return qc.priv->runtimeCheckSelfClassAccess(oqc);
+    }
+
+    //! Returns true if \a oqc is \a qc or derives from \a qc through any inheritance edge (qore#9344)
+    DLLLOCAL static bool runtimeCheckSelfClassMembership(const QoreClass& qc,
+            const qore_class_private* oqc = runtime_get_class()) {
+        return qc.priv->runtimeCheckSelfClassMembership(oqc);
     }
 
     //! Returns true if code running in a class context can call a variant of a method found by name at run time

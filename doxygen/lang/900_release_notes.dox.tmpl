@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Class-Qualified Non-Static Method Calls Require Self to Be an Instance of the Target Class
+    A class-qualified call or call reference to a non-static method (<tt>C::m()</tt>, <tt>\\C::m()</tt>, or old-style
+    <tt>C::$.m()</tt> / <tt>\\C::$.m()</tt>) now requires the calling class to be \c C or inherit from \c C; calling a
+    subclass's or unrelated class's non-static method this way is now refused (see @ref private_methods,
+    <a href="https://github.com/qoretechnologies/qore/issues/9344">issue 9344</a>).
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names

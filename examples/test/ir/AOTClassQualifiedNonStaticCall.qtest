@@ -1,0 +1,255 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes built with qcc
+# test-platform: macos - qcc links per-file objects across sources
+# Verifies that per-file AOT compilation (deferred receiver across separate sources) enforces the same
+# class-qualified non-static dispatch rule as the interpreter: base code calling S::priv() or taking \S::priv()
+# for a subclass S declared in another source is refused at -O0 and -O3, while valid subclass-static and
+# subclass-to-base calls succeed (qore#9344).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class AOTClassQualifiedNonStaticCallTest
+
+class AOTClassQualifiedNonStaticCallTest inherits QUnit::Test {
+    private {
+        string qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string timeout_prefix = timeoutPrefix(90);
+    }
+
+    constructor() : Test("AOT class-qualified non-static call", "1.0", \ARGV) {
+        addTestCase("per-file AOT refuses base calling subclass S::priv() at -O0 and -O3", \perFileDirectCallTest());
+        addTestCase("per-file AOT refuses base taking \\S::priv() at -O0 and -O3", \perFileCallRefTest());
+        addTestCase("per-file AOT allows base calling S::subStatic() and sub calling B::baseMethod() at -O0 and -O3",
+            \perFileValidCallsTest());
+        addTestCase("AOT allows own-class A::m()/A::pub()/\\A::m()/\\A::pub() on LeafI via private:internal inheritance (N1)",
+            \aotPrivateInternalOwnClassTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+
+    private static string timeoutPrefix(int seconds) {
+        string cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? trim(backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        if (cmd) {
+            return sprintf("%s %d ", quote(cmd), seconds);
+        }
+        string perl = trim(backquote("command -v perl 2>/dev/null || true"));
+        if (perl) {
+            return sprintf("%s -e 'alarm shift; exec @ARGV' %d ", quote(perl), seconds);
+        }
+        return "";
+    }
+
+    private static write(string path, string value) {
+        File file();
+        file.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit file.close();
+        file.write(value);
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> runRaw(list<string> args) {
+        string command = timeout_prefix + "env LD_LIBRARY_PATH=" + quote(lib_dir)
+            + " QORE_LIBDIR=" + quote(lib_dir) + " " + (map quote($1), args).join(" ");
+        return ExecModeHarness::run_command(command);
+    }
+
+    private string runOk(list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = runRaw(args);
+        assertEq(0, r.rc, sprintf("stdout=%y stderr=%y", r.stdout, r.stderr));
+        return r.stdout;
+    }
+
+    private hash<ExecModeHarness::ModeRunResult> buildAndRunPerFile(string label, string opt, string base_src,
+            string sub_src) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir dir("qore-9344-aot-" + label + "-");
+        string base_path = dir.path + "/base.qr";
+        string sub_path = dir.path + "/sub.qr";
+        string qo_dir = dir.path + "/qo";
+        mkdir(qo_dir);
+        write(base_path, base_src);
+        write(sub_path, sub_src);
+        string manifest = dir.path + "/source-symbols.manifest";
+        write(manifest, sprintf("format=1\nclass\tB\t%s\nclass\tS\t%s\n", base_path, sub_path));
+
+        # Compile base.qr first (S is deferred via manifest)
+        runOk((qcc_bin, opt, "-c", "--source-symbol-manifest=" + manifest, "--output-dir=" + qo_dir, base_path));
+        # Compile sub.qr with -L qo_dir (loads B from base.qo)
+        runOk((qcc_bin, opt, "-c", "--source-symbol-manifest=" + manifest, "-L", qo_dir,
+            "--output-dir=" + qo_dir, sub_path));
+        # Link into executable
+        string prog = dir.path + "/prog";
+        runOk((qcc_bin, opt, "-o", prog, qo_dir + "/base.qo", qo_dir + "/sub.qo"));
+        return runRaw((prog,));
+    }
+
+    private perFileDirectCallTest() {
+        string base_src = "%modern
+public class B {
+    string run() {
+        return S::priv();
+    }
+}
+";
+        string sub_src = "%modern
+public class S inherits B {
+    private:internal {
+        bool locked = True;
+    }
+    string priv() {
+        if (locked) {
+            throw \"DENIED\";
+        }
+        return \"ran\";
+    }
+}
+public int sub main() {
+    printf(\"%s\\n\", (new B()).run());
+    return 0;
+}
+";
+        foreach string opt in ("-O0", "-O3") {
+            hash<ExecModeHarness::ModeRunResult> r = buildAndRunPerFile("direct-" + opt, opt, base_src, sub_src);
+            assertNeq(0, r.rc, sprintf("%s: expected non-zero exit, got rc=0 stdout=%y stderr=%y", opt, r.stdout, r.stderr));
+            assertFalse(r.stdout.regex("ran"), sprintf("%s: S::priv() must not run on B; stdout=%y", opt, r.stdout));
+            assertTrue(r.out.regex("is not a base class of 'B'"),
+                sprintf("%s: expected 'is not a base class of B' diagnostic, got: %y", opt, r.out));
+        }
+    }
+
+    private perFileCallRefTest() {
+        string base_src = "%modern
+public class B {
+    string run() {
+        code c = \\S::priv();
+        return c();
+    }
+}
+";
+        string sub_src = "%modern
+public class S inherits B {
+    private:internal {
+        bool locked = True;
+    }
+    string priv() {
+        if (locked) {
+            throw \"DENIED\";
+        }
+        return \"ran\";
+    }
+}
+public int sub main() {
+    printf(\"%s\\n\", (new B()).run());
+    return 0;
+}
+";
+        foreach string opt in ("-O0", "-O3") {
+            hash<ExecModeHarness::ModeRunResult> r = buildAndRunPerFile("ref-" + opt, opt, base_src, sub_src);
+            assertNeq(0, r.rc, sprintf("%s: expected non-zero exit, got rc=0 stdout=%y stderr=%y", opt, r.stdout, r.stderr));
+            assertFalse(r.stdout.regex("ran"), sprintf("%s: \\S::priv() must not run on B; stdout=%y", opt, r.stdout));
+            assertTrue(r.out.regex("ILLEGAL-CALL-REFERENCE") && r.out.regex("is not a base class of 'B'"),
+                sprintf("%s: expected ILLEGAL-CALL-REFERENCE + 'is not a base class of B', got: %y", opt, r.out));
+        }
+    }
+
+    private perFileValidCallsTest() {
+        string base_src = "%modern
+public class B {
+    string baseMethod() {
+        return \"from-B\";
+    }
+    string callChildStatic() {
+        return S::subStatic();
+    }
+    string callChildStaticRef() {
+        code c = \\S::subStatic();
+        return c();
+    }
+}
+";
+        string sub_src = "%modern
+public class S inherits B {
+    static string subStatic() {
+        return \"sub-static\";
+    }
+    string baseMethod() {
+        return \"from-S\";
+    }
+    string callBase() {
+        return B::baseMethod();
+    }
+    string callBaseRef() {
+        code c = \\B::baseMethod();
+        return c();
+    }
+}
+public int sub main() {
+    B b();
+    S s();
+    printf(\"%s|%s|%s|%s\\n\", b.callChildStatic(), b.callChildStaticRef(), s.callBase(), s.callBaseRef());
+    return 0;
+}
+";
+        foreach string opt in ("-O0", "-O3") {
+            hash<ExecModeHarness::ModeRunResult> r = buildAndRunPerFile("valid-" + opt, opt, base_src, sub_src);
+            assertEq(0, r.rc, sprintf("%s: expected rc=0, got rc=%d stdout=%y stderr=%y", opt, r.rc, r.stdout, r.stderr));
+            assertEq("sub-static|sub-static|from-B|from-B\n", r.stdout, opt);
+        }
+    }
+
+    private aotPrivateInternalOwnClassTest() {
+        string src = "%modern
+class A {
+    private:internal string m() { return \"A::m\"; }
+    string pub() { return \"A::pub\"; }
+    string qual() { return A::m(); }
+    string ref() { code c = \\A::m(); return c(); }
+    string qualpub() { return A::pub(); }
+    string refpub() { code c = \\A::pub(); return c(); }
+}
+class MidI inherits private:internal A {
+    string runAll() { return sprintf(\"%s|%s|%s|%s\", qual(), ref(), qualpub(), refpub()); }
+}
+class LeafI inherits MidI {}
+LeafI l();
+printf(\"%s\\n\", l.runAll());
+";
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in ("-O0", "-O3") {
+            TmpDir dir("qore-9344-aot-pi-" + opt + "-");
+            string script = dir.path + "/pi.qr";
+            string prog = dir.path + "/pi";
+            write(script, src);
+            runOk((qcc_bin, opt, "-o", prog, script));
+            hash<ExecModeHarness::ModeRunResult> r = runRaw((prog,));
+            assertEq(0, r.rc, sprintf("%s: expected rc=0, got rc=%d stdout=%y stderr=%y", opt, r.rc, r.stdout, r.stderr));
+            assertEq("A::m|A::m|A::pub|A::pub\n", r.stdout, opt);
+        }
+    }
+}
