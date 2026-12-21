@@ -34,6 +34,7 @@
 #include "QC_LoggerAppenderQueue.h"
 #include "QC_LoggerAppenderWithLayout.h"
 #include "QC_LoggerEvent.h"
+#include "QoreLoggerLayoutPattern.h"
 
 QoreLoggerAppender::QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self) : self(self) {
     setupMethods();
@@ -418,6 +419,9 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
     event not accepted on queue, etc)
  */
  bool QoreLoggerAppender::post(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e) {
+    // this appender processes the event for itself, also when an appender's formatting logs to it: no appender's view
+    // applies to its filters and its Qore code (qore#9613); an appender with a layout sets its own in its formatting
+    QoreLoggerAppenderLocationViewHelper location_view_helper(nullptr);
     // optimistically create method argument list
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(event->objectRefSelf(), xsink);
@@ -460,7 +464,7 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
             e = *ev;
         }
         if (e) {
-            v = al->serializeImpl(xsink, event, e);
+            v = al->serializeImpl(xsink, event, e, true);
         } else {
             // if we get one non-matching event, we set al to nullptr
             QoreAutoRWWriteLocker arl(lock);
@@ -469,8 +473,31 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         }
     }
     if (!al) {
+        // the builtin serializeImpl() of LoggerAppenderWithLayout, which no Qore code overrides: it is called with no
+        // Qore code in between, so the layout's builtin formatting is the appender's own (qore#9613); al is not set
+        // for an appender whose private data is set after its constructor ran setDirect()
+        ReferenceHolder<QoreLoggerAppenderWithLayout> wl(xsink);
+        ReferenceHolder<QoreLoggerEvent> ev(xsink);
+        if (serializeImplMeth && serializeImplMeth->isBuiltin()
+                && serializeImplMeth->getClass()->isEqual(*QC_LOGGERAPPENDERWITHLAYOUT)) {
+            wl = self->tryGetReferencedPrivateData<QoreLoggerAppenderWithLayout>(CID_LOGGERAPPENDERWITHLAYOUT, xsink);
+            if (*xsink) {
+                return false;
+            }
+            if (wl && !e) {
+                ev = event->tryGetReferencedPrivateData<QoreLoggerEvent>(CID_LOGGEREVENT, xsink);
+                if (*xsink) {
+                    return false;
+                }
+                e = *ev;
+            }
+        }
         QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
-        v = qore_logger_eval_method(self, serializeImplMeth, "serializeImpl", *args, xsink);
+        if (wl && e) {
+            v = wl->serializeImpl(xsink, event, e, true);
+        } else {
+            v = qore_logger_eval_method(self, serializeImplMeth, "serializeImpl", *args, xsink);
+        }
     }
     if (*xsink || !v) {
         return false;

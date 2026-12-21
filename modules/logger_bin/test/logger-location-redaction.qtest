@@ -256,10 +256,16 @@ public class LoggerLocationRedactionTest inherits QUnit::Test {
                 hostLog(logger);
                 assertEq(("<builtin>:-1",), a.seen, label + ": the host's location is redacted");
                 checkNoHostLocation(a.seen, label);
-                # its own code's logging
+                # its own code's logging; a layout of the host reads the location in the host's code, as both that
+                # code and the appender see it (qore#9613): host code that runs for PO_NO_EXTERNAL_INFO code has the
+                # view of its own Program, which does not see the locations of that code
                 p.callFunction("own_log", logger);
-                assertEq(sprintf("%s:%d", ownFile(cfg), lineOf("@OWN-LOG", RestrictedCode)), a.seen[1],
-                    label + ": its own location");
+                if (!lcfg.layout || cfg.sm) {
+                    assertEq(sprintf("%s:%d", ownFile(cfg), lineOf("@OWN-LOG", RestrictedCode)), a.seen[1],
+                        label + ": its own location");
+                } else {
+                    assertEq("<builtin>:-1", a.seen[1], label + ": its own location, as the host's layout sees it");
+                }
             }
         }
     }

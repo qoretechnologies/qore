@@ -137,5 +137,6 @@ private *string LoggerLayoutPattern::resolveField(auto event, string key, *strin
             return QoreValue();
         }
     }
-    return llp->resolveField(const_cast<QoreObject*>(obj_event), *ev, key, option, xsink);
+    // called by Qore code (a resolveField() override): the location is given as the code that runs sees it (qore#9613)
+    return llp->resolveField(const_cast<QoreObject*>(obj_event), *ev, key, option, nullptr, xsink);
 }

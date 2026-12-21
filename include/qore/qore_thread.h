@@ -263,8 +263,33 @@ DLLEXPORT void qore_location_receiver_view_delete(QoreLocationReceiverView* view
 DLLEXPORT QoreHashNode* qore_get_location_for_receiver(const QoreHashNode* loc, const QoreCallStackFramePids& pids,
         const QoreLocationReceiverView& view, ExceptionSink* xsink);
 
+//! Returns a call-site location as both the code running on the current thread and the code whose view is \a view
+//! see it (qore#9613)
+/** For a module that runs Qore code on behalf of the code whose view is \a view (ex: a layout's format() method or
+    a message parameter's callback that an appender's formatting calls): the code that runs reads the location for
+    that code, so it gets the location only if both views see it, and the file names only if either view is
+    restricted from external information.  Neither view widens the other: code with a restricted view gets what it
+    would get from its own call stack, also while it formats for a receiver of the host, and code of the host that
+    formats for a restricted receiver gets what that receiver would get
+
+    @param loc a CallStackInfo hash from qore_get_parent_caller_location_pids()
+    @param pids the Programs that qore_get_parent_caller_location_pids() gave with \a loc
+    @param view the view of the code that the running code reads the location for
+
+    @return a new reference to \a loc if both views see the location with its directories, else a new CallStackInfo
+    hash with the location redacted to \c <builtin>:-1 (keeping the function name and call type) or with the file
+    names only; nullptr if \a loc is nullptr or an exception was raised in \a xsink
+
+    @throw ALLOCATION-ERROR memory could not be allocated
+
+    @since %Qore 3.0
+*/
+DLLEXPORT QoreHashNode* qore_get_location_for_caller_and_receiver(const QoreHashNode* loc,
+        const QoreCallStackFramePids& pids, const QoreLocationReceiverView& view, ExceptionSink* xsink);
+
 //! defined if qore_get_parent_caller_location_pids(), qore_get_location_for_caller() and the receiver views
-//! (qore_location_receiver_view_capture(), qore_get_location_for_receiver()) are available (qore#9255)
+//! (qore_location_receiver_view_capture(), qore_get_location_for_receiver(),
+//! qore_get_location_for_caller_and_receiver()) are available (qore#9255, qore#9613)
 #define _QORE_HAS_CALLER_LOCATION_VIEWS 1
 
 //! Gets the ID of the Program of the entry of the current thread's call stack at the given offset, if any

@@ -125,7 +125,7 @@ QoreObject* QoreLoggerAppenderWithLayout::getLayout() {
 }
 
 QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, const QoreObject* event,
-        QoreLoggerEvent* e) {
+        QoreLoggerEvent* e, bool builtin) {
     ReferenceHolder<QoreObject> layout(xsink);
     // the private data of a pattern layout, read with the layout: setLayout() can change both meanwhile
     ReferenceHolder<QoreLoggerLayoutPattern> lp(xsink);
@@ -143,11 +143,14 @@ QoreValue QoreLoggerAppenderWithLayout::serializeImpl(ExceptionSink* xsink, cons
     }
     // the layout formats the event for the appender: an appender of the host keeps its fields whatever code logs
     // through it, and an appender whose layout code restricted from external information set gets none of them
-    // (qore#7586); the location of the event is given as the code that set the layout sees it, not as the code that
-    // logs sees it (qore#9255)
+    // (qore#7586); the location of the event is given to the builtin formatting as the code that set the layout sees
+    // it, not as the code that logs sees it (qore#9255), and to Qore code that runs in the formatting (a layout's
+    // format(), a message parameter) only as both that code and the code that set the layout see it (qore#9613)
     QoreLoggerAppenderFormatHelper appender_format_helper(host_info, view.get());
     if (lp) {
-        return lp->format(xsink, event, event, e);
+        // the view is captured with the layout (setLayout() sets both or neither)
+        assert(view);
+        return lp->format(xsink, event, event, e, builtin ? view.get() : nullptr);
     }
     ReferenceHolder<QoreListNode> args(new QoreListNode(autoTypeInfo), xsink);
     args->push(event->objectRefSelf(), xsink);

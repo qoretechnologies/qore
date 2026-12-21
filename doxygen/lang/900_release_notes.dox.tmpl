@@ -4686,6 +4686,11 @@
       characters have NUL bytes (ex: \c "UTF-16LE") only up to its first NUL byte
       (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
 
+    - security fix: restricted code that runs while an appender's layout formats a logging event (a layout's
+      \c format(), a \c LoggerEventParameter) gets the event's location only as both it and the code that set the
+      layout see it, so the formatting of an appender of the host no longer gives it the host's locations
+      (<a href="https://github.com/qoretechnologies/qore/issues/9613">issue 9613</a>)
+
     - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
       @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
       other bytes (such as EBCDIC) was not parsed, and connection errors gave its password as the host name; it is now

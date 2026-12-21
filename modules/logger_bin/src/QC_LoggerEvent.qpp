@@ -133,7 +133,14 @@ string LoggerEvent::getFullQualifiedClassname() {
 }
 
 //! Returns the location information for this logging event
-/**
+/** A location that the logger took from the call stack is given as the calling code would get it from its own call
+    stack: code with a restricted view of the process (sandboxed, tenant or
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code) gets the location of code that it does not see
+    redacted to \c <builtin>:-1.  Code that runs while an appender's layout formats the event (a layout's
+    \c format() method, a \c LoggerEventParameter in the message) gets the location only as both it and the code
+    that set the appender's layout see it.
+
+    @return the location information for this logging event, if any
 */
 *hash<CallStackInfo> LoggerEvent::getLocationInfo() {
     return event->getLocationInfo(xsink);

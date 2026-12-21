@@ -69,7 +69,13 @@ public:
 
     DLLLOCAL QoreObject* getLayout();
 
-    DLLLOCAL QoreValue serializeImpl(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e);
+    //! Formats the event with the layout
+    /** @param builtin true if no Qore code is between the appender's processing of the event and this call
+        (QoreLoggerAppender::post()): a layout pattern's location fields are then given as the code that set the layout
+        sees them (qore#9255); false if Qore code calls it (the serializeImpl() method), which gets them as it sees
+        them (qore#9613)
+    */
+    DLLLOCAL QoreValue serializeImpl(ExceptionSink* xsink, const QoreObject* event, QoreLoggerEvent* e, bool builtin);
 
 protected:
     //! The layout object; referenced by the layout internal member, or here after the object is destroyed; changed
