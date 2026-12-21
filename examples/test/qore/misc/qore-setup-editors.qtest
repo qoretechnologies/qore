@@ -33,6 +33,7 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         addTestCase("missing directory overrides", \testMissingDirOverrides());
         addTestCase("vim, kate, and zed install and idempotency", \testNonCompiledEditors());
         addTestCase("kate preserves populated katerc and settings.json", \testKatePreservesExistingConfig());
+        addTestCase("Sublime README file associations", \testSublimeReadme());
         addTestCase("tree-sitter query, permissions, and editor config files", \testEditorArtifacts());
         set_return_value(main());
     }
@@ -249,6 +250,31 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         assertEq(("/custom/bin/qls",), new_lsp.servers.qore.command);
         assertEq(500, new_lsp.servers.qore.initializationOptions.maxFiles);
         assertEq("^Qore$", new_lsp.servers.qore.highlightingModeRegex);
+    }
+
+    testSublimeReadme() {
+        TmpDir tmp("qore-setup-editors-sublime-");
+        mkdir(tmp.path + "/syntaxes");
+        File grammar();
+        grammar.open2(tmp.path + "/syntaxes/qore.tmLanguage.json", O_CREAT | O_WRONLY);
+        grammar.write(make_json({"name": "Qore", "scopeName": "source.qore"}));
+        grammar.close();
+
+        # Run the documented command against a fresh Packages directory.
+        string readme = ReadOnlyFile::readTextFile(editors_dir + "/sublime/README.md");
+        string example = readme.split("```bash\n")[1].split("\n```")[0];
+        string user_dir = tmp.path + "/Sublime Text/Packages/User";
+        string dest = "\"/path/to/Packages/User/Qore\"";
+        assertTrue(example.find(dest) >= 0);
+        string cmd = "cd " + QoreSetupEditorsTest::shellQuote(tmp.path) + " && "
+            + replace(example, dest, QoreSetupEditorsTest::shellQuote(user_dir + "/Qore"));
+        int rc;
+        string output = backquote(cmd, \rc);
+        assertEq(0, rc, output);
+        assertTrue(is_file(user_dir + "/Qore/qore.tmLanguage"));
+        string settings = user_dir + "/qore.sublime-settings";
+        assertTrue(is_file(settings), "Sublime reads syntax settings at the package root");
+        assertTrue(inlist("qr", parse_json(ReadOnlyFile::readTextFile(settings)).extensions));
     }
 
     testEditorArtifacts() {
