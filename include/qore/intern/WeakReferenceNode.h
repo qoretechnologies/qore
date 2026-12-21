@@ -118,13 +118,6 @@ protected:
     }
 };
 
-//! returns true if the value is a weak reference to an object that has been destroyed
-/** The AST interpreter evaluates such a reference as no value (WeakReferenceNode::evalImpl())
-*/
-DLLLOCAL inline bool qore_weak_reference_target_destroyed(const QoreValue& v) {
-    return v.getType() == NT_WEAKREF && !v.get<const WeakReferenceNode>()->get()->isValid();
-}
-
 //! returns true if the value is a weak reference to an object
 /** Inline tag and node type tests, without QoreValue::getType(), for the paths that test every value they read
     (qore#6594)
@@ -135,6 +128,29 @@ DLLLOCAL inline bool qore_value_is_object_weak_reference(const QoreValue& v) {
     }
     const AbstractQoreNode* n = v.getPtr();
     return n && n->getType() == NT_WEAKREF;
+}
+
+//! Returns the value of a member that a read of the member by its name in a method gives, referenced for the caller
+/** A weak reference to an object reads as its object, also when the object has been destroyed, as a read of the
+    member through \c self. does: \c exists gives @ref True for it and a method call on it raises
+    \c OBJECT-ALREADY-DELETED (qore#9601); the evaluation of the weak reference (WeakReferenceNode::evalImpl()) gives
+    no value for a destroyed object.  Any other value that needs an evaluation is evaluated (a reference, issue 3523,
+    or a weak reference to a hash or a list, which reads as its container, or as an empty one once it was freed).
+
+    @param val the value of the member, referenced; it is released or taken over here
+    @param xsink for exceptions raised by the evaluation
+*/
+DLLLOCAL inline QoreValue qore_read_member_value(ValueHolder& val, ExceptionSink* xsink) {
+    // an ordinary value is read with no further test; a weak reference needs evaluation
+    if (!val->needsEval()) [[likely]] {
+        return val.release();
+    }
+    if (qore_value_is_object_weak_reference(*val)) {
+        QoreObject* obj = val->get<WeakReferenceNode>()->get();
+        obj->ref();
+        return obj;
+    }
+    return val->eval(xsink);
 }
 
 #endif

@@ -25,6 +25,10 @@ class SmBase {
         transient *hash<auto> tr_h = {"k": "transient"};
         *hash<auto> unset_h;
         int counter = 0;
+        # an object destroyed while these members hold it, and a freed hash (qore#9601)
+        *object dead_o;
+        *object weak_o;
+        *hash<auto> weak_h;
     }
 
     private:internal {
@@ -45,6 +49,26 @@ class SmBase {
     *hash<auto> exactPublic() {
         *hash<auto> h = pub_h;
         return h;
+    }
+
+    # makes the members of exactDestroyed() hold a destroyed object and a freed hash; its own stores are coerced
+    prepareDestroyed() {
+        Mutex m();
+        dead_o = m;
+        weak_o := m;
+        hash<auto> fh = {"k": "freed"};
+        weak_h := fh;
+        delete m;
+    }
+
+    # stores of the identical type of a destroyed object and of a freed hash that members hold: no value, as in the
+    # AST interpreter (qore#9601)
+    string exactDestroyed() {
+        prepareDestroyed();
+        *object o = dead_o;
+        *object w = weak_o;
+        *hash<auto> h = weak_h;
+        return sprintf("%y %y %y", exists o, exists w, h);
     }
 
     string exactObject() {
@@ -225,6 +249,7 @@ SmBase b();
 show("exact hash", b.exactHash());
 show("exact public", b.exactPublic());
 show("exact object", b.exactObject());
+show("exact destroyed", b.exactDestroyed());
 show("exact internal", b.exactInternal());
 show("exact hashdecl", b.exactHashDecl());
 show("exact transient", b.exactTransient());

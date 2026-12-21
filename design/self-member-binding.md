@@ -221,8 +221,23 @@ an assignment leaves such a value unchanged with (`qore_ir_store_type_is_exact()
 of a hashdecl type and of a complex hash or list type, without a type parameter and not a soft list. A class type is
 not one, as its assignment checks the access of the object's class from the class context. The lowering gives the
 value `QoreIRValueFacts::exact_lvalue_type`, which only the store reads; a plain store (not weak, opaque or the variable
-of a foreach loop) then takes the no-coerce assignment, as a store of a fresh container of the local's exact type does.
+of a foreach loop) then calls `qore_rt_exact_member_store_value()` (`_aot`) in place of `qore_rt_coerce_value()` and
+takes the no-coerce assignment, as a store of a coerced value does. The helper returns NOTHING, an object that exists
+and a hash or list that can be changed as they are; any other value is one that a member can hold although its
+assignment would not leave it unchanged, an object destroyed while the member holds it (a weak reference to it, or a
+strong one after a delete) or a freed hash or list that a weak reference designated, and it is coerced with
+`qore_rt_coerce_value()`, which stores it as no value, as the interpreters do (qore#9601).
 `QORE_DISABLE_IR_EXACT_SELF_MEMBER_STORE=1` disables it. Tests: `examples/test/ir/SelfMemberSiteCache.qtest`.
+
+AOT code calls a getter that cannot be overridden (of a final class, a final method or a `private:internal` method)
+and that returns a member that its return type needs no conversion for with no call of the getter: it loads the member
+(`emitAOTObjectGetter()`, `emitAOTSelfGetter()`; the same for the methods that assign or compound-assign a member and
+return it, `qore_rt_object_member_set_get_aot()` and `qore_rt_object_member_compound_get_aot()`).  Such a member can
+also hold a destroyed object or a freed hash or list, which the getter's return statement converts: the helpers give
+the loaded value to `qore_rt_getter_return_value()`, which converts such a value with the getter's return type (an
+or-nothing type gives no value, a type that requires one raises `RUNTIME-TYPE-ERROR`) and returns any other value as
+it is, as it does for a getter of type `auto` (qore#9601).  Tests: the `getter-summary-*` checks of
+`examples/test/qore/vars/weak-object-reads/`, also run as qcc executables and as a compiled module.
 
 ### Reads made only for a comparison, and repeated reads (#8233)
 

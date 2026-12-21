@@ -9933,13 +9933,15 @@ QoreIRToLLVM::ExitCleanupGating QoreIRToLLVM::gateExitCleanupCalls(llvm::Functio
 //! Returns true if \a name is a runtime helper that writes a cleanup slot that it is given only while it runs, and
 //! keeps no address of it (removeEmptySlotReleases())
 /** qore_rt_take_store_value(), qore_rt_own_store_value() and qore_rt_add_assign_release_operand() clear the slots that
-    they are given; qore_rt_coerce_value_aot() and its variants put the converted value in theirs; the calls that take
+    they are given; qore_rt_coerce_value_aot() and its variants and qore_rt_exact_member_store_value_aot() put the
+    converted value in theirs; the calls that take
     their arguments over (*_consume_args) clear the slots of the array that they are given (IRDirectParams lives as
     long as the call)
 */
 static bool qore_ir_slot_helper_writes_only_while_running(llvm::StringRef name) {
     return name == "qore_rt_take_store_value" || name == "qore_rt_own_store_value"
         || name == "qore_rt_add_assign_release_operand" || name.starts_with("qore_rt_coerce_value_aot")
+        || name == "qore_rt_exact_member_store_value_aot"
         || (name.starts_with("qore_rt_") && name.ends_with("_consume_args"));
 }
 
@@ -15938,8 +15940,10 @@ llvm::Value* QoreIRToLLVM::emitAOTSelfGetter(const BatchCalleeInfo& info,
             variant, rejects_nothing, current_ir_func);
 
     // a native getter's member must have a value, as must the member of a getter whose return type requires one:
-    // no value raises the error of the getter's return statement, as with the AST interpreter
-    llvm::Value* getter_type_path = return_kind != BatchCalleeReturnKind::Boxed || rejects_nothing
+    // no value raises the error of the getter's return statement, as with the AST interpreter; the return type also
+    // converts a destroyed object or a freed container that the member holds (qore#9601)
+    bool typed_return = QoreTypeInfo::hasType(return_type);
+    llvm::Value* getter_type_path = return_kind != BatchCalleeReturnKind::Boxed || typed_return
         ? getTypePathArg(return_type)
         : nullptr;
     if (return_kind == BatchCalleeReturnKind::NativeInt) {
@@ -15971,7 +15975,33 @@ llvm::Value* QoreIRToLLVM::emitAOTSelfGetter(const BatchCalleeInfo& info,
         return builder->CreateCall(helper, {aot_ctx_arg, member_name, getter_type_path, xsink_arg});
     }
     // the return type accepts no value
-    return emitLoadSelfMember(member_name, false, module);
+    if (!typed_return) {
+        // a getter with no return type returns the member's value as it is
+        return emitLoadSelfMember(member_name, false, module);
+    }
+    // a destroyed object or a freed container is converted as the getter's return statement converts it (qore#9601)
+    if (QORE_ENV_IS_SET("QORE_DISABLE_IR_SELF_MEMBER_SITE_CACHE")) {
+        llvm::Value* value = emitLoadSelfMember(member_name, false, module);
+        auto helper = module.getOrInsertFunction("qore_rt_getter_return_value_aot",
+            llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, i64_type, ptr_type}, false));
+        return builder->CreateCall(helper, {aot_ctx_arg, getter_type_path, value, xsink_arg});
+    }
+    // the load with the cache of the site, as emitLoadSelfMember() emits it, and the conversion in one call
+    auto helper = module.getOrInsertFunction("qore_rt_load_self_getter_cached_aot",
+        llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type, ptr_type, ptr_type}, false));
+    return builder->CreateCall(helper,
+        {aot_ctx_arg, member_name, createSelfMemberSiteCache(module), getter_type_path, xsink_arg});
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::createSelfMemberSiteCache(llvm::Module& module) {
+    // the cache of the site, in the writable data of the module: a zero-initialized QoreSelfMemberSiteCache
+    // (qore#7856); the same in JIT and AOT code, so the AOT context has no slot for it
+    llvm::ArrayType* cache_type = llvm::ArrayType::get(i64_type, QORE_SELF_MEMBER_SITE_CACHE_WORDS);
+    auto* cache = new llvm::GlobalVariable(module, cache_type, false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantAggregateZero::get(cache_type), "self_member_site_cache");
+    cache->setAlignment(llvm::Align(alignof(QoreSelfMemberSiteCache)));
+    return cache;
 }
 
 llvm::Value* QoreIRToLLVM::emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module) {
@@ -15981,12 +16011,7 @@ llvm::Value* QoreIRToLLVM::emitLoadSelfMember(llvm::Value* member_name, bool for
             llvm::FunctionType::get(i64_type, {ptr_type, ptr_type}, false));
         return builder->CreateCall(helper, {member_name, xsink_arg});
     }
-    // the cache of the site, in the writable data of the module: a zero-initialized QoreSelfMemberSiteCache
-    // (qore#7856); the same in JIT and AOT code, so the AOT context has no slot for it
-    llvm::ArrayType* cache_type = llvm::ArrayType::get(i64_type, QORE_SELF_MEMBER_SITE_CACHE_WORDS);
-    auto* cache = new llvm::GlobalVariable(module, cache_type, false, llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantAggregateZero::get(cache_type), "self_member_site_cache");
-    cache->setAlignment(llvm::Align(alignof(QoreSelfMemberSiteCache)));
+    llvm::Value* cache = createSelfMemberSiteCache(module);
     auto helper = module.getOrInsertFunction(for_call
             ? "qore_rt_load_self_member_for_call_cached" : "qore_rt_load_self_member_cached",
         llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
@@ -16010,7 +16035,7 @@ llvm::Value* QoreIRToLLVM::emitAOTObjectGetter(const BatchCalleeInfo& info,
     llvm::Value* slot_value = llvm::ConstantInt::get(i32_type, slot);
     // the getter's return type, which no value is given to as the getter's return statement gives it; the call
     // target's variant can be unknown at run time
-    llvm::Value* return_type_path = getAOTGetterReturnTypePathArg(variant, rejects_nothing);
+    llvm::Value* return_type_path = getAOTGetterReturnTypePathArg(variant);
 
     if (return_kind == BatchCalleeReturnKind::NativeInt) {
         auto helper = module.getOrInsertFunction(
@@ -16050,9 +16075,8 @@ llvm::Value* QoreIRToLLVM::emitAOTObjectGetter(const BatchCalleeInfo& info,
 }
 
 // documented in QoreIRToLLVM.h
-llvm::Value* QoreIRToLLVM::getAOTGetterReturnTypePathArg(const AbstractQoreFunctionVariant* variant,
-        bool rejects_nothing) {
-    if (!rejects_nothing || !variant) {
+llvm::Value* QoreIRToLLVM::getAOTGetterReturnTypePathArg(const AbstractQoreFunctionVariant* variant) {
+    if (!variant || !QoreTypeInfo::hasType(variant->getReturnTypeInfo())) {
         return llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_type));
     }
     return getTypePathArg(variant->getReturnTypeInfo());
@@ -16083,7 +16107,7 @@ llvm::Value* QoreIRToLLVM::emitAOTObjectSetGet(
     llvm::Value* value_param = llvm::ConstantInt::get(
         i32_type, info.object_set_get_param);
     // the method's return type, as for a getter (see emitAOTObjectGetter())
-    llvm::Value* return_type_path = getAOTGetterReturnTypePathArg(variant, rejects_nothing);
+    llvm::Value* return_type_path = getAOTGetterReturnTypePathArg(variant);
 
     if (return_kind == BatchCalleeReturnKind::NativeInt) {
         auto helper = module.getOrInsertFunction(
@@ -30053,8 +30077,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 exact_fresh_container_values.count(
                     inst->operands[0].id);
             // the value of a member of self of the identical declared type, which the local's type leaves unchanged
-            // (QoreIRValueFacts::exact_lvalue_type, qore#7856): a plain store, which neither converts the value nor
-            // makes a weak or opaque reference, and not the store of the variable of a foreach loop
+            // (QoreIRValueFacts::exact_lvalue_type, qore#7856) unless the member holds a destroyed object or a freed
+            // container, which qore_rt_exact_member_store_value() coerces (qore#9601): a plain store, which neither
+            // converts the value nor makes a weak or opaque reference, and not the store of the variable of a foreach
+            // loop
             bool exact_lvalue_value = false;
             if (linst->local && local_ti && linst->mode == AssignmentMode::Normal && !linst->foreach_assignment
                     && current_ir_func) {
@@ -30138,9 +30164,11 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (element_store) {
                 needs_type_strip = false;
             }
+            // the store of a member of self of the identical exact type calls qore_rt_exact_member_store_value(),
+            // which coerces only a destroyed object or a freed container that the member holds (qore#9601)
             bool needs_value_coerce = element_coerce
                 || (!element_store && !mode_store_through_runtime
-                    && (is_complex_typed || needs_scalar_coerce || needs_plain_any));
+                    && (is_complex_typed || needs_scalar_coerce || needs_plain_any || exact_lvalue_value));
             // the store of a push to a list<int> local on the runtime stack: the coercion keeps a list of the
             // local's type as it is, and the assignment does nothing when the variable holds the list already, which
             // the push changed in place (qore_rt_coerce_int_list_value(), qore_rt_assign_int_list_local())
@@ -30249,6 +30277,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     } else {
                         auto coerce_fn = module.getOrInsertFunction(int_list_push_store
                                 ? std::string("qore_rt_coerce_int_list_value_aot")
+                                : exact_lvalue_value ? std::string("qore_rt_exact_member_store_value_aot")
                                 : qore_coerce_helper_name("qore_rt_coerce_value_aot", linst->foreach_assignment,
                                     linst->mode),
                                 llvm::FunctionType::get(i64_type,
@@ -30270,6 +30299,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     } else {
                         auto coerce_fn = module.getOrInsertFunction(int_list_push_store
                                 ? std::string("qore_rt_coerce_int_list_value")
+                                : exact_lvalue_value ? std::string("qore_rt_exact_member_store_value")
                                 : qore_coerce_helper_name("qore_rt_coerce_value", linst->foreach_assignment,
                                     linst->mode),
                                 llvm::FunctionType::get(i64_type, {ptr_type, i64_type, ptr_type, ptr_type}, false));
@@ -39091,7 +39121,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             false));
                     // the method's return type, as for a getter (see emitAOTObjectGetter())
                     llvm::Value* return_type_path = getAOTGetterReturnTypePathArg(
-                        aot_object_compound_get_variant, aot_object_compound_get_rejects_nothing);
+                        aot_object_compound_get_variant);
                     // the frame of the call that the compound assignment of the callee's body takes the place of
                     AotInlineCallFrame frame = emitPushAotInlineCallFrame(slot, *aot_object_compound_get, inst,
                         module, llvm_func);
@@ -40005,7 +40035,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                             false));
                     // the method's return type, as for a getter (see emitAOTObjectGetter())
                     llvm::Value* return_type_path = getAOTGetterReturnTypePathArg(
-                        aot_object_compound_get_variant, aot_object_compound_get_rejects_nothing);
+                        aot_object_compound_get_variant);
                     // the frame of the call that the compound assignment of the callee's body takes the place of
                     AotInlineCallFrame frame = emitPushAotInlineCallFrame(slot, *aot_object_compound_get, inst,
                         module, llvm_func);
