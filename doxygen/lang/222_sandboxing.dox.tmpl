@@ -2826,8 +2826,13 @@ authenticate();
       An object closes or deletes an object that it was given only if the code that gave it may: a stream that a
       borrower opens with a lent client leaves the client open, and a \c ServerSentEventClientDataProvider deletes a
       lent client only if the borrower may delete it (a code-safety sandbox may, an isolating sandbox may not).  An
-      explicit \c close() keeps its caller check.  These objects cannot be copied, and only the object that took a
-      closure uses it: the destructor of a copy, which also runs for a copy that failed, closes nothing
+      explicit \c close() keeps its caller check.  Only the object that took a closure uses it: the destructor of a
+      copy, which also runs for a copy that failed, closes nothing; the same holds for \c ServerSentEventClient,
+      \c HttpClientResponseStream and \c ServerSentEventClientWaitForMessageDataProvider, whose destructors also act
+      on state that a copy shares.  Code that a sandbox restricts cannot copy these objects, and neither can the host
+      copy one that such code created (\c COPY-ERROR, see
+      @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as a copy shares the state of the
+      original; other code copies them
 
     @anchor sandbox_host_wide_objects
     An object that can make changes that reach the whole host (a @ref Qore::Logger::Logger "Logger" or a

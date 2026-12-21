@@ -46,14 +46,42 @@ public class ServerSentEventClientWaitForMessageDataProvider inherits AbstractDa
         ServerSentEventClientDataProviderBase base;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created (qore#9608)
+        /** The destructor deregisters the object from \c base only for this object: a copy has the members of the
+            original, also this one, but another identity, whichever class's \c copy() method fails, so the destructor
+            of a copy, also of one that failed, never deregisters the original
+        */
+        *string holder_id;
+    }
+
     #! Creates the object
     constructor(ServerSentEventClientDataProviderBase base) {
+        holder_id = get_object_unique_hash(self);
         base.register(self);
         self.base = base;
     }
 
-    #! Deletes the object
+    #! Code that a sandbox restricts cannot copy a data provider of this class
+    /** A copy shares the registration of the original with its client's data provider and could outlive the original;
+        code that a sandbox does not restrict copies a data provider of this class as before.  The destructor of a
+        copy, which also runs for a copy that failed, does nothing (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+    }
+
+    #! Deletes the object; the destructor of a copy does nothing (qore#9608)
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (base) {
             base.deregister();
         }

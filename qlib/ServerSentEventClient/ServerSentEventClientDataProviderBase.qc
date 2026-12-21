@@ -331,14 +331,19 @@ public class ServerSentEventClientDataProviderBase inherits DataProvider::Abstra
         return client.createAsyncClient();
     }
 
-    #! Data providers of this class cannot be copied
-    /** A copy would share the original's client; the destructor of a copy, which also runs for a copy that failed,
-        does not delete it (qoretechnologies/qore#9608)
+    #! Code that a sandbox restricts cannot copy a data provider of this class
+    /** A copy shares the original's client and could outlive the original; code that a sandbox does not restrict
+        copies a data provider as before.  The destructor of a copy, which also runs for a copy that failed, does not
+        delete the client (qoretechnologies/qore#9608)
 
-        @throw COPY-ERROR data providers of this class cannot be copied
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
     */
-    private:internal copy() {
-        throw "COPY-ERROR", sprintf("%s objects cannot be copied", self.className());
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
     }
 
     #! Destroys the object; the client is deleted with it if it is the object's own (see the constructors)

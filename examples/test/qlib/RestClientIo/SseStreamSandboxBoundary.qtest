@@ -28,6 +28,9 @@
 # - the host releases a stream or a client that sandboxed code created, and the connection manager of its client is
 #   closed; a stream never closes a client that the code that opened it was lent, and a borrower cannot take the
 #   closure that closes a lent client
+# - the destructor of a stream calls close(), also the close() of a subclass, whoever's code releases the stream, and
+#   the client of the stream is closed also if the close() of a subclass does not call the close() of the class, also
+#   if it marks the stream closed
 
 #! answers every request with one event
 class EventHandler inherits AbstractHttpRequestHandler {
@@ -37,6 +40,30 @@ class EventHandler inherits AbstractHttpRequestHandler {
             "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
             "body": "data: one\n\n",
         };
+    }
+}
+
+#! a stream of the host's whose close() records its calls, and then calls the close() of the class ("base"), does
+#! nothing more ("none"), or only marks the stream closed ("flag")
+class HostRecordingStream inherits RestClientIo::RestClientSyncSseStream {
+    private {
+        Queue calls;
+        string mode;
+    }
+
+    constructor(RestClient::RestClient sync_rest, RestClientIo::RestClientIo rest, Queue calls, string mode)
+            : RestClientIo::RestClientSyncSseStream(sync_rest, rest, "GET", "/events") {
+        self.calls = calls;
+        self.mode = mode;
+    }
+
+    close() {
+        calls.push("close");
+        if (mode == "base") {
+            RestClientIo::RestClientSyncSseStream::close();
+        } else if (mode == "flag") {
+            closed = True;
+        }
     }
 }
 
@@ -71,6 +98,38 @@ string sub openLent(object c, string kind) {
 # opens the stream of a lent synchronous AI client and returns it unread, to the host
 object sub openLentStream(object c) {
     return c.openMessagesStream({'model': 'm'});
+}
+
+# a stream whose close() records its calls in a queue of the host's, and then calls the close() of the class ('base')
+# or does nothing more ('none'); a class of sandboxed code cannot use the private members of the class, such as
+# 'closed'
+
+class RecordingStream inherits RestClientIo::RestClientSyncSseStream {
+    private {
+        Queue calls;
+        string mode;
+    }
+
+    constructor(RestClient::RestClient sync_rest, RestClientIo::RestClientIo rest, Queue calls, string mode)
+            : RestClientIo::RestClientSyncSseStream(sync_rest, rest, 'GET', '/events') {
+        self.calls = calls;
+        self.mode = mode;
+    }
+
+    close() {
+        calls.push('close');
+        if (mode == 'base') {
+            RestClientIo::RestClientSyncSseStream::close();
+        }
+    }
+}
+
+# opens a recording stream on clients of its own and returns it with its client and the client's connection manager
+hash<auto> sub openRecording(string url, Queue calls, string mode) {
+    RestClient::RestClient sync_rest({'url': url}, True);
+    RestClientIo::RestClientIo rest({'url': url});
+    RecordingStream s(sync_rest, rest, calls, mode);
+    return {'stream': s, 'client': rest, 'mgr': rest.getConnectionManager()};
 }
 
 # opens a stream on clients of its own and returns it with the connection manager of its client
@@ -129,6 +188,16 @@ object sub ownClient(string url, bool sync, bool masked) {
     return rv;
 }
 
+# closes a lent stream; returns 'closed' or the error
+string sub closeLent(object s) {
+    try {
+        s.close();
+        return 'closed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # takes the closure that closes a lent client
 nothing sub takeCloser(object lent) {
     lent.getCloser();
@@ -175,6 +244,8 @@ public class SseStreamSandboxBoundaryTest inherits QUnit::Test {
         addTestCase("a borrower cannot take the closure that closes a lent client", \closerTest());
         addTestCase("the host releases a persistent session that sandboxed code opened", \releaseSessionTest());
         addTestCase("a borrower releases a client that a lent connection created", \lentConnectionClientTest());
+        addTestCase("the destructor of a stream calls the close() of a subclass", \subclassCloseTest());
+        addTestCase("the host releases a stream whose borrower tried to close it", \borrowerCloseTest());
         set_return_value(main());
     }
 
@@ -304,6 +375,64 @@ public class SseStreamSandboxBoundaryTest inherits QUnit::Test {
             # the lent client is open
             assertEq("one", b.value.callFunction("openLent", lent, "anthropic"), b.key + ": the lent client works");
         }
+    }
+
+    borrowerCloseTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            # a stream of the host's, on clients of the host's, lent to the borrower, which closes it
+            RestClient::RestClient sync_rest({"url": url}, True);
+            RestClientIo::RestClientIo rest({"url": url});
+            HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+            RestClientIo::RestClientSyncSseStream s(sync_rest, rest, "GET", "/events");
+            string err = b.value.callFunction("closeLent", s);
+            # the borrower may not close the host's client, or closes it with the closure of the stream's opener
+            assertTrue(err == "PERMISSION-DENIED" || err == "closed", b.key + ": the borrower's close() (" + err + ")");
+            # the test keeps the client: only the stream closes it
+            remove s;
+            assertTrue(isClosed(mgr), b.key + ": the host's release of the stream closes its client");
+        }
+    }
+
+    subclassCloseTest() {
+        # the borrowers' streams, released by the host, and the host's own streams; the test keeps the client of each
+        # stream, so that only the stream closes it
+        hash<string, *Program> callers = getBorrowers() + {"host": NOTHING};
+        foreach hash<auto> b in (callers.pairIterator()) {
+            # only a class of trusted code can mark the stream closed itself
+            foreach string mode in (b.value ? ("base", "none") : ("base", "none", "flag")) {
+                string label = sprintf("%s, close() mode %s", b.key, mode);
+                Queue calls();
+                hash<auto> h = b.value
+                    ? b.value.callFunction("openRecording", url, calls, mode)
+                    : openRecording(calls, mode);
+                object client = h.client;
+                HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+                assertEq("one", h.stream.readEvent().data, label + ": the host reads the stream");
+                assertFalse(isClosed(mgr), label + ": the client of the stream is open");
+                remove h;
+                assertEq(1, calls.size(), label + ": the destructor calls the close() of the subclass once");
+                assertEq("close", calls.get(0), label + ": the close() of the subclass is called");
+                assertTrue(isClosed(mgr), label + ": the client of the stream is closed when the host releases it");
+                assertTrue(exists client, label + ": the test still holds the client");
+            }
+        }
+        # an explicit close() of the subclass's that calls the close() of the class closes the stream; the destructor
+        # calls close() again, as before qore#9608, which then closes nothing
+        Queue calls();
+        hash<auto> h = openRecording(calls, "base");
+        HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+        h.stream.close();
+        assertTrue(isClosed(mgr), "an explicit close() closes the client of the stream");
+        remove h;
+        assertEq(2, calls.size(), "the destructor of a closed stream calls the close() of the subclass");
+    }
+
+    #! opens a recording stream of the host's (see RecordingStream in the borrower code)
+    private hash<auto> openRecording(Queue calls, string mode) {
+        RestClient::RestClient sync_rest({"url": url}, True);
+        RestClientIo::RestClientIo rest({"url": url});
+        HostRecordingStream s(sync_rest, rest, calls, mode);
+        return {"stream": s, "client": rest, "mgr": rest.getConnectionManager()};
     }
 
     releaseClientTest() {

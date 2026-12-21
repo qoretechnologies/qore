@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.13
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.6
+%requires(reexport) HttpClientIo >= 1.8
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.4";
+    version = "1.6";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,11 +251,7 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
-    @subsection restclientio_v1_4 Version 1.4
-    - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
-      of the read with a message that names the option and the cause but not the location, which is a path of the
-      system that runs the client; the error number of a system error is kept as the argument
-      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+    @subsection restclientio_v1_6 Version 1.6
     - code that was lent a synchronous client opens its server-sent event stream
       (@ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream", the streams of the AI clients): when the
       lent client has no URL path mask,
@@ -269,12 +265,29 @@ resp = rc.restGet("/api/data");
       the object, with a closure taken when the object was created; the host that released such an object that a
       sandbox created got \c PERMISSION-DENIED, or the manager stayed open; a stream does not close a client that the
       code that opened it was lent; added @ref RestClientIo::RestClientIo::getCloser() "getCloser()"; requires
-      HttpClientIo 1.6 (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
-    - @ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream" and
-      @ref RestClientIo::RestPersistentSession "RestPersistentSession" objects (also those of subclasses, such as the
-      streams of the AI clients) can no longer be copied (\c COPY-ERROR): a copy that code that was lent a stream or a
-      session made and released closed the client of the stream, cancelled its reader or ended the session of the
-      object's owner (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+      HttpClientIo 1.8 (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the destructor of a copy of a @ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream" or a
+      @ref RestClientIo::RestPersistentSession "RestPersistentSession" (also of a subclass, such as the streams of the
+      AI clients) does nothing: a copy that code that was lent a stream or a session made and released closed the
+      client of the stream, cancelled its reader or ended the session of the object's owner, and a copy that the host
+      made did the same to its own object; code that a sandbox restricts can no longer copy them (\c COPY-ERROR; also
+      the code of a method of an object that such code created, so that the host cannot copy such an object), and
+      other code copies them as before (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the destructor of @ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream" calls close(), so that
+      the close() of a subclass runs when the stream is released, and the client is then closed with the closure
+      taken when the stream was opened, also if the close() of a subclass does not close it; a close() that did not
+      close the client, such as one that code that was lent the stream called, no longer keeps the release of the
+      stream from closing it (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the \c mgr_owner member and \c setConnectionManagerOwner() method of
+      @ref RestClientIo::RestClientIo "RestClientIo" are no longer visible to subclasses: releasing the owner of the
+      connection manager that a client created closes the manager with the closure that the owner took
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+
+    @subsection restclientio_v1_4 Version 1.4
+    - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
+      of the read with a message that names the option and the cause but not the location, which is a path of the
+      system that runs the client; the error number of a system error is kept as the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
@@ -399,14 +412,19 @@ public namespace RestClientIo {
             }
         }
 
-        #! Owners cannot be copied
-        /** A copy would close the original's manager when it is released; the destructor of a copy, which also runs
-            for a copy that failed, does nothing (qore#9608)
+        #! Code that a sandbox restricts cannot copy an owner
+        /** Other code copies it as before: the destructor of a copy, which also runs for a copy that failed, does not
+            close the original's manager, as it is not the object that took the closure (qore#9608)
 
-            @throw COPY-ERROR owners cannot be copied
+            @throw COPY-ERROR the running code is restricted by a sandbox (see
+            @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of
+            an object that such code created, so that the host cannot copy such an object either
         */
-        private:internal copy() {
-            throw "COPY-ERROR", "RestClientIoConnectionManagerOwner objects cannot be copied";
+        copy() {
+            if (SandboxManager::isRestricted()) {
+                throw "COPY-ERROR", "a RestClientIoConnectionManagerOwner cannot be copied in code that a sandbox "
+                    "restricts";
+            }
         }
 
         #! Closes the manager without allowing cleanup errors to escape; the destructor of a copy does nothing
@@ -2590,10 +2608,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Shares the internally created manager's lifetime owner with a copied client
-        /** @param mgr_owner the originating client's shared manager lifetime owner, or
+        /** Not visible to subclasses: releasing the last reference to the owner closes the manager with the closure
+            that the owner took (qore#9608)
+
+            @param mgr_owner the originating client's shared manager lifetime owner, or
             @ref nothing when the manager was supplied explicitly by the caller
         */
-        private setConnectionManagerOwner(*RestClientIoConnectionManagerOwner mgr_owner) {
+        private:internal setConnectionManagerOwner(*RestClientIoConnectionManagerOwner mgr_owner) {
             self.mgr_owner = mgr_owner;
         }
 
@@ -6452,7 +6473,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager
             of the client
 
-            @since RestClientIo 1.4
+            @since RestClientIo 1.6
         */
         code<nothing()> getCloser() {
             if (!owns_mgr) {
@@ -10354,14 +10375,19 @@ public class RestPersistentSession {
         closer = mgr.getSessionCloser(conn);
     }
 
-    #! Sessions cannot be copied
-    /** A copy would share the original's connection; the destructor of a copy, which also runs for a copy that failed,
-        does not end the original's session, as it is not the object that took the closure (qoretechnologies/qore#9608)
+    #! Code that a sandbox restricts cannot copy a session
+    /** A copy shares the original's connection and could outlive the original; code that a sandbox does not restrict
+        copies a session as before.  The destructor of a copy, which also runs for a copy that failed, does not end the
+        original's session, as it is not the object that took the closure (qoretechnologies/qore#9608)
 
-        @throw COPY-ERROR sessions cannot be copied
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
     */
-    private:internal copy() {
-        throw "COPY-ERROR", "RestPersistentSession objects cannot be copied";
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
     }
 
     #! defensively closes the session (as an error) if it was not closed explicitly
@@ -10490,6 +10516,17 @@ public class RestClientSyncSseStream {
             destructor of a copy, also of one that failed, never closes the original's client or cancels its reader
         */
         *string holder_id;
+
+        #! True while the destructor of the object that took the closure closes the stream (qore#9608)
+        /** close(), which the destructor calls, as a subclass may override it, then closes the client with the closure
+            instead of @ref RestClientIo::close() and its caller check
+        */
+        bool releasing;
+
+        #! True once this class's close() or the destructor closed the client of the stream (qore#9608)
+        /** Not visible to subclasses, unlike \c closed: the destructor closes the client unless this class closed it
+        */
+        bool shut;
     }
 
     #! Opens the stream
@@ -10568,37 +10605,43 @@ public class RestClientSyncSseStream {
         }
     }
 
-    #! Streams cannot be copied
-    /** A copy would share the original's client and reader; the destructor of a copy, which also runs for a copy that
-        failed, neither closes the original's client nor cancels its reader, as it is not the object that took the
-        closure (qoretechnologies/qore#9608)
+    #! Code that a sandbox restricts cannot copy a stream
+    /** A copy shares the original's client and reader and could outlive the original; code that a sandbox does not
+        restrict copies a stream as before.  The destructor of a copy, which also runs for a copy that failed, neither
+        closes the original's client nor cancels its reader, as it is not the object that took the closure
+        (qoretechnologies/qore#9608)
 
-        @throw COPY-ERROR streams cannot be copied
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
     */
-    private:internal copy() {
-        throw "COPY-ERROR", "RestClientSyncSseStream objects cannot be copied";
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+        # a copy made while the original is released is not released with it
+        releasing = False;
     }
 
     #! Closes the stream
-    /** The client of the stream is closed with the closure taken when the stream was opened, so that the stream can be
+    /** The destructor calls close(), so that the close() of a subclass runs when the stream is released; the client
+        of the stream is then closed with the closure taken when the stream was opened, so that the stream can be
         released by the code of another %Program, such as the host that releases a stream that a sandbox opened
         (qoretechnologies/qore#9608); a client that the code that opened the stream was lent is not closed.  The
-        destructor of a copy does nothing
+        client is closed in the same way if a close() of a subclass does not call the close() of this class.  An
+        exception that a close() of a subclass raises is raised by the release of the stream, after the client is
+        closed.  The destructor of a copy does nothing
     */
     destructor() {
         if (get_object_unique_hash(self) != holder_id) {
             return;
         }
-        if (!closed) {
-            closed = True;
-            # the client is closed also if cancelling the reader raises an error
-            on_exit if (rest_closer) {
-                rest_closer();
-            }
-            if (reader) {
-                reader.cancel();
-            }
+        releasing = True;
+        # a close() of a subclass that does not call this class's close() does not leave the client open
+        on_exit if (!shut) {
+            releaseIntern();
         }
+        close();
     }
 
     #! Reads the next event
@@ -10631,14 +10674,40 @@ public class RestClientSyncSseStream {
         return closed || reader.isDone();
     }
 
+    #! Closes the stream with the closure taken when it was opened; called by the destructor only (qore#9608)
+    private:internal releaseIntern() {
+        closed = True;
+        shut = True;
+        # the client is closed also if cancelling the reader raises an error
+        on_exit if (rest_closer) {
+            rest_closer();
+        }
+        if (reader) {
+            reader.cancel();
+        }
+    }
+
     #! Closes the stream and its connection
+    /** The client of the stream is closed with the caller check of @ref RestClientIo::close(); when the destructor
+        calls this method, the client is closed with the closure taken when the stream was opened instead (see the
+        destructor)
+    */
     close() {
         if (!closed) {
             closed = True;
+            if (releasing) {
+                releaseIntern();
+                return;
+            }
+            # the client is closed also if cancelling the reader raises an error; if closing it fails, such as for code
+            # that may not close it, the destructor still closes it with the closure (qore#9608)
+            on_exit {
+                rest.close();
+                shut = True;
+            }
             if (reader) {
                 reader.cancel();
             }
-            rest.close();
         }
     }
 }

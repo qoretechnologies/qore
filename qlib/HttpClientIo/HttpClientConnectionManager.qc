@@ -1977,7 +1977,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
 
-        @since HttpClientIo 1.6
+        @since HttpClientIo 1.8
     */
     code<nothing(*bool)> getSessionCloser(HttpClientConnection conn) {
         checkPinCaller();
@@ -4192,7 +4192,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         @throw PERMISSION-DENIED the calling code is restricted by a sandbox, does not own the manager, and gives no
         proof of its owner
 
-        @since HttpClientIo 1.6
+        @since HttpClientIo 1.8
     */
     code<nothing()> getCloser(*HttpClientCreatorProof proof) {
         checkStateCaller("close the connections of", proof);
