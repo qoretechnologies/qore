@@ -1892,7 +1892,7 @@ AbstractClassMember Class::getMember(string name) [flags=RET_VALUE_ONLY] {
         const QoreExternalStaticMember* vi = c->cls->findLocalStaticMember(tname->c_str());
         if (vi) {
             return new QoreObject(QC_STATICMEMBER, c->pgm, new QoreReflectionClassMember(c->pgm, c->cls,
-                tname->c_str(), vi, true));
+                tname->c_str(), vi, true, c->receiver));
         }
     }
 
@@ -1985,7 +1985,7 @@ StaticMember Class::getStaticMember(string name) [flags=RET_VALUE_ONLY] {
     const QoreExternalStaticMember* vi = c->cls->findLocalStaticMember(tname->c_str());
     if (vi) {
         return new QoreObject(QC_STATICMEMBER, c->pgm, new QoreReflectionClassMember(c->pgm, c->cls, tname->c_str(),
-            vi, true));
+            vi, true, c->receiver));
     }
 
     xsink->raiseException("UNKNOWN-STATIC-MEMBER", "static member '%s' is not defined in class '%s'", tname->c_str(),
@@ -2024,7 +2024,7 @@ list<AbstractClassMember> Class::getMembers() [flags=RET_VALUE_ONLY] {
     QoreClassStaticMemberIterator smi(*c->cls);
     while (smi.next()) {
         l->push(new QoreObject(QC_STATICMEMBER, c->pgm, new QoreReflectionClassMember(c->pgm, c->cls, smi.getName(),
-            &smi.getMember(), false)), xsink);
+            &smi.getMember(), true, c->receiver)), xsink);
     }
 
     return l.release();

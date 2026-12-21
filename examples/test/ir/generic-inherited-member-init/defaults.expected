@@ -15,3 +15,11 @@ retained 42
 iterator list<softstring>
 bucket list<int> list<int>
 bucket list<int> list<int>
+static True int 7 list<softint> list<softint> softint 42
+lookup True int 7 list<softint> list<softint> softint 42
+value False softint 42 list<softint> list<softint> softint 42
+shared True int 7 list<softint> list<softint> softint 42
+string True int 7 list<softstring> list<softstring> softstring "42"
+inherited False softint 42 list<softint> list<softint> softint 42
+unbound T
+shared default True

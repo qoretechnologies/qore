@@ -357,6 +357,11 @@ const QoreTypeInfo* QoreExternalMemberBase::getTypeInfo() const {
     return reinterpret_cast<const QoreMemberInfoBase*>(this)->getTypeInfo();
 }
 
+const QoreTypeInfo* QoreExternalMemberBase::getTypeInfo(const QoreClass& cls, const QoreTypeInfo* receiver) const {
+    // Use only the reflected receiver, never the caller's type arguments (qore#9271).
+    return qore_substitute_type_params_if_needed(getTypeInfo(), receiver ? receiver : cls.getTypeInfo(), nullptr);
+}
+
 //! raises the exception for the default value of a member whose initialization expression needs an object (qore#8987)
 /** @param cls the class whose member list has \a mi, if known
 */
@@ -477,7 +482,7 @@ QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, const Qo
     }
     const QoreTypeInfo* target = mi->getTypeInfo();
     if (qore_type_contains_type_parameter(target)) {
-        const QoreTypeInfo* concrete = qore_substitute_type_params(target, receiver, nullptr);
+        const QoreTypeInfo* concrete = getTypeInfo(cls, receiver);
         if (!qore_type_contains_type_parameter(concrete)) {
             val.ensureReferencedValue();
             QoreTypeInfo::acceptInputMember(concrete, name ? name : "<member>", *val, xsink,
