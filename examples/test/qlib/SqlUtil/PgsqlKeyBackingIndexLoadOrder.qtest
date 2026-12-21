@@ -948,6 +948,20 @@ class PgsqlKeyBackingIndexLoadOrderTest inherits QUnit::Test {
             "uk_ki_bc": {"columns": ("b", "c")},
         };
         hash<string, hash<auto>> cases = {
+            # The template drops the constraint but keeps its name for a standalone index.
+            # The old backing index goes with the constraint, so the declared index must be created.
+            "replace constraint with index": {
+                "desc": {"columns": cols, "indexes": {"uk_ki_neg": {"columns": ("a",), "unique": True}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a)",
+                "applies": True,
+            },
+            # A same-name check is not a unique constraint. The live key still exists when the index is
+            # compared, so the template constraint must be checked before accessing its key columns.
+            "replace constraint with check and index": {
+                "desc": {"columns": cols, "check_constraints": {"uk_ki_neg": "a > 0"},
+                    "indexes": {"uk_ki_neg": {"columns": ("a",), "unique": True}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a)",
+            },
             # a declared index with another name than the key
             "another name": {
                 "desc": {"columns": cols, "unique_constraints": ucs,
@@ -999,8 +1013,8 @@ class PgsqlKeyBackingIndexLoadOrderTest inherits QUnit::Test {
                 "create": "create index uk_ki_neg on t_ki_neg (a)",
             },
         };
-        # the other cases declare an index of the name of a key that the table and the template keep, which is not
-        # the key's index: PostgreSQL cannot have both, so their SQL cannot be applied; the alignment does not take
+        # The plan-only cases have an existing key at index creation time. The declared index is not
+        # the key's index. PostgreSQL cannot have both, so only check that alignment does not take
         # the key's index for the declared one
         foreach hash<auto> c in (cases.pairIterator()) {
             PgsqlTable tpl(ds, "t_ki_neg");
