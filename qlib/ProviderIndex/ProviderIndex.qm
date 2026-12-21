@@ -38,8 +38,8 @@
 
 %requires(reexport) ProviderIndexUtil >= 1.3
 %requires Util
-%requires DataProvider >= 3.8
-%requires ConnectionProvider
+%requires DataProvider >= 3.11
+%requires ConnectionProvider >= 3.1
 %requires reflection
 
 module ProviderIndex {

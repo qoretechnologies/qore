@@ -31,7 +31,7 @@
 # enable all warnings
 
 %requires(reexport) ConnectionProvider
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) MewsRestClient
 %requires SwaggerDataProvider
 

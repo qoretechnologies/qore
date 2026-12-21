@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.12
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo

@@ -29,7 +29,7 @@
 %requires Util >= 3.1
 %requires Mime
 %requires HttpClientIo
-%requires ConnectionProvider
+%requires ConnectionProvider >= 3.2
 %requires FileLocationHandler
 
 module UrlDownloader {

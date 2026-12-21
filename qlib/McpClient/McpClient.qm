@@ -28,7 +28,7 @@
 %requires Mime
 %requires Util
 %requires Logger >= 1.3
-%requires DataProvider
+%requires DataProvider >= 3.3
 %requires HttpClientIo
 %requires HttpClientStreamingIo
 # masks the request and response data in the log

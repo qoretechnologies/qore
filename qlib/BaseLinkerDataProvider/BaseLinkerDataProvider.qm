@@ -27,7 +27,7 @@
 # assume local scope for variables, do not use "$" signs
 %modern
 
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.13
 %requires(reexport) BaseLinkerRestClient
 %requires RestClientIo
 %requires json

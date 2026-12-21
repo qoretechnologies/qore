@@ -26,7 +26,7 @@
 
 # make sure we have the required qore version
 %requires qore >= 1.0
-%requires DataProvider
+%requires DataProvider >= 3.0
 
 module FtpPollerUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
