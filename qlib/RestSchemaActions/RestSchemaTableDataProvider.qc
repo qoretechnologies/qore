@@ -487,12 +487,31 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             *hash<string, AbstractDataField> rt = checkRecordType(addExtraColumns(deriveRecordType()));
             # a provider instance can be shared between tenants: a type that a sandboxed caller derives is private to
             # that caller and is not kept in the instance for the others (qore#7104)
-            if (!DataProvider::mayRegisterShared()) {
+            if (!prepareCachedRecordType(rt)) {
                 return rt;
             }
             record_type = rt;
         }
         return record_type;
+    }
+
+    #! Freezes and, when the provider or its action set is published, publishes record fields before caching them
+    private bool prepareCachedRecordType(*hash<string, AbstractDataField> rt) {
+        if (!DataProvider::mayRegisterShared()) {
+            return False;
+        }
+        bool published = (SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self))
+            || (action_set && SandboxManager::isRegisteredObject(action_set) && SandboxManager::isSharedObject(action_set));
+        if (published && SandboxManager::isSandboxed()) {
+            return False;
+        }
+        if (rt) {
+            map $1.freeze(), rt.iterator();
+            if (published) {
+                DataProvider::freezePublishedObjects(rt);
+            }
+        }
+        return True;
     }
 
     #! Returns the record fields accepted by the create action

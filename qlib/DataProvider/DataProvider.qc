@@ -1307,7 +1307,14 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @since DataProvider 3.27
     */
     static freezePublishedObjects(auto value) {
-        DataProvider::publishObjects(value, False);
+        try {
+            SandboxManager::freezePublishedObjects(value, PublishedObjectClasses);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
+            }
+            rethrow;
+        }
     }
 
     #! Checks a publication candidate before a registry validates its destination or calls its accessors
@@ -1321,7 +1328,14 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @since DataProvider 3.27
     */
     static checkPublication(auto value) {
-        DataProvider::publishObjects(value, True);
+        try {
+            SandboxManager::checkPublication(value);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+                throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
+            }
+            rethrow;
+        }
     }
 
     #! Adds a value and the commit that stores it to the publication batch of the output-type callback that runs
@@ -1445,21 +1459,6 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
             return;
         }
         _dp_reg_owners{app}{action} = owner;
-    }
-
-    private:internal static publishObjects(auto value, bool check_only) {
-        try {
-            if (check_only) {
-                SandboxManager::checkPublication(value);
-            } else {
-                SandboxManager::freezePublishedObjects(value, PublishedObjectClasses);
-            }
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
-                throw "DATA-PROVIDER-REGISTRATION-DENIED", ex.desc;
-            }
-            rethrow;
-        }
     }
 
     #! Returns True if the calling code may register the given value in a process-wide registry or cache

@@ -449,6 +449,12 @@ module RestSchemaActions {
       @ref RestSchemaActions::RestSchemaActionSet::registerActions() "RestSchemaActionSet::registerActions()" runs in
       one, so that their registration is published with the schema's type build lock held (see
       @ref dataprovider_registration_owner; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - record types lazily cached on
+      @ref RestSchemaActions::RestSchemaTableDataProvider "RestSchemaTableDataProvider" are frozen before caching and
+      published with @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"
+      when the provider or its action set is published
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section restschemaactionsv1_0 RestSchemaActions v1.0
     - initial release

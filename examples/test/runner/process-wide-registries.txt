@@ -186,7 +186,8 @@ getter handed-out-live:f+code modules/sshutil/src/sshutil.cpp SshUtilRegistry::g
 getter handed-out-live:f+code modules/sshutil/src/sshutil.cpp SshUtilRegistry::getServerHostKeyProvider
 entry never-handed-out+code qlib/AftershipDataProvider/AftershipDataProvider.qc AftershipDataProvider::registerChild
 entry never-handed-out+code qlib/AnthropicDataProvider/AnthropicDataProvider.qc AnthropicDataProvider::registerChild
-getter handed-out-live:a qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
+getter frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::getRequestTypeImpl rest-schema-types
+entry frozen-on-publish qlib/AsyncApiDataProvider/AsyncApiOperationDataProvider.qc AsyncApiOperationDataProvider::prepareCachedType rest-schema-types
 entry frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::constructor
 gate - qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::copy
 getter frozen-on-publish+code qlib/AsyncSocketIo/AsyncSocketIoController.qc AsyncSocketIoController::getLogger
@@ -308,7 +309,6 @@ entry shared-trusted-mutable qlib/DataProvider/DataProvider.qc DataProvider::loc
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterShared
 helper - qlib/DataProvider/DataProvider.qc DataProvider::mayRegisterSharedValue
 gate - qlib/DataProvider/DataProvider.qc DataProvider::noteRegistrationOwner
-helper - qlib/DataProvider/DataProvider.qc DataProvider::publishObjects
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerFactory data-provider-factories
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactories data-provider-factories  # stores no object itself: loads the factory modules, whose registerFactory() publishes
 entry frozen-on-publish+code qlib/DataProvider/DataProvider.qc DataProvider::registerKnownFactoriesWithReport data-provider-factories  # stores no object itself: loads the factory modules, whose registerFactory() publishes
@@ -534,10 +534,10 @@ entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addField
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::addOrReplaceField data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setDefaultOtherFieldType data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
-entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setFieldList data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setFieldList data-provider-types
 entry frozen-on-publish qlib/DataProvider/HashDataType.qc HashDataType::setFields data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 entry frozen-on-publish qlib/DataProvider/ListDataType.qc ListDataType::setElementTypeIntern data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
-entry frozen-on-publish qlib/DataProvider/QoreDataField.qc QoreDataField::updateFieldType data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
+entry frozen-on-publish qlib/DataProvider/QoreDataField.qc QoreDataField::updateFieldType data-provider-types
 entry frozen-on-publish qlib/DataProvider/QoreUnionDataType.qc QoreUnionDataType::setUnionTypes data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
@@ -671,10 +671,11 @@ entry never-handed-out+code qlib/MistralDataProvider/MistralDataProvider.qc Mist
 entry never-handed-out+code qlib/OllamaDataProvider/OllamaDataProvider.qc OllamaDataProvider::registerChild
 entry never-handed-out+code qlib/OneDriveDataProvider/OneDriveDataProvider.qc OneDriveDataProvider::registerChild
 entry never-handed-out+code qlib/OpenAiDataProvider/OpenAiDataProvider.qc OpenAiDataProvider::registerChild
-entry handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::constructor rest-schema-types
-getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRecordTypeImpl rest-schema-types
-getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRequestTypeImpl rest-schema-types
-getter handed-out-live:a qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types
+entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::constructor rest-schema-types
+getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRecordTypeImpl rest-schema-types
+getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getRequestTypeImpl rest-schema-types
+getter frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::getResponseTypeImpl rest-schema-types
+entry frozen-on-publish qlib/OpenApi3DataProvider/OpenApi3RequestDataProvider.qc OpenApi3RequestDataProvider::prepareCachedType rest-schema-types
 entry never-handed-out+code qlib/PerplexityDataProvider/PerplexityDataProvider.qc PerplexityDataProvider::registerChild
 entry data-only qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::createDataProviderIndex
 gate - qlib/ProviderIndex/ProviderIndex.qc ProviderIndex::index_diagnostics
@@ -786,22 +787,24 @@ entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc Re
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodec
 getter handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::getCodecEx
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::registerCodec
-getter handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
-getter handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
-entry handed-out-live:a qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::getResponseValues rest-schema-types
+entry frozen-on-publish qlib/RestSchemaActions/RestSchemaActionOperation.qc RestSchemaActionOperation::publishResponseValues rest-schema-types
 entry data-only qlib/RestSchemaActions/RestSchemaActionSet.qc RestSchemaActionSet::setEagerResponseTypes
-getter handed-out-live:a qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::getRecordTypeImpl rest-schema-types
-getter handed-out-live:a qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getRecordTypeImpl rest-schema-types
-getter handed-out-live:a qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getRequestTypeImpl rest-schema-types
-getter handed-out-live:a qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getResponseTypeImpl rest-schema-types
-getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getCachedDataType rest-schema-types
-getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getDataType rest-schema-types
-getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getField rest-schema-types
-entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::getRecordTypeImpl rest-schema-types
+entry frozen-on-publish qlib/RestSchemaActions/RestSchemaTableDataProvider.qc RestSchemaTableDataProvider::prepareCachedRecordType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getRecordTypeImpl rest-schema-types
+getter frozen-on-publish qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getRequestTypeImpl rest-schema-types
+getter frozen-on-publish qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::getResponseTypeImpl rest-schema-types
+entry frozen-on-publish qlib/RestSchemaDataProvider/RestSchemaRequestDataProvider.qc RestSchemaRequestDataProvider::prepareCachedType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getCachedDataType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getDataType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getField rest-schema-types
+entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaObject::replaceType rest-schema-types  # stores no object: refuses published schemas (checkNotPublished()) and delegates unpublished shared schemas to runTypeBuild()
 gate - qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::buildsTenantTypes
-getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
-getter handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
-entry handed-out-live:a qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
+getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getBuiltDataType rest-schema-types
+getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
+entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
 gate - qlib/SandboxPublication.qm SandboxPublication::explainRefusal
@@ -834,9 +837,10 @@ entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_deserial
 entry never-handed-out+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_ds_serializer
 entry handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_register_table_resolver table-resolver
 entry never-handed-out qlib/SqlUtil/SqlUtil.qm sqlutil_return_datasource lent-datasources
-getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRecordTypeImpl rest-schema-types
-getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRequestTypeImpl rest-schema-types
-getter handed-out-live:a qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getResponseTypeImpl rest-schema-types
+getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRecordTypeImpl rest-schema-types
+getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getRequestTypeImpl rest-schema-types
+getter frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::getResponseTypeImpl rest-schema-types
+entry frozen-on-publish qlib/SwaggerDataProvider/SwaggerRequestDataProvider.qc SwaggerRequestDataProvider::prepareCachedType rest-schema-types
 entry never-handed-out+code qlib/TallyDataProvider/TallyDataProvider.qc TallyDataProvider::registerChild
 entry never-handed-out+code qlib/TogetherDataProvider/TogetherDataProvider.qc TogetherDataProvider::registerChild
 gate - qlib/Util.qm check_caller_domain_access  # the domain that its caller passes

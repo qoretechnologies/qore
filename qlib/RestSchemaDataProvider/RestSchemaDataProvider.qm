@@ -32,7 +32,7 @@
 # allow the use of the weak reference assignment operator: ':='
 %allow-weak-references
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) RestSchemaValidator >= 2.8
 %requires(reexport) RestClientIo >= 1.5
 %requires(reexport) Swagger
@@ -96,6 +96,11 @@ module RestSchemaDataProvider {
     @subsection restschemamdataprovider_v2_5 RestSchemaDataProvider v2.5
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider::setConsumes() "RestSchemaRequestDataProvider::setConsumes()"
       raises \c SCHEMA-PUBLISHED-ERROR for an operation of a published schema, which is immutable (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - request, response, and record types lazily cached on
+      @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider" are frozen before
+      caching and published with @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()"
+      when the provider or its schema is published (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection restschemamdataprovider_v2_4 RestSchemaDataProvider v2.4
     - initial release

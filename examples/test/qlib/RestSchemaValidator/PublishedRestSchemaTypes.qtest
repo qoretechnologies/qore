@@ -1,0 +1,631 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+%requires OpenApi3DataProvider
+%requires Swagger
+%requires SwaggerDataProvider
+%requires RestSchemaDataProvider
+%requires RestSchemaActions
+%requires AsyncApi
+%requires AsyncApiDataProvider
+%requires json
+
+%exec-class PublishedRestSchemaTypesTest
+
+class TestOpenApi3RequestDataProvider inherits OpenApi3RequestDataProvider {
+    constructor(OpenApi3Schema schema, *AbstractRestClient rest, string uri_path, OpenApi3::PathItemObject pio,
+            OpenApi3::OperationObject op) : OpenApi3RequestDataProvider(schema, rest, uri_path, pio, op) {
+    }
+
+    *hash<string, AbstractDataField> callGetRecordTypeImpl() {
+        return getRecordTypeImpl();
+    }
+}
+
+class TestRestSchemaRequestDataProvider inherits RestSchemaRequestDataProvider {
+    constructor(AbstractRestSchemaValidator schema, *AbstractRestClient rest, string uri_path,
+            OpenApi3::PathItemObject pio, OpenApi3::OperationObject op)
+            : RestSchemaRequestDataProvider(schema, rest, uri_path, pio, op) {
+    }
+
+    constructor(AbstractRestSchemaValidator schema, *AbstractRestClient rest, string uri_path,
+            Swagger::PathItemObject pio, Swagger::OperationObject op)
+            : RestSchemaRequestDataProvider(schema, rest, uri_path, pio, op) {
+    }
+
+    *hash<string, AbstractDataField> callGetRecordTypeImpl() {
+        return getRecordTypeImpl();
+    }
+}
+
+class TestSwaggerRequestDataProvider inherits SwaggerRequestDataProvider {
+    constructor(SwaggerSchema schema, *AbstractRestClient rest, string uri_path, Swagger::PathItemObject pio,
+            Swagger::OperationObject op) : SwaggerRequestDataProvider(schema, rest, uri_path, pio, op) {
+    }
+
+    *hash<string, AbstractDataField> callGetRecordTypeImpl() {
+        return getRecordTypeImpl();
+    }
+}
+
+#! Tests the #8245 rest-schema-types frozen-on-publish migration across RestSchemaValidator, OpenApi3DataProvider,
+#! RestSchemaDataProvider, SwaggerDataProvider, AsyncApiDataProvider, RestSchemaTableDataProvider, and
+#! RestSchemaActionOperation (qore#6947, qore#8245).
+public class PublishedRestSchemaTypesTest inherits QUnit::Test {
+    public {
+        const TenantHelperSource = "%modern
+%requires DataProvider
+
+hash<auto> sub run_op(code fn) {
+    try {
+        return {'ok': True, 'val': fn()};
+    } catch (hash<ExceptionInfo> ex) {
+        return {'ok': False, 'err': ex.err, 'desc': ex.desc};
+    }
+}
+
+hash<auto> sub mutate_type_add_field(AbstractDataProviderType t) {
+    return run_op(auto sub () {
+        cast<HashDataType>(t).addField(new QoreDataField('poison', 'poisoned', StringType));
+        return 'mutated';
+    });
+}
+
+hash<auto> sub mutate_type_default_other(AbstractDataProviderType t) {
+    return run_op(auto sub () {
+        cast<HashDataType>(t).setDefaultOtherFieldType(AbstractDataProviderType::get(StringType));
+        return 'mutated';
+    });
+}
+
+hash<auto> sub mutate_field_type(AbstractDataField f) {
+    return run_op(auto sub () {
+        cast<QoreDataField>(f).updateFieldType(AbstractDataProviderType::get(IntType));
+        return 'mutated';
+    });
+}
+
+hash<auto> sub delete_obj(object o) {
+    return run_op(auto sub () {
+        delete o;
+        return 'deleted';
+    });
+}
+
+hash<auto> sub copy_obj(object o) {
+    return run_op(auto sub () {
+        object c = o.copy();
+        return 'copied';
+    });
+}
+
+hash<auto> sub serialize_obj(Serializable o) {
+    return run_op(auto sub () {
+        Serializable::serialize(o);
+        return 'serialized';
+    });
+}
+
+hash<auto> sub call_fn(code fn) {
+    return run_op(fn);
+}
+";
+    }
+
+    private {
+        Program restricted_pgm;
+        Program isolated_pgm;
+        Program governed_pgm;
+    }
+
+    constructor() : Test("PublishedRestSchemaTypesTest", "1.0") {
+        restricted_pgm = makeTenantProgram(PO_NO_PROCESS_CONTROL | PO_NO_NETWORK | PO_NO_FILESYSTEM,
+            new SandboxManager());
+        SandboxManager iso_sm();
+        iso_sm.setIsolationDomain("tenant-a");
+        isolated_pgm = makeTenantProgram(PO_DEFAULT, iso_sm);
+        governed_pgm = makeTenantProgram(PO_DEFAULT, new SandboxManager());
+
+        addTestCase("published schema lazy type builds publish cached types and isolate sandboxed builds",
+            \publishedSchemaLazyTypeBuildTest());
+        addTestCase("unpublished schemas stay unpublished while cached provider types are frozen",
+            \unpublishedSchemaControlTest());
+        addTestCase("OpenApi3RequestDataProvider caches frozen and published types",
+            \openApi3RequestProviderTest());
+        addTestCase("RestSchemaRequestDataProvider caches frozen and published types (OpenAPI 3 and Swagger)",
+            \restSchemaRequestProviderTest());
+        addTestCase("SwaggerRequestDataProvider caches frozen and published types",
+            \swaggerRequestProviderTest());
+        addTestCase("AsyncApiOperationDataProvider caches frozen and published message types",
+            \asyncApiOperationProviderTest());
+        addTestCase("RestSchemaTableDataProvider and RestSchemaActionOperation publish lazy cached types",
+            \restSchemaActionsProviderTest());
+        set_return_value(main());
+    }
+
+    private Program makeTenantProgram(int po, SandboxManager sm) {
+        Program p(po);
+        p.setSandboxManager(sm);
+        p.parse(TenantHelperSource, "tenant-helper");
+        return p;
+    }
+
+    private static string openApi3Source() {
+        return make_json({
+            "openapi": "3.0.3",
+            "info": {"title": "test", "version": "1"},
+            "servers": ({"url": "http://localhost/api"},),
+            "paths": {
+                "/things": {
+                    "post": {
+                        "operationId": "createThing",
+                        "parameters": (
+                            {"name": "q", "in": "query", "schema": {"type": "string"}},
+                        ),
+                        "requestBody": {
+                            "required": True,
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/Thing"},
+                                },
+                            },
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"$ref": "#/components/schemas/Thing"},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                    "get": {
+                        "operationId": "listThings",
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {
+                                            "type": "object",
+                                            "properties": {
+                                                "items": {
+                                                    "type": "array",
+                                                    "items": {"$ref": "#/components/schemas/Thing"},
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            "components": {
+                "schemas": {
+                    "Thing": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "name": {"type": "string"},
+                        },
+                        "required": ("id",),
+                    },
+                },
+            },
+        });
+    }
+
+    private static string swaggerSource() {
+        return make_json({
+            "swagger": "2.0",
+            "info": {"title": "test", "version": "1"},
+            "host": "localhost",
+            "basePath": "/api",
+            "paths": {
+                "/things": {
+                    "post": {
+                        "operationId": "createThing",
+                        "parameters": (
+                            {"name": "q", "in": "query", "type": "string"},
+                            {
+                                "name": "body",
+                                "in": "body",
+                                "required": True,
+                                "schema": {"$ref": "#/definitions/Thing"},
+                            },
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "schema": {"$ref": "#/definitions/Thing"},
+                            },
+                        },
+                    },
+                },
+            },
+            "definitions": {
+                "Thing": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "name": {"type": "string"},
+                    },
+                    "required": ("id",),
+                },
+            },
+        });
+    }
+
+    private static string asyncApiSource() {
+        return make_json({
+            "asyncapi": "3.0.0",
+            "info": {"title": "events", "version": "1.0.0"},
+            "channels": {
+                "events": {
+                    "address": "events/main",
+                    "messages": {
+                        "thingCreated": {
+                            "payload": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "name": {"type": "string"},
+                                },
+                                "required": ("id",),
+                            },
+                        },
+                    },
+                },
+            },
+            "operations": {
+                "sendThing": {
+                    "action": "send",
+                    "channel": {"$ref": "#/channels/events"},
+                    "messages": (
+                        {"$ref": "#/channels/events/messages/thingCreated"},
+                    ),
+                },
+            },
+        });
+    }
+
+    private assertTypeFrozenAndPublished(AbstractDataProviderType t, bool expect_registered, string label) {
+        assertTrue(SandboxManager::isSharedObject(t), label + ": shared_object");
+        if (expect_registered) {
+            assertTrue(SandboxManager::isRegisteredObject(t), label + ": registered_object");
+        }
+        *list<string> orig_fields = keys t.getFields();
+
+        # Restricted tenant cannot mutate, delete, copy, or serialize the cached type
+        hash<auto> r_add = restricted_pgm.callFunction("mutate_type_add_field", t);
+        assertFalse(r_add.ok, label + ": restricted addField refused");
+        assertTrue(r_add.err == "TYPE-ERROR" || r_add.err == "SHARED-OBJECT-ERROR"
+            || r_add.err == "SANDBOX-REGISTRATION-ERROR", label + ": restricted addField err=" + r_add.err);
+
+        hash<auto> r_def = restricted_pgm.callFunction("mutate_type_default_other", t);
+        assertFalse(r_def.ok, label + ": restricted setDefaultOtherFieldType refused");
+        assertTrue(r_def.err == "TYPE-ERROR" || r_def.err == "SHARED-OBJECT-ERROR"
+            || r_def.err == "SANDBOX-REGISTRATION-ERROR",
+            label + ": restricted setDefaultOtherFieldType err=" + r_def.err);
+
+        hash<auto> r_del = restricted_pgm.callFunction("delete_obj", t);
+        assertFalse(r_del.ok, label + ": restricted delete refused");
+        assertEq("SHARED-OBJECT-ERROR", r_del.err, label + ": restricted delete error code");
+
+        # Isolation-domain tenant cannot mutate the cached type
+        hash<auto> i_add = isolated_pgm.callFunction("mutate_type_add_field", t);
+        assertFalse(i_add.ok, label + ": isolated addField refused");
+        assertTrue(i_add.err == "TYPE-ERROR" || i_add.err == "SHARED-OBJECT-ERROR"
+            || i_add.err == "SANDBOX-REGISTRATION-ERROR", label + ": isolated addField err=" + i_add.err);
+
+        # Governed tenant (trusted sandbox without isolation domain) also cannot mutate a published type
+        if (expect_registered) {
+            hash<auto> g_add = governed_pgm.callFunction("mutate_type_add_field", t);
+            assertFalse(g_add.ok, label + ": governed addField refused");
+            assertTrue(g_add.err == "TYPE-ERROR" || g_add.err == "SHARED-OBJECT-ERROR"
+                || g_add.err == "SANDBOX-REGISTRATION-ERROR", label + ": governed addField err=" + g_add.err);
+        }
+
+        assertEq(orig_fields, keys t.getFields(), label + ": fields unchanged after mutation attempts");
+    }
+
+    private assertFieldMapFrozenAndPublished(hash<string, AbstractDataField> fields, bool expect_registered,
+            string label) {
+        assertTrue(fields.size() > 0, label + ": non-empty field map");
+        foreach hash<auto> i in (fields.pairIterator()) {
+            AbstractDataField f = i.value;
+            assertTrue(SandboxManager::isSharedObject(f), label + "." + i.key + ": shared_object");
+            if (expect_registered) {
+                assertTrue(SandboxManager::isRegisteredObject(f), label + "." + i.key + ": registered_object");
+            }
+            hash<auto> r_upd = restricted_pgm.callFunction("mutate_field_type", f);
+            assertFalse(r_upd.ok, label + "." + i.key + ": restricted updateFieldType refused");
+            assertTrue(r_upd.err == "DATA-FIELD-ERROR" || r_upd.err == "TYPE-ERROR"
+                || r_upd.err == "SHARED-OBJECT-ERROR" || r_upd.err == "SANDBOX-REGISTRATION-ERROR",
+                label + "." + i.key + ": restricted updateFieldType err=" + r_upd.err);
+        }
+    }
+
+    private publishedSchemaLazyTypeBuildTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string kind = openapi3 ? "OpenAPI 3" : "Swagger";
+            AbstractRestSchemaValidator schema = openapi3
+                ? OpenApi3Loader::fromString(openApi3Source(), True)
+                : SwaggerLoader::fromString(swaggerSource(), True);
+            DataProvider::freezePublishedObjects(schema);
+            assertTrue(SandboxManager::isRegisteredObject(schema), kind + ": schema registered");
+            assertTrue(SandboxManager::isSharedObject(schema), kind + ": schema shared");
+
+            AbstractRestSchemaObject so = openapi3
+                ? cast<OpenApi3Schema>(schema).components.schemas.Thing
+                : cast<SwaggerSchema>(schema).definitions.Thing;
+            # Control premise: Thing's dataType is not cached yet
+            assertNothing(so.getCachedDataType(True), kind + ": premise uncached before any build");
+
+            # Restricted, isolation-domain, AND governed tenants calling getTypeForReference / getDataType / getField
+            # must run private builds and leave the published schema's cache empty
+            foreach hash<auto> tp in ((
+                {"name": "restricted", "pgm": restricted_pgm},
+                {"name": "isolated", "pgm": isolated_pgm},
+                {"name": "governed", "pgm": governed_pgm},
+            )) {
+                hash<auto> r1 = tp.pgm.callFunction("call_fn", auto sub () {
+                    return schema.getTypeForReference("Thing");
+                });
+                assertTrue(r1.ok, sprintf("%s %s getTypeForReference ok (%y)", kind, tp.name, r1));
+                assertNothing(so.getCachedDataType(True),
+                    sprintf("%s %s getTypeForReference did not populate published cache", kind, tp.name));
+                assertNothing(schema.getBuiltDataType(so, True),
+                    sprintf("%s %s getBuiltDataType still NOTHING", kind, tp.name));
+
+                hash<auto> r2 = tp.pgm.callFunction("call_fn", auto sub () {
+                    return so.getField("body");
+                });
+                assertTrue(r2.ok, sprintf("%s %s getField ok (%y)", kind, tp.name, r2));
+                assertNothing(so.getCachedDataType(True),
+                    sprintf("%s %s getField did not populate published cache", kind, tp.name));
+            }
+
+            # Now trusted unsandboxed host builds the type: cached type MUST be registered AND shared
+            AbstractDataProviderType t = schema.getTypeForReference("Thing");
+            assertTrue(so.getCachedDataType(True) === t, kind + ": host build populated cache");
+            assertTrue(schema.getBuiltDataType(so, True) === t, kind + ": getBuiltDataType returns cached type");
+            assertTrue(so.getDataType(True) === t, kind + ": getDataType returns cached type");
+            assertTypeFrozenAndPublished(t, True, kind + " published lazy type");
+
+            # Subsequent getField from host also caches published field
+            AbstractDataField f = schema.runTypeBuild(AbstractDataField sub () {
+                return so.getField("thing_field");
+            });
+            assertTrue(SandboxManager::isRegisteredObject(f), kind + ": cached field registered");
+            assertTrue(SandboxManager::isSharedObject(f), kind + ": cached field shared");
+        }
+    }
+
+    private unpublishedSchemaControlTest() {
+        # Building types on an unpublished schema and OpenApi3RequestDataProvider must NOT prematurely publish schema,
+        # while still freezing the cached types on the provider
+        OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+        assertFalse(SandboxManager::isRegisteredObject(schema), "unpublished schema premise");
+
+        OpenApi3::PathItemObject pio = schema.paths.match("/things");
+        OpenApi3::OperationObject op = pio.getOperation("post", "/things");
+        OpenApi3RequestDataProvider dp(schema, NOTHING, "/things", pio, op);
+
+        AbstractDataProviderType req = dp.getRequestType();
+        AbstractDataProviderType resp = dp.getResponseType();
+        hash<string, AbstractDataField> rec = dp.getRecordType();
+
+        # Schema stays unpublished (mutable)
+        assertFalse(SandboxManager::isRegisteredObject(schema), "unpublished schema stays unregistered");
+        schema.setBasePath("/v2");
+        assertEq("/v2", schema.getBasePath(), "unpublished schema remains mutable");
+
+        # Provider's cached types are still frozen/shared so sandboxed code cannot mutate them
+        assertTypeFrozenAndPublished(req, False, "unpublished OpenApi3RequestDataProvider req");
+        assertTypeFrozenAndPublished(resp, False, "unpublished OpenApi3RequestDataProvider resp");
+        assertFieldMapFrozenAndPublished(rec, False, "unpublished OpenApi3RequestDataProvider rec");
+    }
+
+    private openApi3RequestProviderTest() {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+        DataProvider::freezePublishedObjects(schema);
+        OpenApi3::PathItemObject pio = schema.paths.match("/things");
+        OpenApi3::OperationObject op = pio.getOperation("post", "/things");
+
+        # Host-constructed provider over published schema: constructor caches record_type, getters cache req/resp
+        OpenApi3RequestDataProvider dp(schema, NOTHING, "/things", pio, op);
+        # First call from governed sandbox on uncached request_type/response_type must not cache sandbox-built types
+        hash<auto> g_req = governed_pgm.callFunction("call_fn", auto sub () { return dp.getRequestType(); });
+        assertTrue(g_req.ok, "governed getRequestType on published schema ok");
+        assertFalse(SandboxManager::isRegisteredObject(g_req.val), "governed request type not published");
+
+        AbstractDataProviderType req = dp.getRequestType();
+        assertTrue(req !== g_req.val, "governed build was not cached on provider");
+        AbstractDataProviderType resp = dp.getResponseType();
+        hash<string, AbstractDataField> rec = dp.getRecordType();
+
+        assertTypeFrozenAndPublished(req, True, "published OpenApi3RequestDataProvider req");
+        assertTypeFrozenAndPublished(resp, True, "published OpenApi3RequestDataProvider resp");
+        assertFieldMapFrozenAndPublished(rec, True, "published OpenApi3RequestDataProvider rec");
+        assertTrue(dp.getRequestType() === req, "OpenApi3RequestDataProvider caches host req");
+        assertTrue(dp.getResponseType() === resp, "OpenApi3RequestDataProvider caches host resp");
+
+        # Also exercise lazy getRecordTypeImpl() when constructed by a restricted caller (record_type starts NOTHING)
+        hash<auto> r_dp = restricted_pgm.callFunction("call_fn", auto sub () {
+            return new TestOpenApi3RequestDataProvider(schema, NOTHING, "/things", pio, op);
+        });
+        assertTrue(r_dp.ok, "restricted construction of OpenApi3RequestDataProvider ok");
+        TestOpenApi3RequestDataProvider lazy_dp = r_dp.val;
+        hash<string, AbstractDataField> lazy_rec = lazy_dp.callGetRecordTypeImpl();
+        assertFieldMapFrozenAndPublished(lazy_rec, True, "published OpenApi3RequestDataProvider lazy rec");
+        assertTrue(lazy_dp.callGetRecordTypeImpl().id === lazy_rec.id,
+            "host getRecordTypeImpl populated and cached record_type");
+    }
+
+    private restSchemaRequestProviderTest() {
+        foreach bool openapi3 in ((True, False)) {
+            string kind = openapi3 ? "RestSchema(OpenAPI 3)" : "RestSchema(Swagger)";
+            AbstractRestSchemaValidator schema = openapi3
+                ? OpenApi3Loader::fromString(openApi3Source(), True)
+                : SwaggerLoader::fromString(swaggerSource(), True);
+            DataProvider::freezePublishedObjects(schema);
+            object pio = openapi3
+                ? cast<OpenApi3Schema>(schema).paths.match("/things")
+                : cast<SwaggerSchema>(schema).paths.match("/things");
+            object op = pio.getOperation("post", "/things");
+
+            RestSchemaRequestDataProvider dp = openapi3
+                ? new TestRestSchemaRequestDataProvider(schema, NOTHING, "/things",
+                    cast<OpenApi3::PathItemObject>(pio), cast<OpenApi3::OperationObject>(op))
+                : new TestRestSchemaRequestDataProvider(schema, NOTHING, "/things",
+                    cast<Swagger::PathItemObject>(pio), cast<Swagger::OperationObject>(op));
+            hash<auto> g_req = governed_pgm.callFunction("call_fn", auto sub () { return dp.getRequestType(); });
+            assertTrue(g_req.ok, kind + ": governed getRequestType ok");
+            assertFalse(SandboxManager::isRegisteredObject(g_req.val), kind + ": governed build not published");
+
+            # Exercise getRecordTypeImpl() from governed caller BEFORE host builds schema response type
+            hash<auto> g_rec = governed_pgm.callFunction("call_fn",
+                auto sub () { return cast<TestRestSchemaRequestDataProvider>(dp).callGetRecordTypeImpl(); });
+            assertTrue(g_rec.ok, kind + ": governed getRecordTypeImpl ok");
+            assertFalse(SandboxManager::isRegisteredObject(g_rec.val.id), kind + ": governed rec not published");
+
+            AbstractDataProviderType req = dp.getRequestType();
+            assertTrue(req !== g_req.val, kind + ": governed build not cached");
+            AbstractDataProviderType resp = dp.getResponseType();
+            hash<string, AbstractDataField> rec = cast<TestRestSchemaRequestDataProvider>(dp).callGetRecordTypeImpl();
+            assertTrue(rec.id !== g_rec.val.id, kind + ": governed rec not cached");
+
+            assertTypeFrozenAndPublished(req, True, kind + " req");
+            assertTypeFrozenAndPublished(resp, True, kind + " resp");
+            assertFieldMapFrozenAndPublished(rec, True, kind + " rec");
+        }
+    }
+
+    private swaggerRequestProviderTest() {
+        SwaggerSchema schema = SwaggerLoader::fromString(swaggerSource(), True);
+        DataProvider::freezePublishedObjects(schema);
+        Swagger::PathItemObject pio = schema.paths.match("/things");
+        Swagger::OperationObject op = pio.getOperation("post", "/things");
+
+        TestSwaggerRequestDataProvider dp(schema, NOTHING, "/things", pio, op);
+        hash<auto> g_req = governed_pgm.callFunction("call_fn", auto sub () { return dp.getRequestType(); });
+        assertTrue(g_req.ok, "SwaggerRequestDataProvider: governed getRequestType ok");
+        assertFalse(SandboxManager::isRegisteredObject(g_req.val), "SwaggerRequestDataProvider: not published");
+
+        hash<auto> g_rec = governed_pgm.callFunction("call_fn", auto sub () { return dp.callGetRecordTypeImpl(); });
+        assertTrue(g_rec.ok, "SwaggerRequestDataProvider: governed getRecordTypeImpl ok");
+        assertFalse(SandboxManager::isRegisteredObject(g_rec.val.id),
+            "SwaggerRequestDataProvider: governed rec not published");
+
+        AbstractDataProviderType req = dp.getRequestType();
+        assertTrue(req !== g_req.val, "SwaggerRequestDataProvider: governed build not cached");
+        AbstractDataProviderType resp = dp.getResponseType();
+        hash<string, AbstractDataField> rec = dp.callGetRecordTypeImpl();
+        assertTrue(rec.id !== g_rec.val.id, "SwaggerRequestDataProvider: governed rec not cached");
+
+        assertTypeFrozenAndPublished(req, True, "published SwaggerRequestDataProvider req");
+        assertTypeFrozenAndPublished(resp, True, "published SwaggerRequestDataProvider resp");
+        assertFieldMapFrozenAndPublished(rec, True, "published SwaggerRequestDataProvider rec");
+    }
+
+    private asyncApiOperationProviderTest() {
+        # Unpublished AsyncApi3Schema: cached message_type is still frozen/shared
+        {
+            AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(asyncApiSource());
+            AsyncApi::ChannelObject ch = schema.getChannel("events");
+            AsyncApi::OperationObject op = schema.getOperation("sendThing");
+            AsyncApiOperationDataProvider dp(schema, NOTHING, "events", ch, "sendThing", op);
+            AbstractDataProviderType mt = dp.getRequestType();
+            assertTypeFrozenAndPublished(mt, False, "unpublished AsyncApiOperationDataProvider message_type");
+            assertTrue(dp.getRequestType() === mt, "AsyncApiOperationDataProvider caches message_type");
+        }
+        # Published AsyncApi3Schema: message_type is registered + shared, and governed build is not cached
+        {
+            AsyncApi::AsyncApi3Schema schema = AsyncApi::AsyncApi3Loader::fromString(asyncApiSource());
+            SandboxManager::freezePublishedObjects(schema, ("AsyncApi::AsyncApi3Schema",));
+            AsyncApi::ChannelObject ch = schema.getChannel("events");
+            AsyncApi::OperationObject op = schema.getOperation("sendThing");
+            AsyncApiOperationDataProvider dp(schema, NOTHING, "events", ch, "sendThing", op);
+
+            hash<auto> g_mt = governed_pgm.callFunction("call_fn", auto sub () { return dp.getRequestType(); });
+            assertTrue(g_mt.ok, "AsyncApiOperationDataProvider: governed getRequestType ok");
+            assertFalse(SandboxManager::isRegisteredObject(g_mt.val), "AsyncApi: governed build not published");
+
+            AbstractDataProviderType mt = dp.getRequestType();
+            assertTrue(mt !== g_mt.val, "AsyncApi: governed build not cached");
+            assertTypeFrozenAndPublished(mt, True, "published AsyncApiOperationDataProvider message_type");
+        }
+    }
+
+    private restSchemaActionsProviderTest() {
+        OpenApi3Schema schema = OpenApi3Loader::fromString(openApi3Source(), True);
+        list<hash<RestSchemaActionInfo>> manifest = (
+            <RestSchemaActionInfo>{
+                "action": "list_things",
+                "display_name": "List Things",
+                "short_desc": "List things",
+                "desc": "List things",
+                "method": "GET",
+                "path": "/things",
+            },
+        );
+        RestSchemaActionSet aset(schema, manifest, NOTHING, NOTHING, NOTHING,
+            RestSchemaActionSet::LazyResponseTypes);
+        DataProvider::freezePublishedObjects(aset);
+
+        RestSchemaActionOperation op = aset.getOperationEx("list_things");
+        assertTrue(op.isResponseTypePending(), "premise: lazy response type is pending");
+
+        # Restricted and governed callers do not resolve the published operation's pending response type
+        hash<auto> r_rt = restricted_pgm.callFunction("call_fn", auto sub () { return op.getResponseType(); });
+        assertTrue(r_rt.ok, "restricted getResponseType on pending op ok");
+        assertTrue(op.isResponseTypePending(), "restricted caller left response_pending True");
+
+        # Host resolves and publishes response type
+        AbstractDataProviderType op_rt = op.getResponseType();
+        assertFalse(op.isResponseTypePending(), "host resolved pending response type");
+        assertTypeFrozenAndPublished(op_rt, True, "published RestSchemaActionOperation response_type");
+
+        # RestSchemaTableDataProvider over published action set with extra_columns
+        hash<RestSchemaRecordTableInfo> decl = <RestSchemaRecordTableInfo>{
+            "name": "things",
+            "display_name": "Things",
+            "short_desc": "Things table",
+            "desc": "Things table",
+            "list_action": "list_things",
+            "records_path": "items",
+            "id_field": "id",
+            "paging": <RestSchemaRecordPagingInfo>{"mode": RSRP_NONE},
+            "extra_columns": {
+                "extra_tag": new QoreDataField("extra_tag", "Extra tag column", StringOrNothingType),
+            },
+        };
+        RestSchemaTableDataProvider tdp(aset, decl);
+
+        hash<auto> g_rec = governed_pgm.callFunction("call_fn", auto sub () { return tdp.getRecordType(); });
+        assertTrue(g_rec.ok, "governed RestSchemaTableDataProvider::getRecordType ok");
+        assertFalse(SandboxManager::isRegisteredObject(g_rec.val.extra_tag),
+            "governed extra_tag field not published");
+        assertFalse(SandboxManager::isSharedObject(g_rec.val.extra_tag),
+            "governed extra_tag field not frozen/cached");
+
+        hash<string, AbstractDataField> rec = tdp.getRecordType();
+        assertFieldMapFrozenAndPublished(rec, True, "published RestSchemaTableDataProvider record_type");
+        assertTrue(tdp.getRecordType().extra_tag === rec.extra_tag,
+            "host cached record_type on table provider");
+    }
+}

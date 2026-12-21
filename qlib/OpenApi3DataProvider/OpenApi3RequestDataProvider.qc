@@ -94,7 +94,10 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
         # a provider that a sandboxed caller creates does not keep a type that it built for the callers that it is
         # shared with (qore#7104); getRecordTypeImpl() builds it for them
         if (DataProvider::mayRegisterShared()) {
-            record_type = getRecordTypeIntern();
+            *hash<string, AbstractDataField> rt = getRecordTypeIntern();
+            if (prepareCachedType(rt)) {
+                record_type = rt;
+            }
         }
     }
 
@@ -197,8 +200,34 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             rt = buildRequestType(rest);
         }
         # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
-        # that caller and is not kept in the instance for the others (qore#7104)
-        return DataProvider::mayRegisterShared() ? (request_type = rt) : rt;
+        # that caller and is not kept in the instance for the others (qore#7104); cached types are frozen and, when
+        # the provider or its schema is published, published via DataProvider::freezePublishedObjects() (qore#6947,
+        # qore#8245)
+        if (prepareCachedType(rt)) {
+            request_type = rt;
+        }
+        return rt;
+    }
+
+    #! Freezes and, when the provider or its schema is published, publishes a type or field map before caching it
+    private bool prepareCachedType(auto val) {
+        if (!DataProvider::mayRegisterShared()) {
+            return False;
+        }
+        bool published = (SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self))
+            || (schema && SandboxManager::isRegisteredObject(schema) && SandboxManager::isSharedObject(schema));
+        if (published && SandboxManager::isSandboxed()) {
+            return False;
+        }
+        if (val instanceof AbstractDataProviderType) {
+            val.freeze();
+        } else if (val.typeCode() == NT_HASH) {
+            map $1.freeze(), val.iterator();
+        }
+        if (published && exists val) {
+            DataProvider::freezePublishedObjects(val);
+        }
+        return True;
     }
 
     #! Builds the type of a request, with the request body defaults of the given REST client, if any
@@ -248,7 +277,7 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             *hash<string, AbstractDataField> rt = getRecordTypeIntern();
             # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
             # that caller and is not kept in the instance for the others (qore#7104)
-            if (!DataProvider::mayRegisterShared()) {
+            if (!prepareCachedType(rt)) {
                 return rt;
             }
             record_type = rt;
@@ -288,7 +317,10 @@ public class OpenApi3RequestDataProvider inherits OpenApi3DataProviderBase {
             AbstractDataProviderType rt = getResponseTypeIntern(response, "success");
             # a provider instance can be shared between tenants: a type that a sandboxed caller builds is private to
             # that caller and is not kept in the instance for the others (qore#7104)
-            return DataProvider::mayRegisterShared() ? (response_type = rt) : rt;
+            if (prepareCachedType(rt)) {
+                response_type = rt;
+            }
+            return rt;
         }
     }
 

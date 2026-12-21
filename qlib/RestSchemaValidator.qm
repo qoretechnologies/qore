@@ -122,6 +122,11 @@ module RestSchemaValidator {
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - a shared or published schema object fills its validation caches when it is created, copied or deserialized, and
       validation no longer writes to it (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+    - types and fields lazily built into a published schema's caches are published with
+      @ref DataProvider::DataProvider::freezePublishedObjects() "DataProvider::freezePublishedObjects()" before the
+      type build lock is released, and sandboxed callers run private builds that roll back all cache writes
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -2628,17 +2633,31 @@ public namespace RestSchemaValidator {
             replacedDataType = t;
             if (t.isOrNothingType()) {
                 if (dataType) {
-                    setCachedDataType(True, t.getMandatoryType());
+                    AbstractDataProviderType mt = t.getMandatoryType();
+                    if (!schema && shared_object) {
+                        mt.freeze();
+                    }
+                    setCachedDataType(True, mt);
                 }
                 if (orNothingDataType) {
+                    if (!schema && shared_object) {
+                        t.freeze();
+                    }
                     setCachedDataType(False, t);
                 }
             } else {
                 if (dataType) {
+                    if (!schema && shared_object) {
+                        t.freeze();
+                    }
                     setCachedDataType(True, t);
                 }
                 if (orNothingDataType) {
-                    setCachedDataType(False, t.getOrNothingType());
+                    AbstractDataProviderType ont = t.getOrNothingType();
+                    if (!schema && shared_object) {
+                        ont.freeze();
+                    }
+                    setCachedDataType(False, ont);
                 }
             }
         }
@@ -4257,25 +4276,30 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
             @param tenant @ref True if the build builds the types of the calling tenant (see buildsTenantTypes())
         */
         private:internal auto runLockedTypeBuild(code build, bool tenant) {
-            # A caller that cannot publish may use a published schema to build a private type. Its nested
-            # cache writes are temporary, including placeholders needed to resolve recursive types during the build.
-            bool private_build = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self)
-                && !SandboxManager::isProcessWideRegistrationAllowed();
-            # the state of the build in progress is a cache of the schema
-            return update_shared_cache(self, auto sub () {
-                ++type_build_id;
-                on_exit type_build_undo = ();
-                on_exit type_build_cached = ();
-                # run first, while the lock is held; see stopOpaqueTypeCaches()
-                on_exit if (release_opaque_type_caches) {
-                    release_opaque_type_caches = False;
-                    releaseOpaqueTypeCacheHolders();
-                }
-                try {
-                    auto rv = build();
+            # A caller that cannot publish (any sandboxed caller, or code refused process-wide registration) may use
+            # a published schema to build a private type. Its nested cache writes are temporary, including placeholders
+            # needed to resolve recursive types during the build, and are undone before releasing the build lock
+            # (qore#6947, qore#8245).
+            bool published = SandboxManager::isRegisteredObject(self) && SandboxManager::isSharedObject(self);
+            bool private_build = published
+                && (!SandboxManager::isProcessWideRegistrationAllowed() || SandboxManager::isSandboxed());
+            list<object> to_publish = ();
+            auto rv;
+            try {
+                # the state of the build in progress is a cache of the schema
+                rv = update_shared_cache(self, auto sub () {
+                    ++type_build_id;
+                    on_exit type_build_cached = ();
+                    # run first, while the lock is held; see stopOpaqueTypeCaches()
+                    on_exit if (release_opaque_type_caches) {
+                        release_opaque_type_caches = False;
+                        releaseOpaqueTypeCacheHolders();
+                    }
+                    auto built = build();
                     if (private_build) {
                         undoTypeBuildWrites(0);
-                        return rv;
+                        type_build_undo = ();
+                        return built;
                     }
                     # the types and fields that a build of a shared schema cached are shared as the schema is, also
                     # when sandboxed code asked for them: sandboxed code cannot change them (qore#6843); those of the
@@ -4289,6 +4313,9 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                             map $1.freezeForCaller(), cached;
                         } else {
                             map $1.freeze(), cached;
+                            if (published) {
+                                to_publish = cached;
+                            }
                         }
                     }
                     # the caches of the schema are read by every caller of the schema, so the build of a tenant
@@ -4298,12 +4325,29 @@ AbstractDataProviderType type = schema.runTypeBuild(AbstractDataProviderType sub
                     if (tenant) {
                         undoTypeBuildWrites(0);
                     }
-                    return rv;
-                } catch (hash<ExceptionInfo> ex) {
-                    undoTypeBuildWrites(0);
-                    rethrow;
+                    if (!to_publish) {
+                        type_build_undo = ();
+                    }
+                    return built;
+                });
+                # publish the newly cached types and fields outside self's update scope while still holding
+                # type_build_lock so no other thread can observe unpublished types and self is not locked by an active
+                # update scope during the walk (qore#6947, qore#8245); when running inside a DataProviderActionCatalog
+                # output-type publication batch for this schema, join the batch so all actions of the app publish in
+                # one walk under this schema's type build lock
+                if (to_publish) {
+                    if (!DataProvider::deferPublishedObject(to_publish, sub () {}, self)) {
+                        DataProvider::freezePublishedObjects(to_publish);
+                    }
+                    update_shared_cache(self, sub () {
+                        type_build_undo = ();
+                    });
                 }
-            });
+                return rv;
+            } catch (hash<ExceptionInfo> ex) {
+                undoTypeBuildWrites(0);
+                rethrow;
+            }
         }
 
         #! Undoes the writes of the type build in progress recorded after the first \a mark records, the latest first
