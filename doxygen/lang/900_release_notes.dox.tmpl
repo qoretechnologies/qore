@@ -100,6 +100,11 @@
     transaction with the driver, so with PostgreSQL a rollback undoes the statement and later operations instead of
     nothing (<a href="https://github.com/qoretechnologies/qore/issues/9562">issue 9562</a>).
 
+    @par Registering Capabilities That Enter a Sandboxed Program
+    Code governed by a sandbox can no longer register a capability that enters a sandboxed Program in a
+    @ref sandbox_process_wide_registries "process-wide registry", even when the callback itself is allowed
+    (<a href="https://github.com/qoretechnologies/qore/issues/9037">issue 9037</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass

@@ -106,6 +106,10 @@ code sub host_thread_cap_static() {
 #! call references of a kind that the registration check does not know, made by the host with a debug build's hook
 our hash<string, code> unclassified_refs;
 
+code sub host_governed_thread_cap() {
+    return RegisteredCapabilityFixture::Fixture::governed_thread_cap;
+}
+
 #! returns a call reference of a kind that the registration check does not know: \c "function" or \c "method"
 code sub host_unclassified(string which) {
     return unclassified_refs{which};
@@ -134,7 +138,12 @@ string sub tenant_fn() {
 
 code sub make(string kind) {
     switch (kind) {
-        # made by the tenant's own code: records its sandbox (refused as before)
+        case 'policy-cap':
+            return SandboxManager::callDetached(sub () { return SandboxManager::createSystemPolicyCall(host_fn_ref()); });
+        case 'build-cap':
+            return SandboxManager::callDetached(sub () { return SandboxManager::createTrustedBuildCall(host_fn_ref()); });
+        case 'system-thread-cap': return host_governed_thread_cap();
+        # made by the tenant outside callDetached(): records its sandbox
         case 'function-tenant': return \\host_fn();
         case 'closure-tenant': return sub () { return 'tenant'; };
         case 'method-tenant': {
@@ -294,6 +303,9 @@ string sub lazy_map(string kind) {
 string sub outcome(hash<ExceptionInfo> ex) {
     if (ex.err == 'SANDBOX-REGISTRATION-ERROR'
             && ex.desc =~ /register a function, a static method or a closure built in trusted code/) {
+        if (ex.desc =~ /a capability that enters a sandboxed Program/) {
+            return 'refused: program';
+        }
         if (ex.desc =~ /a call reference to a method bound to an object/) {
             return 'refused: method';
         }
@@ -378,6 +390,10 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
             "bound-static": "ok",
             "bound-closure-host": "ok",
             "bound-closure-host-bound": "ok",
+            # a capability also enters a Program, independently of its callback (qore#9037)
+            "policy-cap": "refused: program",
+            "build-cap": "refused: program",
+            "system-thread-cap": "refused: program",
             # a capability is judged by its callback (qore#8245)
             "thread-cap-bound": "refused: method",
             "bound-thread-cap-bound": "refused: method",
@@ -415,7 +431,8 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
         sm.setUncontrolledApiPolicy(True);
         Program p(PO_NEW_STYLE);
         foreach string f in (("host_fn", "host_fn_ref", "host_obj", "host_method_ref", "host_pseudo_obj", "host_pseudo_data",
-                "host_closure", "host_thread_cap_bound", "host_thread_cap_static", "host_unclassified")) {
+                "host_closure", "host_thread_cap_bound", "host_thread_cap_static", "host_governed_thread_cap",
+                "host_unclassified")) {
             p.importFunction(f);
         }
         p.importClass("HostCb");
@@ -584,6 +601,15 @@ class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
     #! the host registers capabilities as before: a system thread capability bound to an object and the guard of a
     #! thread capability whose code is a method reference
     hostCapabilityTest() {
+        # The host can still register capabilities that enter a governed Program (qore#9037).
+        Program p = tenant();
+        foreach string kind in (("policy-cap", "build-cap", "system-thread-cap")) {
+            code cb = p.callFunction("make", kind);
+            set_app_registry("q9037-host/" + kind, cb);
+            SandboxManager::checkProcessWideRegistrationOf("register a callback", cb);
+            SandboxManager::freezePublishedObjects({"cb": cb}, ());
+            assertTrue(exists get_app_registry("q9037-host/" + kind));
+        }
         RegisteredCapabilityFixture::Worker worker = RegisteredCapabilityFixture::Fixture::host_worker;
         code cap = RegisteredCapabilityFixture::Fixture::host_bound_cap;
         set_app_registry("q8245s4-host-cap/thread-cap-bound", cap);

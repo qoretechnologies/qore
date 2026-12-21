@@ -4297,6 +4297,7 @@ public:
     QoreFunction* getFunction() const override { return callback->getFunction(); }
     QoreProgram* getProgram() const override { return callback->getProgram(); }
     const ResolvedCallReferenceNode* getCallback() const { return callback; }
+    const QoreProgram* getEnteredProgram() const { return trusted_program; }
     const ResolvedCallReferenceNode* getSandboxBoundCallback() const override { return callback; }
     bool isTrusted() const { return trusted; }
     bool isBuild() const { return build; }
@@ -4586,6 +4587,7 @@ public:
     const ResolvedCallReferenceNode* getCallback() const {
         return callback;
     }
+    const QoreProgram* getEnteredProgram() const { return pgm; }
 
 protected:
     bool derefImpl(ExceptionSink* xsink) override {
@@ -4749,6 +4751,17 @@ qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCal
         }
     }
     return QCRK_UNKNOWN;
+}
+
+const QoreProgram* qore_call_reference_entered_program(const ResolvedCallReferenceNode* ref) {
+    if (const auto* cap = qore_exact_node_cast<SandboxBoundCallReference>(ref)) {
+        return cap->getEnteredProgram();
+    }
+    if (const auto* cap = qore_exact_node_cast<SystemThreadCallReference>(ref)) {
+        return cap->getEnteredProgram();
+    }
+    // A thread capability guard invokes its held code in the current context.
+    return nullptr;
 }
 
 const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const ResolvedCallReferenceNode* ref) {
