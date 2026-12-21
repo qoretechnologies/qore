@@ -764,11 +764,22 @@ DLLLOCAL bool qore_type_dbg_retirement_hold_wait(int point, int64_t timeout_ms);
 //! Releases the thread held at \a point, if any, and disarms it; with \a done_timeout_ms > 0, waits until the
 //! thread completed what the point guards (QTRH_FREE_CANDIDATES: the free returned) and returns false on timeout
 DLLLOCAL bool qore_type_dbg_retirement_hold_release(int point, int64_t done_timeout_ms);
+//! Diagnostics captured by the one-shot ABA simulation in qore_type_retirement_free() (qore#9622)
+struct QoreTypeRetirementAbaInfo {
+    int64_t count = 0;
+    int64_t retargeted = 0;
+    int64_t genuine_reuse = 0;
+    uint64_t min_epoch = 0;
+    uint64_t max_cand_epoch = 0;
+    uint64_t min_live_epoch = 0;
+};
 //! Arms a one-shot ABA address-reuse simulation for \a tid (0: any thread, <0: disarm) in qore_type_retirement_free()
 //! (qore#9622)
 DLLLOCAL void qore_type_dbg_retirement_aba_arm(int tid);
-//! Returns the number of candidates retargeted by the last armed ABA simulation (qore#9622)
+//! Returns the number of candidates matched to live newer-epoch owners by the last armed ABA simulation (qore#9622)
 DLLLOCAL int64_t qore_type_dbg_retirement_aba_count();
+//! Returns full epoch and match diagnostics from the last armed ABA simulation (qore#9622)
+DLLLOCAL QoreTypeRetirementAbaInfo qore_type_dbg_retirement_aba_info();
 //! Adds, for each class, hashdecl and enum spec of \a ti and of the element types of its complex specs (one level),
 //! whether it names a tombstone; the pointers are compared, not read
 /** The element types read must be derived types (a union, for example) or the types of tombstones, which are kept

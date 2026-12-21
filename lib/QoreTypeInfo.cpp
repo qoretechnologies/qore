@@ -2578,15 +2578,36 @@ static void qore_type_dbg_retirement_hold_done(int point) {
 
 //! One-shot ABA simulation state for qore_type_retirement_free() (qore#9622): >= 0 armed for that tid (0: any), -1 disarmed
 static std::atomic<int> dbg_retirement_aba_tid{-1};
+static std::atomic<int64_t> dbg_retirement_aba_count{0};
 static std::atomic<int64_t> dbg_retirement_aba_retargeted{0};
+static std::atomic<int64_t> dbg_retirement_aba_genuine_reuse{0};
+static std::atomic<uint64_t> dbg_retirement_aba_min_epoch{0};
+static std::atomic<uint64_t> dbg_retirement_aba_max_cand_epoch{0};
+static std::atomic<uint64_t> dbg_retirement_aba_min_live_epoch{0};
 
 void qore_type_dbg_retirement_aba_arm(int tid) {
     dbg_retirement_aba_retargeted.store(0, std::memory_order_relaxed);
+    dbg_retirement_aba_genuine_reuse.store(0, std::memory_order_relaxed);
+    dbg_retirement_aba_min_epoch.store(0, std::memory_order_relaxed);
+    dbg_retirement_aba_max_cand_epoch.store(0, std::memory_order_relaxed);
+    dbg_retirement_aba_min_live_epoch.store(0, std::memory_order_relaxed);
+    dbg_retirement_aba_count.store(0, std::memory_order_relaxed);
     dbg_retirement_aba_tid.store(tid, std::memory_order_release);
 }
 
 int64_t qore_type_dbg_retirement_aba_count() {
-    return dbg_retirement_aba_retargeted.load(std::memory_order_acquire);
+    return dbg_retirement_aba_count.load(std::memory_order_acquire);
+}
+
+QoreTypeRetirementAbaInfo qore_type_dbg_retirement_aba_info() {
+    QoreTypeRetirementAbaInfo info;
+    info.count = dbg_retirement_aba_count.load(std::memory_order_acquire);
+    info.retargeted = dbg_retirement_aba_retargeted.load(std::memory_order_relaxed);
+    info.genuine_reuse = dbg_retirement_aba_genuine_reuse.load(std::memory_order_relaxed);
+    info.min_epoch = dbg_retirement_aba_min_epoch.load(std::memory_order_relaxed);
+    info.max_cand_epoch = dbg_retirement_aba_max_cand_epoch.load(std::memory_order_relaxed);
+    info.min_live_epoch = dbg_retirement_aba_min_live_epoch.load(std::memory_order_relaxed);
+    return info;
 }
 
 void qore_type_dbg_decl_spec_tombstones(const QoreTypeInfo* ti, std::vector<bool>& out, int depth) {
@@ -5673,26 +5694,66 @@ size_t qore_type_retirement_free(bool drain_all) {
                 int aba_tid = dbg_retirement_aba_tid.load(std::memory_order_acquire);
                 if (aba_tid >= 0 && (aba_tid == 0 || aba_tid == q_gettid())
                         && dbg_retirement_aba_tid.compare_exchange_strong(aba_tid, -1, std::memory_order_acq_rel)) {
-                    int64_t retargeted = 0;
+                    QoreTypeRetirementAbaInfo aba_info;
+                    aba_info.min_epoch = min_epoch;
+                    auto aba_eligible = [](QoreTypeOwner* live, uint64_t cand_epoch) -> bool {
+                        return live->type_owner_retire_epoch > cand_epoch && !live->type_owner_kept_by
+                            && !live->type_owner_derived_head && !live->type_owner_unfreeable
+                            && !live->type_owner_group && live->type_owner_retirement_ref
+                            && live->getTypeOwnerReferenceCount() == 1;
+                    };
+                    auto record_aba = [&](uint64_t cand_epoch, uint64_t live_epoch) {
+                        ++aba_info.count;
+                        if (cand_epoch > aba_info.max_cand_epoch) {
+                            aba_info.max_cand_epoch = cand_epoch;
+                        }
+                        if (!aba_info.min_live_epoch || live_epoch < aba_info.min_live_epoch) {
+                            aba_info.min_live_epoch = live_epoch;
+                        }
+                    };
+                    // Track matched live owners so each candidate maps to a distinct newer-epoch live owner,
+                    // handling both genuine allocator address reuse and deterministic retargeting cleanly (qore#9622).
+                    std::unordered_set<QoreTypeOwner*> used;
+                    std::vector<bool> matched(candidates.size(), false);
+                    for (size_t ci = 0; ci < candidates.size(); ++ci) {
+                        auto& c = candidates[ci];
+                        if (std::find(retired_type_owners.begin(), retired_type_owners.end(), c.first)
+                                != retired_type_owners.end()
+                                && !used.count(c.first) && aba_eligible(c.first, c.second)) {
+                            used.insert(c.first);
+                            matched[ci] = true;
+                            ++aba_info.genuine_reuse;
+                            record_aba(c.second, c.first->type_owner_retire_epoch);
+                        }
+                    }
                     size_t next_live = 0;
-                    for (auto& c : candidates) {
+                    for (size_t ci = 0; ci < candidates.size(); ++ci) {
+                        if (matched[ci]) {
+                            continue;
+                        }
+                        auto& c = candidates[ci];
                         if (std::find(retired_type_owners.begin(), retired_type_owners.end(), c.first)
                                 != retired_type_owners.end()) {
                             continue;
                         }
                         while (next_live < retired_type_owners.size()) {
                             QoreTypeOwner* live = retired_type_owners[next_live++];
-                            if (live->type_owner_retire_epoch > c.second && !live->type_owner_kept_by
-                                    && !live->type_owner_derived_head && !live->type_owner_unfreeable
-                                    && !live->type_owner_group && live->type_owner_retirement_ref
-                                    && live->getTypeOwnerReferenceCount() == 1) {
+                            if (!used.count(live) && aba_eligible(live, c.second)) {
                                 c.first = live;
-                                ++retargeted;
+                                used.insert(live);
+                                matched[ci] = true;
+                                ++aba_info.retargeted;
+                                record_aba(c.second, live->type_owner_retire_epoch);
                                 break;
                             }
                         }
                     }
-                    dbg_retirement_aba_retargeted.store(retargeted, std::memory_order_release);
+                    dbg_retirement_aba_retargeted.store(aba_info.retargeted, std::memory_order_relaxed);
+                    dbg_retirement_aba_genuine_reuse.store(aba_info.genuine_reuse, std::memory_order_relaxed);
+                    dbg_retirement_aba_min_epoch.store(aba_info.min_epoch, std::memory_order_relaxed);
+                    dbg_retirement_aba_max_cand_epoch.store(aba_info.max_cand_epoch, std::memory_order_relaxed);
+                    dbg_retirement_aba_min_live_epoch.store(aba_info.min_live_epoch, std::memory_order_relaxed);
+                    dbg_retirement_aba_count.store(aba_info.count, std::memory_order_release);
                 }
 #endif
                 for (auto& c : candidates) {
