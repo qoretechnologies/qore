@@ -5,7 +5,9 @@
 A Program whose parse options are locked keeps the restrictions that were locked in:
 
 - a child Program created by a Program without `PO_NO_CHILD_PO_RESTRICTIONS` keeps the restrictions of its parent
-  (inherited when it is created) and those it was created with;
+  (inherited when it is created) and those it was created with, and drops positive options that its parent lacks
+  except `PO_ALLOW_REPARSE` (which only allows code to be parsed in the child more than once, consistent with
+  `restrictForCreator()`, qore#9481);
 - a child that is locked without inheriting (created with explicit options that lack `PO_NO_CHILD_PO_RESTRICTIONS`)
   keeps the restrictions it was created with;
 - a Program locked with `Program::lockOptions()` keeps the restrictions it has when it is locked;
@@ -67,10 +69,10 @@ count take part in the intersection: a Program on the call stack without restric
 `restrictForCreator()` looks only at the options of the restricted code that creates a Program.
 
 `PO_ALLOW_REPARSE` is a capability for such a module (it is not in `moduleLockMaySet()`: its directive is refused and
-it is removed from the options that the module's Program takes), although `restrictForCreator()` keeps it for an
-independent or evaluation Program of restricted code: it allows more code to be parsed into a Program whose
-restrictions are locked for the restricted code, and only the Program that `QoreRepl` creates for itself needs it; no
-holder parses more code into the Program of a module (qore#7860, qore#8122).
+it is removed from the options that the module's Program takes), although `setParent()` and `restrictForCreator()` keep
+it for a child, independent or evaluation Program created with it (qore#9481): it allows more code to be parsed into a
+Program whose restrictions are locked for the restricted code, and no holder parses more code into the Program of a
+module (qore#7860, qore#8122).
 
 The Program of a compiled module that is not library code is made as that of its source module
 (`qore_aot_module_init_v3()`): when the code on the call stack has restrictions, they are added to the options that it
@@ -135,7 +137,12 @@ as `system()` does.
 - `examples/test/qore/classes/Program/locked-options-restate.qtest`: a locked Program accepts a directive or call that
   restates options in effect, also in a file with `%push-parse-options`, and refuses one that adds a positive option or
   lifts a restriction (qore#8070);
-- `examples/test/qore/classes/Program/positive-options.qtest`: a locked child is refused positive options;
+- `examples/test/qore/classes/Program/positive-options.qtest`: a locked child is refused positive options (except
+  `PO_ALLOW_REPARSE` at construction, qore#9481, which is still refused after creation by `setParseOptions()` and
+  `%allow-reparse`);
+- `examples/test/qore/classes/Program/child-allow-reparse.qtest`: an ordinary child Program keeps `PO_ALLOW_REPARSE`
+  at construction like an independent Program while dropping all other positive options the parent lacks and locking
+  inherited restrictions (qore#9481);
 - `examples/test/qore/classes/Program/parse-options.qtest`: a child may disable a restriction it set itself;
 - `examples/test/qore/classes/Program/locked-options-allowed.qtest`: what a locked child may still disable (style,
   free and self-added options, and the directives of another style);

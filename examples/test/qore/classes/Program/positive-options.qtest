@@ -31,7 +31,7 @@ class PositiveOptionsTest inherits QUnit::Test {
             },
             "allow-debugger": {},
             "enable-debug": {},
-            "allow-reparse": {},
+            "allow-reparse": {"directive": "%allow-reparse"},
             "allow-opaque-references": {
                 "directive": "%allow-opaque-references",
                 "use": "sub f() { hash<auto> h; hash<auto> i = {}; h.x @= i; }",
@@ -94,7 +94,13 @@ hash<string, auto> sub probe(string name, *string directive, *string use) {
     refusedWithoutParent() {
         foreach hash<auto> i in (PositiveOptions.pairIterator()) {
             hash<string, auto> rv = probeFrom(new Program(PO_DEFAULT), i.key, i.value);
-            assertFalse(rv.ctor, i.key + ": constructor grant dropped");
+            if (i.key == "allow-reparse") {
+                # PO_ALLOW_REPARSE is kept at construction for child, independent, and evaluation Programs alike
+                # (qore#9481), while still refused after creation on a locked Program created without it
+                assertTrue(rv.ctor, i.key + ": constructor grant kept");
+            } else {
+                assertFalse(rv.ctor, i.key + ": constructor grant dropped");
+            }
             assertEq("OPTIONS-LOCKED", rv.set, i.key + ": setParseOptions() refused");
             assertFalse(rv."set-has", i.key + ": setParseOptions() left it unset");
             assertFalse(rv.inherited, i.key + ": not inherited");

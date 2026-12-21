@@ -3178,10 +3178,12 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
         qore_note_program_debugger_lack();
         po_locked = true;
         // turn on all restrictions in the child that are set in the parent, and make sure all options that give more
-        // freedom and are off in the parent program are turned off in the child; the mask must be the full-width one:
-        // the legacy PO_POSITIVE_OPTIONS cannot hold extended (bits 64+) positive options, which would then pass to
-        // the child unchecked
-        pwo.parse_options = (pwo.parse_options | p_po) & (p_po | ~QoreParseOptions::POSITIVE_OPTIONS);
+        // freedom and are off in the parent program are turned off in the child, except PO_ALLOW_REPARSE, which only
+        // allows code to be parsed in the child more than once (as restrictForCreator() does for independent and
+        // evaluation Programs; qore#9481); the mask must be the full-width one: the legacy PO_POSITIVE_OPTIONS cannot
+        // hold extended (bits 64+) positive options, which would then pass to the child unchecked
+        pwo.parse_options = (pwo.parse_options | p_po)
+            & (p_po | ~QoreParseOptions::POSITIVE_OPTIONS | QoreParseOptions(PO_ALLOW_REPARSE));
         // the child keeps the restrictions of its parent and those it was created with
         locked_restrictions = pwo.parse_options & ~QoreParseOptions::POSITIVE_OPTIONS;
     } else {
