@@ -309,7 +309,8 @@ class FutureStateWriterTest(unittest.TestCase):
     def test_future_setters_use_the_checked_store(self):
         text = (ROOT / "include/qore/intern/QoreFuture.h").read_text(encoding="utf-8")
         for name in ("set(QoreValue val, ExceptionSink* xsink)",
-                     "setError(const char* err, const char* desc, QoreValue arg, ExceptionSink* xsink)"):
+                     "setError(const char* err, const char* desc, QoreValue arg, bool host_origin, "
+                     "ExceptionSink* xsink)"):
             i = text.find("DLLLOCAL void " + name)
             self.assertGreaterEqual(i, 0, name)
             body = text[i:text.find("}", i)]
