@@ -642,8 +642,19 @@ printf("%s\n", info."effective-url");    # http://127.0.0.1:8080/base/send
       client's URL — a redirect or @ref sendUrl() can name a plaintext origin — so the transport is decided per
       target: in \c "auto" mode a plaintext target uses HTTP/1, and in \c "required" mode it raises
       \c HTTPCLIENT-HTTP3-SSL-REQUIRED rather than attempting QUIC against a TCP port
-    - An active HTTP/2 connection takes priority over an HTTP/3 upgrade attempt; HTTP/3 upgrade
-      is only attempted for new connections that are not yet using HTTP/2
+    - Protocol selection order for a new connection manager: UNIX domain sockets always use HTTP/1.x; otherwise
+      HTTP/3 is selected when \c http3_mode is \c "required" or an opportunistic HTTP/3 upgrade is already active
+      over TLS; otherwise HTTP/2 is used when HTTP/2 is required (or \c h2c_direct) or negotiated via ALPN in
+      \c "auto" mode over TLS (unless HTTP/2 is disabled); otherwise HTTP/1.x
+    - Opportunistic \c Alt-Svc HTTP/3 upgrade is consulted only on the connection-managed blocking send path
+      (blocking requests to the client's configured TLS origin, not @ref sendUrl(), persistent connections, or UNIX
+      sockets): when an \c Alt-Svc \c h3 entry has been cached from an earlier HTTP/1.x or HTTP/2 response, a
+      subsequent blocking request retires the existing HTTP/1.x or HTTP/2 connection manager and replaces it with an
+      HTTP/3 manager (falling back to TCP with a 5-minute backoff if QUIC fails).  Non-blocking poll operations
+      (@ref startPollConnect(), @ref startPollSendRecv(), @ref startPollSendAndStream()) do not consult the
+      \c Alt-Svc cache; they use the client's current connection and protocol (including an HTTP/3 session already
+      active from an earlier blocking request, or HTTP/3 directly when \c http3_mode is \c "required" or
+      \c http_version is \c "3.0")
     - Streaming callbacks (send_callback, InputStream, trailer_callback) are supported with HTTP/2 and
       HTTP/3 connections via sendWithSendCallback(), sendChunked(), and sendWithCallbacks()
 
@@ -1007,6 +1018,10 @@ HTTPClient::destructor() {
 
 //! Returns an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to make a non-blocking HTTP connection
 /** @return an @ref Qore::AbstractPollOperation "AbstractPollOperation" object to make a non-blocking HTTP connection
+
+    @note Non-blocking poll operations do not consult the \c Alt-Svc cache for opportunistic HTTP/3 upgrades; they
+    use the client's current connection and protocol (or HTTP/3 directly when \c http3_mode is \c "required" or
+    \c http_version is \c "3.0"); see @ref httpclient_http3
 
     @since %Qore 1.12
 */
@@ -1812,8 +1827,12 @@ nothing HTTPClient::disconnect() {
     - \c request-headers: a hash of headers sent in the request
     - [\c response-body]: a binary object of any response body
 
-    @note I/O errors, such as a refused connect or a connection that the server closes, are reported by the returned
-    operation and are not thrown by this method
+    @note
+    - I/O errors, such as a refused connect or a connection that the server closes, are reported by the returned
+      operation and are not thrown by this method
+    - Unlike blocking requests, poll operations do not consult the \c Alt-Svc cache for opportunistic HTTP/3
+      upgrades; they use the client's current connection and protocol (or HTTP/3 directly when \c http3_mode is
+      \c "required" or \c http_version is \c "3.0"); see @ref httpclient_http3
 
     @since %Qore 1.12
 
@@ -1868,8 +1887,12 @@ AbstractPollOperation<auto> HTTPClient::startPollSendRecv(string method, *string
     - \c request-headers: a hash of headers sent in the request
     - [\c response-body]: a binary object of any response body
 
-    @note I/O errors, such as a refused connect or a connection that the server closes, are reported by the returned
-    operation and are not thrown by this method
+    @note
+    - I/O errors, such as a refused connect or a connection that the server closes, are reported by the returned
+      operation and are not thrown by this method
+    - Unlike blocking requests, poll operations do not consult the \c Alt-Svc cache for opportunistic HTTP/3
+      upgrades; they use the client's current connection and protocol (or HTTP/3 directly when \c http3_mode is
+      \c "required" or \c http_version is \c "3.0"); see @ref httpclient_http3
 
     @since %Qore 1.12
 
