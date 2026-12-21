@@ -192,6 +192,80 @@ string sub c_autovivify_push() {
     return sprintf(\"viv:%y\", l);
 }
 
+int sub get_two() {
+    return 2;
+}
+
+class Capture {
+    public {
+        list<int> saved;
+    }
+    save(list<int> l) {
+        saved = l;
+    }
+}
+
+string sub c_saved_push_cow() {
+    list<int> data = (1, 2);
+    list<int> saved = (push data, 3);
+    push data, 4;
+    int r1 = saved.size() * 10 + data.size();
+
+    list<int> d2 = (1, get_two());
+    list<int> s2 = (push d2, 3);
+    push d2, 4;
+    int r2 = s2.size() * 10 + d2.size();
+
+    list<auto> d3 = ();
+    list<auto> s3 = (push d3, 1);
+    push d3, 2;
+    int r3 = s3.size() * 10 + d3.size();
+
+    list<int> d4 = (1, 2);
+    list<int> s4;
+    try {
+        s4 = (push d4, 3);
+    } catch () {
+    }
+    push d4, 4;
+    int r4 = s4.size() * 10 + d4.size();
+
+    return sprintf(\"saved_cow:%d:%d:%d:%d\", r1, r2, r3, r4);
+}
+
+string sub c_saved_push_call_arg() {
+    Capture cap();
+    list<int> data = (1, 2);
+    cap.save((push data, 3));
+    push data, 4;
+    return sprintf(\"saved_call:%d:%d\", cap.saved.size(), data.size());
+}
+
+string sub c_saved_push_weak_ref() {
+    # weak ref directly to push result expression
+    list<int> data = (1, 2);
+    list<int> w := (push data, 3);
+    push data, 4;
+    int r1 = w.size() * 10 + data.size();
+
+    # strong saved copy + weak ref after second push: second push must CoW d2, leaving saved at size 3
+    list<int> d2 = (1, 2);
+    list<int> saved = (push d2, 3);
+    push d2, 4;
+    list<int> w2 := saved;
+    int r2 = w2.size() * 100 + saved.size() * 10 + d2.size();
+
+    # weak alias on source local + saved push result + second push: second push must CoW, leaving saved at 3
+    H h();
+    list<int> w3 := h.ilv;
+    list<int> d3 = remove h.ilv;
+    list<int> s3 = (push d3, 30);
+    push d3, 40;
+    int r3 = w3.size() * 100 + s3.size() * 10 + d3.size();
+
+    return sprintf(\"saved_weak:%d:%d:%d\", r1, r2, r3);
+}
+
 int sub c_hot_loop() {
     int bad = 0;
     for (int i = 0; i < 2000; ++i) {
@@ -216,6 +290,14 @@ int sub c_hot_loop() {
             ++bad;
         }
     }
+    for (int i = 0; i < 2000; ++i) {
+        list<int> data = (1, 2);
+        list<int> saved = (push data, 3);
+        push data, 4;
+        if (saved.size() * 10 + data.size() != 34) {
+            ++bad;
+        }
+    }
     return bad;
 }
 
@@ -234,6 +316,9 @@ public string sub run_all() {
         c_other_mutations(),
         c_explicit_assign_invalidates(),
         c_autovivify_push(),
+        c_saved_push_cow(),
+        c_saved_push_call_arg(),
+        c_saved_push_weak_ref(),
         sprintf(\"hot_bad=%d\", c_hot_loop()),
     ).join(\" | \");
 }
@@ -255,7 +340,8 @@ for (int r = 0; r < 3; ++r) {
 
         const ExpectedLine = "basic:3:[0, \"s\", 2] | used:3:3 | try:3:[0, \"s\", 2] | try_used:33:33 | obe_r:3 | "
             + "obe_w:3:[0, \"s\", 2] | int:3:[10, 20, 30] | copy:3:2 | al_obe:3:[0, \"s\", 2] | "
-            + "ah_obe:3:{a: 1, b: 2, c: 3} | mut:3:1:1:3 | assign:0:2 | viv:[42] | hot_bad=0";
+            + "ah_obe:3:{a: 1, b: 2, c: 3} | mut:3:1:1:3 | assign:0:2 | viv:[42] | "
+            + "saved_cow:34:34:12:34 | saved_call:3:4 | saved_weak:4:334:434 | hot_bad=0";
     }
 
     private {

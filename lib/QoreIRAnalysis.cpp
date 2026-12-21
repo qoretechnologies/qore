@@ -10769,10 +10769,12 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
                 if (candidate == candidate_index.end()) {
                     return;
                 }
+                bool single_use_push = false;
                 bool preserves_freshness = is_read_only_list_use(inst, operand)
                     || (qore_ir_is_list_push_instruction(inst)
                         && !inst.operands.empty() && inst.operands[0].id == operand.id
-                        && get_paired_push_store(inst, local));
+                        && get_paired_push_store(inst, local, &single_use_push)
+                        && single_use_push);
                 if (!preserves_freshness) {
                     state.reset(candidate->second);
                 }
@@ -10831,8 +10833,10 @@ static size_t qore_ir_mark_local_list_pushes(QoreIRFunction& func,
                     } else {
                         auto def_it = store.operands.empty()
                             ? definitions.end() : definitions.find(store.operands[0].id);
+                        bool single_use_push = false;
                         if (def_it == definitions.end()
-                                || !get_paired_push_store(*def_it->second, store.local)) {
+                                || !get_paired_push_store(*def_it->second, store.local, &single_use_push)
+                                || !single_use_push) {
                             state.reset(stored_candidate->second);
                         }
                     }
