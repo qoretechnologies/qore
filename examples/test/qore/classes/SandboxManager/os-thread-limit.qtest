@@ -11,8 +11,23 @@
 %requires QUnit
 # the sandboxed Program of moduleTest() uses this module: a restricted Program does not load a module itself
 %requires HttpServer
+# the child of allocFailureTest()
+%requires ../../../TestInterpreter.qm
 
 %exec-class SandboxOsThreadLimitTest
+
+#! the host's thread function for compositionTest()
+sub composed_noop() {}
+
+#! the host's factory for compositionTest(): starts a thread under the composition that governs it
+sub composed_start() {
+    background composed_noop();
+}
+
+#! the host runs composed_start() under the composition of the sandbox of its caller and that of \a governed
+sub host_composed_start(Program governed) {
+    SandboxManager::callGovernedComposed(\composed_start(), governed);
+}
 
 #! Verifies that the thread limit of a sandbox also bounds the OS threads that count against it (qore#9437)
 /** A ThreadPool starts its idle threads when it is created.  The limit of a sandbox counted only logical threads,
@@ -52,6 +67,10 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         addTestCase("a thread that starts a thread while it ends does not wait for its own join",
             \teardownStartTest());
         addTestCase("a raised limit lets a start that waits for the count go on", \raiseLimitTest());
+        addTestCase("a thread started under a composition of sandboxes is counted against each of them",
+            \compositionTest());
+        addTestCase("a start whose count cannot be allocated fails with an exception and keeps nothing",
+            \allocFailureTest());
         set_return_value(main());
     }
 
@@ -106,6 +125,18 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
 %endif
     }
 
+    #! waits until every background thread that the earlier cases started has ended and has been joined
+    /** A hold of the next thread that ends (holdNextThreadEnd(), holdNextReaperRelease()) takes any thread: one of an
+        earlier case that is still ending would take the hold of the thread that the case starts.  Waits on the joins,
+        not a poll
+    */
+    private waitThreadsJoined() {
+%ifdef QoreDebug
+        assertTrue(dbg_wait_thread_counter_at_most(0, ReleaseTimeout.durationMilliseconds()),
+            "the threads of the earlier cases are joined");
+%endif
+    }
+
     #! holds the next thread that ends after its function has returned and before it is joined
     private holdNextThreadEnd() {
 %ifdef QoreDebug
@@ -149,12 +180,24 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
 %endif
     }
 
+    #! makes the allocation of the \a n-th entry of the counts that the next charges get fail; 0 disarms it
+    private failEntry(int n) {
+%ifdef QoreDebug
+        dbg_sandbox_os_thread_fail_entry(n);
+%endif
+    }
+
     private SandboxManager newManager(int limit = Limit) {
         SandboxManager sm();
         sm.setMaxThreads(limit);
         sm.addNetworkAllowedIPRange("127.0.0.0/8");
         sm.addNetworkAllowedIPRange("::1/128");
         sm.setNetworkBindDefaultPolicy(True);
+        if (haveDebug()) {
+            # a count that a release left behind would stay in the table, also for a new manager at the address of
+            # an old one, and a start would wait for it: the case fails here instead
+            assertEq(0, charged(sm), "a new sandbox has no OS thread counted");
+        }
         return sm;
     }
 
@@ -209,6 +252,8 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
             testSkip("the library has no debug functions");
         }
         SandboxManager sm = newManager(2);
+        # a start that waits for a count that is never released is let go, so that a failure ends the case
+        on_exit sm.setMaxThreads(0);
         assertTrue(tryCharge(sm));
         assertTrue(tryCharge(sm));
         # a start of another thread waits for a thread that was started before to be joined
@@ -273,6 +318,11 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         Counter running(Tasks);
         Counter release(1);
         ThreadPool tp = p.callFunction("make", Tasks, running, release);
+        # the tasks are let go also when an assertion fails, as the pool is stopped when the case ends, which waits
+        # for its tasks: a failure ends the case and does not leave a test that does not end
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
         assertEq(0, running.waitForZero(ReleaseTimeout));
         int n = charged(sm);
         # the manager thread of the pool and the three workers that run the tasks, at most the limit
@@ -283,6 +333,32 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         delete tp;
         # every thread of the pool is joined, and its count was released
         assertEq(0, waitCount(sm, 0), "the count of the OS threads of a pool is released when they are joined");
+    }
+
+    #! calls \a c in a thread of its own and waits for it with a bound; returns its value or rethrows its exception
+    /** A start that waits for a count that is never released would wait forever; the limit of \a sm is lifted when
+        the call does not end in time, which lets such a start go on, and the case fails instead of not ending
+    */
+    private auto boundedCall(SandboxManager sm, string what, code c) {
+        Counter done(1);
+        hash<auto> result;
+        background sub () {
+            try {
+                result.rv = c();
+            } catch (hash<ExceptionInfo> ex) {
+                result.ex = ex;
+            }
+            done.dec();
+        }();
+        if (done.waitForZero(ReleaseTimeout)) {
+            sm.setMaxThreads(0);
+            done.waitForZero(ReleaseTimeout);
+            assertTrue(False, sprintf("%s ends within %y", what, ReleaseTimeout));
+        }
+        if (result.ex) {
+            throw result.ex.err, result.ex.desc, result.ex.arg;
+        }
+        return result.rv;
     }
 
     #! creates a server of the module code in the restricted Program
@@ -301,12 +377,13 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         # the pool of a server that module code creates for the restricted Program belongs to the module's own
         # Program, which has no sandbox: its threads are counted for the sandbox that governs the creating thread
         SandboxManager sm = newManager();
-        auto server = makeServer(newProgram(sm), Limit / 2);
+        Program p = newProgram(sm);
+        auto server = boundedCall(sm, "the creation of the server", auto sub () { return makeServer(p, Limit / 2); });
         # the manager thread of the pool is started and counted when the pool is created
         int n = charged(sm);
         assertTrue(n >= 1, sprintf("the threads of the pool are counted for the Program: %d", n));
         assertTrue(n <= Limit, sprintf("%d OS threads are counted, the limit is %d", n, Limit));
-        server.stop();
+        boundedCall(sm, "the stop of the server", sub () { server.stop(); });
         delete server;
         assertEq(0, waitCount(sm, 0), "the count is released when the threads of the pool are joined");
     }
@@ -322,7 +399,8 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         auto server;
         *hash<ExceptionInfo> refused;
         try {
-            server = makeServer(newProgram(sm), IdleThreads);
+            Program p = newProgram(sm);
+            server = boundedCall(sm, "the creation of the server", auto sub () { return makeServer(p, IdleThreads); });
         } catch (hash<ExceptionInfo> ex) {
             refused = ex;
         }
@@ -332,7 +410,7 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         } else {
             int n = charged(sm);
             assertTrue(n >= 1 && n <= Limit, sprintf("%d OS threads are counted, the limit is %d", n, Limit));
-            server.stop();
+            boundedCall(sm, "the stop of the server", sub () { server.stop(); });
             delete server;
         }
         assertEq(0, waitCount(sm, 0), "the count of the pool is released");
@@ -342,7 +420,10 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
         if (!haveDebug()) {
             testSkip("the library has no debug functions");
         }
+        waitThreadsJoined();
         SandboxManager sm = newManager(1);
+        # a start that waits for a count that is never released is let go, so that a failure ends the case
+        on_exit sm.setMaxThreads(0);
         Program p = newProgram(sm);
         p.parse('%modern
 sub noop() {}
@@ -381,6 +462,7 @@ sub go2(Counter started) { background started.dec(); }
         if (!haveDebug()) {
             testSkip("the library has no debug functions");
         }
+        waitThreadsJoined();
         SandboxManager sm = newManager();
         Program p = newProgram(sm);
         # a pool that keeps no idle thread: each task runs in a worker that ends with its task
@@ -408,6 +490,7 @@ sub run(ThreadPool tp, Counter c) { tp.submit(sub () { c.dec(); }); }
         if (!haveDebug()) {
             testSkip("the library has no debug functions");
         }
+        waitThreadsJoined();
         SandboxManager sm = newManager();
         Program p = newProgram(sm);
         p.parse('%modern
@@ -490,6 +573,8 @@ sub go(Queue r) { background t(r); }
             testSkip("the library has no debug functions");
         }
         SandboxManager sm = newManager(1);
+        # a start that waits for a count that is never released is let go, so that a failure ends the case
+        on_exit sm.setMaxThreads(0);
         assertTrue(tryCharge(sm));
         Counter done(1);
         hash<auto> result;
@@ -513,16 +598,162 @@ sub go(Queue r) { background t(r); }
         assertEq(0, charged(sm));
     }
 
+    compositionTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        waitThreadsJoined();
+        # code of a Program with a sandbox calls the host, which runs its factory under the composition of that sandbox
+        # and the sandbox of a governed Program (SandboxManager::callGovernedComposed()); the thread that the factory
+        # starts is counted against each member of the composition, with the limit of each
+        SandboxManager caller_sm = newManager();
+        SandboxManager governed_sm = newManager(1);
+        # a start that waits for a count that is never released is let go, so that a failure ends the case
+        on_exit {
+            caller_sm.setMaxThreads(0);
+            governed_sm.setMaxThreads(0);
+        }
+        Program governed = newProgram(governed_sm);
+        governed.parse('%modern
+sub go(Counter started) { background started.dec(); }
+', "g");
+        Program c = newProgram(caller_sm);
+        c.importFunction("host_composed_start");
+        c.parse("%modern\nsub go(Program g) { host_composed_start(g); }\n", "c");
+
+        # the composed thread has returned from its function and is not joined: it is held after that
+        holdNextThreadEnd();
+        on_exit releaseThreadHold();
+        c.callFunction("go", governed);
+        assertTrue(waitThreadHeld());
+        assertEq(1, charged(caller_sm), "the composed thread is counted against the sandbox of the calling code");
+        assertEq(1, charged(governed_sm), "the composed thread is counted against the sandbox of the governed Program");
+
+        # the composed thread fills the limit of the governed sandbox: a start of its own code waits for the join
+        Counter started(1);
+        Counter done(1);
+        hash<auto> result;
+        background sub () {
+            try {
+                governed.callFunction("go", started);
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err;
+            }
+            done.dec();
+        }();
+        assertTrue(waitWaiters(1), "a start in the governed sandbox waits for the composed thread to be joined");
+        assertEq(1, started.getCount());
+        assertEq(1, charged(governed_sm));
+        releaseThreadHold();
+        assertEq(0, done.waitForZero(ReleaseTimeout));
+        assertEq(NOTHING, result.err);
+        assertEq(0, started.waitForZero(ReleaseTimeout));
+        assertEq(0, waitCount(caller_sm, 0), "the count of the calling code's sandbox is released at the join");
+        assertEq(0, waitCount(governed_sm, 0), "the count of the governed sandbox is released at the join");
+    }
+
+    allocFailureTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        on_exit failEntry(0);
+        const string Source = '%modern
+sub noop() {}
+sub go() { background noop(); }
+ThreadPool sub make() { return new ThreadPool(0, 0, 0, 10); }
+sub run(ThreadPool tp, Counter c) { tp.submit(sub () { c.dec(); }); }
+';
+        # the memory for the count of a thread cannot be allocated: the start fails with MEMORY-ALLOCATION-ERROR, it
+        # counts nothing, and what was taken for the thread is released, so at limit 1 the next start goes on
+        SandboxManager sm = newManager(1);
+        on_exit sm.setMaxThreads(0);
+        Program p = newProgram(sm);
+        p.parse(Source, "t");
+
+        # a background thread
+        failEntry(1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \p.callFunction(), "go");
+        assertEq(0, charged(sm), "background: nothing is counted");
+        assertEq(NOTHING, startOne(p), "background: the slot of the thread that did not start is free");
+        assertEq(0, waitCount(sm, 0));
+
+        # the pool's own thread, which its creation starts
+        failEntry(1);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \p.callFunction(), "make");
+        assertEq(0, charged(sm), "pool: nothing is counted");
+        assertEq(NOTHING, startOne(p), "pool: the slot of the pool's thread that did not start is free");
+        assertEq(0, waitCount(sm, 0));
+
+        # a worker of a pool: its start fails like one that the system refuses (see ThreadPool): the pool reports it on
+        # stderr and starts the worker again, which runs the task; this runs in a child process, whose stderr the case
+        # checks
+        string out = backquote(sprintf("%s %s %s 2>&1", quote(TestInterpreter::qore_interpreter()),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            quote(get_script_dir() + "/os-thread-limit/worker-alloc-child.q")));
+        assertRegex("RESULT: OK", out, "pool worker");
+        assertRegex("a worker thread could not be started.*MEMORY-ALLOCATION-ERROR", out,
+            "pool worker: the failed start is reported");
+
+        # a composition: the entry of its second member fails after the entry of the first was got; the first is
+        # left as it was, and neither is counted
+        SandboxManager caller_sm = newManager(1);
+        SandboxManager governed_sm = newManager(1);
+        on_exit {
+            caller_sm.setMaxThreads(0);
+            governed_sm.setMaxThreads(0);
+        }
+        Program governed = newProgram(governed_sm);
+        Program c_pgm = newProgram(caller_sm);
+        c_pgm.importFunction("host_composed_start");
+        c_pgm.parse("%modern\nsub go(Program g) { host_composed_start(g); }\n", "c");
+        failEntry(2);
+        assertThrows("MEMORY-ALLOCATION-ERROR", \c_pgm.callFunction(), ("go", governed));
+        assertEq(0, charged(caller_sm), "composition: nothing is counted against the first member");
+        assertEq(0, charged(governed_sm), "composition: nothing is counted against the second member");
+        # both members are at limit 1: a composed start goes on only if neither kept a slot or a count
+        c_pgm.callFunction("go", governed);
+        assertEq(0, waitCount(caller_sm, 0));
+        assertEq(0, waitCount(governed_sm, 0));
+    }
+
+    private static string quote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! starts a thread in \a p; returns the error code of the start, if any
+    private *string startOne(Program p) {
+        try {
+            p.callFunction("go");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
     reuseTest() {
         SandboxManager sm = newManager();
         Program p = newProgram(sm);
         p.parse("%modern\nsub w(Counter c, Counter done) { c.waitForZero(); done.dec(); }\n"
             "sub t(int n) { Counter c(1); Counter done(n); "
             "for (int i = 0; i < n; ++i) { background w(c, done); } c.dec(); done.waitForZero(); }", "t");
+        # a start that waits for a count that is never released is let go, so that a failure ends the case
+        on_exit sm.setMaxThreads(0);
         # started and ended again and again, each round needs most of the limit; a count that is not released when
-        # the thread is joined would make a later round wait forever
+        # the thread is joined would make a later round wait for it: each round runs in a thread of its own, whose end
+        # is awaited with a bound, so that this is a failure of the case and not a test that does not end
         for (int i = 0; i < 30; ++i) {
-            p.callFunction("t", Limit - 3);
+            Counter round(1);
+            hash<auto> result;
+            background sub () {
+                try {
+                    p.callFunction("t", Limit - 3);
+                } catch (hash<ExceptionInfo> ex) {
+                    result.err = ex.err;
+                }
+                round.dec();
+            }();
+            assertEq(0, round.waitForZero(ReleaseTimeout), sprintf("round %d ends", i));
+            assertEq(NOTHING, result.err, sprintf("round %d", i));
         }
         if (haveDebug()) {
             assertEq(0, waitCount(sm, 0), "the count of the OS threads of the rounds is released");

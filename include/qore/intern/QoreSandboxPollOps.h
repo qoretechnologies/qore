@@ -220,6 +220,12 @@ public:
         return getOsThreadCountImpl(b);
     }
 
+#ifdef DEBUG
+    //! Makes the allocation of the \a n-th entry of the OS thread counts that the next charges get (one for each
+    //! member of a composition, counted from 1) fail with std::bad_alloc; 0 disarms it (for the tests)
+    DLLLOCAL static void dbgFailOsThreadEntryImpl(int n);
+#endif
+
     //! Waits until at least \a count starts wait in chargeOsThread() (for the tests); false on timeout
     DLLLOCAL static bool waitOsThreadWaitersImpl(int count, int64_t timeout_ms);
     //! Waits until at most \a max_count OS threads are counted against this sandbox or \a timeout_ms has passed (for

@@ -5531,8 +5531,14 @@ sm.setMaxStackSize(1024 * 1024);
     or retries a connection only to an address that the sandbox allows.
     @ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()" limits the number of such threads
     running at once; starting another one raises \c THREAD-CREATION-FAILURE in the code that starts it, which is module
-    code when module code starts the thread for the sandboxed code.  A thread stops counting when its work ends.
-    This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
+    code when module code starts the thread for the sandboxed code.  A thread stops counting when its work ends; its
+    operating system thread, which %Qore joins shortly after that, counts until it has been joined, so that the
+    operating system threads of a sandbox also stay within the limit: a start at the limit that only threads not
+    joined yet fill waits for one of them to be joined, and one made by the teardown of an ending thread (for example
+    by the destructor of its thread-local data) raises \c THREAD-CREATION-FAILURE instead, as it would wait for its own
+    join.  Code that runs under a composition of sandboxes
+    (@ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()") counts its threads
+    against the limit of each of them.  This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
     start threads itself but can cause threads through module code (see @ref sandbox_po_threads).
 
     The threads of a @ref Qore::Thread::ThreadPool "ThreadPool" (its own thread, which assigns tasks to workers, and
@@ -5550,8 +5556,12 @@ sm.setMaxStackSize(1024 * 1024);
       leaves the pool, and the pool's own thread when the pool has stopped, before it runs the cancellation code of
       the tasks still queued
 
-    The threads of a pool created by a %Program without a sandbox manager are not counted, as they serve every
-    caller; each task runs under the sandbox of the code that submitted it.
+    A pool that module code creates on behalf of sandboxed code, which a %Program without a sandbox manager of its own
+    creates while a sandbox governs the calling code, counts against the sandbox that governs the calling code, and
+    keeps that sandbox for its whole life: code that submits tasks to the pool later does not change the sandbox that
+    its threads count against.  The threads of a pool that a %Program without a sandbox manager creates while no
+    sandbox governs the calling code are not counted, as they serve every caller; each task runs under the sandbox of
+    the code that submitted it.
 
     A @ref Qore::SandboxManager "SandboxManager" has no thread limit by default, as no single limit suits every host
     and a default limit would restrict every sandbox that a host creates for other purposes, such as a filesystem

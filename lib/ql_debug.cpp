@@ -38284,6 +38284,21 @@ static QoreValue f_dbg_sandbox_os_thread_wait_waiters(const QoreListNode* params
         HARD_QORE_VALUE_INT(params, 1));
 }
 
+//! Makes the allocation of the n-th entry of the OS thread counts that the next charges get fail (qore#9437)
+/** One entry is got for each member of a composition that a charge counts against, else one for the sandbox, counted
+    from 1; 0 disarms it.  The charge then raises \c MEMORY-ALLOCATION-ERROR and counts nothing
+*/
+static QoreValue f_dbg_sandbox_os_thread_fail_entry(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int64 n = HARD_QORE_VALUE_INT(params, 0);
+    if (n < 0 || n > INT_MAX) {
+        xsink->raiseException("DBG-SANDBOX-ERROR", "the entry must be between 0 and %d (got " QLLD ")", INT_MAX, n);
+        return QoreValue();
+    }
+    qore_sandbox_manager_ops::dbgFailOsThreadEntryImpl(static_cast<int>(n));
+    return QoreValue();
+}
+
 //! Waits until at most a number of OS threads are counted against a sandbox, or a timeout has passed
 /** The wait is on the release of a count, not a poll.  @return the number counted when the wait ended */
 static QoreValue f_dbg_sandbox_os_thread_wait(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -65745,6 +65760,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_sandbox_os_thread_release", f_dbg_sandbox_os_thread_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm");
+    qns.addBuiltinVariant("dbg_sandbox_os_thread_fail_entry", f_dbg_sandbox_os_thread_fail_entry, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_sandbox_os_thread_wait", f_dbg_sandbox_os_thread_wait, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 3, QC_SANDBOXMANAGER->getTypeInfo(), QORE_PARAM_NO_ARG, "sm", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "max_count", bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");

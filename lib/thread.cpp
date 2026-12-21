@@ -20228,9 +20228,16 @@ QoreInheritedSandbox::~QoreInheritedSandbox() {
 //! joined, as the thread itself is joined after that code (qore#9437)
 static thread_local bool qore_thread_ending = false;
 
-bool QoreOsThreadCharge::tryCharge(QoreSandboxManager* m) {
+bool QoreOsThreadCharge::tryCharge(QoreSandboxManager* m, ExceptionSink* xsink) {
     assert(!sm);
-    if (!qore_sandbox_manager_ops(m).tryChargeOsThread()) {
+    try {
+        if (!qore_sandbox_manager_ops(m).tryChargeOsThread()) {
+            return false;
+        }
+    } catch (const std::bad_alloc&) {
+        // the count's entry could not be allocated, and nothing was counted: the start fails with a Qore exception,
+        // and the caller releases what it took for the thread on its error path (qore#9437)
+        qore_raise_allocation_failure(xsink, "the count of an OS thread of a sandbox");
         return false;
     }
     m->ref();
@@ -20243,7 +20250,10 @@ int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink) {
     if (qore_thread_ending) {
         // the thread keeps its own count until it is joined, which happens after this code: a wait for the count to
         // fall could wait for this very thread (qore#9437)
-        if (!tryCharge(m)) {
+        if (!tryCharge(m, xsink)) {
+            if (*xsink) {
+                return -1;
+            }
             xsink->raiseException("THREAD-CREATION-FAILURE", "cannot start a thread: the OS threads of the sandbox "
                 "that have not been joined yet fill its thread limit, and a thread that is ending cannot wait for "
                 "them to be joined");
@@ -20251,7 +20261,13 @@ int QoreOsThreadCharge::charge(QoreSandboxManager* m, ExceptionSink* xsink) {
         }
         return 0;
     }
-    if (qore_sandbox_manager_ops(m).chargeOsThread(xsink)) {
+    try {
+        if (qore_sandbox_manager_ops(m).chargeOsThread(xsink)) {
+            return -1;
+        }
+    } catch (const std::bad_alloc&) {
+        // as in tryCharge(): nothing was counted
+        qore_raise_allocation_failure(xsink, "the count of an OS thread of a sandbox");
         return -1;
     }
     m->ref();

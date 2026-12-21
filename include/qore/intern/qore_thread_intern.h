@@ -2654,14 +2654,17 @@ public:
 
     //! Counts an OS thread of \a m (referenced); waits while the limit is reached by threads that ended and are not
     //! joined yet
-    /** @return 0 for OK, -1 if the wait was cancelled or interrupted (an exception was raised)
+    /** @return 0 for OK, -1 if the wait was cancelled or interrupted, or if the memory for the count could not be
+        allocated (\c MEMORY-ALLOCATION-ERROR); an exception was raised and nothing was counted
     */
     DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink);
 
     //! Counts an OS thread of \a m (referenced) without waiting
-    /** @return true if the thread is counted, false if the limit is reached
+    /** @return true if the thread is counted, false if the limit is reached (no exception is raised) or if the memory
+        for the count could not be allocated (\c MEMORY-ALLOCATION-ERROR is raised in \a xsink); nothing was counted
+        then
     */
-    DLLLOCAL bool tryCharge(QoreSandboxManager* m);
+    DLLLOCAL bool tryCharge(QoreSandboxManager* m, ExceptionSink* xsink);
 
     //! Stops counting the thread
     DLLLOCAL void reset();

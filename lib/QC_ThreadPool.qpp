@@ -85,8 +85,9 @@ ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink) : tp(
     // so it does not wait for the threads of the sandbox that ended and are not joined yet: the pool waits for a slot
     // (see ThreadPool::getThreadUnlocked())
     QoreOsThreadCharge os_charge;
-    if (tp.sandboxManager() && !os_charge.tryCharge(tp.sandboxManager())) {
-        os_limited = true;
+    if (tp.sandboxManager() && !os_charge.tryCharge(tp.sandboxManager(), xsink)) {
+        // an exception (the memory for the count could not be allocated) is a failure of the start; the limit is not
+        os_limited = !*xsink;
         id = -1;
         return;
     }
@@ -665,7 +666,10 @@ ThreadPool tp(max_threads: 10, min_idle_threads: 2, max_idle_threads: 4);
     thread limit of that sandbox (@ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()"): the
     pool does not start more workers than the sandbox has free thread slots, and its queued tasks then wait until one
     of its busy workers becomes free, another thread of the sandbox ends or the limit is raised; see
-    @ref sandbox_resources.  Each task runs under the sandbox of the code that submitted it.
+    @ref sandbox_resources.  A pool created by a %Program without a sandbox manager, as the code of a module creates
+    it, while a sandbox governs the calling code counts against that sandbox in the same way, for the whole life of the
+    pool: code that submits tasks to it later does not change that sandbox.  The operating system thread of a worker
+    that has ended counts until it has been joined.  Each task runs under the sandbox of the code that submitted it.
 
     @anchor threadpool_worker_start_failure
     @par Worker Threads That Cannot Be Started

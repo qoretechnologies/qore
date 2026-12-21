@@ -3233,6 +3233,11 @@ struct QoreOsThreadTable {
     std::unordered_map<const QoreSandboxManager*, int> counts;
     //! the number of starts waiting in chargeOsThreadImpl(), so that a test can tell that a start is waiting
     int waiters = 0;
+#ifdef DEBUG
+    //! the entry that the charges get next (one per member) whose allocation fails, counted from 1; 0 for none (see
+    //! dbgFailOsThreadEntryImpl())
+    int dbg_entry_failure = 0;
+#endif
 };
 static QoreNeverDestroyed<QoreOsThreadTable> os_thread_table_storage;
 static QoreOsThreadTable& os_thread_table = os_thread_table_storage.value;
@@ -3267,6 +3272,11 @@ bool qore_sandbox_manager_ops::tryChargeOsThreadLocked(QoreSandboxManager* b) {
     try {
         // create the entries first: the counts change only when every member has its entry
         os_thread_for_each(b, [&](QoreSandboxManager* m) {
+#ifdef DEBUG
+            if (t.dbg_entry_failure && !--t.dbg_entry_failure) {
+                throw std::bad_alloc();
+            }
+#endif
             t.counts.try_emplace(m, 0);
         });
     } catch (...) {
@@ -3332,6 +3342,13 @@ void qore_sandbox_manager_ops::releaseOsThreadImpl(QoreSandboxManager* b) {
     }
     qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
 }
+
+#ifdef DEBUG
+void qore_sandbox_manager_ops::dbgFailOsThreadEntryImpl(int n) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    os_thread_table.dbg_entry_failure = n;
+}
+#endif
 
 int qore_sandbox_manager_ops::getOsThreadCountImpl(QoreSandboxManager* b) {
     std::lock_guard<std::mutex> lck(os_thread_table.lck);
