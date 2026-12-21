@@ -1,0 +1,1442 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires DataProvider
+%requires ConnectionProvider
+%requires QoreLlmTypes
+%requires QoreRagTypes
+%requires QoreMediaUtils
+%requires QoreSpeechUtils
+
+%exec-class RestrictedPendingRegistrationsTest
+
+#! The deferred registrations of code with a restricting parse option and no sandbox (qore#8245)
+/** Such code may register in the process-wide catalog and registries, but every value that it creates records its
+    restrictions, so a registry that publishes what it stores refuses it, naming the restrictions.  Its deferred
+    registrations (registerPendingApp(), registerPendingAppAction(), registerLazyAppActions()) therefore run at once, on
+    its own thread and not as trusted code, and their errors are raised to it: stored as trusted registrations, they
+    failed later for an unrelated reader of the app.  This also applies to the initialization of a module that
+    restricted code loads first by its path, which takes the restrictions of that code.  The deferred registrations of
+    code without restrictions, and of library modules, stay deferred, but code without restrictions cannot register an
+    initialization that restricted code created: it would run as trusted code.  The static initializers of
+    DataProvider::registerStaticInitializer() follow the same rules.
+*/
+
+#! the cause of a value that code with PO_NO_TERMINAL_IO created, and its remedy
+const RestrictedCause = "that records the restrictions of the code that created it or declared its class "
+    "\\(PO_NO_TERMINAL_IO; create the value, and declare its class, in code without these restrictions";
+
+#! the registries that publish what they store: the name of the module, of the base class, of the method that gives
+#! the key, of the type that the factory creates and of its configuration, and the registration and getter functions
+const Kinds = {
+    "llm": {
+        "module": "QoreLlmTypes", "base": "QoreLlmUtils::AbstractLlmProviderFactory", "key": "getMode",
+        "ret": "QoreLlmUtils::AbstractLlmProvider", "config": "QoreLlmUtils::LlmBackendConfig",
+        "register": "QoreLlmUtils::LlmProviderRegistry::registerFactory",
+        "get": "QoreLlmUtils::LlmProviderRegistry::getFactory",
+    },
+    "embedder": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractEmbedderFactory", "key": "getType",
+        "ret": "QoreRagUtils::AbstractEmbedder", "config": "QoreRagUtils::EmbedderConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerEmbedderFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getEmbedderFactory",
+    },
+    "reranker": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractRerankerFactory", "key": "getType",
+        "ret": "QoreRagUtils::AbstractReranker", "config": "QoreRagUtils::RerankerConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerRerankerFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getRerankerFactory",
+    },
+    "vector-store": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractVectorStoreFactory", "key": "getType",
+        "ret": "QoreRagUtils::AbstractVectorStore", "config": "QoreRagUtils::VectorStoreConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getVectorStoreFactory",
+    },
+    "chunker": {
+        "module": "QoreRagTypes", "base": "QoreRagUtils::AbstractChunkerFactory", "key": "getStrategy",
+        "ret": "QoreRagUtils::AbstractChunker", "config": "QoreRagUtils::ChunkerConfig",
+        "register": "QoreRagUtils::RagProviderRegistry::registerChunkerFactory",
+        "get": "QoreRagUtils::RagProviderRegistry::getChunkerFactory",
+    },
+    "image": {
+        "module": "QoreMediaUtils", "base": "QoreMediaUtils::AbstractImageGeneratorFactory", "key": "getMode",
+        "ret": "QoreMediaUtils::AbstractImageGenerator", "config": "QoreMediaUtils::ImageGeneratorConfig",
+        "register": "QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory",
+        "get": "QoreMediaUtils::MediaProviderRegistry::getImageGeneratorFactory",
+    },
+    "video": {
+        "module": "QoreMediaUtils", "base": "QoreMediaUtils::AbstractVideoGeneratorFactory", "key": "getMode",
+        "ret": "QoreMediaUtils::AbstractVideoGenerator", "config": "QoreMediaUtils::VideoGeneratorConfig",
+        "register": "QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory",
+        "get": "QoreMediaUtils::MediaProviderRegistry::getVideoGeneratorFactory",
+    },
+    "transcriber": {
+        "module": "QoreSpeechUtils", "base": "QoreSpeechUtils::AbstractTranscriberFactory", "key": "getMode",
+        "ret": "QoreSpeechUtils::AbstractTranscriber", "config": "QoreSpeechUtils::TranscriberConfig",
+        "register": "QoreSpeechUtils::SpeechProviderRegistry::registerTranscriberFactory",
+        "get": "QoreSpeechUtils::SpeechProviderRegistry::getTranscriberFactory",
+    },
+    "synthesizer": {
+        "module": "QoreSpeechUtils", "base": "QoreSpeechUtils::AbstractSpeechSynthesizerFactory", "key": "getMode",
+        "ret": "QoreSpeechUtils::AbstractSpeechSynthesizer", "config": "QoreSpeechUtils::SynthesizerConfig",
+        "register": "QoreSpeechUtils::SpeechProviderRegistry::registerSynthesizerFactory",
+        "get": "QoreSpeechUtils::SpeechProviderRegistry::getSynthesizerFactory",
+    },
+};
+
+#! the code of the registrant: a data provider factory of its own class, and its registrations
+const CatalogSource = "
+%requires DataProvider
+%requires ConnectionProvider
+
+class F inherits DataProvider::AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProvider::DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProvider::DataProviderFactoryInfo>{'name': name, 'desc': 'qore#8245 fixture'};
+    }
+
+    private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
+        return <DataProvider::DataProviderInfo>{'type': 'F'};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName('F');
+    }
+}
+
+our bool init_ran;
+
+auto sub run(code c) {
+    try {
+        c();
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+public bool sub init_ran() {
+    return init_ran ?? False;
+}
+
+public auto sub register_app(hash<auto> app) {
+    return run(sub () { DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app)); });
+}
+
+public auto sub direct(hash<auto> app) {
+    return run(sub () {
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        DataProvider::registerFactory(new F(app.name));
+    });
+}
+
+public auto sub pending_app(hash<auto> app, bool factory) {
+    return run(sub () {
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            init_ran = True;
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+            if (factory) {
+                DataProvider::registerFactory(new F(app.name));
+            }
+        });
+    });
+}
+
+public auto sub pending_action(string app, string action) {
+    return run(sub () {
+        DataProviderActionCatalog::registerPendingAppAction(app, action, sub () {
+            init_ran = True;
+            DataProvider::registerFactory(new F(app + '-' + action));
+        });
+    });
+}
+
+public auto sub lazy_actions(string app) {
+    return run(sub () {
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            init_ran = True;
+            DataProvider::registerFactory(new F(app + '-lazy'));
+        });
+    });
+}
+
+public auto sub pending_app_init(hash<auto> app) {
+    return sub () {
+        init_ran = True;
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        DataProvider::registerFactory(new F(app.name));
+    };
+}
+
+public auto sub factory_init(string name) {
+    return sub () {
+        init_ran = True;
+        DataProvider::registerFactory(new F(name));
+    };
+}
+
+public auto sub static_init(*bool factory, *string name) {
+    return run(sub () {
+        DataProvider::registerStaticInitializer(sub () {
+            init_ran = True;
+            if (factory) {
+                DataProvider::registerFactory(new F(name));
+            }
+        });
+    });
+}
+
+public auto sub load(string path) {
+    return run(sub () { load_module(path); });
+}
+
+#! reads the lazy value of a module that this Program loaded, through the module's code
+public auto sub lazy_value(string mod) {
+    return call_static_method(mod + '::Fixture', 'getValue');
+}
+
+#! returns True if the initialization or the lazy value builder of a module that this Program loaded ran
+public bool sub module_init_ran(string mod) {
+    return call_static_method(mod + '::Fixture', 'initRan');
+}
+
+#! returns a call reference to DataProviderActionCatalog::registerApp(), library code, that this Program creates
+public code sub register_app_ref() {
+    return \\DataProviderActionCatalog::registerApp();
+}
+
+#! returns a call reference to ConnectionSchemeCache::registerScheme(), library code, that this Program creates
+public code sub register_scheme_ref() {
+    return \\ConnectionSchemeCache::registerScheme();
+}
+
+public auto sub pending_call(string kind, hash<auto> app, code c, hash<auto> arg) {
+    return run(sub () {
+        code init = sub () {
+            init_ran = True;
+            c(arg);
+        };
+        switch (kind) {
+            case 'app': DataProviderActionCatalog::registerPendingApp(app.name, init); break;
+            case 'action': DataProviderActionCatalog::registerPendingAppAction(app.name, 'a1', init); break;
+            case 'lazy': DataProviderActionCatalog::registerLazyAppActions(app.name, init); break;
+        }
+    });
+}
+
+public auto sub pending_scheme(string scheme, *code c) {
+    return run(sub () {
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            init_ran = True;
+            if (c) {
+                c(scheme);
+            } else {
+                ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+                    'cls': Class::forName('HttpConnection'),
+                });
+            }
+        });
+    });
+}
+
+public auto sub scheme_init(string scheme) {
+    return sub () {
+        init_ran = True;
+        ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{'cls': Class::forName('HttpConnection')});
+    };
+}
+
+# returns a call reference to the given function of a sandboxed Program that this code creates (qore#8245)
+public code sub sandboxed_child(string src, string func) {
+    SandboxManager sm();
+    Program c(PO_NEW_STYLE);
+    c.setSandboxManager(sm);
+    c.parse(src, 'child');
+    return c.getCallReference(func);
+}
+
+# returns a hash whose callback registers the app, beside lists nested deeper than a walk follows (qore#8245)
+public hash<auto> sub deep_hash(hash<auto> app) {
+    list<auto> l = ();
+    for (int i = 0; i < 300; ++i) {
+        l = (l,);
+    }
+    return {'deep': l, 'cb': pending_app_init(app)};
+}
+
+# returns a list that holds restricted code only past the depth that a walk follows (qore#8245)
+public list<auto> sub deep_only(hash<auto> app) {
+    list<auto> l = (pending_app_init(app),);
+    for (int i = 0; i < 300; ++i) {
+        l = (l,);
+    }
+    return l;
+}
+
+# an object of a class of the registrant that holds no code, only data (qore#8245)
+class AppHolder {
+    public {
+        hash<auto> app;
+    }
+
+    constructor(hash<auto> app) {
+        self.app = app;
+    }
+}
+
+# returns an object of a class of the registrant that holds the app (qore#8245)
+public object sub app_holder(hash<auto> app) {
+    return new AppHolder(app);
+}
+
+# returns a closure that calls the given code with the argument (qore#8245)
+public code sub call_init(code c, auto arg) {
+    return sub () {
+        init_ran = True;
+        c(arg);
+    };
+}
+
+# registers a pending app attributed to the given module path (qore#8245)
+public auto sub pending_app_ctx(hash<auto> app, string module_context) {
+    return run(sub () {
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            init_ran = True;
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        }, module_context);
+    });
+}
+
+public auto sub register_type(string path) {
+    return run(sub () { DataProvider::registerType(path, new HashDataType()); });
+}
+";
+
+#! the code of a sandboxed Program that registers an app, which is refused to it
+const SandboxedRegistrantSource = "
+%requires DataProvider
+%requires ConnectionProvider
+
+public sub reg(hash<auto> app) {
+    DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+}
+
+public sub reg_scheme(string scheme) {
+    ConnectionSchemeCache::registerScheme(scheme + '-sandboxed', <ConnectionSchemeInfo>{
+        'cls': Class::forName('HttpConnection'),
+    });
+}
+";
+
+#! the source of a module whose initialization makes a deferred registration of the given kind (\c "app",
+#! \c "action" or \c "lazy") with a data provider factory, or registers a lazy value whose builder registers one
+#! (\c "value"); the name of the module and of the app are given
+const ModuleSource = "%%modern
+%%requires DataProvider
+
+module %s {
+    version = \"1.0\";
+    desc = \"qore#8245 fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+    init = sub () {
+        %s::Fixture::init();
+    };
+}
+
+class F inherits DataProvider::AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProvider::DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProvider::DataProviderFactoryInfo>{\"name\": name, \"desc\": \"qore#8245 fixture\"};
+    }
+
+    private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
+        return <DataProvider::DataProviderInfo>{\"type\": \"F\"};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName(\"F\");
+    }
+}
+
+public namespace %s {
+public class Fixture {
+    public {
+        static bool init_ran;
+        static int value_id;
+    }
+
+    #! returns True if the initialization or the builder ran
+    static bool initRan() {
+        return Fixture::init_ran ?? False;
+    }
+
+    #! returns the lazy value of the \"value\" kind: only the module's code can read it
+    static auto getValue() {
+        return DataProviderActionCatalog::getLazyValue(Fixture::value_id);
+    }
+
+    static init() {
+        string name = %y;
+        hash<auto> app = {
+            \"name\": name,
+            \"display_name\": name,
+            \"short_desc\": \"qore#8245 fixture\",
+            \"desc\": \"qore#8245 fixture\",
+            \"scheme\": name,
+            \"logo\": \"<svg/>\",
+            \"logo_file_name\": \"fixture.svg\",
+            \"logo_mime_type\": \"image/svg+xml\",
+            \"dynamic\": True,
+            \"groups\": (\"fixture\",),
+        };
+        string kind = %y;
+        if (kind == \"app\") {
+            DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+                Fixture::init_ran = True;
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+                DataProvider::registerFactory(new F(app.name));
+            });
+            return;
+        }
+        if (kind == \"value\") {
+            # a lazy value whose builder registers a factory of the module: the builder is the module's code
+            Fixture::value_id = DataProviderActionCatalog::registerLazyValue(auto sub () {
+                Fixture::init_ran = True;
+                DataProvider::registerFactory(new F(app.name));
+                return 1;
+            });
+            return;
+        }
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        code init = sub () {
+            Fixture::init_ran = True;
+            DataProvider::registerFactory(new F(app.name));
+        };
+        if (kind == \"action\") {
+            DataProviderActionCatalog::registerPendingAppAction(app.name, \"a1\", init);
+        } else {
+            DataProviderActionCatalog::registerLazyAppActions(app.name, init);
+        }
+    }
+}
+}
+";
+
+#! the code of a sandboxed reader of the connection scheme registry
+const SchemeReaderSource = "
+%requires ConnectionProvider
+
+public auto sub get(string scheme) {
+    try {
+        ConnectionSchemeCache::getSchemeEx(scheme);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+";
+
+#! the code of a sandboxed reader of the catalog
+const ReaderSource = "
+%requires DataProvider
+
+public auto sub read(string app) {
+    try {
+        return exists DataProviderActionCatalog::getApp(app) ? 'app' : 'none';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! a data provider factory of the host (qore#8245)
+class HostFactory inherits DataProvider::AbstractDataProviderFactory {
+    private {
+        string name;
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    private hash<DataProvider::DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProvider::DataProviderFactoryInfo>{"name": name, "desc": "qore#8245 fixture"};
+    }
+
+    private hash<DataProvider::DataProviderInfo> getProviderInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"type": "HostFactory"};
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("HostFactory");
+    }
+}
+
+#! an object of the host that holds code that it is given (qore#8245)
+class Holder {
+    public {
+        #! a hash that a weak reference designates, kept alive here
+        static *hash<auto> keep;
+        #! a restricted Program and a call reference that restricted code created, which a trusted initialization
+        #! reaches when it runs, not through what it captured
+        static *Program restricted;
+        static *code restricted_ref;
+        #! the objects that the initializations of the test are bound to, kept alive here as the state of a
+        #! registrant would be (a call reference to a method does not keep its object alive)
+        static list<Holder> alive = ();
+    }
+
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    run() {
+        c();
+    }
+
+    code getInit() {
+        return sub () { c(); };
+    }
+}
+
+class RestrictedPendingRegistrationsTest inherits QUnit::Test {
+    private {
+        int seq;
+    }
+
+    constructor() : Test("RestrictedPendingRegistrationsTest", "1.0", \ARGV) {
+        addTestCase("a pending app is registered now and refused to the registrant", \pendingAppTest());
+        addTestCase("a pending action is registered now and refused to the registrant", \pendingActionTest());
+        addTestCase("a lazy action registration runs now and is refused to the registrant", \lazyActionsTest());
+        addTestCase("a pending app that is not refused is registered now", \pendingAppOkTest());
+        addTestCase("code without restrictions keeps its registrations deferred", \unrestrictedTest());
+        addTestCase("the registries that publish refuse restricted code for its restrictions", \registriesTest());
+        addTestCase("a module that restricted code loads first by its path has its registrations refused at its load",
+            \byPathModuleTest());
+        addTestCase("the builder of a lazy value of a module that restricted code loads first does not run as trusted "
+            "code", \byPathLazyValueTest());
+        addTestCase("a library module that restricted code loads first keeps its registrations deferred",
+            \libraryModuleTest());
+        addTestCase("code without restrictions cannot register an initialization that restricted code created",
+            \restrictedInitTest());
+        addTestCase("a static initializer of restricted code runs now and is refused to the registrant",
+            \staticInitTest());
+        addTestCase("a deferred registration of restricted code does not run as trusted code", \notTrustedTest());
+        addTestCase("a pending connection scheme of restricted code is registered now, not as trusted code",
+            \pendingSchemeTest());
+        addTestCase("code of a sandboxed or restricted Program that a trusted initialization calls is checked as "
+            "itself",
+            \trustedCallsUntrustedTest());
+        addTestCase("an initialization that reaches what restricted code created is refused to the registrant",
+            \reachedRestrictedTest());
+        addTestCase("an initialization that reaches only objects of the registrant with no values is accepted",
+            \valueFreeObjectsTest());
+        addTestCase("an initialization that reaches data that cannot be read is refused to the registrant",
+            \valueHoldingObjectsTest());
+        addTestCase("only code without restrictions attributes a pending app to a module that is not its own",
+            \moduleContextTest());
+        addTestCase("an initialization that cannot be checked for what restricted code created is refused",
+            \uncheckableTest());
+        set_return_value(main());
+    }
+
+    pendingAppTest() {
+        # the registration that the registrant makes itself
+        hash<auto> app = newApp("direct");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("direct", app), "direct");
+        assertEq(NOTHING, DataProvider::getFactory(app.name), "direct: no factory");
+
+        # the same registration deferred: refused to the registrant, and no reader fails
+        foreach string reader in ("host", "sandbox") {
+            hash<auto> pending = newApp("pending-" + reader);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(pending.name);
+            p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+            assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+                p.callFunction("pending_app", pending, True), reader);
+            assertTrue(p.callFunction("init_ran"), reader + ": the initialization ran at once");
+            assertEq("app", read(reader, pending.name), reader + ": the reader");
+            assertEq((), DataProviderActionCatalog::getInitializationFailures((pending.name,)),
+                reader + ": no initialization failure");
+            assertEq(NOTHING, DataProvider::getFactory(pending.name), reader + ": no factory");
+        }
+    }
+
+    pendingActionTest() {
+        hash<auto> app = newApp("action");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("register_app", app));
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("pending_action", app.name, "a1"));
+        assertTrue(p.callFunction("init_ran"), "the initialization ran at once");
+        assertEq("app", read("host", app.name));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)), "no initialization failure");
+        assertEq(NOTHING, DataProvider::getFactory(app.name + "-a1"), "no factory");
+    }
+
+    lazyActionsTest() {
+        hash<auto> app = newApp("lazy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("register_app", app));
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("lazy_actions", app.name));
+        assertTrue(p.callFunction("init_ran"), "the initialization ran at once");
+        assertEq("app", read("sandbox", app.name));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)), "no initialization failure");
+        assertEq(NOTHING, DataProvider::getFactory(app.name + "-lazy"), "no factory");
+    }
+
+    pendingAppOkTest() {
+        hash<auto> app = newApp("ok");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("pending_app", app, False));
+        # registered at once, not when it is first read
+        assertTrue(p.callFunction("init_ran"));
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)));
+        assertEq("app", read("host", app.name));
+    }
+
+    unrestrictedTest() {
+        hash<auto> app = newApp("deferred");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        Program p = registrant(PO_NEW_STYLE);
+        assertEq("OK", p.callFunction("pending_app", app, True));
+        # deferred: it runs when the app is first read
+        assertFalse(p.callFunction("init_ran"), "not run when it is registered");
+        assertEq("app", read("host", app.name));
+        assertTrue(p.callFunction("init_ran"), "run when the app is read");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)));
+        assertTrue(exists DataProvider::getFactory(app.name), "the factory is registered");
+    }
+
+    registriesTest() {
+        # each registry that publishes what it stores: the catalog's factories and types (qore#8245 step 3a) and the
+        # provider factories (step 3e)
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*an object of class 'F' "
+            + RestrictedCause, p.callFunction("direct", newApp("factory")), "data provider factory");
+        string path = newName("type");
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*an object of class "
+            "'HashDataType' " + RestrictedCause, p.callFunction("register_type", path), "data provider type");
+        assertEq(NOTHING, DataProvider::getType(path), "data provider type: not registered");
+
+        foreach hash<auto> i in (Kinds.pairIterator()) {
+            hash<auto> info = i.value;
+            string key = newName(i.key);
+            Program kp(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+            kp.parse(sprintf("%%requires %s
+class F inherits %s {
+    string %s() {
+        return %y;
+    }
+    string getDisplayName() {
+        return 'fixture';
+    }
+    %s create(hash<%s> config) {
+        throw 'FIXTURE', 'not for use';
+    }
+}
+public auto sub register() {
+    try {
+        %s(new F());
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+public bool sub stored() {
+    return exists %s(%y);
+}
+", info.module, info.base, info.key, key, info.ret, info.config, info.register, info.get, key), i.key);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: .*an object of class 'F' " + RestrictedCause,
+                kp.callFunction("register"), i.key);
+            assertFalse(kp.callFunction("stored"), i.key + ": nothing stored");
+        }
+    }
+
+    byPathModuleTest() {
+        string dir = make_tmp_dir("q8245c-");
+        on_exit remove_tree(dir);
+        foreach string kind in ("app", "action", "lazy") {
+            # the module takes the restrictions of the code that loads it first: its classes are declared by
+            # restricted code, so its initialization's registration runs at once and is refused to the load
+            string mod = "Q8245cByPath" + kind.substr(0, 1).upr() + kind.substr(1);
+            string path = dir + "/" + mod + ".qm";
+            hash<auto> app = newApp("path-" + kind);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            File f();
+            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(sprintf(ModuleSource, mod, mod, mod, app.name, kind));
+            f.close();
+            Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+            assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*an object of class 'F' "
+                + "that records the restrictions of the code that created it or declared its class.*" + mod
+                + ".*" + path + ".*library code", p.callFunction("load", path), kind);
+            # the refusal of the factory shows that the initialization ran at the load; the app (registered by the
+            # initialization before its factory was refused, as for a registration that restricted code makes itself)
+            # is read with no failure, and the factory is not registered
+            assertEq("app", read(kind == "lazy" ? "sandbox" : "host", app.name), kind + ": the reader");
+            assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)), kind + ": no failure");
+            assertEq(NOTHING, DataProvider::getFactory(app.name), kind + ": no factory");
+        }
+    }
+
+    byPathLazyValueTest() {
+        # a module that restricted code loads first by its path takes its restrictions; it registers a lazy value
+        # whose builder registers a factory of a class that the module declares.  The builder runs on the thread of
+        # the first reader, here a trusted deferred initialization of the host that reads the value through the
+        # module's code: the builder is checked as the module's own code, so the factory is refused and the refusal is
+        # raised to the reader, as the initialization's failure.  Only the restricted Program that loaded the module
+        # may call its code (qore#5986), and the registration refuses an initialization that captured that Program:
+        # the initialization reaches it when it runs, through a static member set after the registration
+        string dir = make_tmp_dir("q8245c-");
+        on_exit remove_tree(dir);
+        string mod = "Q8245cByPathValue";
+        string path = dir + "/" + mod + ".qm";
+        hash<auto> app = newApp("path-value");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ModuleSource, mod, mod, mod, app.name, "value"));
+        f.close();
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        # the load registers only the lazy value, which is not built
+        assertEq("OK", p.callFunction("load", path), "load");
+        assertFalse(p.callFunction("module_init_ran", mod), "not built at the load");
+
+        hash<auto> reader_app = newApp("path-value-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(reader_app.name);
+        DataProviderActionCatalog::registerPendingApp(reader_app.name, sub () {
+            Holder::restricted.callFunction("lazy_value", mod);
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(reader_app));
+        });
+        Holder::restricted = p;
+        on_exit remove Holder::restricted;
+        assertEq("none", read("host", reader_app.name), "the initialization failed");
+        assertTrue(p.callFunction("module_init_ran", mod), "the builder ran");
+        list<hash<auto>> failures = DataProviderActionCatalog::getInitializationFailures((reader_app.name,));
+        assertEq(1, failures.size(), "one failure");
+        assertRegex("DATA-PROVIDER-REGISTRATION-DENIED.*an object of class 'F' that records the restrictions of the "
+            "code that created it or declared its class", sprintf("%y", failures[0]), "the builder's refusal");
+        assertEq(NOTHING, DataProvider::getFactory(app.name), "no factory");
+    }
+
+    libraryModuleTest() {
+        # a library module (one of the process-wide module path) has no restrictions of its own, whichever code loads
+        # it first: its deferred registration runs when the app is first read, also when restricted code loaded it
+        string dir = make_tmp_dir("q8245c-");
+        on_exit remove_tree(dir);
+        mkdir(dir + "/lib");
+        hash<auto> app = newApp("library");
+        string mod = "Q8245cLibrary";
+        File f();
+        f.open2(dir + "/lib/" + mod + ".qm", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ModuleSource, mod, mod, mod, app.name, "app"));
+        f.close();
+        string script = dir + "/library.q";
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern
+%%requires DataProvider
+Program p(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+# the restricted Program loads the module first
+p.parse(\"%%requires %s\\nbool sub ran() { return %s::Fixture::init_ran ?? False; }\", \"restricted\");
+printf(\"%%y\\n\", p.callFunction(\"ran\"));
+printf(\"%%y\\n\", exists DataProviderActionCatalog::getApp(%y));
+printf(\"%%y\\n\", p.callFunction(\"ran\"));
+printf(\"%%y\\n\", DataProviderActionCatalog::getInitializationFailures((%y,)));
+printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
+", mod, mod, app.name, app.name, app.name));
+        f.close();
+        string output = dir + "/output.txt";
+        int rc = system(sprintf("QORE_MODULE_DIR='%s' '%s' '%s' > '%s' 2>&1",
+            dir + "/lib" + PathSep + get_script_dir() + "/../../../../qlib" + PathSep + (ENV.QORE_MODULE_DIR ?? ""),
+            TestInterpreter::qore_interpreter(), script, output));
+        string out = ReadOnlyFile::readTextFile(output);
+        assertEq(0, rc, out);
+        # deferred: not run at the load; run when the app is first read, with no failure and the factory registered
+        assertEq(("False", "True", "True", "[]", "True"), trim(out).split("\n"), out);
+    }
+
+    restrictedInitTest() {
+        # an initialization of restricted code that code without restrictions registers: refused at the registration,
+        # as it would run as trusted code and fail later for a reader
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        hash<auto> app = newApp("host-pending");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        code init = p.callFunction("pending_app_init", app);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            \DataProviderActionCatalog::registerPendingApp(), (app.name, init));
+        assertEq("none", read("host", app.name), "pending app: not registered");
+        assertFalse(p.callFunction("init_ran"), "pending app: not run");
+
+        hash<auto> app2 = newApp("host-action");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            \DataProviderActionCatalog::registerPendingAppAction(), (app2.name, "a1",
+                p.callFunction("factory_init", app2.name + "-a1")));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            \DataProviderActionCatalog::registerLazyAppActions(), (app2.name,
+                p.callFunction("factory_init", app2.name + "-lazy")));
+        assertFalse(DataProviderActionCatalog::hasLazyAppActions(app2.name), "lazy: not registered");
+        assertEq("app", read("sandbox", app2.name), "the reader");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((app2.name,)), "no failure");
+        assertFalse(p.callFunction("init_ran"), "not run");
+        assertEq(NOTHING, DataProvider::getFactory(app2.name + "-a1"), "no factory");
+
+        # a static initializer
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            \DataProvider::registerStaticInitializer(), (p.callFunction("factory_init", newName("static"))));
+        DataProvider::checkStaticInit();
+        assertFalse(p.callFunction("init_ran"), "static: not run");
+    }
+
+    staticInitTest() {
+        # run at once, and refused to the registrant: the next caller of checkStaticInit() does not fail
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string name = newName("static");
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: .*SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            p.callFunction("static_init", True, name));
+        assertTrue(p.callFunction("init_ran"), "run at once");
+        DataProvider::checkStaticInit();
+        assertEq(NOTHING, DataProvider::getFactory(name), "no factory");
+
+        # one that is not refused runs at once as well
+        p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("static_init"));
+        assertTrue(p.callFunction("init_ran"), "not refused: run at once");
+
+        # code without restrictions keeps its static initializers deferred
+        p = registrant(PO_NEW_STYLE);
+        assertEq("OK", p.callFunction("static_init"));
+        assertFalse(p.callFunction("init_ran"), "unrestricted: not run at once");
+        DataProvider::checkStaticInit();
+        assertTrue(p.callFunction("init_ran"), "unrestricted: run by checkStaticInit()");
+    }
+
+    notTrustedTest() {
+        # the initialization of restricted code runs at once, but not as trusted code: code of a sandboxed Program
+        # that it calls cannot register what it could in a deferred initialization of trusted code
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(SandboxedRegistrantSource, "sandboxed");
+        code reg = s.getCallReference("reg");
+        foreach string kind in ("app", "action", "lazy") {
+            Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+            hash<auto> app = newApp("not-trusted-" + kind);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            # the app that the sandboxed code registers: the pending app itself, else another one
+            hash<auto> sandboxed = app;
+            if (kind != "app") {
+                assertEq("OK", p.callFunction("register_app", app), kind);
+                sandboxed = newApp("not-trusted-" + kind + "-sandboxed");
+            }
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(sandboxed.name);
+            assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: code that is restricted or acts for restricted code "
+                "cannot register application", p.callFunction("pending_call", kind, app, reg, sandboxed), kind);
+            assertTrue(p.callFunction("init_ran"), kind + ": run at once");
+            assertEq("none", read("host", sandboxed.name), kind + ": not registered");
+        }
+    }
+
+    pendingSchemeTest() {
+        # registered at once, on the registrant's thread
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string scheme = newName("scheme");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        assertEq("OK", p.callFunction("pending_scheme", scheme));
+        assertTrue(p.callFunction("init_ran"), "run at once");
+        assertTrue(exists ConnectionSchemeCache::getScheme(scheme), "registered");
+
+        # not as trusted code: code of a sandboxed Program that it calls cannot register a scheme, and the error is
+        # raised to the registrant
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(SandboxedRegistrantSource, "sandboxed");
+        p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string scheme2 = newName("scheme");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme2 + "-sandboxed");
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: ", p.callFunction("pending_scheme", scheme2,
+            s.getCallReference("reg_scheme")));
+        assertTrue(p.callFunction("init_ran"), "refused: run at once");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme2 + "-sandboxed"), "not registered");
+
+        # code without restrictions cannot register an initialization that restricted code created
+        p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        string scheme3 = newName("scheme");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "SANDBOX-REGISTRATION-ERROR: .*" + RestrictedCause,
+            \ConnectionSchemeCache::registerPendingScheme(), (scheme3, p.callFunction("scheme_init", scheme3)));
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme3), "host: not registered");
+        assertFalse(p.callFunction("init_ran"), "host: not run");
+
+        # code without restrictions keeps its pending scheme deferred
+        p = registrant(PO_NEW_STYLE);
+        string scheme4 = newName("scheme");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme4);
+        assertEq("OK", p.callFunction("pending_scheme", scheme4));
+        assertFalse(p.callFunction("init_ran"), "unrestricted: not run at once");
+        assertTrue(exists ConnectionSchemeCache::getScheme(scheme4), "unrestricted: registered on lookup");
+        assertTrue(p.callFunction("init_ran"), "unrestricted: run on lookup");
+    }
+
+    trustedCallsUntrustedTest() {
+        # the trust of a deferred initialization that trusted code registered extends only to the registrant's own
+        # code: a sandboxed Program's code that it calls registers nothing, as when the registrant calls it directly
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(SandboxedRegistrantSource, "sandboxed");
+        code reg = s.getCallReference("reg");
+        hash<auto> app = newApp("trusted-sandboxed");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        bool ran;
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            ran = True;
+            reg(app);
+        });
+        assertEq("none", read("host", app.name), "sandboxed: not registered");
+        assertTrue(ran, "sandboxed: run");
+        list<hash<DataProviderInitializationFailureInfo>> failures =
+            DataProviderActionCatalog::getInitializationFailures((app.name,));
+        assertEq(1, failures.size(), "sandboxed: failure recorded");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", failures[0].error, "sandboxed: failure");
+
+        # library code that restricted code reached: a call reference to DataProviderActionCatalog::registerApp() that
+        # the code of a sandboxed Program with restrictions created, which the initialization reaches when it runs
+        # (through a static member set after the registration, which the registration's check of what the
+        # initialization captured cannot see).  The calling code that is not a module's is the registrant's own, which
+        # is not sandboxed, but the call reference keeps the restrictions of its creator: the app, plain data, is
+        # refused only by the rule for the calling code (isCallerRestricted() in inTrustedDeferredInit())
+        SandboxManager rsm();
+        Program r(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        r.setSandboxManager(rsm);
+        r.parse(CatalogSource, "restricted-sandboxed");
+        hash<auto> rapp = newApp("trusted-restricted-ref");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(rapp.name);
+        hash<auto> rreader = newApp("trusted-restricted-ref-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(rreader.name);
+        ran = False;
+        DataProviderActionCatalog::registerPendingApp(rreader.name, sub () {
+            ran = True;
+            Holder::restricted_ref(cast<hash<DataProviderAppInfo>>(rapp));
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(rreader));
+        });
+        Holder::restricted_ref = r.callFunction("register_app_ref");
+        on_exit remove Holder::restricted_ref;
+        assertEq("none", read("host", rreader.name), "restricted reference: the initialization failed");
+        assertTrue(ran, "restricted reference: run");
+        assertEq("none", read("host", rapp.name), "restricted reference: not registered");
+        failures = DataProviderActionCatalog::getInitializationFailures((rreader.name,));
+        assertEq(1, failures.size(), "restricted reference: failure recorded");
+        # the name has no regular expression metacharacters (see newName())
+        assertRegex("^code that is restricted or acts for restricted code cannot register application \""
+            + rapp.name + "\"", failures[0].description, "restricted reference: refused");
+
+        # an action and a lazy action registration of the same kind
+        foreach string kind in ("action", "lazy") {
+            hash<auto> owner = newApp("trusted-sandboxed-" + kind);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(owner.name);
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(owner));
+            hash<auto> other = newApp("trusted-sandboxed-" + kind + "-other");
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(other.name);
+            ran = False;
+            code init = sub () {
+                ran = True;
+                reg(other);
+            };
+            if (kind == "action") {
+                DataProviderActionCatalog::registerPendingAppAction(owner.name, "a1", init);
+            } else {
+                DataProviderActionCatalog::registerLazyAppActions(owner.name, init);
+            }
+            # reading the actions of the app runs the initialization
+            try {
+                DataProviderActionCatalog::getActions(owner.name);
+            } catch (hash<ExceptionInfo> ex) {
+                # a failure of the initialization is recorded, and may be raised to the reader
+            }
+            assertTrue(ran, kind + ": run");
+            assertEq("none", read("host", other.name), kind + ": not registered");
+        }
+
+        # a static initializer
+        hash<auto> st = newApp("trusted-sandboxed-static");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(st.name);
+        ran = False;
+        DataProvider::registerStaticInitializer(sub () {
+            ran = True;
+            reg(st);
+        });
+        try {
+            DataProvider::checkStaticInit();
+        } catch (hash<ExceptionInfo> ex) {
+            # the refusal of the sandboxed code is raised to the caller of checkStaticInit()
+        }
+        assertTrue(ran, "static: run");
+        assertEq("none", read("host", st.name), "static: not registered");
+
+        # a pending connection scheme
+        string scheme = newName("trusted-sandboxed-scheme");
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(scheme);
+            ConnectionSchemeCache::deregisterScheme(scheme + "-sandboxed");
+        }
+        code reg_scheme = s.getCallReference("reg_scheme");
+        ran = False;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ran = True;
+            reg_scheme(scheme);
+        });
+        try {
+            ConnectionSchemeCache::getScheme(scheme);
+        } catch (hash<ExceptionInfo> ex) {
+            # the refusal of the sandboxed code is raised to the reader
+        }
+        assertTrue(ran, "scheme: run");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme + "-sandboxed"), "scheme: not registered");
+
+        # and library code that restricted code reached, as for the app above: a call reference to
+        # ConnectionSchemeCache::registerScheme() that the sandboxed Program with restrictions created, which the
+        # initialization of a pending scheme reaches when it runs; only isCallerRestricted() in trustedSchemeInit()
+        # refuses the scheme
+        string rscheme = newName("trusted-restricted-ref-scheme");
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(rscheme);
+            ConnectionSchemeCache::deregisterScheme(rscheme + "-restricted");
+        }
+        ran = False;
+        ConnectionSchemeCache::registerPendingScheme(rscheme, sub () {
+            ran = True;
+            Holder::restricted_ref(rscheme + "-restricted", <ConnectionSchemeInfo>{
+                "cls": Class::forName("HttpConnection"),
+            });
+            ConnectionSchemeCache::registerScheme(rscheme, <ConnectionSchemeInfo>{
+                "cls": Class::forName("HttpConnection"),
+            });
+        });
+        Holder::restricted_ref = r.callFunction("register_scheme_ref");
+        # the name has no regular expression metacharacters (see newName())
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^code that is restricted or acts for restricted code cannot "
+            "register connection scheme \"" + rscheme + "-restricted\"", \ConnectionSchemeCache::getScheme(),
+            (rscheme,), "restricted reference scheme: refused to the reader");
+        assertTrue(ran, "restricted reference scheme: run");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(rscheme + "-restricted"),
+            "restricted reference scheme: not registered");
+
+        # the registrant's own code keeps its trust when the initialization runs on the thread of a sandboxed reader
+        string scheme2 = newName("trusted-scheme-sandboxed-reader");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme2);
+        ConnectionSchemeCache::registerPendingScheme(scheme2, sub () {
+            ConnectionSchemeCache::registerScheme(scheme2, <ConnectionSchemeInfo>{
+                "cls": Class::forName("HttpConnection"),
+            });
+        });
+        Program sr(PO_NEW_STYLE);
+        sr.setSandboxManager(sm);
+        sr.parse(SchemeReaderSource, "scheme-reader");
+        assertEq("ok", sr.callFunction("get", scheme2), "sandboxed reader: the trusted initialization registered");
+
+        # the same for a pending app of the registrant, which registers the app and a factory when a sandboxed reader
+        # of the catalog runs it
+        hash<auto> tapp = newApp("trusted-app-sandboxed-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(tapp.name);
+        DataProviderActionCatalog::registerPendingApp(tapp.name, sub () {
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(tapp));
+            DataProvider::registerFactory(new HostFactory(tapp.name));
+        });
+        assertEq("app", read("sandbox", tapp.name), "sandboxed catalog reader: the trusted initialization registered");
+        assertEq((), DataProviderActionCatalog::getInitializationFailures((tapp.name,)),
+            "sandboxed catalog reader: no initialization failure");
+        assertEq(tapp.name, DataProvider::getFactory(tapp.name).getName(),
+            "sandboxed catalog reader: the trusted initialization registered its factory");
+
+    }
+
+    reachedRestrictedTest() {
+        # an initialization that the registrant made, but that reaches code or values that restricted code created,
+        # is refused to the registrant, however it reaches them
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        on_exit {
+            remove Holder::keep;
+            Holder::alive = ();
+        }
+        SandboxManager sm();
+        Program s(PO_NEW_STYLE);
+        s.setSandboxManager(sm);
+        s.parse(SandboxedRegistrantSource, "sandboxed");
+
+        hash<string, code> probes = {
+            # restricted code creates its own sandboxed Program, and gives the code of that Program
+            "child": code sub (hash<auto> app) {
+                code reg = p.callFunction("sandboxed_child", SandboxedRegistrantSource, "reg");
+                return sub () { reg(app); };
+            },
+            # a hash of restricted code with lists nested deeper than a walk follows
+            "deep": code sub (hash<auto> app) {
+                hash<auto> h = p.callFunction("deep_hash", app);
+                return sub () { h.cb(); };
+            },
+            # restricted code only past the depth that a walk follows: the walk refuses what it cannot follow
+            "deep-only": code sub (hash<auto> app) {
+                list<auto> l = p.callFunction("deep_only", app);
+                return sub () { auto v = l; while (v.typeCode() == NT_LIST) { v = v[0]; } code c = v; c(); };
+            },
+            # an object that restricted code created, of a class that it declared, which holds only data
+            "object": code sub (hash<auto> app) {
+                object o = p.callFunction("app_holder", app);
+                return sub () { DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(o.app)); };
+            },
+            # restricted code in a Queue
+            "queue": code sub (hash<auto> app) {
+                Queue q();
+                q.push(p.callFunction("pending_app_init", app));
+                return sub () { code c = q.get(); c(); };
+            },
+            # restricted code in a member of an object of the registrant: a call reference to its method
+            "member": code sub (hash<auto> app) {
+                Holder h(p.callFunction("pending_app_init", app));
+                Holder::alive += h;
+                return \h.run();
+            },
+            # ... and a closure that its method made
+            "method-closure": code sub (hash<auto> app) {
+                Holder h(p.callFunction("pending_app_init", app));
+                Holder::alive += h;
+                return h.getInit();
+            },
+            # a reference to restricted code
+            "reference": code sub (hash<auto> app) {
+                code rc = p.callFunction("pending_app_init", app);
+                reference<code> r = \rc;
+                return sub () { code c = r; c(); };
+            },
+            # restricted code in a hash that a weak reference in a hash designates
+            "weak-hash": code sub (hash<auto> app) {
+                Holder::keep = {"cb": p.callFunction("pending_app_init", app)};
+                hash<auto> h = {};
+                h.w := Holder::keep;
+                return sub () { code c = h.w.cb; c(); };
+            },
+            # a Program with restrictions
+            "restricted-program": code sub (hash<auto> app) {
+                return sub () { p.callFunction("direct", app); };
+            },
+            # restricted code that calls a sandboxed Program's code, in a Queue
+            "queue-sandboxed": code sub (hash<auto> app) {
+                Queue q();
+                q.push(p.callFunction("call_init", s.getCallReference("reg"), app));
+                return sub () { code c = q.get(); c(); };
+            },
+        };
+        foreach hash<auto> i in (probes.pairIterator()) {
+            hash<auto> app = newApp("reached-" + i.key);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            code init = i.value(app);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^the initialization of application .* cannot be "
+                "registered to run later as the code of the registrant: .*restrict",
+                \DataProviderActionCatalog::registerPendingApp(), (app.name, init), i.key);
+            assertEq("none", read("host", app.name), i.key + ": not registered");
+        }
+
+        # the code of a sandboxed Program that restricted code created, given as a pending scheme
+        string scheme = newName("reached-scheme");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme + "-sandboxed");
+        code reg_scheme = p.callFunction("sandboxed_child", SandboxedRegistrantSource, "reg_scheme");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", NOTHING, \ConnectionSchemeCache::registerPendingScheme(),
+            (scheme, sub () { reg_scheme(scheme); }), "scheme");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme + "-sandboxed"), "scheme: not registered");
+    }
+
+    valueFreeObjectsTest() {
+        # objects of the registrant whose private data holds no values are not refused as data that cannot be read:
+        # a lock and a counter, whose classes declare it, and a string iterator and an event notifier, whose classes
+        # declare no rule for the walks
+        Mutex m();
+        Counter cnt();
+        StringIterator si("abc");
+        EventNotifier en();
+        hash<auto> app = newApp("value-free");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        DataProviderActionCatalog::registerPendingApp(app.name, sub () {
+            m.lock();
+            on_exit m.unlock();
+            cnt.inc();
+            si.reset();
+            en.isValid();
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+        });
+        assertEq("app", read("host", app.name), "registered");
+        assertEq(1, cnt.getCount(), "run");
+
+        # plain data that a weak reference in a hash designates is read, not refused as a value that cannot be checked
+        Holder::keep = {"n": 1};
+        on_exit remove Holder::keep;
+        hash<auto> h = {};
+        h.w := Holder::keep;
+        hash<auto> app2 = newApp("value-free-weak");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        DataProviderActionCatalog::registerPendingApp(app2.name, sub () {
+            if (h.w.n == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
+            }
+        });
+        assertEq("app", read("host", app2.name), "weak: registered");
+
+        # a Program without restrictions (a sandboxed one that the registrant created, whose code is checked as itself
+        # when it runs): its global state is not walked
+        SandboxManager sm();
+        Program tenant(PO_NEW_STYLE);
+        tenant.setSandboxManager(sm);
+        tenant.parse("public int sub one() { return 1; }", "tenant");
+        hash<auto> app4 = newApp("value-free-program");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app4.name);
+        DataProviderActionCatalog::registerPendingApp(app4.name, sub () {
+            if (tenant.callFunction("one") == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app4));
+            }
+        });
+        assertEq("app", read("host", app4.name), "program: registered");
+
+        # and plain data that a reference that the initialization captured designates
+        int n = 1;
+        reference<int> r = \n;
+        hash<auto> app3 = newApp("value-free-reference");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app3.name);
+        DataProviderActionCatalog::registerPendingApp(app3.name, sub () {
+            if (r == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app3));
+            }
+        });
+        assertEq("app", read("host", app3.name), "reference: registered");
+    }
+
+    valueHoldingObjectsTest() {
+        # the private data of a builtin class that can hold values and declares no rule cannot be read: refused,
+        # whatever it holds (fails closed), so that restricted code cannot be reached through it
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        hash<string, code> probes = {
+            "list-iterator-restricted": code sub (hash<auto> app) {
+                ListIterator i((p.callFunction("pending_app_init", app),));
+                return sub () { i.next(); code c = i.getValue(); c(); };
+            },
+            "tree-map-restricted": code sub (hash<auto> app) {
+                TreeMap<code> t();
+                t.put("init", p.callFunction("pending_app_init", app));
+                return sub () { code c = t.get("init"); c(); };
+            },
+            "list-iterator-plain": code sub (hash<auto> app) {
+                ListIterator i((1, 2, 3));
+                return sub () {
+                    while (i.next()) {
+                    }
+                    DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+                };
+            },
+        };
+        foreach hash<auto> i in (probes.pairIterator()) {
+            hash<auto> app = newApp("value-holding-" + i.key);
+            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^the initialization of application .* cannot be "
+                "registered to run later as the code of the registrant: SANDBOX-REGISTRATION-ERROR: .*private data "
+                "cannot be read", \DataProviderActionCatalog::registerPendingApp(), (app.name, i.value(app)), i.key);
+            assertEq("none", read("host", app.name), i.key + ": not registered");
+        }
+    }
+
+    uncheckableTest() {
+        # an initialization of the registrant that reaches nothing that restricted code created, but whose check
+        # cannot decide that, is refused (fails closed): a value nested deeper than the check follows, a lock that
+        # another thread holds and a check stopped by a limit; the same initialization is accepted when it can be
+        # checked, so that the refusal is for the check alone
+        string uncheckable = "^the initialization of application .* cannot be registered to run later as the code "
+            "of the registrant: SANDBOX-REGISTRATION-ERROR: the value cannot be checked for what restricted code "
+            "created \\(";
+
+        # plain data of the registrant nested deeper than the check follows (no cause of a restricted origin)
+        auto deep = 1;
+        for (int i = 0; i < 300; ++i) {
+            deep = (deep,);
+        }
+        hash<auto> app_deep = newApp("uncheckable-deep");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app_deep.name);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a value that is nested too deeply",
+            \DataProviderActionCatalog::registerPendingApp(), (app_deep.name, sub () { auto v = deep; }), "deep");
+        assertEq("none", read("host", app_deep.name), "deep: not registered");
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the busy and stopped checks need a debug build");
+        }
+
+        # a variable that a reference of the initialization designates, whose lock another thread holds: the check
+        # waits for no lock
+        hash<auto> app = newApp("uncheckable-busy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        int n = 1;
+        reference<int> r = \n;
+        code init_ref = sub () {
+            if (r == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+            }
+        };
+        {
+            call_function("dbg_registration_reference_busy", 1);
+            on_exit call_function("dbg_registration_reference_busy", 0);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a variable that a reference of the value "
+                "designates, whose lock another thread holds", \DataProviderActionCatalog::registerPendingApp(),
+                (app.name, init_ref), "busy");
+        }
+        assertEq("none", read("host", app.name), "busy: not registered");
+        DataProviderActionCatalog::registerPendingApp(app.name, init_ref);
+        assertEq("app", read("host", app.name), "busy: registered when the lock is free");
+
+        # the same for a pending connection scheme, whose registry checks the initialization the same way
+        string scheme = newName("uncheckable-scheme");
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        code init_scheme = sub () {
+            if (r == 1) {
+                ConnectionSchemeCache::registerScheme(scheme, <ConnectionSchemeInfo>{
+                    "cls": Class::forName("HttpConnection"),
+                });
+            }
+        };
+        {
+            call_function("dbg_registration_reference_busy", 1);
+            on_exit call_function("dbg_registration_reference_busy", 0);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^the initialization of connection scheme .* cannot be "
+                "registered to run later as the code of the registrant: SANDBOX-REGISTRATION-ERROR: the value cannot "
+                "be checked for what restricted code created \\(a variable that a reference of the value designates, "
+                "whose lock another thread holds", \ConnectionSchemeCache::registerPendingScheme(),
+                (scheme, init_scheme), "scheme busy");
+        }
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme), "scheme busy: not registered");
+        ConnectionSchemeCache::registerPendingScheme(scheme, init_scheme);
+        assertEq("HttpConnection", ConnectionSchemeCache::getScheme(scheme).cls.getName(),
+            "scheme busy: registered when the lock is free");
+
+        # a check stopped at a checkpoint (every 4096 values), as a limit or the cancellation of the thread stops it
+        list<int> many = range(0, 5000);
+        hash<auto> app2 = newApp("uncheckable-stopped");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        code init_many = sub () {
+            if (many.size() == 5000) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
+            }
+        };
+        call_function("dbg_registered_change_check_stop");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a value whose check was stopped at a "
+            "checkpoint", \DataProviderActionCatalog::registerPendingApp(), (app2.name, init_many), "stopped");
+        assertEq("none", read("host", app2.name), "stopped: not registered");
+        DataProviderActionCatalog::registerPendingApp(app2.name, init_many);
+        assertEq("app", read("host", app2.name), "stopped: registered when the check runs to its end");
+    }
+
+    moduleContextTest() {
+        # the module that an app is attributed to owns it (and is marked uncontrolled for an app with uncontrolled
+        # external I/O): restricted code cannot name a module that is not its own
+        string other = get_module_hash().DataProvider.filename;
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        hash<auto> app = newApp("module-context-restricted");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED: code that is restricted or that a sandbox governs cannot "
+            "attribute application", p.callFunction("pending_app_ctx", app, other));
+        assertFalse(p.callFunction("init_ran"), "restricted: not run");
+        assertEq("none", read("host", app.name), "restricted: not registered");
+        assertEq((), DataProviderActionCatalog::getModulePathsForApp(app.name) ?? (), "restricted: not attributed");
+
+        # no module path given: the registration's own (none outside a module)
+        hash<auto> app2 = newApp("module-context-own");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        assertEq("OK", p.callFunction("pending_app", app2, False), "restricted: no module path given");
+        assertTrue(p.callFunction("init_ran"), "restricted: no module path given: run");
+
+        # code without restrictions may name another module
+        hash<auto> app3 = newApp("module-context-trusted");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app3.name);
+        DataProviderActionCatalog::registerPendingApp(app3.name, sub () {
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app3));
+        }, other);
+        assertEq("app", read("host", app3.name), "trusted: registered");
+        assertEq((other,), DataProviderActionCatalog::getModulePathsForApp(app3.name), "trusted: attributed");
+    }
+
+    #! returns the result of a reader of the app: the host's code, or a sandboxed Program's
+    private string read(string reader, string app) {
+        if (reader == "host") {
+            return exists DataProviderActionCatalog::getApp(app) ? "app" : "none";
+        }
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        Program r(PO_NEW_STYLE);
+        r.setSandboxManager(sm);
+        r.parse(ReaderSource, "reader");
+        return r.callFunction("read", app);
+    }
+
+    #! returns a new Program of the registrant with the given parse options and no sandbox
+    private static Program registrant(int po) {
+        Program p(po);
+        p.parse(CatalogSource, "registrant");
+        return p;
+    }
+
+    #! returns a name of its own
+    private string newName(string what) {
+        return sprintf("q8245c-%s-%d-%d", what, getpid(), ++seq);
+    }
+
+    #! returns the description of a new dynamic app
+    private hash<auto> newApp(string what) {
+        string name = newName(what);
+        return {
+            "name": name,
+            "display_name": name,
+            "short_desc": "qore#8245 fixture",
+            "desc": "qore#8245 fixture",
+            "scheme": name,
+            "logo": "<svg/>",
+            "logo_file_name": "fixture.svg",
+            "logo_mime_type": "image/svg+xml",
+            "dynamic": True,
+            "groups": ("fixture",),
+        };
+    }
+}

@@ -172,6 +172,9 @@ DLLLOCAL const QoreEncoding* q_get_start_bom(const QoreEncoding* enc, const char
 */
 DLLLOCAL size_t q_get_bom_max_len(const QoreEncoding* enc);
 
+//! Removes one UTF-8 signature from the first line only, leaving ordinary string and byte reads unchanged
+DLLLOCAL void q_remove_utf8_line_bom(QoreString& str);
+
 //! removes a byte order mark from the start of a string in a Unicode encoding and adjusts the encoding if required
 /** For the UTF-16 encodings and the Unicode encodings created on the fly (UTF-32, UCS-2, ...): the byte order mark of
     the encoding's byte order is removed, and in an encoding without a byte order (ex: \c "UTF-16" or \c "UTF-32"),

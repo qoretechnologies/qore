@@ -437,6 +437,15 @@ public class QLSServer {
         #! Whether files are indexed between requests instead of before responding to requests; set by main()
         bool backgroundIndexing = False;
 
+        #! Whether builtin metadata is loaded on a background thread during initialize; set by main()
+        bool asyncMetadataLoading = False;
+
+        #! Cache key for builtin metadata currently loading in the background
+        *string pendingMetadataCacheKey;
+
+        #! Tracks an in-flight background metadata load so main() exits cleanly
+        Counter metadataLoadingCounter(0);
+
         #! Workspace files waiting to be indexed in the background
         list<string> pendingWorkspaceFiles = ();
 
@@ -492,8 +501,14 @@ public class QLSServer {
         #! The Qore executable used to check scripts; the interpreter running the server if not set
         *string qoreExecutable;
 
-        #! The diagnostics of the last Qore check of each open document: \c version and \c diagnostics keys
+        #! The diagnostics of the last Qore check of each open document: \c version, \c textHash, and \c diagnostics keys
         hash<string, hash<auto>> qoreDiagnostics = {};
+
+        #! URIs for which workspace/diagnostic previously returned non-empty diagnostics
+        /** Used to send a clearing report when a file becomes clean, even for clients (such as Eclipse LSP4E) that
+            do not send \c previousResultIds in \c workspace/diagnostic requests.
+        */
+        hash<string, bool> reportedWorkspaceDiagnostics = {};
 
         #! Whether the client pulls diagnostics; if not, they are published
         bool pullDiagnostics = False;
@@ -665,6 +680,7 @@ public class QLSServer {
     public int main(*LspConnection conn) {
         connection = conn ?? new LspConnection();
         backgroundIndexing = True;
+        asyncMetadataLoading = True;
 
         Queue messages();
         Counter readerRunning(1);
@@ -694,12 +710,15 @@ public class QLSServer {
             }
 
             # send back response if any
-            map connection.send($1), responses, $1.typeCode() == NT_STRING;
+            if (!sendMessages(responses)) {
+                break;
+            }
             sendQueuedMessages();
         }
 
         # the reader stops after reading the exit notification or the end of the input
         readerRunning.waitForZero();
+        metadataLoadingCounter.waitForZero();
         return exitCode;
     }
 
@@ -795,8 +814,29 @@ public class QLSServer {
     }
 
     #! Sends the messages queued by request handlers and background indexing
+    #! Sends string messages over the connection; returns @ref False if the client pipe has closed
+    private:internal bool sendMessages(list<auto> msgs) {
+        foreach auto msg in (msgs) {
+            if (msg.typeCode() != NT_STRING) {
+                continue;
+            }
+            try {
+                connection.send(msg);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "FILE-WRITE-ERROR") {
+                    log(1, "client closed output pipe during write; exiting cleanly");
+                    running = False;
+                    exitCode = 0;
+                    return False;
+                }
+                rethrow;
+            }
+        }
+        return True;
+    }
+
     private:internal sendQueuedMessages() {
-        map connection.send($1), takeQueuedMessages();
+        sendMessages(takeQueuedMessages());
     }
 
     #! Sets whether files are indexed between requests
@@ -988,6 +1028,8 @@ public class QLSServer {
         @return a list of JSON-RPC response strings to send back (may be empty for notifications)
     */
     softlist<auto> handleRequest(string msg) {
+        syncBuiltinMetadata();
+
         # parse the request
         auto request;
         try {
@@ -1411,6 +1453,109 @@ public class QLSServer {
         return NOTHING;
     }
 
+    #! Apply a built metadata cache entry to this server instance
+    private:internal applyBuiltinMetadataCache(hash<auto> entry) {
+        builtinMetadata = entry.builtinMetadata;
+        metaByName = entry.metaByName;
+        metaByQualifiedName = entry.metaByQualifiedName;
+        metaClassByName = entry.metaClassByName;
+        metaPrefixIndex = entry.metaPrefixIndex;
+        builtinResolver = entry.builtinResolver;
+    }
+
+    #! Sync builtin metadata from the process-wide cache if a background load has completed
+    private:internal syncBuiltinMetadata() {
+        if (builtinMetadata || !exists pendingMetadataCacheKey) {
+            return;
+        }
+        AutoLock al(builtinMetadataCacheMutex);
+        if (builtinMetadataCache.builtinMetadata && builtinMetadataCache.dir == pendingMetadataCacheKey) {
+            applyBuiltinMetadataCache(builtinMetadataCache);
+            delete pendingMetadataCacheKey;
+        }
+    }
+
+    #! Build immutable builtin metadata and lookup indexes into a standalone cache entry
+    private:internal static *hash<auto> buildBuiltinMetadataEntry(*string metadir, string cacheKey) {
+        # step 1: extract runtime structure via reflection
+        hash<QoreApiMetadata::NamespaceInfo> runtimeMeta;
+        try {
+            runtimeMeta = QoreApiMetadata::ReflectionMetadataExtractor::extractFromRuntime();
+        } catch (hash<ExceptionInfo> ex) {
+            return NOTHING;
+        }
+
+        # step 2: load qpp doc index (if available)
+        *hash<string, hash<auto>> docIndex;
+        if (metadir) {
+            try {
+                docIndex = QoreApiMetadata::QppDocIndex::buildFromDirectory(metadir);
+            } catch (hash<ExceptionInfo> ex) {
+                # continue with runtime metadata only
+            }
+        }
+
+        # step 3: merge
+        hash<QoreApiMetadata::NamespaceInfo> merged;
+        try {
+            merged = QoreApiMetadata::SymbolMerger::merge(runtimeMeta, NOTHING, docIndex);
+        } catch (hash<ExceptionInfo> ex) {
+            return NOTHING;
+        }
+
+        # step 4: build fast lookup indexes in local hashes
+        hash<string, list<hash<auto>>> localByName = {};
+        hash<string, hash<auto>> localByQualified = {};
+        hash<string, hash<auto>> localClassByName = {};
+        hash<string, list<string>> localPrefixIndex = {};
+        QLSServer::buildMetadataIndexInto(merged, \localByName, \localByQualified, \localClassByName,
+            \localPrefixIndex);
+
+        # step 5: the resolver for expressions, with the pseudo-classes of the basic types, which are only in the
+        # qpp metadata
+        list<hash<QoreApiMetadata::ClassInfo>> pseudoClasses = docIndex
+            ? QoreApiMetadata::SymbolMerger::extractPseudoClasses(docIndex)
+            : ();
+        BuiltinResolver resolver(localByName, localClassByName, pseudoClasses, merged);
+
+        return {
+            "dir": cacheKey,
+            "builtinMetadata": merged,
+            "metaByName": localByName,
+            "metaByQualifiedName": localByQualified,
+            "metaClassByName": localClassByName,
+            "metaPrefixIndex": localPrefixIndex,
+            "builtinResolver": resolver,
+            "docCount": docIndex ? docIndex.size() : 0,
+            "pseudoClassCount": pseudoClasses.size(),
+        };
+    }
+
+    #! Background worker for asynchronous builtin metadata loading
+    private loadBuiltinMetadataBackground(*string metadir, string cacheKey) {
+        on_exit {
+            metadataLoadingCounter.dec();
+        }
+        try {
+            *hash<auto> entry = QLSServer::buildBuiltinMetadataEntry(metadir, cacheKey);
+            if (!entry) {
+                log(0, "WARNING: background builtin metadata loading produced no metadata");
+                return;
+            }
+            {
+                AutoLock al(builtinMetadataCacheMutex);
+                if (!builtinMetadataCache.builtinMetadata || builtinMetadataCache.dir != cacheKey) {
+                    builtinMetadataCache = entry;
+                }
+            }
+            log(0, "background metadata index built: %d names, %d qualified, %d classes (%d qpp entries, %d "
+                "pseudo-classes)", entry.metaByName.size(), entry.metaByQualifiedName.size(),
+                entry.metaClassByName.size(), entry.docCount, entry.pseudoClassCount);
+        } catch (hash<ExceptionInfo> ex) {
+            log(0, "WARNING: background builtin metadata loading failed - %s: %s", ex.err, ex.desc);
+        }
+    }
+
     #! Load builtin metadata from qpp .meta.json files + reflection
     private:internal loadBuiltinMetadata() {
         *string metadir = findMetadataDir();
@@ -1419,135 +1564,115 @@ public class QLSServer {
         {
             AutoLock al(builtinMetadataCacheMutex);
             if (builtinMetadataCache.builtinMetadata && builtinMetadataCache.dir == cacheKey) {
-                builtinMetadata = builtinMetadataCache.builtinMetadata;
-                metaByName = builtinMetadataCache.metaByName;
-                metaByQualifiedName = builtinMetadataCache.metaByQualifiedName;
-                metaClassByName = builtinMetadataCache.metaClassByName;
-                metaPrefixIndex = builtinMetadataCache.metaPrefixIndex;
-                builtinResolver = builtinMetadataCache.builtinResolver;
+                applyBuiltinMetadataCache(builtinMetadataCache);
                 log(0, "metadata index reused: %d names, %d qualified, %d classes",
                     metaByName.size(), metaByQualifiedName.size(), metaClassByName.size());
                 return;
             }
         }
 
-        # step 1: extract runtime structure via reflection
-        hash<QoreApiMetadata::NamespaceInfo> runtimeMeta;
-        try {
-            runtimeMeta = QoreApiMetadata::ReflectionMetadataExtractor::extractFromRuntime();
-        } catch (hash<ExceptionInfo> ex) {
-            log(0, "WARNING: reflection metadata extraction failed - %s: %s", ex.err, ex.desc);
+        if (asyncMetadataLoading) {
+            pendingMetadataCacheKey = cacheKey;
+            metadataLoadingCounter.inc();
+            background loadBuiltinMetadataBackground(metadir, cacheKey);
             return;
         }
 
-        # step 2: load qpp doc index (if available)
-        *hash<string, hash<auto>> docIndex;
+        *hash<auto> entry = QLSServer::buildBuiltinMetadataEntry(metadir, cacheKey);
+        if (!entry) {
+            log(0, "WARNING: builtin metadata loading produced no metadata");
+            return;
+        }
+
+        applyBuiltinMetadataCache(entry);
         if (metadir) {
-            try {
-                docIndex = QoreApiMetadata::QppDocIndex::buildFromDirectory(metadir);
-                log(0, "loaded %d qpp metadata entries from %s", docIndex.size(), metadir);
-            } catch (hash<ExceptionInfo> ex) {
-                log(0, "WARNING: qpp metadata loading failed - %s: %s", ex.err, ex.desc);
-            }
+            log(0, "loaded %d qpp metadata entries from %s", entry.docCount, metadir);
         }
-
-        # step 3: merge
-        try {
-            builtinMetadata = QoreApiMetadata::SymbolMerger::merge(runtimeMeta, NOTHING, docIndex);
-        } catch (hash<ExceptionInfo> ex) {
-            log(0, "WARNING: metadata merge failed - %s: %s", ex.err, ex.desc);
-            return;
-        }
-
-        # step 4: build fast lookup indexes
-        buildMetadataIndex(builtinMetadata);
         log(0, "metadata index built: %d names, %d qualified, %d classes",
             metaByName.size(), metaByQualifiedName.size(), metaClassByName.size());
-
-        # step 5: the resolver for expressions, with the pseudo-classes of the basic types, which are only in the
-        # qpp metadata
-        list<hash<QoreApiMetadata::ClassInfo>> pseudoClasses = docIndex
-            ? QoreApiMetadata::SymbolMerger::extractPseudoClasses(docIndex)
-            : ();
-        builtinResolver = new BuiltinResolver(metaByName, metaClassByName, pseudoClasses, builtinMetadata);
-        log(0, "builtin resolver created: %d pseudo-classes", pseudoClasses.size());
+        log(0, "builtin resolver created: %d pseudo-classes", entry.pseudoClassCount);
 
         {
             AutoLock al(builtinMetadataCacheMutex);
             if (!builtinMetadataCache.builtinMetadata || builtinMetadataCache.dir != cacheKey) {
-                builtinMetadataCache = {
-                    "dir": cacheKey,
-                    "builtinMetadata": builtinMetadata,
-                    "metaByName": metaByName,
-                    "metaByQualifiedName": metaByQualifiedName,
-                    "metaClassByName": metaClassByName,
-                    "metaPrefixIndex": metaPrefixIndex,
-                    "builtinResolver": builtinResolver,
-                };
+                builtinMetadataCache = entry;
             }
         }
     }
 
-    #! Build fast lookup indexes from the metadata tree
-    private buildMetadataIndex(hash<auto> ns) {
+    #! Build fast lookup indexes from the metadata tree into target hashes
+    private:internal static buildMetadataIndexInto(hash<auto> ns,
+            reference<hash<string, list<hash<auto>>>> byName,
+            reference<hash<string, hash<auto>>> byQualified,
+            reference<hash<string, hash<auto>>> classByName,
+            reference<hash<string, list<string>>> prefixIndex) {
         # index classes
         foreach hash<auto> c in (ns.classes) {
-            indexMetadataEntry(c.name, c.full_name, c + {"symbol_type": "class"});
-            metaClassByName{c.name} = c;
+            QLSServer::indexMetadataEntryInto(c.name, c.full_name, c + {"symbol_type": "class"},
+                \byName, \byQualified, \prefixIndex);
+            classByName{c.name} = c;
             # also index by unqualified full_name parts
             if (c.full_name != c.name) {
-                metaClassByName{c.full_name} = c;
+                classByName{c.full_name} = c;
             }
             # index methods
             foreach hash<auto> m in (c.instance_methods) {
-                indexMetadataEntry(m.name, m.full_name, m + {"symbol_type": "method", "class_name": c.name});
+                QLSServer::indexMetadataEntryInto(m.name, m.full_name,
+                    m + {"symbol_type": "method", "class_name": c.name}, \byName, \byQualified, \prefixIndex);
             }
             foreach hash<auto> m in (c.static_methods) {
-                indexMetadataEntry(m.name, m.full_name,
-                    m + {"symbol_type": "static_method", "class_name": c.name});
+                QLSServer::indexMetadataEntryInto(m.name, m.full_name,
+                    m + {"symbol_type": "static_method", "class_name": c.name}, \byName, \byQualified, \prefixIndex);
             }
         }
 
         # index functions
         foreach hash<auto> f in (ns.functions) {
-            indexMetadataEntry(f.name, f.full_name, f + {"symbol_type": "function"});
+            QLSServer::indexMetadataEntryInto(f.name, f.full_name, f + {"symbol_type": "function"},
+                \byName, \byQualified, \prefixIndex);
         }
 
         # index constants
         foreach hash<auto> c in (ns.constants) {
-            indexMetadataEntry(c.name, c.full_name, c + {"symbol_type": "constant"});
+            QLSServer::indexMetadataEntryInto(c.name, c.full_name, c + {"symbol_type": "constant"},
+                \byName, \byQualified, \prefixIndex);
         }
 
         # index hashdecls
         foreach hash<auto> h in (ns.hashdecls) {
-            indexMetadataEntry(h.name, h.full_name, h + {"symbol_type": "hashdecl"});
+            QLSServer::indexMetadataEntryInto(h.name, h.full_name, h + {"symbol_type": "hashdecl"},
+                \byName, \byQualified, \prefixIndex);
         }
 
         # index enums
         foreach hash<auto> e in (ns.enums) {
-            indexMetadataEntry(e.name, e.full_name, e + {"symbol_type": "enum"});
+            QLSServer::indexMetadataEntryInto(e.name, e.full_name, e + {"symbol_type": "enum"},
+                \byName, \byQualified, \prefixIndex);
         }
 
         # recurse into child namespaces
         foreach hash<auto> child in (ns.namespaces) {
-            buildMetadataIndex(child);
+            QLSServer::buildMetadataIndexInto(child, \byName, \byQualified, \classByName, \prefixIndex);
         }
     }
 
-    #! Add an entry to the metadata indexes
-    private indexMetadataEntry(string name, string fullName, hash<auto> entry) {
-        if (!metaByName{name}) {
-            metaByName{name} = ();
+    #! Add an entry to the target metadata indexes
+    private:internal static indexMetadataEntryInto(string name, string fullName, hash<auto> entry,
+            reference<hash<string, list<hash<auto>>>> byName,
+            reference<hash<string, hash<auto>>> byQualified,
+            reference<hash<string, list<string>>> prefixIndex) {
+        if (!byName{name}) {
+            byName{name} = ();
             # add to prefix index on first occurrence of this name
             string key = name[0].lwr();
-            if (!metaPrefixIndex{key}) {
-                metaPrefixIndex{key} = ();
+            if (!prefixIndex{key}) {
+                prefixIndex{key} = ();
             }
-            metaPrefixIndex{key} += name;
+            prefixIndex{key} += name;
         }
-        metaByName{name} += entry;
-        if (!metaByQualifiedName{fullName}) {
-            metaByQualifiedName{fullName} = entry;
+        byName{name} += entry;
+        if (!byQualified{fullName}) {
+            byQualified{fullName} = entry;
         }
     }
 
@@ -2039,27 +2164,53 @@ public class QLSServer {
         hash<string, string> previous = map {$1.uri: $1.value}, request.params.previousResultIds ?? ();
 
         list<hash<auto>> reports = ();
+        hash<string, bool> seenUris = {};
         foreach hash<auto> i in (documents.pairIterator()) {
             if (!ignoredUris{i.key}) {
+                seenUris{i.key} = True;
+                list<auto> diags = getCurrentDiagnostics(i.value);
+                *string prevId = remove previous{i.key};
+                bool hadReported = reportedWorkspaceDiagnostics{i.key} ?? False;
                 *hash<auto> report = QLSServer::makeWorkspaceDiagnosticReport(i.key, i.value.getVersion(),
-                    getCurrentDiagnostics(i.value), remove previous{i.key});
+                    diags, prevId, hadReported);
                 if (report) {
                     reports += report;
+                }
+                if (diags) {
+                    reportedWorkspaceDiagnostics{i.key} = True;
+                } else {
+                    remove reportedWorkspaceDiagnostics{i.key};
                 }
             }
         }
         foreach hash<auto> i in (workspaceIndex.pairIterator()) {
             if (!documents{i.key} && !ignoredUris{i.key}) {
+                seenUris{i.key} = True;
+                list<auto> diags = i.value.getDiagnostics();
+                *string prevId = remove previous{i.key};
+                bool hadReported = reportedWorkspaceDiagnostics{i.key} ?? False;
                 *hash<auto> report = QLSServer::makeWorkspaceDiagnosticReport(i.key, NOTHING,
-                    i.value.getDiagnostics(), remove previous{i.key});
+                    diags, prevId, hadReported);
                 if (report) {
                     reports += report;
+                }
+                if (diags) {
+                    reportedWorkspaceDiagnostics{i.key} = True;
+                } else {
+                    remove reportedWorkspaceDiagnostics{i.key};
                 }
             }
         }
         # files that are no longer in the workspace have no diagnostics
         foreach hash<auto> i in (previous.pairIterator()) {
             reports += QLSServer::makeWorkspaceDiagnosticReport(i.key, NOTHING, (), i.value);
+            remove reportedWorkspaceDiagnostics{i.key};
+        }
+        foreach string uri in (keys reportedWorkspaceDiagnostics) {
+            if (!seenUris{uri}) {
+                reports += QLSServer::makeWorkspaceDiagnosticReport(uri, NOTHING, (), NOTHING, True);
+                remove reportedWorkspaceDiagnostics{uri};
+            }
         }
         return make_jsonrpc_response(jsonRpcVer, request.id, {"items": reports});
     }
@@ -2069,13 +2220,15 @@ public class QLSServer {
         @param version the version of an open document, or @ref nothing for a file that is not open
         @param diagnostics the current diagnostics of the file
         @param previousResultId the result ID of the diagnostics of the file that the client has, if any
+        @param hadReported @ref True if the server previously reported non-empty diagnostics for this URI (so an
+            empty report is sent once to clear stale markers for clients that omit \c previousResultIds)
 
         @return the report: \c "unchanged" if the diagnostics have the previous result ID, otherwise \c "full"; or
         @ref nothing for a file without diagnostics that the client has no result for
     */
     private:internal static *hash<auto> makeWorkspaceDiagnosticReport(string uri, *int version,
-            list<auto> diagnostics, *string previousResultId) {
-        if (!diagnostics && !previousResultId) {
+            list<auto> diagnostics, *string previousResultId, bool hadReported = False) {
+        if (!diagnostics && !previousResultId && !hadReported) {
             return NOTHING;
         }
         string resultId = SHA1(make_json(diagnostics));
@@ -2221,12 +2374,13 @@ public class QLSServer {
     }
 
     #! Returns the current diagnostics of an open document
-    /** The diagnostics of the last Qore check are returned if the document has not changed since, as they include
-        the syntax errors and are more accurate; otherwise the syntax errors of the syntax tree are returned.
+    /** The diagnostics of the last Qore check are returned if the document has not changed since (or has been
+        reverted/undone back to the exact checked text), as they include the syntax errors and are more accurate;
+        otherwise the syntax errors of the syntax tree are returned.
     */
     private:internal list<auto> getCurrentDiagnostics(Document doc) {
         *hash<auto> checked = qoreDiagnostics{doc.getUri()};
-        if (checked && checked.version == doc.getVersion()) {
+        if (checked && (checked.version == doc.getVersion() || checked.textHash == SHA1(doc.getText()))) {
             return checked.diagnostics;
         }
         return doc.getParseErrorCount() ? doc.getDiagnostics() : ();
@@ -2362,7 +2516,11 @@ public class QLSServer {
                 push diagnostics, QLSServer::makeQoreDiagnostic(d, doc);
             }
         }
-        qoreDiagnostics{uri} = {"version": doc.getVersion(), "diagnostics": diagnostics};
+        qoreDiagnostics{uri} = {
+            "version": doc.getVersion(),
+            "textHash": SHA1(doc.getText()),
+            "diagnostics": diagnostics,
+        };
         log(1, "Qore check of %s: %d diagnostics", path, diagnostics.size());
     }
 
@@ -4689,8 +4847,12 @@ string name = QLSServer::getBaseTypeName("*Stack<int>");
 
         map scanIndex($1), getAllIndexes(False);
         if (result.empty()) {
-            ensureStdModuleIndex("typeHierarchy/subtypes: " + targetName);
-            map scanIndex($1), stdModuleIndex.iterator();
+            if (backgroundIndexing && !stdModuleIndexLoaded) {
+                map scanIndex($1), stdIndexPartial.iterator();
+            } else {
+                ensureStdModuleIndex("typeHierarchy/subtypes: " + targetName);
+                map scanIndex($1), stdModuleIndex.iterator();
+            }
         }
 
         return make_jsonrpc_response(jsonRpcVer, request.id, result);
@@ -5810,7 +5972,7 @@ bool modern = QLSServer::isParsedModernByName("file:///home/user/legacy.q");
 
     #! Returns the parsed document for an indexed file, or @ref nothing if the file is not indexed or cannot be parsed
     private:internal *Document getIndexedDocument(string uri) {
-        *FileIndex index = workspaceIndex{uri} ?? stdModuleIndex{uri};
+        *FileIndex index = workspaceIndex{uri} ?? stdModuleIndex{uri} ?? stdIndexPartial{uri};
         if (!index) {
             return NOTHING;
         }
@@ -6145,6 +6307,11 @@ printf("%d files indexed, %d syntax trees cached\n", info.workspaceFiles, info.c
         @return list of symbols
     */
     private:internal list<auto> findStdModuleSymbols(string query, string reason) {
+        if (backgroundIndexing && !stdModuleIndexLoaded) {
+            list<auto> symbols = ();
+            map symbols += $1.findMatchingSymbols(query, True), stdIndexPartial.iterator();
+            return symbols;
+        }
         ensureStdModuleIndex(reason);
         list<auto> symbols = ();
         map symbols += $1.findMatchingSymbols(query, True), stdModuleIndex.iterator();

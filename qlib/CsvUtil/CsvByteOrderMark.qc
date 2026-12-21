@@ -91,9 +91,6 @@ class CsvByteOrderMark {
     static InputStreamLineIterator getLineIterator(InputStream input, *string encoding, *string eol,
             *string encoding_errors) {
         string enc = encoding ?? get_default_encoding();
-        if (isUtf8(enc)) {
-            input = new CsvUtf8BomSkippingInputStream(input);
-        }
         return new InputStreamLineIterator(input, enc, eol, encoding_errors: encoding_errors);
     }
 
@@ -104,80 +101,7 @@ class CsvByteOrderMark {
         @return a line iterator for \a data without a leading U+FEFF character
     */
     static DataLineIterator getLineIterator(string data, *string eol) {
-        return new DataLineIterator(strip(data), eol);
-    }
-
-    #! Returns @ref True if the character encoding is UTF-8 under any of its names
-    private static bool isUtf8(string encoding) {
-        return binary_to_string(binary(), encoding).encoding() == "UTF-8";
-    }
-}
-
-#! An input stream that skips a UTF-8 byte order mark at the start of another stream (module-private)
-/** The start of the wrapped stream is read when the first byte is read or peeked; if it is not a byte order mark, it
-    is returned as read.
-*/
-class CsvUtf8BomSkippingInputStream inherits InputStream {
-    private {
-        #! The wrapped stream
-        InputStream input;
-
-        #! The bytes read from the start of the wrapped stream that are not a byte order mark and not yet returned
-        binary pending = binary();
-
-        #! @ref True once the start of the wrapped stream has been checked
-        bool checked = False;
-    }
-
-    #! Creates the stream
-    /** @param input the stream to read
-    */
-    constructor(InputStream input) {
-        self.input = input;
-    }
-
-    #! Reads bytes from the stream, without a UTF-8 byte order mark at its start
-    /** @param limit the maximum number of bytes to read
-
-        @return the bytes read, or @ref nothing at the end of the stream
-    */
-    *binary read(int limit) {
-        checkStart();
-        if (pending) {
-            if (limit <= 0) {
-                return;
-            }
-            binary rv = pending.substr(0, limit);
-            pending = pending.substr(rv.size());
-            return rv;
-        }
-        return input.read(limit);
-    }
-
-    #! Returns the next byte without reading it, or -1 at the end of the stream
-    int peek() {
-        checkStart();
-        return pending ? pending[0] : input.peek();
-    }
-
-    #! Reads the start of the wrapped stream once and skips a UTF-8 byte order mark there
-    private checkStart() {
-        if (checked) {
-            return;
-        }
-        # bytes read are kept in pending as they arrive, so a failed read loses none of them
-        while (pending.size() < CsvByteOrderMark::Utf8.size()) {
-            *binary data = input.read(CsvByteOrderMark::Utf8.size() - pending.size());
-            if (!data) {
-                break;
-            }
-            pending += data;
-        }
-        checked = True;
-        if (pending == CsvByteOrderMark::Utf8) {
-            pending = binary();
-        }
-        @assert(pending.size() <= CsvByteOrderMark::Utf8.size());
+        return new DataLineIterator(data, eol);
     }
 }
 }

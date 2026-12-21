@@ -496,16 +496,38 @@ public class ConnectionSchemeCache {
             it cannot remove (when taking the lock again raises an exception) is ignored and removed by waitCycle()
         */
         static hash<string, hash<auto>> init_waits = {};
+
+        #! The token with which the module's code opens the scopes of rollback closures of
+        #! DataProvider::ImplicitModuleTransaction::keepRegistrations() (qore#9062)
+        /** Given to the module's %Program in the module's initialization, before any other code can call the module's
+            code (see initScopeOwner()); only this class reaches it, so code that calls a function of the module that
+            calls code that it gives cannot open a scope.  A copy of the module that restricted code loaded gets none.
+            Code that may use the reflection API, which is trusted (as a sandbox that allows uncontrolled APIs,
+            qore#7737), can read it and call runInitFor() with its own closure: the scope ends with that call, its own
+            savepoints and rollbacks are still refused, and the host's rollback afterwards is not affected
+        */
+        static *object scope_token;
     }
 
     #! Registers a scheme for deferred initialization / initialization on demand
     /** @param scheme the scheme to register
         @param init the initialization code that will register the scheme
 
+        The initialization runs later, when the scheme is first looked up, as the deferred initialization of trusted
+        code.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
+        code loads first by its path, it runs at once, on the calling thread and not as trusted code, and its error is
+        raised to the caller; other code that no sandbox governs cannot register an initialization that reaches what
+        restricted code created, or that cannot be checked (see Qore::SandboxManager::checkUnrestrictedOrigin() and
+        @ref sandbox_deferred_registrations; qore#8245); code of a sandboxed or restricted Program that a trusted
+        initialization calls is checked as itself when it runs
+
         @note a registration of the scheme by the initialization of a pending scheme whose run a change of the scheme
         by another thread ended (a deregistration, a registration or a new pending initialization while it ran) does
         nothing
         (qore#9062)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the registration is refused
+        @throw SCHEMA-ERROR the scheme is already registered or pending
     */
     static registerPendingScheme(string scheme, code init) [dom=PROCESS_CONTROL] {
         # only trusted code adds to the process-wide registry of schemes (qore#6747), and code that a trusted
@@ -517,27 +539,58 @@ public class ConnectionSchemeCache {
             ConnectionSchemeCache::runDetached(sub () { ConnectionSchemeCache::registerPendingScheme(scheme, init); });
             return;
         }
-        bool needs_lock = !lck.lockOwner();
-        if (needs_lock) {
-            lck.lock();
+        # the initialization of code with restrictions and no sandbox runs now, not as trusted code, with its error
+        # raised to it: stored, it would run later as trusted code, for another caller (qore#8245); that of other code
+        # that no sandbox governs, which runs as trusted code, records no restrictions; the detached registration of
+        # code that a trusted (governed) sandbox governs was checked by checkRegistration() (see runDetached())
+        bool restricted_registrant;
+        if (ConnectionSchemeCache::trustedSchemeInit()) {
+            ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
+        } else if (!Priv::_detached_scheme_registration && !SandboxManager::isSandboxed()) {
+            restricted_registrant = SandboxManager::isCallerRestricted(-1);
+            if (!restricted_registrant) {
+                ConnectionSchemeCache::checkTrustedInitialization(scheme, init);
+            }
         }
-        on_exit if (needs_lock && lck.lockOwner()) {
-            lck.unlock();
-        }
+        {
+            bool needs_lock = !lck.lockOwner();
+            if (needs_lock) {
+                lck.lock();
+            }
+            on_exit if (needs_lock && lck.lockOwner()) {
+                lck.unlock();
+            }
 
-        # an initialization of the scheme whose run a change of the scheme ended registers nothing for it (qore#9062)
-        if (ConnectionSchemeCache::endedRun(scheme)) {
-            return;
-        }
-        if (cache{scheme}) {
-            throw "SCHEMA-ERROR", sprintf("Scheme %y is already registered", scheme);
-        }
-        *hash<auto> run = ConnectionSchemeCache::liveRun(scheme);
-        # a scheme whose initialization runs can be registered as pending again: the new initialization replaces it
-        if (initmap{scheme} && !run) {
-            throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
-        }
+            # an initialization of the scheme whose run a change of the scheme ended registers nothing for it
+            # (qore#9062)
+            if (ConnectionSchemeCache::endedRun(scheme)) {
+                return;
+            }
+            if (cache{scheme}) {
+                throw "SCHEMA-ERROR", sprintf("Scheme %y is already registered", scheme);
+            }
+            *hash<auto> run = ConnectionSchemeCache::liveRun(scheme);
+            # a scheme whose initialization runs can be registered as pending again: the new initialization replaces
+            # it
+            if (initmap{scheme} && !run) {
+                throw "SCHEMA-ERROR", sprintf("Scheme %y is already pending", scheme);
+            }
 
+            if (!restricted_registrant) {
+                ConnectionSchemeCache::storePendingScheme(scheme, init, run);
+                return;
+            }
+        }
+        # it registers the scheme itself, through the registry, outside of its lock
+        init();
+    }
+
+    #! Stores the initialization of a pending scheme; the caller holds the cache lock
+    /** @param scheme the scheme
+        @param init the initialization
+        @param run the run of an initialization of the scheme that runs now (see liveRun()), if any
+    */
+    private:internal static storePendingScheme(string scheme, code init, *hash<auto> run) {
         # a closure that the initialization of its library module created runs as deferred module initialization when
         # a lookup runs it, also for code restricted from the domains of what it registers (qore#6337); the
         # qualification is tested now and again when it runs
@@ -627,10 +680,39 @@ public class ConnectionSchemeCache {
         @throw DATA-PROVIDER-REGISTRATION-DENIED the change is refused
     */
     private:internal static checkRegistration(string scheme, auto value, *bool removal) {
-        if (!Priv::_trusted_scheme_init) {
+        if (!ConnectionSchemeCache::trustedSchemeInit()) {
             DataProvider::checkSharedRegistrationOf("connection scheme registry", "connection scheme", scheme, value,
                 removal);
         }
+    }
+
+    #! Refuses the initialization of a pending scheme that reaches what restricted code created, for a registrant
+    #! that no sandbox governs and that has no restrictions (qore#8245)
+    /** The initialization would run later, for another caller, as trusted code (see
+        DataProvider::DataProviderSandboxState::checkTrustedInitialization(), whose rule it follows)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init reaches what restricted code created, or cannot be checked
+    */
+    private:internal static checkTrustedInitialization(string scheme, code init) {
+        try {
+            SandboxManager::checkUnrestrictedOrigin(init);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SANDBOX-REGISTRATION-ERROR") {
+                rethrow;
+            }
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("the initialization of connection scheme %y cannot "
+                "be registered to run later as the code of the registrant: %s: %s", scheme, ex.err, ex.desc), ex.arg;
+        }
+    }
+
+    #! Returns True while the current thread runs the initialization of a pending scheme that trusted code
+    #! registered, for code that is neither the code of a sandboxed Program nor restricted (qore#8245)
+    /** The trust of the initialization extends only to the registrant's own code: code of a sandboxed or restricted
+        Program that it calls is checked as itself (see DataProvider::DataProviderSandboxState::inTrustedDeferredInit())
+    */
+    private:internal static bool trustedSchemeInit() {
+        return Priv::_trusted_scheme_init && !SandboxManager::isCallingCodeSandboxed()
+            && !SandboxManager::isCallerRestricted(-1);
     }
 
     #! Returns True if a registration that the value-aware check allowed runs detached (see runDetached())
@@ -638,7 +720,8 @@ public class ConnectionSchemeCache {
         initialization of a pending scheme; restricted code registers nothing itself
     */
     private:internal static bool detachRegistration() {
-        return !Priv::_detached_scheme_registration && !Priv::_trusted_scheme_init && SandboxManager::isSandboxed()
+        return !Priv::_detached_scheme_registration && !ConnectionSchemeCache::trustedSchemeInit()
+            && SandboxManager::isSandboxed()
             && !SandboxManager::isRestricted();
     }
 
@@ -661,21 +744,26 @@ public class ConnectionSchemeCache {
     }
 
     #! Runs the initialization of a pending scheme, which trusted code registered
-    /** On the thread of a caller that a trusted (governed) sandbox governs without an isolation domain, the
-        initialization runs detached from that sandbox (see runDetached()), and what it registers is checked as a
-        registration of that caller, so that the objects that the registry creates for it do not record the sandbox
-        (qore#7838); otherwise (no sandbox, restricted code, or a sandbox with an isolation domain, which cannot detach)
-        it runs as the deferred initialization of trusted code
+    /** The initialization runs as a trusted scheme initialization (\c _trusted_scheme_init), so host code inside it
+        stays admissible (while any sandboxed or restricted code it calls is still checked as itself by
+        trustedSchemeInit()).  On the thread of a caller that a trusted (governed) sandbox governs without an isolation
+        domain, it also runs detached from that sandbox (see runDetached()), so that objects and closures created by it
+        do not record the caller's sandbox provenance (qore#7838, qore#8245).
     */
     private:internal static runPendingInit(code init) {
-        if (!Priv::_trusted_scheme_init && !Priv::_detached_scheme_registration && SandboxManager::isSandboxed()
+        *bool save = Priv::_trusted_scheme_init;
+        on_exit Priv::_trusted_scheme_init = save;
+        Priv::_trusted_scheme_init = True;
+        # only the outermost initialization is made to run detached: one that a lookup runs from inside another
+        # initialization (by any code, also sandboxed or restricted code that the outer one calls) runs as it is
+        # called, detached only if the outer one is, so that what it creates otherwise records the sandbox that
+        # governs its thread: stricter, never looser (qore#8245)
+        if (!save && !Priv::_detached_scheme_registration
+                && SandboxManager::isSandboxed()
                 && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
             ConnectionSchemeCache::runDetached(sub () { init(); });
             return;
         }
-        *bool save = Priv::_trusted_scheme_init;
-        on_exit Priv::_trusted_scheme_init = save;
-        Priv::_trusted_scheme_init = True;
         init();
     }
 
@@ -805,6 +893,16 @@ public class ConnectionSchemeCache {
         {
             code init = initmap{scheme};
             bool sandboxed = SandboxManager::isSandboxed();
+            # the registrations of the initialization are kept from the caller's rollback closures for any caller that
+            # cannot change the registry itself (qore#9062): a sandboxed caller, and code restricted from process
+            # control (as in deregisterScheme()); and for any caller outside a module load (no savepoint is open on
+            # the thread), where a closure would only run when the thread ends with an exception: that covers a
+            # lookup that restricted code makes through a function of the host on a thread that it started, for which
+            # the nearest Program, the host's, is not restricted; only a sandboxed caller keeps a failed
+            # initialization pending
+            bool keep = sandboxed || (Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)
+                || !ImplicitModuleTransaction::hasOpenSavepoint();
             # the lock of the run (see @ref running): no other thread can hold it yet, so this does not block
             Mutex run_lock();
             defer_thread_cancel(sub () { run_lock.lock(); });
@@ -852,12 +950,56 @@ public class ConnectionSchemeCache {
                 # the lock is taken again on every path, also when the thread is cancelled or its program interrupted
                 # while the initialization runs: the cleanup above and the caller need it
                 on_exit defer_thread_cancel(sub () { lck.lock(); });
-                ConnectionSchemeCache::runPendingInit(init);
+                ConnectionSchemeCache::runInitFor(init, keep);
             } else {
-                ConnectionSchemeCache::runPendingInit(init);
+                ConnectionSchemeCache::runInitFor(init, keep);
             }
         }
         return ended;
+    }
+
+    #! Takes the token with which the module's code opens the scopes of rollback closures; for the module's
+    #! initialization (qore#9062)
+    /** The token (see DataProvider::ImplicitModuleTransaction::registerScopeOwner()) is kept in a member that only
+        this class reaches, and is given to DataProvider::ImplicitModuleTransaction::keepRegistrations() only by the
+        call that runs a pending initialization.  %DataProvider answers only the first call of the module's %Program,
+        which the module's initialization makes before any other code can call the module's code, so a later call
+        changes nothing and gives its caller nothing.  A copy of the module that restricted code loaded by its path is
+        given no token, and its sandboxed and restricted callers get \c DATA-PROVIDER-REGISTRATION-DENIED for the
+        pending initializations of the host
+
+        @since ConnectionProvider 3.10
+    */
+    static initScopeOwner() {
+        if (!exists scope_token) {
+            scope_token = ImplicitModuleTransaction::registerScopeOwner();
+        }
+    }
+
+    #! Runs the initialization of a pending scheme for a caller (see runInit())
+    /** For a caller that a sandbox governs or that is restricted from process control, and for any caller outside a
+        module load (no savepoint is open on its thread), what the initialization registers is the host's and leaves
+        no rollback closure on the caller's thread (see DataProvider::ImplicitModuleTransaction::keepRegistrations()):
+        the caller's code could otherwise remove the host's registration for the whole process by ending its thread
+        with an exception, when the closure would run, after the registration had consumed the pending initialization
+        (qore#9062).  For a trusted caller in a module load, a registration that the initialization makes is rolled
+        back with the savepoint of the module load that made the lookup, if that load fails, as before
+
+        @param init the initialization
+        @param keep @ref True if a sandbox governs the caller, the caller is restricted from process control, or no
+        savepoint is open on the thread
+    */
+    private:internal static runInitFor(code init, bool keep) {
+        if (keep) {
+            # the scope ends when the object is released, on every path: its destructor runs with cancellation and
+            # interrupts deferred, so a cancellation or interrupt that the run leaves pending cannot keep it open
+            # (qore#9062)
+            object scope = ImplicitModuleTransaction::keepRegistrations(scope_token);
+            ConnectionSchemeCache::runPendingInit(init);
+            delete scope;
+        } else {
+            ConnectionSchemeCache::runPendingInit(init);
+        }
     }
 
     #! Returns @ref True if the current thread runs the initialization of the scheme and a change of the scheme ended
@@ -1007,6 +1149,8 @@ public class ConnectionSchemeCache {
         *hash<ConnectionSchemeInfo> removed = remove cache{scheme};
         remove reg_serial{scheme};
         if (had_pending || removed) {
+            # the cache is no longer certified as fully loaded (see getLoadAll())
+            load_all = False;
             ++registry_revision;
         }
         return removed;
@@ -1435,7 +1579,7 @@ public class ConnectionSchemeCache {
             # (qore#7838); the loader of a caller restricted from process control, which cannot register schemes,
             # and a loader whose own code is restricted run as a sandboxed caller's: without the lock of the registry,
             # and their schemes are not registered (qore#9320)
-            if (Priv::_trusted_scheme_init || (DataProvider::mayRegisterShared()
+            if (ConnectionSchemeCache::trustedSchemeInit() || (DataProvider::mayRegisterShared()
                     && !ConnectionSchemeCache::runUnlocked(scheme_loader))) {
                 if (rv = scheme_loader(scheme)) {
                     # an initialization of the scheme whose run a change of the scheme ended registers nothing for it
@@ -1774,6 +1918,8 @@ public class ConnectionSchemeCache {
             remove cache{scheme};
             remove reg_serial{scheme};
             ConnectionSchemeCache::changeEndsRun(scheme);
+            # the cache is no longer certified as fully loaded (see getLoadAll())
+            load_all = False;
             ++registry_revision;
         }
     }

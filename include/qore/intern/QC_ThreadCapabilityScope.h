@@ -89,7 +89,7 @@ DLLLOCAL int thread_capability_check_creator(ExceptionSink* xsink);
     (thread_capability_check_code()): the capability runs only code that could control threads itself, whoever holds
     the guard.  The capability's code is held here, where no Qore code can reach it.
 */
-class ThreadCapabilityGuardReferenceNode : public ResolvedCallReferenceNodeIntern {
+class ThreadCapabilityGuardReferenceNode final : public ResolvedCallReferenceNodeIntern {
 public:
     DLLLOCAL ThreadCapabilityGuardReferenceNode(const char* name, ResolvedCallReferenceNode* code)
             : ResolvedCallReferenceNodeIntern(&loc_builtin), name(name), code(code) {
@@ -151,6 +151,12 @@ public:
 
     DLLLOCAL QoreFunction* getFunction() const override {
         return nullptr;
+    }
+
+    //! returns the capability's code, for the registration walks (qore_get_call_reference_held_callback()), which
+    //! reach what a call of the guard reaches; Qore code cannot read it
+    DLLLOCAL const ResolvedCallReferenceNode* getCode() const {
+        return code;
     }
 
 protected:

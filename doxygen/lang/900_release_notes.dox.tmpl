@@ -334,10 +334,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
 
     @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
-    Scheme, factory, app, action and type lookups and DPQL load no module for sandboxed code, which gets an exception
-    where a module would have been loaded; the host loads the modules that its sandboxes use (see
-    @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
-    9062</a>).
+    Lookups and DPQL load no module for sandboxed code: the <tt>...Ex()</tt> lookups and the bulk loads raise an
+    exception, and \c getScheme(), \c getFactory() and the module checks return no value; the host loads the modules
+    that its sandboxes use (see @ref sandbox_process_wide_registries;
+    <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>).
 
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
@@ -355,6 +355,12 @@
     @ref DataProvider::DataProvider::registerFactory() "registerFactory()" and \c registerType() refuse the factories and
     types of a module outside the library directories that restricted code loads first, also by a path in
     \c QORE_DATA_PROVIDERS (see @ref sandbox_published_objects;
+    <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
+
+    @par The Deferred Data Provider Registrations of Restricted Code Run at Once
+    @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and the other deferred
+    registrations of restricted code now run at once, and other code cannot register an initialization that reaches
+    what restricted code created (\c DATA-PROVIDER-REGISTRATION-DENIED; see @ref sandbox_deferred_registrations;
     <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par A Deleted Object or a Freed Weak Container Is No Value for a Type
@@ -2597,8 +2603,8 @@
     @par Process-Wide Registrations by Trusted (Governed) Code
     Code that a trusted (governed) sandbox governs registers process-wide values that it creates in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" in the registries of the library and of
-    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()")
-    (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>).
+    the standard modules, which check them (@ref Qore::SandboxManager::checkProcessWideRegistrationOf() "checkProcessWideRegistrationOf()") and accept only callbacks bound to no object or closures built in trusted code,
+    not the callables of the modules of other languages (@ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/7745">issue 7745</a>, <a href="https://github.com/qoretechnologies/qore/issues/7838">issue 7838</a>, <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>).
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
@@ -3403,6 +3409,10 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
+      file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
+    - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
+      (see @ref csvutil_bom)
     - @ref astparserintro "astparser" module
       - a <a href="https://tree-sitter.github.io/tree-sitter/">tree-sitter</a> parser backend giving a full concrete
         syntax tree of all %Qore constructs, including brace-delimited regex expressions
@@ -3506,7 +3516,7 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_9, @ref connectionprovider_3_8,
+      - see @ref connectionprovider_3_10, @ref connectionprovider_3_9, @ref connectionprovider_3_8,
         @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
         @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
         @ref connectionprovider_3_1 for all changes
@@ -3584,7 +3594,7 @@
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24;
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
-      - see @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+      - see @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
         @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
@@ -4639,6 +4649,8 @@
     - @ref restclientiointro "RestClientIo": REST client over HTTP/1.1, HTTP/2 and HTTP/3 with asynchronous I/O
     - @ref restschemaactionsintro "RestSchemaActions": data provider actions from selected REST schema operations
     - @ref restschemadataproviderintro "RestSchemaDataProvider": data provider for Swagger 2.0 and OpenAPI 3 schemas
+    - @ref sandboxpublicationintro "SandboxPublication": explains why the publication of a value to every
+      %Program was refused, naming the module that declares its class and the remedy
     - @ref searchindexdataproviderintro "SearchIndexDataProvider": common REST search-index data provider helpers
     - @ref segmentdataproviderintro "SegmentDataProvider": data provider for Twilio Segment
     - @ref segmentrestclientintro "SegmentRestClient": REST client for the Twilio Segment API
@@ -4721,6 +4733,9 @@
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
       (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
+    - @ref Qore::StreamReader::readLine() "Line readers" and @ref Qore::ReadOnlyFile::readLine() "file reads"
+      skip a leading UTF-8 byte order mark so that it does not count towards the first fixed-length record
+      (<a href="https://github.com/qoretechnologies/qore/issues/9163">issue 9163</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

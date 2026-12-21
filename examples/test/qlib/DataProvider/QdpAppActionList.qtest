@@ -65,7 +65,7 @@ public class QdpAppActionListTest inherits QUnit::Test {
             "HttpClientIo", "HttpServer.qm", "HttpServerAsyncIo", "HttpServerUtil.qm",
             "HttpUtil.qm", "Logger.qm", "Mapper.qm", "MapperUtil.qm", "Mime.qm",
             "ProviderIndex", "ProviderIndexUtil", "QoreHistory", "RestHandler.qm",
-            "RestSchemaValidator.qm", "SqlUtil", "Util.qm", "ValueMask.qm", "WebSocketUtil.qm",
+            "RestSchemaValidator.qm", "SandboxPublication.qm", "SqlUtil", "Util.qm", "ValueMask.qm", "WebSocketUtil.qm",
         )) {
             if (!is_file(qlib_dir + "/" + entry) && !is_dir(qlib_dir + "/" + entry)) {
                 throw "TEST-ERROR", sprintf("required qlib entry %y does not exist", entry);

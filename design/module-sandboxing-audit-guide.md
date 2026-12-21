@@ -702,7 +702,47 @@ module-init wrapper that the registry creates for it would otherwise record the 
 The initialization of a pending scheme that the lookup of such a caller runs (`ConnectionSchemeCache::runPendingInit()`)
 runs detached in the same way, and what it registers is checked as that caller's registration; for restricted code
 and under an isolation domain, which cannot detach, it runs as the deferred initialization of trusted code.
-The caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
+For any sandboxed caller, for code restricted from process control, and for any caller outside a module load (no
+savepoint open on the thread: `ImplicitModuleTransaction::hasOpenSavepoint()`; this covers a lookup that restricted code
+makes through a function of the host on a thread that it started, for which the nearest non-module Program is the
+host's), it runs in a scope of `ImplicitModuleTransaction::keepRegistrations()`, so that its registrations leave no
+rollback closure on the caller's thread, which would run when the caller ends the thread with an exception
+(qore#9062).  Only the code of the `ConnectionProvider` module may open a scope, and the scope is a capability of a
+token, not of the immediate caller: its initialization calls `ConnectionSchemeCache::initScopeOwner()`, which takes the
+token that `ImplicitModuleTransaction::registerScopeOwner()` gives its Program and keeps it in a `private:internal`
+member, and `keepRegistrations(token)` accepts only that token, from an immediate caller that is the code of a module
+named `ConnectionProvider` in the Program that the token was given to.  The immediate caller alone does not suffice: a
+public function of the module that calls code that its caller gives
+(`ConnectionSchemeCache::publishStableRegistrySnapshot()` calls a publisher) makes the module's code the immediate
+caller of a call reference to `keepRegistrations()`, so sandboxed and restricted code opened and kept a scope through
+it in an earlier version; the relay cannot give the token.
+`registerScopeOwner()` answers only the first call of each Program, which the module's initialization makes before any
+other code can call the module's code, refuses a restricted immediate caller, and gives a later call nothing, so a relay
+of it (or of `initScopeOwner()`) through the module's code gets nothing; the token that other trusted code is given for
+its own Program opens no scope, as that Program has no code of a module named `ConnectionProvider`; and a module named
+`ConnectionProvider` that restricted code loads (a sandbox that may read a directory can load one by its path when no
+module of that name is in the module path) is given none, as its initialization is restricted.  The other checks of the
+chain that read the immediate caller cannot be relayed into a capability: `savepoint()`, `commit()` and `rollback()`
+refuse code that a sandbox governs outside a scope whoever the immediate caller is, and in a scope they reach only the
+closures that the end of the scope discards; and `add()` checks the call chain (`SandboxManager::isCallerRestricted()`)
+and the code of the closure, which a relay does not hide.  This
+holds wherever the module was loaded from: `SandboxManager::isImmediateCallerModule()`, which an earlier version used,
+is True only for a library module, so with the module loaded from a path that the host prepended every sandboxed or
+restricted lookup of a pending scheme was refused; and the restriction of the immediate caller is not checked when the
+scope is opened, as the code of a module that is not library code is restricted on a thread that sandboxed code
+started.  The scope is an object that the call holds in a local variable: it ends when the object is released, on every
+path, in a destructor of a `DataProvider` class, which runs with cancellation and interrupts deferred, and ending it has
+no check point (no loop, lock or wait) and raises no exception (no assertion): sandbox limits are not deferred in a
+trusted destructor, so for them the absence of a check point is what counts.  So no scope outlives that call, also when
+a cancellation, an interrupt or a sandbox limit is pending when the run ends (an `on_exit` call of the end was raised at
+the loop of the end, and the thread's death then rolled the host's registration back); the transaction object keeps the
+bases of the open scopes, and its destructor keeps the closures of a scope still open when the thread ends.  Sandboxed
+code is refused the savepoints also in a scope, where only the trusted code that the scope runs (`getImmediateCaller()`
+not restricted) reaches the closures added in it.  `ConnectionSchemeCache` calls the initialization directly: when the
+run was called through a closure that module code created for the restricted caller, the host initialization's
+registrations failed with `INVALID-FUNCTION-ACCESS` for a sandbox restricted by `PO_NO_PROCESS_CONTROL` (an engine
+issue: such a closure records the caller's restrictions, and the trusted closure called inside it inherits them). The
+caches that a module fills on the caller's thread keep `checkSharedRegistration()` / `mayRegisterShared()` (any
 manager), with a comment at each, and so cache nothing for code that any sandbox governs (its value is returned to it
 uncached): the `SqlUtil` table cache, the schema files that `Hl7v2SchemaRegistry::loadFile()` caches and the schemes
 that a caller's loader gives `ConnectionSchemeCache::getSchemeImpl()`.
@@ -857,7 +897,37 @@ owner, and was not created in a detached call (`qore_object_private::created_det
 context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
 still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
 registration of governed code accepts only references with no provenance, created in a detached call, and marks their
-objects.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
+objects.  Of the callbacks, a registration of governed code accepts only those bound to no object (a function or a
+static method) and closures built by code that no sandbox governs (qore#8245): `checkCallReference()` classifies each
+call reference by its exact class (`qore_call_reference_registration_kind()`, a table of the library's classes in
+`lib/CallReferenceNode.cpp`) before its provenance test, whoever created it, and fails closed: it refuses every kind
+of method reference bound to an object (also a pseudo-method reference of an object, which is made as one) and every
+class that the table does not have (a call reference class of a binary module, or one added without being
+classified), as it cannot see what such a class calls (decision code 11, `SANDBOX-REGISTRATION-ERROR` naming the
+remedy); this refuses the callables of the language modules of other repositories (the call reference classes of the
+python, jni and javascript modules) for a governed registration.  It accepts a function or static method reference, a
+closure, a pseudo-method reference whose value passes, and a bound callback or capability whose callback passes (a
+holder whose callback `qore_get_call_reference_held_callback()` does not return is refused, and the guard test requires
+a branch there for each holder class): the callback of a bound callback or of a system-policy or
+trusted build capability (`SandboxManager::bindCall()`, `createSystemPolicyCall()`, `createTrustedBuildCall()`), of a
+system thread capability (`createSystemThreadCall()`) and the code of the guard of a thread capability
+(`get_thread_capability()`) are returned by `qore_get_call_reference_held_callback()` and judged by the same rule, so
+no wrapper launders a bound object; the marking walk follows them too.  The classification lists every class that
+derives from `AbstractCallReferenceNode` in `include/`, `lib/` and `modules/*/src`, in the table or in a
+`// call-reference-kind refused|not-a-value:` line next to it, which `examples/test/runner/test_call_reference_kinds.py`
+enforces.  The rule covers the value anywhere: a host object whose member holds a bound method reference, a closure
+built in `callDetached()` that captured one, a detached-created bound method reference planted inside a host closure's
+graph, and any unknown call-reference class (even inside a host closure) are refused as well; inside a closure built by
+trusted code outside `callDetached()`, a bound method reference that trusted code also created outside `callDetached()`
+is admitted as trusted code's choice (`trusted_capture_depth`).  A closure built by code that no sandbox governs is
+accepted also when it is bound to the object of the method that built it (`QoreObjectClosureNode`), while `\o.m()` of
+the same object is refused: the closure runs only code that trusted code wrote, and its bound object is checked as its
+captured values are (the decided rule of step 4).  The value that the builder of a process-shared lazy value that
+governed code created returns (`created_by_sandboxed`) is checked by the same rule before it is published
+(`lazy_shared_check_value()`; the commit's own publication is the trusted build's, which makes no decision of its
+caller), as every caller of `get()` reaches it; a lazy value that the host created is not governed.  The Program that
+a capability enters for its callback (the creator of a system-policy capability, or the Program of the thread of a
+system thread capability) is not judged by the check.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
 signal handler); a host that hands it to governed code is responsible for it, as for references (qore#8185).  A call
 reference created in a detached call is marked in the provenance side table (`qore_call_reference_created_detached()`,
 a set next to the provenance contexts, erased with them), so the object that it is bound to is followed whatever its

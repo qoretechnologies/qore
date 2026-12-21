@@ -49,6 +49,7 @@
 #include "qore/intern/QoreClosureNode.h"
 #include "qore/intern/QoreChainOrigin.h"
 #include "qore/intern/QoreAllocFailure.h"
+#include "qore/intern/QC_ThreadCapabilityScope.h"
 
 #include <type_traits>
 #include <cstring>
@@ -4447,7 +4448,7 @@ namespace {
 /** See SandboxManager::createSystemThreadCall(); the callback and its Program are fixed when the capability is
     created, and a call of the capability takes no arguments
 */
-class SystemThreadCallReference : public ResolvedCallReferenceNode {
+class SystemThreadCallReference final : public ResolvedCallReferenceNode {
 public:
     QoreValue execValue(const QoreListNode* args, ExceptionSink* xsink) const override {
         return dispatchValue(args, xsink);
@@ -4470,8 +4471,8 @@ public:
 
     QoreFunction* getFunction() const override { return callback->getFunction(); }
     QoreProgram* getProgram() const override { return callback->getProgram(); }
-
-    //! the callback that the capability starts (qore#9492)
+    //! the callback that the capability starts (qore#9492), also for the registration walks
+    //! (qore_get_call_reference_held_callback(), qore#8245)
     const ResolvedCallReferenceNode* getCallback() const {
         return callback;
     }
@@ -4578,6 +4579,80 @@ ResolvedCallReferenceNode* qore_create_system_thread_call(const ResolvedCallRefe
     QoreProgram* pgm = ::getProgram();
     assert(pgm);
     return new SystemThreadCallReference(callback, pgm);
+}
+
+// The classification of the call reference classes for the check of a registration of code that a sandbox governs
+// (qore#8245): every class that derives from AbstractCallReferenceNode in the library and in the modules of this
+// repository is either in the table of qore_call_reference_registration_kind() or in one of the lines below, which
+// examples/test/runner/test_call_reference_kinds.py checks.  A class that is in neither is refused by the check
+// (QCRK_UNKNOWN), as is every class of a module of another repository; the lines below record why a class is left out.
+// call-reference-kind refused: ModuleCleanupWorkReferenceNode - code of the module cleanup's work, run once
+// call-reference-kind refused: QoreDbgUnclassifiedCallReference - a test kind of a debug build, which is refused
+// call-reference-kind not-a-value: AbstractCallReferenceNode - the abstract base of every call reference
+// call-reference-kind not-a-value: ResolvedCallReferenceNode - the abstract base of the call reference values
+// call-reference-kind not-a-value: AbstractCallReferenceNodeIntern - an abstract base of the parse tree's references
+// call-reference-kind not-a-value: ResolvedCallReferenceNodeIntern - the abstract base of the library's values
+// call-reference-kind not-a-value: QoreClosureBase - the abstract base of the closures, which are classified
+// call-reference-kind not-a-value: AbstractUnresolvedCallReferenceNode - a parse tree node, resolved before it runs
+// call-reference-kind not-a-value: UnresolvedProgramCallReferenceNode - a parse tree node, resolved before it runs
+// call-reference-kind not-a-value: UnresolvedCallReferenceNode - a parse tree node, resolved before it runs
+// call-reference-kind not-a-value: UnresolvedStaticMethodCallReferenceNode - a parse tree node, resolved before it runs
+qore_call_ref_reg_kind_e qore_call_reference_registration_kind(const ResolvedCallReferenceNode* ref) {
+    assert(ref);
+    // the exact classes, compared by the address of their type_info object, as qore_exact_node_cast() does: a
+    // subclass of a class of the table is not in it.  A Local* reference is the parse tree's form of a reference,
+    // which evaluates to a run-time one, but compiled code can hold one as a value
+    struct kind_entry {
+        const std::type_info* type;
+        qore_call_ref_reg_kind_e kind;
+    };
+    static_assert(std::is_trivially_destructible_v<kind_entry>, "no destructor runs at exit");
+    static const kind_entry kinds[] = {
+        // bound to no object
+        {&typeid(FunctionCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(LocalFunctionCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(DeferredFunctionCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(StaticMethodCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(LocalStaticMethodCallReferenceNode), QCRK_UNBOUND},
+        {&typeid(DeferredStaticMethodCallReferenceNode), QCRK_UNBOUND},
+        // closures
+        {&typeid(QoreClosureNode), QCRK_CLOSURE},
+        {&typeid(QoreObjectClosureNode), QCRK_CLOSURE},
+        // the value of a pseudo-method reference
+        {&typeid(RunTimePseudoMethodReferenceNode), QCRK_PSEUDO_METHOD},
+        // the callback of a bound callback or capability
+        {&typeid(SandboxBoundCallReference), QCRK_HOLDER},
+        {&typeid(SystemThreadCallReference), QCRK_HOLDER},
+        {&typeid(ThreadCapabilityGuardReferenceNode), QCRK_HOLDER},
+        // bound to an object, or called on the current object
+        {&typeid(RunTimeObjectMethodReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(RunTimeResolvedMethodReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(MethodCallReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(LocalMethodCallReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(RunTimePinnedMemberReferenceNode), QCRK_BOUND_METHOD},
+        {&typeid(QorePinnedDirectMemberNode), QCRK_BOUND_METHOD},
+    };
+    const std::type_info* t = &typeid(*ref);
+    for (const kind_entry& i : kinds) {
+        if (i.type == t) {
+            return i.kind;
+        }
+    }
+    return QCRK_UNKNOWN;
+}
+
+const ResolvedCallReferenceNode* qore_get_call_reference_held_callback(const ResolvedCallReferenceNode* ref) {
+    if (const ResolvedCallReferenceNode* bound = qore_get_sandbox_bound_callback(ref)) {
+        return bound;
+    }
+    if (const SystemThreadCallReference* cap = qore_exact_node_cast<SystemThreadCallReference>(ref)) {
+        return cap->getCallback();
+    }
+    if (const ThreadCapabilityGuardReferenceNode* guard
+            = qore_exact_node_cast<ThreadCapabilityGuardReferenceNode>(ref)) {
+        return guard->getCode();
+    }
+    return nullptr;
 }
 
 QoreProgram* ResolvedCallReferenceNode::getProgram() const {

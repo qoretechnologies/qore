@@ -669,6 +669,9 @@ bool sub qore_mime_range_matches(string range, string mime_type) {
     return r[0] == m[0] && (r[1] == "*" || r[1] == m[1]);
 }
 
+#! Loads a schema and its references
+/** In external file references, <tt>\$NAME</tt> expands to an empty string when the variable is unset or inaccessible.
+*/
 public class OpenApi3Loader {
     #! Load %OpenApi3 definition from a string
     /**
@@ -2101,7 +2104,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # the environment of the host only for a caller that could read it itself (qore#6844)
             # (an empty value for each variable, as in the caller's own environment)
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
-            map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? ENV.$1 : ""), (ext_ref =~ x/\$(\w+)/g);
+            map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (ext_ref =~ x/\$(\w+)/g);
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
             ext_ref = ext_refs.getFilePath(ext_ref);
             # the code that created the schema decides (qore#6980): its content may come from the calling code

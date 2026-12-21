@@ -1,0 +1,21 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# RollbackCallerFailFixture.qm runs the code that ImplicitModuleTransactionCaller.qtest sets in
+# RollbackCallerFixture, and then fails its initialization
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires RollbackCallerFixture
+
+module RollbackCallerFailFixture {
+    version = "1.0";
+    desc = "a module whose initialization runs the code of its test and fails";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+    init = sub () {
+        RollbackCallerFixture::runHook();
+        throw "ROLLBACK-CALLER-FIXTURE-FAIL", "the initialization fails after the code of the test ran";
+    };
+}
