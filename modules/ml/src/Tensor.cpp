@@ -285,6 +285,7 @@ QoreTensor::~QoreTensor() {
         obj = owner_obj;
         owner_obj = nullptr;
     }
+    const QoreObject* removed_member = nullptr;
     if (grp && obj) {
         std::lock_guard<std::mutex> lg(grp->mtx);
         if (qore_object_is_shared(obj)) {
@@ -292,8 +293,15 @@ QoreTensor::~QoreTensor() {
         }
         auto it = std::find(grp->members.begin(), grp->members.end(), obj);
         if (it != grp->members.end()) {
+            removed_member = *it;
             grp->members.erase(it);
         }
+    }
+    if (removed_member) {
+        const_cast<QoreObject*>(removed_member)->tDeref();
+    }
+    if (obj) {
+        const_cast<QoreObject*>(obj)->tDeref();
     }
     if (buffer) {
         ExceptionSink xsink;

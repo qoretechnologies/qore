@@ -30,6 +30,8 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
         addTestCase("ONNX classes (OnnxRunOptions, OnnxIoBinding, OnnxModel, OnnxSessionPool, OnnxSessionLease)", \onnxTest());
         addTestCase("shared Tensor views and tenant-parsed mutator calls (B1, N2)", \sharedTensorViewsAndTenantParsedTest());
         addTestCase("live shared-backing for views created before shareObject() (S1)", \viewBeforeShareTest());
+        addTestCase("backing group stays valid when QoreTensor outlives QoreObject (qore#9574)",
+            \backingGroupOutlivedObjectTest());
         set_return_value(main());
     }
 
@@ -839,6 +841,122 @@ string sub attack_empty_view(ML::OnnxModel m, ML::Tensor v) {
             string res = tenant.callFunction("attack_view_direct", model, unshared_v);
             assertEq("ran", res, "unshared view of unshared Tensor must remain writable");
             assertEq(((666.0,),), unshared_t.toList(), "unshared Tensor updated through unshared view");
+        }
+    }
+
+    backingGroupOutlivedObjectTest() {
+        binary model_bytes = identityModel();
+        ML::OnnxModel model(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires ml
+
+string sub try_bind_output(ML::OnnxModel m, ML::Tensor v) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((5.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "allowed";
+}
+', "tenant-9574");
+
+        # 1) Input binding holds QoreTensor after unshared source QoreObject is destroyed (reviewer repro)
+        {
+            ML::OnnxIoBinding b = model.createBinding();
+            ML::Tensor v;
+            {
+                ML::Tensor t(data: ((1.0,),), dtype: "float32");
+                ML::Tensor t2(data: ((2.0,),), dtype: "float32");
+                v = t.reshape((1, 1));
+                b.bindInputs({"a_in": t, "b_in": t2});
+            }
+            assertEq("allowed", tenant.callFunction("try_bind_output", model, v),
+                "input binding holding dead unshared source QoreObject: sibling view allowed safely");
+            assertEq(((5.0,),), v.toList(), "sibling view updated");
+            b.clearInputs();
+        }
+
+        # 2) Output binding holds QoreTensor after unshared source QoreObject is destroyed
+        {
+            ML::OnnxIoBinding b = model.createBinding();
+            ML::Tensor v;
+            {
+                ML::Tensor t(data: ((1.0,),), dtype: "float32");
+                v = t.reshape((1, 1));
+                b.bindOutputTensor("a_out", t);
+            }
+            assertEq("allowed", tenant.callFunction("try_bind_output", model, v),
+                "output binding holding dead unshared source QoreObject: sibling view allowed safely");
+            assertEq(((5.0,),), v.toList(), "sibling view updated");
+            b.clearOutputs();
+        }
+
+        # 3) Input binding holds QoreTensor after SHARED source QoreObject is destroyed: latch must persist
+        {
+            ML::OnnxIoBinding b = model.createBinding();
+            ML::Tensor v;
+            {
+                ML::Tensor t(data: ((1.0,),), dtype: "float32");
+                ML::Tensor t2(data: ((2.0,),), dtype: "float32");
+                v = t.reshape((1, 1));
+                shareObj(t);
+                b.bindInputs({"a_in": t, "b_in": t2});
+            }
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind_output", model, v),
+                "input binding holding dead SHARED source QoreObject: sibling view must be refused");
+            assertEq(((1.0,),), v.toList(), "shared backing data unchanged while input binding holds QoreTensor");
+            b.clearInputs();
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind_output", model, v),
+                "sibling view must remain refused after input binding releases QoreTensor (latch persisted)");
+            assertEq(((1.0,),), v.toList(), "shared backing data unchanged after clearInputs");
+        }
+
+        # 4) View chain t -> v1 -> v2 with t in input binding and v1 in output binding, both QoreObjects dead
+        {
+            ML::OnnxIoBinding b_in = model.createBinding();
+            ML::OnnxIoBinding b_out = model.createBinding();
+            ML::Tensor v2;
+            {
+                ML::Tensor t(data: ((3.0,),), dtype: "float32");
+                ML::Tensor t2(data: ((4.0,),), dtype: "float32");
+                ML::Tensor v1 = t.reshape((1, 1));
+                v2 = v1.sliceRows(0, 1, True);
+                b_in.bindInputs({"a_in": t, "b_in": t2});
+                b_out.bindOutputTensor("a_out", v1);
+            }
+            assertEq("allowed", tenant.callFunction("try_bind_output", model, v2),
+                "view chain with dead source and intermediate QoreObjects: leaf view allowed safely");
+            assertEq(((5.0,),), v2.toList(), "leaf view updated");
+            b_in.clearInputs();
+            b_out.clearOutputs();
+        }
+
+        # 5) View chain t -> v1 -> v2 where intermediate v1 is shared then dies while held in input binding
+        {
+            ML::OnnxIoBinding b_in = model.createBinding();
+            ML::Tensor v2;
+            {
+                ML::Tensor t(data: ((7.0,),), dtype: "float32");
+                ML::Tensor t2(data: ((8.0,),), dtype: "float32");
+                ML::Tensor v1 = t.reshape((1, 1));
+                v2 = v1.sliceRows(0, 1, True);
+                shareObj(v1);
+                b_in.bindInputs({"a_in": v1, "b_in": t2});
+            }
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind_output", model, v2),
+                "view chain with dead SHARED intermediate QoreObject: leaf view must be refused");
+            assertEq(((7.0,),), v2.toList(), "view chain shared data unchanged");
+            b_in.clearInputs();
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("try_bind_output", model, v2),
+                "view chain leaf view remains refused after clearInputs (latch persisted)");
         }
     }
 
