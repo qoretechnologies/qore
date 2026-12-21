@@ -43,9 +43,45 @@ static QoreNeverDestroyed<SimpleRefHolder<QoreStringNode>> logger_layout_LineDel
 #endif
 SimpleRefHolder<QoreStringNode>& QoreLoggerLayoutPattern::LineDelimeter = logger_layout_LineDelimeter_storage.value;
 
+static QoreNeverDestroyed<QoreThreadLock> logger_layout_lock_storage;
+
 void QoreLoggerLayoutPattern::del() {
-    HostName = nullptr;
-    LineDelimeter = nullptr;
+#ifdef DEBUG
+    qore_logger_dbg_del_arrived(QLSH_LAYOUT);
+#endif
+    SimpleRefHolder<QoreStringNode> hn;
+    SimpleRefHolder<QoreStringNode> ld;
+    {
+        AutoLocker al(logger_layout_lock_storage.value);
+        hn = HostName.release();
+        ld = LineDelimeter.release();
+    }
+#ifdef DEBUG
+    qore_logger_dbg_del_finished(QLSH_LAYOUT);
+#endif
+}
+
+QoreStringNode* QoreLoggerLayoutPattern::getHostName() {
+    AutoLocker al(logger_layout_lock_storage.value);
+#ifdef DEBUG
+    qore_logger_dbg_hold_read(QLSH_LAYOUT);
+#endif
+    if (!HostName) {
+        return new QoreStringNode;
+    }
+    return HostName->stringRefSelf();
+}
+
+QoreStringNode* QoreLoggerLayoutPattern::getLineDelimiter() {
+    AutoLocker al(logger_layout_lock_storage.value);
+    if (!LineDelimeter) {
+#ifdef _Q_WINDOWS
+        return new QoreStringNode("\r\n");
+#else
+        return new QoreStringNode("\n");
+#endif
+    }
+    return LineDelimeter->stringRefSelf();
 }
 
 // the depth of the public format calls of code restricted from external information in this thread (qore#7586)
@@ -151,7 +187,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
             if (!host_info || QoreLoggerHostInfoHelper::suppressed()) {
                 return new QoreStringNode;
             }
-            return HostName->stringRefSelf();
+            return getHostName();
         }
         case 'l': {
             ValueHolder v(xsink);
@@ -207,7 +243,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
             return v->get<const QoreHashNode>()->getKeyValue("function", xsink).refSelf();
         }
         case 'n': {
-            return LineDelimeter->stringRefSelf();
+            return getLineDelimiter();
         }
         case 'p': {
             ValueHolder v(xsink);

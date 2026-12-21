@@ -448,6 +448,9 @@ void QoreLogger::logEvent(ExceptionSink* xsink, const QoreObject* event, QoreLog
 
 //! Checks whether this Logger is enabled for a given Level passed as parameter.
 bool QoreLogger::isEnabledFor(ExceptionSink* xsink, const QoreLoggerLevel* level) {
+    if (!level) {
+        return false;
+    }
     ReferenceHolder<QoreLoggerLevel> thislevel(getLoggerLevel(xsink), xsink);
     if (!thislevel || *xsink) {
         return false;

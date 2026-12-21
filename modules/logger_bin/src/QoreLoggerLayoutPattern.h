@@ -55,6 +55,12 @@ public:
     */
     DLLLOCAL static void del();
 
+    //! Returns the cached hostname, or an empty string after module delete (qore#9070)
+    DLLLOCAL static QoreStringNode* getHostName();
+
+    //! Returns the line delimiter for the current OS, even after module delete (qore#9070)
+    DLLLOCAL static QoreStringNode* getLineDelimiter();
+
     DLLLOCAL QoreLoggerLayoutPattern(QoreObject* self) : QoreLoggerPattern(self),
             host_info(callerMayReadExternalInfo()) {
     }
