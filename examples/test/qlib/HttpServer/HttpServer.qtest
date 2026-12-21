@@ -496,6 +496,12 @@ class ThrowOnceServer inherits HttpServer {
 
 # records listenerStarted() notifications so tests can verify they are delivered
 class ListenerStartedServer inherits HttpServer {
+    public {
+        bool throw_on_started = False;
+        int fail_quic_override = 0;
+        *int fail_quic_errno;
+    }
+
     private:internal {
         Mutex m();
         list<hash<auto>> notifications();
@@ -505,10 +511,27 @@ class ListenerStartedServer inherits HttpServer {
     }
 
     listenerStarted(int id, hash<auto> sinfo) {
-        m.lock();
-        on_exit m.unlock();
-        notifications += {"id": id, "sinfo": sinfo};
+        bool registered = getListeners().hasKey(id);
+        int running = getRunningListenerCount();
+        {
+            m.lock();
+            on_exit m.unlock();
+            notifications += {"id": id, "sinfo": sinfo, "registered": registered, "running": running};
+        }
+        if (throw_on_started) {
+            throw "LISTENER-STARTED-TEST-ERROR", sprintf("simulated failure for listener %d", id);
+        }
         HttpServer::listenerStarted(id, sinfo);
+    }
+
+    hash<auto> addQuicListener(hash<HttpListenerOptionInfo> opts, int port = 0) {
+        hash<auto> rv = HttpServer::addQuicListener(opts, port);
+        if (fail_quic_override > 0) {
+            --fail_quic_override;
+            throw "QUIC-OVERRIDE-TEST-ERROR", "simulated failure after parent addQuicListener() started",
+                fail_quic_errno;
+        }
+        return rv;
     }
 
     list<hash<auto>> getNotifications() {
@@ -897,17 +920,122 @@ public class HttpServerTest inherits QUnit::Test {
         assertEq(Type::String, nl[0].sinfo.desc.type());
         assertNeq("", nl[0].sinfo.desc);
 
-        # HTTPS listener: a second notification with ssl = True
+        # HTTPS listener with HTTP/3 disabled: a single notification with ssl = True
         hash<auto> sinfo = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": False,
         });
         nl = server.getNotifications();
         assertEq(2, nl.size());
         assertEq(sinfo.id, nl[1].id);
         assertEq(True, nl[1].sinfo.ssl);
+
+        # Direct QUIC listener: must trigger listenerStarted() with its own ID, name, address, and ext_info (qore#9183)
+        hash<auto> qinfo = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "name": "direct-quic",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "ext_info": {"custom_tag": "direct"},
+        });
+        nl = server.getNotifications();
+        assertEq(3, nl.size(), "direct QUIC listener triggers listenerStarted()");
+        assertEq(qinfo.id, nl[2].id, "direct QUIC notification ID");
+        assertTrue(nl[2].registered, "direct QUIC listener is already registered when listenerStarted() runs");
+        assertTrue(nl[2].running >= 3, "direct QUIC listener is counted as running when listenerStarted() runs");
+        assertEq(qinfo.id, nl[2].sinfo.id, "direct QUIC sinfo ID");
+        assertEq(sprintf("direct-quic-%d", qinfo.id), nl[2].sinfo.name, "direct QUIC sinfo name");
+        assertEq(qinfo.port, nl[2].sinfo.port, "direct QUIC sinfo port");
+        assertEq("127.0.0.1", nl[2].sinfo.address, "direct QUIC sinfo address");
+        assertEq(True, nl[2].sinfo.ssl, "direct QUIC sinfo ssl");
+        assertEq("direct", nl[2].sinfo.custom_tag, "direct QUIC sinfo ext_info");
+        assertEq(Type::String, nl[2].sinfo.desc.type(), "direct QUIC sinfo desc type");
+        assertNeq("", nl[2].sinfo.desc, "direct QUIC sinfo desc non-empty");
+
+        # Paired HTTPS + HTTP/3 listener: must trigger listenerStarted() for both the QUIC partner and TCP listener
+        hash<auto> h3info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+            "ext_info": {"custom_tag": "paired"},
+        });
+        nl = server.getNotifications();
+        assertEq(5, nl.size(), "paired HTTPS + HTTP/3 listener triggers two notifications");
+        # find the paired QUIC and TCP notifications among the two newly delivered entries
+        list<hash<auto>> added = nl[3..4];
+        *hash<auto> tcp_n = (select added, $1.id == h3info.id)[0];
+        *hash<auto> quic_n = (select added, $1.id != h3info.id)[0];
+        assertTrue(exists tcp_n, "paired TCP listener notification delivered");
+        assertTrue(exists quic_n, "paired QUIC listener notification delivered");
+        assertTrue(tcp_n.registered && tcp_n.running >= 4, "paired TCP listener registered and running at notification");
+        assertTrue(quic_n.registered && quic_n.running >= 4, "paired QUIC listener registered and running at notification");
+        assertEq(h3info.id, tcp_n.sinfo.id, "paired TCP sinfo ID");
+        assertEq(True, tcp_n.sinfo.ssl, "paired TCP sinfo ssl");
+        assertEq("paired", tcp_n.sinfo.custom_tag, "paired TCP sinfo ext_info");
+        assertEq(quic_n.id, quic_n.sinfo.id, "paired QUIC sinfo ID");
+        assertRegex("^quic-", quic_n.sinfo.name, "paired QUIC sinfo name");
+        assertEq(h3info.port, quic_n.sinfo.port, "paired QUIC sinfo port matches TCP port");
+        assertEq("127.0.0.1", quic_n.sinfo.address, "paired QUIC sinfo address");
+        assertEq(True, quic_n.sinfo.ssl, "paired QUIC sinfo ssl");
+        assertEq("paired", quic_n.sinfo.custom_tag, "paired QUIC sinfo ext_info");
+        assertTrue(server.getListeners().hasKey(quic_n.id), "paired QUIC listener is registered");
+
+        # Throwing listenerStarted() must not tear down or fail a started QUIC listener
+        server.throw_on_started = True;
+        on_exit server.throw_on_started = False;
+        hash<auto> qerr = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "name": "throwing-quic",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+        });
+        nl = server.getNotifications();
+        assertEq(6, nl.size(), "throwing listenerStarted() was invoked for QUIC listener");
+        assertEq(qerr.id, nl[5].id, "throwing QUIC listener notification ID");
+        assertTrue(nl[5].registered && nl[5].running >= 6, "throwing QUIC listener registered and running at notification");
+        assertTrue(server.getListeners().hasKey(qerr.id), "QUIC listener stays registered when listenerStarted() throws");
+
+        # addQuicListener() override that throws after calling parent must not leak a running QUIC listener (qore#9183)
+        {
+            ListenerStartedServer fail_server(<HttpServerOptionInfo>{"logger": logger});
+            on_exit delete fail_server;
+            fail_server.setDefaultHandler("default", new ReqHandler());
+            fail_server.fail_quic_override = 1;
+            assertThrows("HTTPSERVER-H3-BIND-ERROR", \fail_server.addListener(), (<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": True,
+            },));
+            assertEq(0, fail_server.getListeners().size(), "no leaked listeners after addQuicListener() override fails");
+            assertEq(0, fail_server.getRunningListenerCount(), "running listener count is 0 after override failure");
+        }
+
+        # addQuicListener() override that throws once with EADDRINUSE on random port must clean up the first QUIC
+        # listener before retrying and leave only the final TCP+QUIC pair
+        {
+            ListenerStartedServer retry_server(<HttpServerOptionInfo>{"logger": logger});
+            on_exit delete retry_server;
+            retry_server.setDefaultHandler("default", new ReqHandler());
+            retry_server.fail_quic_override = 1;
+            retry_server.fail_quic_errno = EADDRINUSE;
+            hash<auto> retry_info = retry_server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(CertPem),
+                "key": new SSLPrivateKey(KeyPem),
+                "enable_h3": True,
+            });
+            assertEq(2, retry_server.getListeners().size(), "only final TCP+QUIC pair registered after EADDRINUSE retry");
+            assertEq(2, retry_server.getRunningListenerCount(), "running listener count is 2 after EADDRINUSE retry");
+            assertTrue(retry_server.getListeners().hasKey(retry_info.id), "final TCP listener is registered");
+        }
     }
 
     setUp() {
