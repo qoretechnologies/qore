@@ -200,6 +200,8 @@ bool sub cancel(int tid) {
             \testDetachedFactory());
         addTestCase("a factory that trusted class code calls in a method of a tenant's object: that tenant owns the new "
             "object", \testWrapperOwner());
+        addTestCase("a factory that restricted sandboxed code that no manager governs calls on a tenant's object: the "
+            "new object is not the tenant's", \testUnmanagedRestrictedSandboxedFactory());
         addTestCase("a factory that sandboxed code that no manager governs calls on a tenant's object: the new object "
             "is not the host's", \testUnmanagedSandboxedFactory());
         set_return_value(main());
@@ -595,6 +597,10 @@ auto sub call(code c) { return c(); }
         assertTrue(SandboxManager::isGovernedObject(u.callFunction("new_mutex")), "an object of its own");
         assertTrue(SandboxManager::isGovernedObject(u.callFunction("new_ds", new Datasource(DsConnStr))),
             "a factory on a host receiver");
+        # trusted code that it calls creates an object of a builtin class with no receiver, which records nothing: the
+        # creation returns before it looks for a receiver, and still finds the unmanaged sandboxed caller
+        assertTrue(SandboxManager::isGovernedObject(u.callFunction("call", Mutex sub () { return new Mutex(); })),
+            "an object that trusted code that it calls creates");
         # the factories of a trusted wrapper that it calls in its own Program
         AbstractDatasource n = u.callFunction("wrapper_make", u.callFunction("new_wrapper"), "newDatasource", o.ds);
         assertTrue(SandboxManager::isGovernedObject(n), "a factory that a wrapper calls for it");
@@ -624,6 +630,78 @@ auto sub call(code c) { return c(); }
             n = u.callFunction("make", "ds_new_ds", o);
         }
         assertTrue(SandboxManager::isGovernedObject(n), "unmanaged, lost record");
+    }
+
+    #! the factories called by the code of a Program that is sandboxed by its flag only and restricted by a parse option
+    #! of its own: the creation records the restrictions of the calling code (its origin), and the calling code is
+    #! still marked as sandboxed code that no manager governs, so the new object is not the host's (qore#9581)
+    testUnmanagedRestrictedSandboxedFactory() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_make_program_flag_only())");
+        }
+        Program a = tenant();
+        hash<auto> o = a.callFunction("own_objects", new Datasource(DsConnStr));
+        Program u(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+        u.importClass("FactoryWrapper");
+        u.parse(TenantSource + "
+auto sub call(code c) { return c(); }
+", "flag-only-restricted");
+        call_function("dbg_make_program_flag_only", u);
+
+        # the factories of Datasource and DatasourcePool
+        hash<string, bool> results;
+        foreach string f in ("ds_new_ds", "ds_new_pool", "pool_new_ds", "pool_new_pool") {
+            results{f} = SandboxManager::isGovernedObject(u.callFunction("make", f, o));
+        }
+        assertEq({"ds_new_ds": True, "ds_new_pool": True, "pool_new_ds": True, "pool_new_pool": True}, results);
+
+        # trusted code that it calls calls the factories: the trusted code's Program is current, which is not
+        # sandboxed, so only the mark of the calling code makes the new object governed
+        Datasource host_ds(DsConnStr);
+        hash<string, bool> host_results;
+        foreach hash<auto> i in ({"tenant": o.ds, "host": host_ds}.pairIterator()) {
+            AbstractDatasource d = i.value;
+            host_results{i.key} = SandboxManager::isGovernedObject(u.callFunction("call",
+                AbstractDatasource sub () { return d.newDatasource(); }));
+        }
+        assertEq({"tenant": True, "host": True}, host_results, "trusted code that it calls");
+
+        # a thread that restricted code that no sandbox governs starts carries its restrictions for the creation of
+        # Programs: the code of the unmanaged sandboxed Program that runs in it records only those, and is still marked
+        Program r(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+        r.parse("%modern
+auto sub run_in_thread(code c) {
+    Queue q();
+    background sub () {
+        try {
+            q.push(c());
+        } catch (hash<ExceptionInfo> ex) {
+            q.push(ex.err);
+        }
+    }();
+    return q.get();
+}
+", "thread-starter");
+        Program uu(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        uu.importClass("FactoryWrapper");
+        uu.parse(TenantSource + "
+code sub maker(hash<auto> o, string f) { return AbstractDatasource sub () { return call_function(f, o); }; }
+", "flag-only-in-thread");
+        call_function("dbg_make_program_flag_only", uu);
+        hash<string, auto> thread_results;
+        foreach string f in ("ds_new_ds", "ds_new_pool", "pool_new_ds", "pool_new_pool") {
+            auto v = r.callFunction("run_in_thread", uu.callFunction("maker", o, f));
+            thread_results{f} = v.typeCode() == NT_OBJECT ? SandboxManager::isGovernedObject(v) : v;
+        }
+        assertEq({"ds_new_ds": True, "ds_new_pool": True, "pool_new_ds": True, "pool_new_pool": True},
+            thread_results, "in a thread that restricted code started");
+
+        # the control: the same Program without the flag is not sandboxed, and its objects are the host's
+        Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
+        h.importClass("FactoryWrapper");
+        h.parse(TenantSource, "restricted");
+        assertFalse(SandboxManager::isGovernedObject(h.callFunction("make", "ds_new_ds", o)),
+            "restricted code that is not sandboxed");
     }
 
     #! calls a factory of the tenant source by name in the host's Program
