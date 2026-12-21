@@ -45,6 +45,41 @@ static void RestrictedLogger_deserializer(QoreObject& self, const QoreHashNode* 
     xsink->raiseException("DESERIALIZATION-ERROR", "a RestrictedLogger cannot be deserialized");
 }
 
+// calls the method of the wrapped object with the arguments of the call, as the RestrictedLogger received them: the
+// wrapped logger is not a Logger (a masking LoggerWrapper, a logger of the user's class), and the method that a
+// logger of its class overrides is the one that is called, so the object sees the call that it would have seen from
+// the caller of the RestrictedLogger
+static QoreValue restricted_logger_forward(QoreRestrictedLogger* rl, const char* name, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    return qore_logger_eval_method(rl->obj, qore_logger_find_method(*rl->obj->getClass(), name), name, args, xsink);
+}
+
+// as restricted_logger_forward() for a method with no return value
+static void restricted_logger_forward_void(QoreRestrictedLogger* rl, const char* name, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    ValueHolder rv(restricted_logger_forward(rl, name, args, xsink), xsink);
+}
+
+// as restricted_logger_forward() for a method that returns a boolean
+static bool restricted_logger_forward_bool(QoreRestrictedLogger* rl, const char* name, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    ValueHolder rv(restricted_logger_forward(rl, name, args, xsink), xsink);
+    return *xsink ? false : rv->getAsBool();
+}
+
+QoreListNode* qore_restricted_logger_check_values(AbstractPrivateData* pd) {
+    QoreRestrictedLogger* rl = static_cast<QoreRestrictedLogger*>(pd);
+    if (rl->l) {
+        return rl->l->getValuesForCheck();
+    }
+    // the wrapped object is the \c logger internal member, which the walk checks
+    try {
+        return new QoreListNode(autoTypeInfo);
+    } catch (std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
 // returns a referenced logger level of an integer level, or nullptr with an exception raised
 static QoreLoggerLevel* restricted_logger_level(int64 level, ExceptionSink* xsink) {
     QoreLoggerLevel* lvl = QoreLoggerLevel::getLoggerLevel(xsink, level);
@@ -88,7 +123,7 @@ static void restricted_logger_refuse(const char* what, ExceptionSink* xsink) {
         "code that holds the Logger itself changes it", what);
 }
 
-//! A logger that logs through a Logger without giving access to its configuration
+//! A logger that logs through a logger without giving access to its configuration
 /** A host gives code that may not change a logger (sandboxed code, a tenant, library code that it does not trust) a
     RestrictedLogger instead of the @ref Qore::Logger::Logger "Logger" itself: it logs through the logger with its
     level, appenders and layouts, and reports its name and level, but it has no method that changes the logger
@@ -96,6 +131,15 @@ static void restricted_logger_refuse(const char* what, ExceptionSink* xsink) {
     changed (its appenders, its parent).  The logger is held in a private:internal member of the RestrictedLogger,
     which no Qore code reaches (also not with reflection), so the code that holds only the RestrictedLogger cannot get
     the logger.
+
+    The logger can be a @ref Qore::Logger::Logger "Logger" or any other
+    @ref Qore::Logger::LoggerInterface "LoggerInterface" (a logger wrapper that masks what it logs, a logger of the
+    user's class, a subclass of Logger): a logger of the class Logger itself is logged to directly, and the
+    RestrictedLogger calls the method of the same name of any other such logger for every logging method
+    and level query (log(), logArgs(), logPreformatted(), logEvent(), trace() ... fatal(), assertLog(), traceVar(),
+    debugVar(), isEnabledFor(), the \c is*Enabled() methods and getLevel()), so that the logger sees the calls that
+    it would see from the code that holds it, and it gives no access to the logger.  getName() returns the name of a
+    Logger and an empty string for another logger.
 
     The location of a logged event (the \c %%l, \c %%F and \c %%L conversions of a
     @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern") is the code that calls the RestrictedLogger.
@@ -116,24 +160,49 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
 
     @since %Qore 3.0
 */
-qclass RestrictedLogger [ns=Qore::Logger; arg=QoreLogger* l; vparent=LoggerInterface; flags=final; serializer=reinterpret_cast<q_serializer_t>(RestrictedLogger_serializer); deserializer=RestrictedLogger_deserializer; internal_members=*Logger logger; values_visitor=qore_logger_check_values];
+qclass RestrictedLogger [ns=Qore::Logger; arg=QoreRestrictedLogger* rl; vparent=LoggerInterface; flags=final; serializer=reinterpret_cast<q_serializer_t>(RestrictedLogger_serializer); deserializer=RestrictedLogger_deserializer; internal_members=*LoggerInterface logger; values_visitor=qore_restricted_logger_check_values];
 
 //! Creates the RestrictedLogger of the given logger
-/** @param logger the logger to log through
+/** @param logger the logger to log through: a @ref Qore::Logger::Logger "Logger", or any other
+    @ref Qore::Logger::LoggerInterface "LoggerInterface" (a masking \c LoggerWrapper, a logger of the user's class),
+    whose methods that log or report its level are called by the same name; a RestrictedLogger given here is not
+    wrapped again: the new object logs through the logger that it wraps
 
     @par Example:
     @code{.py}
 RestrictedLogger w(logger);
     @endcode
 */
-RestrictedLogger::constructor(Logger[QoreLogger] logger) {
-    // the Logger object is held where the garbage collector follows the reference; its private data is the private
-    // data of this object, through which it logs
-    if (self->setInternalMemberValue("logger", QC_RESTRICTEDLOGGER,
-            static_cast<QoreObject*>(obj_logger->refSelf()), xsink)) {
+RestrictedLogger::constructor(LoggerInterface logger) {
+    // the object is held by the caller of the constructor for its duration; the private data holds what it takes
+    // from the first moment, so that nothing leaks if a later step fails
+    ReferenceHolder<QoreRestrictedLogger> pd(new QoreRestrictedLogger(const_cast<QoreObject*>(logger)), xsink);
+    // a RestrictedLogger of a RestrictedLogger is a RestrictedLogger of the logger that it wraps
+    if (logger->getClass(CID_RESTRICTEDLOGGER)) {
+        ReferenceHolder<QoreRestrictedLogger> inner(static_cast<QoreRestrictedLogger*>(
+            logger->getReferencedPrivateData(CID_RESTRICTEDLOGGER, xsink)), xsink);
+        if (*xsink) {
+            return;
+        }
+        pd->obj = inner->obj;
+        pd->direct = inner->direct;
+        if (inner->l) {
+            pd->l = inner->l;
+            pd->l->ref();
+        }
+    } else if (logger->getClass(CID_LOGGER)) {
+        pd->l = static_cast<QoreLogger*>(logger->getReferencedPrivateData(CID_LOGGER, xsink));
+        if (*xsink) {
+            return;
+        }
+        pd->direct = logger->getClass() == QC_LOGGER;
+    }
+    // the wrapped logger object is held where the garbage collector follows the reference; the private data points to
+    // it, and to the private data of a Logger, through which a Logger of the class itself is logged to
+    if (self->setInternalMemberValue("logger", QC_RESTRICTEDLOGGER, static_cast<QoreObject*>(pd->obj->refSelf()), xsink)) {
         return;
     }
-    self->setPrivate(CID_RESTRICTEDLOGGER, logger.release());
+    self->setPrivate(CID_RESTRICTEDLOGGER, pd.release());
 }
 
 //! Raises an exception: a RestrictedLogger cannot be copied
@@ -148,6 +217,11 @@ RestrictedLogger::copy() {
 /** @return the name of the logger
 */
 string RestrictedLogger::getName() {
+    if (!rl->l) {
+        // the name of a logger that is not a Logger is not known
+        return new QoreStringNode;
+    }
+    QoreLogger* l = rl->l;
     return l->getName();
 }
 
@@ -160,6 +234,10 @@ string RestrictedLogger::getName() {
     @throw LOGGER-ERROR if cannot get effective level from hierarchy
 */
 *LoggerLevel RestrictedLogger::getLevel(bool effective = True) {
+    if (!rl->direct) {
+        return restricted_logger_forward(rl, "getLevel", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     return l->getLevel(xsink, effective);
 }
 
@@ -209,6 +287,11 @@ RestrictedLogger::setLevel(int level) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 RestrictedLogger::log(LoggerLevel[QoreLoggerLevel] level, string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "log", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     l->log(xsink, *level, message, args, 2);
 }
 
@@ -219,6 +302,11 @@ RestrictedLogger::log(LoggerLevel[QoreLoggerLevel] level, string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 RestrictedLogger::log(int level, string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "log", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -233,6 +321,11 @@ RestrictedLogger::log(int level, string message, ...) {
     @ref Qore::ExceptionInfo "ExceptionInfo" typed hash, then it is considered "throwable" information.
 */
 RestrictedLogger::log(string level, string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "log", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -246,6 +339,11 @@ RestrictedLogger::log(string level, string message, ...) {
     @param margs any format string arguments to the log message
 */
 RestrictedLogger::logArgs(LoggerLevel[QoreLoggerLevel] level, string message, *softlist<auto> margs) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logArgs", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     l->log(xsink, *level, message, margs, 0);
 }
 
@@ -255,6 +353,11 @@ RestrictedLogger::logArgs(LoggerLevel[QoreLoggerLevel] level, string message, *s
     @param margs any format string arguments to the log message
 */
 RestrictedLogger::logArgs(int level, string message, *softlist<auto> margs) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logArgs", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -268,6 +371,11 @@ RestrictedLogger::logArgs(int level, string message, *softlist<auto> margs) {
     @param margs any format string arguments to the log message
 */
 RestrictedLogger::logArgs(string level, string message, *softlist<auto> margs) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logArgs", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -280,6 +388,11 @@ RestrictedLogger::logArgs(string level, string message, *softlist<auto> margs) {
     @param message the message to log as it is
 */
 RestrictedLogger::logPreformatted(LoggerLevel[QoreLoggerLevel] level, string message) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logPreformatted", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     restricted_logger_log_preformatted(l, *level, message, xsink);
 }
 
@@ -288,6 +401,11 @@ RestrictedLogger::logPreformatted(LoggerLevel[QoreLoggerLevel] level, string mes
     @param message the message to log as it is
 */
 RestrictedLogger::logPreformatted(int level, string message) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logPreformatted", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -300,6 +418,11 @@ RestrictedLogger::logPreformatted(int level, string message) {
     @param message the message to log as it is
 */
 RestrictedLogger::logPreformatted(string level, string message) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logPreformatted", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -311,6 +434,11 @@ RestrictedLogger::logPreformatted(string level, string message) {
 /** @param event the event to log
 */
 RestrictedLogger::logEvent(LoggerEvent[QoreLoggerEvent] event) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "logEvent", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     l->logEvent(xsink, obj_event, *event);
 }
 
@@ -318,6 +446,11 @@ RestrictedLogger::logEvent(LoggerEvent[QoreLoggerEvent] event) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::trace(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "trace", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelTrace), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -326,6 +459,11 @@ RestrictedLogger::trace(string message, ...) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::debug(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "debug", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDebug), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -334,6 +472,11 @@ RestrictedLogger::debug(string message, ...) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::detail(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "detail", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDetail), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -342,6 +485,11 @@ RestrictedLogger::detail(string message, ...) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::info(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "info", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelInfo), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -350,6 +498,11 @@ RestrictedLogger::info(string message, ...) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::warn(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "warn", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelWarn), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -358,6 +511,11 @@ RestrictedLogger::warn(string message, ...) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::error(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "error", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelError), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -366,6 +524,11 @@ RestrictedLogger::error(string message, ...) {
 /** @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::fatal(string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "fatal", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelFatal), xsink);
     l->log(xsink, *lvl, message, args, 1);
 }
@@ -375,6 +538,11 @@ RestrictedLogger::fatal(string message, ...) {
     @param message a string to log used as a format string for @ref Qore::vsprintf() "vsprintf()"
 */
 RestrictedLogger::assertLog(bool assertion, string message, ...) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "assertLog", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     if (assertion) {
         return QoreValue();
     }
@@ -387,6 +555,11 @@ RestrictedLogger::assertLog(bool assertion, string message, ...) {
     @param value the value of the variable
 */
 RestrictedLogger::traceVar(string var_name, auto value) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "traceVar", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     // the value is the format argument of the message in args
     (void)value;
     QoreStringNodeHolder msg(new QoreStringNodeMaker("%s: %%y", var_name->c_str()));
@@ -399,6 +572,11 @@ RestrictedLogger::traceVar(string var_name, auto value) {
     @param value the value of the variable
 */
 RestrictedLogger::debugVar(string var_name, auto value) {
+    if (!rl->direct) {
+        restricted_logger_forward_void(rl, "debugVar", args, xsink);
+        return QoreValue();
+    }
+    QoreLogger* l = rl->l;
     // the value is the format argument of the message in args
     (void)value;
     QoreStringNodeHolder msg(new QoreStringNodeMaker("%s: %%y", var_name->c_str()));
@@ -410,6 +588,10 @@ RestrictedLogger::debugVar(string var_name, auto value) {
 /** @param level the logging level
 */
 bool RestrictedLogger::isEnabledFor(LoggerLevel[QoreLoggerLevel] level) {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isEnabledFor", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     return l->isEnabledFor(xsink, *level);
 }
 
@@ -417,6 +599,10 @@ bool RestrictedLogger::isEnabledFor(LoggerLevel[QoreLoggerLevel] level) {
 /** @param level the logging level
 */
 bool RestrictedLogger::isEnabledFor(int level) {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isEnabledFor", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -428,6 +614,10 @@ bool RestrictedLogger::isEnabledFor(int level) {
 /** @param level the logging level
 */
 bool RestrictedLogger::isEnabledFor(string level) {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isEnabledFor", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(restricted_logger_level(level, xsink), xsink);
     if (!lvl) {
         return QoreValue();
@@ -439,6 +629,10 @@ bool RestrictedLogger::isEnabledFor(string level) {
 /**
 */
 bool RestrictedLogger::isTraceEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isTraceEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelTrace), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }
@@ -447,6 +641,10 @@ bool RestrictedLogger::isTraceEnabled() {
 /**
 */
 bool RestrictedLogger::isDebugEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isDebugEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDebug), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }
@@ -455,6 +653,10 @@ bool RestrictedLogger::isDebugEnabled() {
 /**
 */
 bool RestrictedLogger::isDetailEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isDetailEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelDetail), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }
@@ -463,6 +665,10 @@ bool RestrictedLogger::isDetailEnabled() {
 /**
 */
 bool RestrictedLogger::isInfoEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isInfoEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelInfo), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }
@@ -471,6 +677,10 @@ bool RestrictedLogger::isInfoEnabled() {
 /**
 */
 bool RestrictedLogger::isWarnEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isWarnEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelWarn), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }
@@ -479,6 +689,10 @@ bool RestrictedLogger::isWarnEnabled() {
 /**
 */
 bool RestrictedLogger::isErrorEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isErrorEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelError), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }
@@ -487,6 +701,10 @@ bool RestrictedLogger::isErrorEnabled() {
 /**
 */
 bool RestrictedLogger::isFatalEnabled() {
+    if (!rl->direct) {
+        return restricted_logger_forward_bool(rl, "isFatalEnabled", args, xsink);
+    }
+    QoreLogger* l = rl->l;
     ReferenceHolder<QoreLoggerLevel> lvl(QoreLoggerLevel::getRefStaticLevel(QoreLoggerLevel::LoggerLevelFatal), xsink);
     return l->isEnabledFor(xsink, *lvl);
 }

@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.4";
+    version = "1.5";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -312,6 +312,20 @@ if (laq.isFull()) {
 
     @tableofcontents
 
+    @section logger_v1_5 v1.5
+    - restricted code gets, in place of the logger that an object holds, a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger" (a class of the \c logger binary module, which logs with
+      a logger but cannot change it; see @ref sandbox_host_wide_objects), and
+      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()",
+      @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()" and
+      @ref Logger::LoggerWrapper::restrictLogger() "LoggerWrapper::restrictLogger()", which give it
+    - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
+      \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
+      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
+    - added @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()", which gives a
+      process-wide logger to restricted code, also through the library code that it calls, only in a
+      @ref Qore::Logger::RestrictedLogger "RestrictedLogger"
+
     @section logger_v1_4 v1.4
     - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
       \c LoggerEvent::copyWithMessage(), which keeps the Programs of its location, so that each appender gets the
@@ -337,17 +351,6 @@ if (laq.isFull()) {
       events of an appender queue refuse restricted code also for an object that only
       @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" shared
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
-    - added @ref Logger::RestrictedLogger "RestrictedLogger", which logs with a logger but cannot change it, and which
-      restricted code gets in place of the logger that an object holds (see @ref sandbox_host_wide_objects), and
-      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()",
-      @ref Logger::LoggerWrapper::getLoggerForCaller() "LoggerWrapper::getLoggerForCaller()" and
-      @ref Logger::LoggerWrapper::restrictLogger() "LoggerWrapper::restrictLogger()", which give it
-    - the level methods of @ref Logger::LoggerWrapper "LoggerWrapper" (\c setLevel(), \c incLevel() and
-      \c decLevel()) raise \c PERMISSION-DENIED for code that may not receive the logger of the object itself (see
-      @ref Logger::LoggerWrapper::callerMayReceiveLogger() "LoggerWrapper::callerMayReceiveLogger()")
-    - added @ref Logger::LoggerWrapper::getHostWideLogger() "LoggerWrapper::getHostWideLogger()", which gives a
-      process-wide logger to restricted code, also through the library code that it calls, only in a
-      @ref Logger::RestrictedLogger "RestrictedLogger"
 
     @section logger_v1_2 v1.2
     - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal
@@ -3117,9 +3120,9 @@ public class LoggerWrapper inherits LoggerInterface {
     #! Returns @ref True if the calling code may receive the given logger object itself
     /** A logger can change what the whole host logs (its level, its appenders), so restricted code that gets the
         logger that an object holds (such as code that is lent the object, see @ref sandbox_host_wide_objects) gets it
-        only in a @ref RestrictedLogger, with which it can log but not change the logger: an object of a subclass of
+        only in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger: an object of a subclass of
         this class with a public method or option that returns its logger returns it itself only if this method returns
-        @ref True, and in a @ref RestrictedLogger otherwise (see getLoggerForCaller() and restrictLogger()).
+        @ref True, and in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" otherwise (see getLoggerForCaller() and restrictLogger()).
 
         The logger itself is given to:
         - the code of a library module that is not restricted (\a caller, see
@@ -3133,7 +3136,7 @@ public class LoggerWrapper inherits LoggerInterface {
 
         All other code, which is sandboxed code and code restricted from any functional domain (for example with
         @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), gets a
-        @ref RestrictedLogger, also for a logger that it created itself and gave the object, of which it keeps its own
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger", also for a logger that it created itself and gave the object, of which it keeps its own
         reference.
 
         The level methods of this class (setLevel(), decLevel() and incLevel()) refuse code that may not receive the
@@ -3157,13 +3160,13 @@ public class LoggerWrapper inherits LoggerInterface {
         return SandboxManager::callerMayReceiveHostSecrets() && !SandboxManager::isLentToRestricted(-1);
     }
 
-    #! Returns the given logger if the calling code may receive it itself, otherwise a @ref RestrictedLogger for it
+    #! Returns the given logger if the calling code may receive it itself, otherwise a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it
     /** @param logger the logger, if any
         @param caller the immediate caller of the method that returns the logger (see callerMayReceiveLogger())
 
         @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING", \a logger if the calling code may
-        receive it itself (see callerMayReceiveLogger()) or if it is a @ref RestrictedLogger, otherwise a
-        @ref RestrictedLogger for \a logger
+        receive it itself (see callerMayReceiveLogger()) or if it is a @ref Qore::Logger::RestrictedLogger "RestrictedLogger", otherwise a
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for \a logger
 
         @par Example:
         @code{.py}
@@ -3181,10 +3184,10 @@ public class LoggerWrapper inherits LoggerInterface {
         return new RestrictedLogger(logger);
     }
 
-    #! Returns a process-wide logger, or a @ref RestrictedLogger for it if the caller is restricted code
+    #! Returns a process-wide logger, or a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for it if the caller is restricted code
     /** A getter of a logger that the host configures for the whole process (such as the global logger of the data
         provider modules) returns it with this method: unlike getLoggerForCaller(), it also gives the logger only in a
-        @ref RestrictedLogger when the immediate caller is library code that restricted code reached, such as a method
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" when the immediate caller is library code that restricted code reached, such as a method
         of a library class that a subclass of restricted code calls
 
         Code of the host that restricted code calls (a function or closure of the host, or a method of a class of the
@@ -3194,7 +3197,7 @@ public class LoggerWrapper inherits LoggerInterface {
         @param caller the immediate caller of the getter (see
         @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()")
 
-        @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING"; a @ref RestrictedLogger for \a logger
+        @return @ref nothing "NOTHING" if \a logger is @ref nothing "NOTHING"; a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" for \a logger
         if the immediate caller may not receive it itself (see callerMayReceiveLogger()), or if the code that called
         into the library modules, also through other modules, is restricted from any functional domain, also one that
         an object lent to it lends
@@ -3222,15 +3225,15 @@ static *LoggerInterface getGlobalLogger() {
         return logger;
     }
 
-    #! Returns the given options with their \c logger option in a @ref RestrictedLogger if the calling code may not receive that logger itself
+    #! Returns the given options with their \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if the calling code may not receive that logger itself
     /** Library code that creates an object for the calling code from the options of an object that holds a logger,
         or that returns such options, uses this method, so that the calling code gets the logger only in a
-        @ref RestrictedLogger if it may not receive it itself (see getLoggerForCaller(), which this method calls without
+        @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if it may not receive it itself (see getLoggerForCaller(), which this method calls without
         an immediate caller: the calling code decides, not the library code)
 
         @param opts the options
 
-        @return \a opts, with its \c logger option in a @ref RestrictedLogger if callerMayReceiveLogger() refuses the
+        @return \a opts, with its \c logger option in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if callerMayReceiveLogger() refuses the
         calling code that logger
 
         @par Example:
@@ -3757,322 +3760,6 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
     */
     private *LoggerInterface getInternalLogger() {
         return getLogger();
-    }
-}
-
-#! A logger that code restricted from a functional domain gets in place of a logger that it may not receive itself
-/** An object that holds a logger, such as a REST client or a connection, gives code that may not receive its logger
-    itself (see @ref LoggerWrapper::callerMayReceiveLogger()) an object of this class in place of the logger, from its
-    \c getLogger() method and in the \c logger key of the options that it returns (see
-    @ref LoggerWrapper::getLoggerForCaller() and @ref LoggerWrapper::restrictLogger()), so that the code can log with
-    the logger, and pass it on as the logger of the objects that it creates, but cannot change it
-    (see @ref sandbox_host_wide_objects):
-    - the logging methods (@ref log(), @ref logArgs(), @ref logPreformatted(), @ref logEvent(), @ref trace() ...
-      @ref fatal(), @ref assertLog(), @ref traceVar() and @ref debugVar()) log with the logger
-    - the methods that read the level (@ref getLevel(), @ref isEnabledFor() and the \c is*Enabled() methods), the
-      name (@ref getName()) and the additivity (@ref getAdditivity()) of the logger return those of the logger, and
-      @ref getParent() returns the parent of a @ref Qore::Logger::Logger "Logger" in an object of this class
-    - the methods that change the logger (@ref setLevel(), @ref incLevel(), @ref decLevel(), @ref setParent(),
-      @ref setAdditivity(), @ref addAppender(), @ref removeAppender() and @ref removeAllAppenders()), as well as
-      @ref callAppenders(), which gives its event to the appenders whatever the level of the logger, and
-      @ref getAppenders(), whose appenders are objects of the host themselves, raise \c PERMISSION-DENIED
-
-    The logger is held in a member private to this class, which no method returns, and which is not serialized (a
-    deserialized object has no logger and logs nothing); the class is final.
-
-    @since Logger 1.3
-*/
-public final class RestrictedLogger inherits LoggerInterface {
-    private:internal {
-        #! the logger that this object logs with
-        transient *LoggerInterface logger;
-    }
-
-    #! Creates the object for the given logger
-    /** @param logger the logger; if it is an object of this class, the new object logs with its logger
-    */
-    constructor(LoggerInterface logger) {
-        self.logger = (logger instanceof RestrictedLogger) ? cast<RestrictedLogger>(logger).logger : logger;
-    }
-
-    #! Raises \c PERMISSION-DENIED for the given method
-    private:internal static refuse(string method) {
-        throw "PERMISSION-DENIED", sprintf("RestrictedLogger::%s(): code that may not receive a logger itself cannot "
-            "change it or its appenders", method);
-    }
-
-    #! Logs a message with the given level
-    log(Qore::Logger::LoggerLevel level, string message, ...) {
-        if (logger) {
-            logger.logArgs(level, message, argv);
-        }
-    }
-
-    #! Logs a message with the given level
-    log(int level, string message, ...) {
-        if (logger) {
-            logger.logArgs(level, message, argv);
-        }
-    }
-
-    #! Logs a message with the given level
-    log(string level, string message, ...) {
-        if (logger) {
-            logger.logArgs(level, message, argv);
-        }
-    }
-
-    #! Logs a message with the given level and format arguments
-    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
-        if (logger) {
-            logger.logArgs(level, message, args);
-        }
-    }
-
-    #! Logs a message with the given level and format arguments
-    logArgs(int level, string message, *softlist<auto> args) {
-        if (logger) {
-            logger.logArgs(level, message, args);
-        }
-    }
-
-    #! Logs a message with the given level and format arguments
-    logArgs(string level, string message, *softlist<auto> args) {
-        if (logger) {
-            logger.logArgs(level, message, args);
-        }
-    }
-
-    #! Logs a message as it is with the given level
-    logPreformatted(Qore::Logger::LoggerLevel level, string message) {
-        if (logger) {
-            logger.logPreformatted(level, message);
-        }
-    }
-
-    #! Logs a message as it is with the given level
-    logPreformatted(int level, string message) {
-        if (logger) {
-            logger.logPreformatted(level, message);
-        }
-    }
-
-    #! Logs a message as it is with the given level
-    logPreformatted(string level, string message) {
-        if (logger) {
-            logger.logPreformatted(level, message);
-        }
-    }
-
-    #! Logs an event
-    logEvent(LoggerEvent event) {
-        if (logger) {
-            logger.logEvent(event);
-        }
-    }
-
-    #! Logs a message with the TRACE level
-    trace(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelTrace, message, argv);
-        }
-    }
-
-    #! Logs a message with the DEBUG level
-    debug(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelDebug, message, argv);
-        }
-    }
-
-    #! Logs a message with the DETAIL level
-    detail(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelDetail, message, argv);
-        }
-    }
-
-    #! Logs a message with the INFO level
-    info(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelInfo, message, argv);
-        }
-    }
-
-    #! Logs a message with the WARN level
-    warn(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelWarn, message, argv);
-        }
-    }
-
-    #! Logs a message with the ERROR level
-    error(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelError, message, argv);
-        }
-    }
-
-    #! Logs a message with the FATAL level
-    fatal(string message, ...) {
-        if (logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelFatal, message, argv);
-        }
-    }
-
-    #! Logs a message with the ERROR level if the assertion is @ref False
-    assertLog(bool assertion, string message, ...) {
-        if (!assertion && logger) {
-            logger.logArgs(Qore::Logger::LoggerLevel::LevelError, message, argv);
-        }
-    }
-
-    #! Logs a variable with the TRACE level
-    traceVar(string var_name, auto value) {
-        if (logger) {
-            logger.traceVar(var_name, value);
-        }
-    }
-
-    #! Logs a variable with the DEBUG level
-    debugVar(string var_name, auto value) {
-        if (logger) {
-            logger.debugVar(var_name, value);
-        }
-    }
-
-    #! Returns @ref True if the logger logs with the given level
-    bool isEnabledFor(Qore::Logger::LoggerLevel level) {
-        return logger ? logger.isEnabledFor(level) : False;
-    }
-
-    #! Returns @ref True if the logger logs with the given level
-    bool isEnabledFor(int level) {
-        return logger ? logger.isEnabledFor(level) : False;
-    }
-
-    #! Returns @ref True if the logger logs with the given level
-    bool isEnabledFor(string level) {
-        return logger ? logger.isEnabledFor(level) : False;
-    }
-
-    #! Returns @ref True if the logger logs with the TRACE level
-    bool isTraceEnabled() {
-        return logger ? logger.isTraceEnabled() : False;
-    }
-
-    #! Returns @ref True if the logger logs with the DEBUG level
-    bool isDebugEnabled() {
-        return logger ? logger.isDebugEnabled() : False;
-    }
-
-    #! Returns @ref True if the logger logs with the DETAIL level
-    bool isDetailEnabled() {
-        return logger ? logger.isEnabledFor(Qore::Logger::LoggerLevel::LevelDetail) : False;
-    }
-
-    #! Returns @ref True if the logger logs with the INFO level
-    bool isInfoEnabled() {
-        return logger ? logger.isInfoEnabled() : False;
-    }
-
-    #! Returns @ref True if the logger logs with the WARN level
-    bool isWarnEnabled() {
-        return logger ? logger.isWarnEnabled() : False;
-    }
-
-    #! Returns @ref True if the logger logs with the ERROR level
-    bool isErrorEnabled() {
-        return logger ? logger.isErrorEnabled() : False;
-    }
-
-    #! Returns @ref True if the logger logs with the FATAL level
-    bool isFatalEnabled() {
-        return logger ? logger.isFatalEnabled() : False;
-    }
-
-    #! Returns the level of the logger
-    /** @param effective if @ref False, the level set on the logger, which can be @ref nothing "NOTHING", if
-        @ref True the level that it logs with, which it can inherit from its parent
-    */
-    *LoggerLevel getLevel(bool effective = True) {
-        return logger ? logger.getLevel(effective) : NOTHING;
-    }
-
-    #! Returns the name of a @ref Qore::Logger::Logger "Logger", an empty string for another logger
-    string getName() {
-        return (logger instanceof Logger) ? cast<Logger>(logger).getName() : "";
-    }
-
-    #! Returns the additivity of a @ref Qore::Logger::Logger "Logger", @ref False for another logger
-    bool getAdditivity() {
-        return (logger instanceof Logger) ? cast<Logger>(logger).getAdditivity() : False;
-    }
-
-    #! Returns the parent of a @ref Qore::Logger::Logger "Logger" in an object of this class, if it has one
-    *RestrictedLogger getParent() {
-        *Logger parent = (logger instanceof Logger) ? cast<Logger>(logger).getParent() : NOTHING;
-        return parent ? new RestrictedLogger(parent) : NOTHING;
-    }
-
-    #! Raises \c PERMISSION-DENIED: the appenders of the logger are objects of the host themselves
-    list<LoggerAppender> getAppenders() {
-        RestrictedLogger::refuse("getAppenders");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the level of the logger
-    setLevel(*Qore::Logger::LoggerLevel level) {
-        RestrictedLogger::refuse("setLevel");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the level of the logger
-    setLevel(string level) {
-        RestrictedLogger::refuse("setLevel");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the level of the logger
-    setLevel(int level) {
-        RestrictedLogger::refuse("setLevel");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the level of the logger
-    *LoggerLevel incLevel() {
-        RestrictedLogger::refuse("incLevel");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the level of the logger
-    *LoggerLevel decLevel() {
-        RestrictedLogger::refuse("decLevel");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the parent of the logger
-    setParent(*Logger parent) {
-        RestrictedLogger::refuse("setParent");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the additivity of the logger
-    setAdditivity(bool enable) {
-        RestrictedLogger::refuse("setAdditivity");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the appenders of the logger
-    addAppender(LoggerAppender appender) {
-        RestrictedLogger::refuse("addAppender");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the appenders of the logger
-    removeAppender(LoggerAppender appender) {
-        RestrictedLogger::refuse("removeAppender");
-    }
-
-    #! Raises \c PERMISSION-DENIED: this object cannot change the appenders of the logger
-    removeAllAppenders() {
-        RestrictedLogger::refuse("removeAllAppenders");
-    }
-
-    #! Raises \c PERMISSION-DENIED: the event would reach the appenders of the logger whatever its level
-    callAppenders(LoggerEvent event) {
-        RestrictedLogger::refuse("callAppenders");
     }
 }
 

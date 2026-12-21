@@ -208,8 +208,10 @@ public class RestrictedGlobalLoggersTest inherits QUnit::Test {
             rec.msgs = ();
             v.info("through %s", label);
             assertEq(("through " + label,), rec.msgs, label + " logs into the logger");
-            assertThrows("PERMISSION-DENIED", \v.addAppender(), new LoggerAppenderNull("x"), label);
-            assertThrows("PERMISSION-DENIED", \v.setLevel(), LoggerLevel::getLevelAll(), label);
+            assertThrows("METHOD-DOES-NOT-EXIST", sub () {
+                call_object_method(v, "addAppender", new LoggerAppenderNull("x"));
+            }, NOTHING, label);
+            assertThrows("RESTRICTED-LOGGER-ERROR", \v.setLevel(), LoggerLevel::getLevelAll(), label);
         }
     }
 
@@ -334,6 +336,6 @@ public class RestrictedGlobalLoggersTest inherits QUnit::Test {
         rec.msgs = ();
         w2.info("nested");
         assertEq(("nested",), rec.msgs, "logs into the logger");
-        assertThrows("PERMISSION-DENIED", \w2.setLevel(), LoggerLevel::getLevelAll(), "nested setLevel");
+        assertThrows("RESTRICTED-LOGGER-ERROR", \w2.setLevel(), LoggerLevel::getLevelAll(), "nested setLevel");
     }
 }

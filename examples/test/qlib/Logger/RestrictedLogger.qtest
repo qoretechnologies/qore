@@ -102,6 +102,73 @@ hash<auto> sub reach(RestrictedLogger l) {
 }
 ";
 
+#! a logger that is not a Logger: it records every call that reaches it with the name of the method that was called
+class CallRecorder inherits LoggerInterface {
+    public {
+        list<hash<auto>> calls = ();
+        bool enabled = True;
+        *string fail;
+    }
+
+    private note(string m, auto a) {
+        if (fail == m) {
+            throw "CALL-RECORDER-ERROR", m;
+        }
+        calls += {"m": m, "a": a};
+    }
+
+    log(LoggerLevel level, string message, ...) { note("log", (level.getStr(), message, argv ?? ())); }
+    log(int level, string message, ...) { note("log", (level, message, argv ?? ())); }
+    log(string level, string message, ...) { note("log", (level, message, argv ?? ())); }
+    logArgs(LoggerLevel level, string message, *softlist<auto> args) { note("logArgs", (level.getStr(), message, args ?? ())); }
+    logArgs(int level, string message, *softlist<auto> args) { note("logArgs", (level, message, args ?? ())); }
+    logArgs(string level, string message, *softlist<auto> args) { note("logArgs", (level, message, args ?? ())); }
+    logPreformatted(LoggerLevel level, string message) { note("logPreformatted", (level.getStr(), message)); }
+    logPreformatted(int level, string message) { note("logPreformatted", (level, message)); }
+    logPreformatted(string level, string message) { note("logPreformatted", (level, message)); }
+    logEvent(LoggerEvent event) { note("logEvent", event.getMessage()); }
+    trace(string message, ...) { note("trace", (message, argv ?? ())); }
+    debug(string message, ...) { note("debug", (message, argv ?? ())); }
+    detail(string message, ...) { note("detail", (message, argv ?? ())); }
+    info(string message, ...) { note("info", (message, argv ?? ())); }
+    warn(string message, ...) { note("warn", (message, argv ?? ())); }
+    error(string message, ...) { note("error", (message, argv ?? ())); }
+    fatal(string message, ...) { note("fatal", (message, argv ?? ())); }
+    assertLog(bool assertion, string message, ...) { note("assertLog", (assertion, message, argv ?? ())); }
+    traceVar(string var_name, auto value) { note("traceVar", (var_name, value)); }
+    debugVar(string var_name, auto value) { note("debugVar", (var_name, value)); }
+    bool isEnabledFor(LoggerLevel level) { note("isEnabledFor", level.getStr()); return enabled; }
+    bool isEnabledFor(int level) { note("isEnabledFor", level); return enabled; }
+    bool isEnabledFor(string level) { note("isEnabledFor", level); return enabled; }
+    bool isTraceEnabled() { note("isTraceEnabled", NOTHING); return enabled; }
+    bool isDebugEnabled() { note("isDebugEnabled", NOTHING); return enabled; }
+    bool isDetailEnabled() { note("isDetailEnabled", NOTHING); return enabled; }
+    bool isInfoEnabled() { note("isInfoEnabled", NOTHING); return enabled; }
+    bool isWarnEnabled() { note("isWarnEnabled", NOTHING); return enabled; }
+    bool isErrorEnabled() { note("isErrorEnabled", NOTHING); return enabled; }
+    bool isFatalEnabled() { note("isFatalEnabled", NOTHING); return enabled; }
+    *LoggerLevel getLevel(bool effective = True) { note("getLevel", effective); return LoggerLevel::getLevelWarn(); }
+    setLevel(int level) { note("setLevel", level); }
+    setLevel(*LoggerLevel level) { note("setLevel", level); }
+    setLevel(string level) { note("setLevel", level); }
+    *LoggerLevel incLevel() { note("incLevel", NOTHING); }
+    *LoggerLevel decLevel() { note("decLevel", NOTHING); }
+}
+
+#! a Logger subclass that records the logging calls that reach it as methods
+class OverridingLogger inherits Logger {
+    public {
+        list<string> seen = ();
+    }
+
+    constructor(string name, LoggerLevel level) : Logger(name, level) {
+    }
+
+    info(string message, ...) {
+        seen += "info:" + message;
+    }
+}
+
 class RestrictedLoggerTest inherits QUnit::Test {
     constructor() : QUnit::Test("RestrictedLogger", "1.0", \ARGV) {
         addTestCase("logging", \loggingTest());
@@ -112,6 +179,10 @@ class RestrictedLoggerTest inherits QUnit::Test {
         addTestCase("a tenant", \tenantTest());
         addTestCase("a deleted logger", \deletedLoggerTest());
         addTestCase("the process-wide registration of governed code", \registrationTest());
+        addTestCase("a logger that is not a Logger", \otherLoggerTest());
+        addTestCase("a logger wrapper that masks", \maskingWrapperTest());
+        addTestCase("a RestrictedLogger of a RestrictedLogger", \nestedTest());
+        addTestCase("a subclass of Logger", \subclassTest());
         set_return_value(main());
     }
 
@@ -137,6 +208,165 @@ class RestrictedLoggerTest inherits QUnit::Test {
             "a logger that holds an object that cannot be walked is refused");
         assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check", new RestrictedLogger(sock_logger)),
             "its RestrictedLogger is refused");
+    }
+
+    #! a logger that is not a Logger gets every logging method and level query by the name that was called, with
+    #! the arguments of the call, and no change of its configuration
+    otherLoggerTest() {
+        CallRecorder rec();
+        RestrictedLogger l(rec);
+        assertTrue(l instanceof RestrictedLogger);
+
+        l.log(LoggerLevel::getLevelInfo(), "a %s", "b");
+        l.log(LoggerLevel::INFO, "c");
+        l.log("WARN", "d %d %d", 1, 2);
+        l.logArgs(LoggerLevel::getLevelError(), "e %s", ("f",));
+        l.logArgs(LoggerLevel::ERROR, "g");
+        l.logArgs("FATAL", "h %s", "i");
+        l.logPreformatted(LoggerLevel::getLevelInfo(), "j %s");
+        l.logPreformatted(LoggerLevel::INFO, "k");
+        l.logPreformatted("INFO", "l");
+        l.logEvent(new LoggerEvent("host", "host", LoggerLevel::getLevelInfo(), "event"));
+        l.trace("m %d", 1);
+        l.debug("n");
+        l.detail("o");
+        l.info("p");
+        l.warn("q");
+        l.error("r");
+        l.fatal("s");
+        l.assertLog(False, "t %s", "u");
+        l.traceVar("v", 1);
+        l.debugVar("w", {"a": 2});
+        assertEq((
+            {"m": "log", "a": ("INFO", "a %s", ("b",))},
+            {"m": "log", "a": (LoggerLevel::INFO, "c", ())},
+            {"m": "log", "a": ("WARN", "d %d %d", (1, 2))},
+            {"m": "logArgs", "a": ("ERROR", "e %s", ("f",))},
+            {"m": "logArgs", "a": (LoggerLevel::ERROR, "g", ())},
+            {"m": "logArgs", "a": ("FATAL", "h %s", ("i",))},
+            {"m": "logPreformatted", "a": ("INFO", "j %s")},
+            {"m": "logPreformatted", "a": (LoggerLevel::INFO, "k")},
+            {"m": "logPreformatted", "a": ("INFO", "l")},
+            {"m": "logEvent", "a": "event"},
+            {"m": "trace", "a": ("m %d", (1,))},
+            {"m": "debug", "a": ("n", ())},
+            {"m": "detail", "a": ("o", ())},
+            {"m": "info", "a": ("p", ())},
+            {"m": "warn", "a": ("q", ())},
+            {"m": "error", "a": ("r", ())},
+            {"m": "fatal", "a": ("s", ())},
+            {"m": "assertLog", "a": (False, "t %s", ("u",))},
+            {"m": "traceVar", "a": ("v", 1)},
+            {"m": "debugVar", "a": ("w", {"a": 2})},
+        ), rec.calls, "the logging methods call the method of the same name");
+
+        # the level queries
+        rec.calls = ();
+        assertTrue(l.isEnabledFor(LoggerLevel::getLevelInfo()));
+        assertTrue(l.isEnabledFor(LoggerLevel::INFO));
+        assertTrue(l.isEnabledFor("INFO"));
+        assertTrue(l.isTraceEnabled() && l.isDebugEnabled() && l.isDetailEnabled() && l.isInfoEnabled()
+            && l.isWarnEnabled() && l.isErrorEnabled() && l.isFatalEnabled());
+        assertEq("WARN", l.getLevel().getStr());
+        assertEq("WARN", l.getLevel(False).getStr());
+        assertEq(("isEnabledFor", "isEnabledFor", "isEnabledFor", "isTraceEnabled", "isDebugEnabled",
+            "isDetailEnabled", "isInfoEnabled", "isWarnEnabled", "isErrorEnabled", "isFatalEnabled", "getLevel",
+            "getLevel"), (map $1.m, rec.calls), "the level queries call the method of the same name");
+        assertEq((True, False), (rec.calls[rec.calls.size() - 2].a, rec.calls[rec.calls.size() - 1].a),
+            "getLevel() passes its argument");
+        rec.enabled = False;
+        assertFalse(l.isInfoEnabled(), "the answer of the logger");
+        assertFalse(l.isEnabledFor("INFO"), "the answer of the logger");
+
+        # the name of a logger that is not a Logger is not known
+        assertEq("", l.getName());
+
+        # the configuration cannot be changed, and no call reaches the logger
+        rec.calls = ();
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), LoggerLevel::getLevelTrace());
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), "TRACE");
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), LoggerLevel::TRACE);
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.incLevel());
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.decLevel());
+        assertEq((), rec.calls, "no change of the configuration reaches the logger");
+
+        # the exception of the logger reaches the caller of each kind of method
+        rec.fail = "info";
+        assertThrows("CALL-RECORDER-ERROR", \l.info(), "x");
+        rec.fail = "isInfoEnabled";
+        assertThrows("CALL-RECORDER-ERROR", \l.isInfoEnabled());
+        rec.fail = "getLevel";
+        assertThrows("CALL-RECORDER-ERROR", \l.getLevel());
+        rec.fail = "log";
+        assertThrows("CALL-RECORDER-ERROR", \l.log(), ("INFO", "x"));
+
+        # the logger cannot be copied or serialized, as one that is a Logger
+        assertThrows("RESTRICTED-LOGGER-ERROR", auto sub () { return l.copy(); });
+        assertThrows("SERIALIZATION-ERROR", \Serializable::serialize(), l);
+        assertFalse(l instanceof Logger);
+    }
+
+    #! a logger wrapper that masks what it logs keeps masking: the RestrictedLogger logs through it
+    maskingWrapperTest() {
+        Recorder rec();
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        logger.addAppender(rec);
+        MaskingLoggerWrapper w(logger, (string sub (string s) { return regex_subst(s, "secret", "XXX"); },));
+        RestrictedLogger l(w);
+
+        l.info("the secret %s", "arg");
+        l.log(LoggerLevel::getLevelWarn(), "log secret");
+        l.logArgs("ERROR", "args secret");
+        l.logPreformatted("INFO", "pre secret");
+        l.assertLog(False, "assert secret");
+        l.debug("not logged secret");
+        assertEq(("INFO the XXX arg", "WARN log XXX", "ERROR args XXX", "INFO pre XXX", "ERROR assert XXX"),
+            rec.msgs, "what is logged through the RestrictedLogger is masked");
+        assertFalse(l.isDebugEnabled());
+        assertTrue(l.isInfoEnabled());
+        assertEq("INFO", l.getLevel().getStr());
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), "TRACE");
+        assertEq("INFO", logger.getLevel().getStr(), "the level of the logger is unchanged");
+    }
+
+    #! a logger of a subclass of Logger sees the calls that it would see from the code that holds it
+    subclassTest() {
+        OverridingLogger ol("sub", LoggerLevel::getLevelInfo());
+        RestrictedLogger l(ol);
+        l.info("through the override");
+        assertEq(("info:through the override",), ol.seen, "the overriding method is called");
+        assertEq("sub", l.getName(), "the name of the Logger");
+        assertThrows("RESTRICTED-LOGGER-ERROR", \l.setLevel(), "TRACE");
+    }
+
+    #! a RestrictedLogger of a RestrictedLogger logs through the logger of the first, once
+    nestedTest() {
+        # a Logger
+        Recorder rec();
+        Logger logger("host", LoggerLevel::getLevelInfo());
+        logger.addAppender(rec);
+        RestrictedLogger l(logger);
+        RestrictedLogger l2(l);
+        l2.info("nested");
+        assertEq(("INFO nested",), rec.msgs, "logs once");
+        assertEq("host", l2.getName(), "the name of the Logger");
+
+        # a logger that is not a Logger
+        CallRecorder cr();
+        RestrictedLogger m(cr);
+        RestrictedLogger m2(m);
+        RestrictedLogger m3(m2);
+        m3.info("nested");
+        assertEq(({"m": "info", "a": ("nested", ())},), cr.calls, "the logger is called once");
+        assertEq("", m3.getName());
+        assertThrows("RESTRICTED-LOGGER-ERROR", \m3.setLevel(), "TRACE");
+
+        # the wrapped logger is held by each RestrictedLogger: it outlives the first
+        delete m;
+        delete m2;
+        cr.calls = ();
+        m3.warn("still");
+        assertEq(({"m": "warn", "a": ("still", ())},), cr.calls, "the logger is held by the last RestrictedLogger");
     }
 
     loggingTest() {

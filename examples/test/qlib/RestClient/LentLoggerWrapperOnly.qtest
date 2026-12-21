@@ -299,7 +299,6 @@ hash<auto> sub unwrap(object w) {
         }),
         \"copy\": run(auto sub () { return w.copy(); }),
         \"serialize\": run(auto sub () { return Serializable::deserialize(w.serialize()); }),
-        \"parent\": run(auto sub () { return w.getParent(); }),
         \"equals\": run(auto sub () { return w; }),
     };
 }
@@ -366,16 +365,20 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
         const Denied = "PERMISSION-DENIED";
 
         #! the result of every attempt of reconfigure() on a RestrictedLogger
-        const Refused = "PERMISSION-DENIED,PERMISSION-DENIED,PERMISSION-DENIED,PERMISSION-DENIED,"
-            "PERMISSION-DENIED,PERMISSION-DENIED";
+        const Refused = "RESTRICTED-LOGGER-ERROR,RESTRICTED-LOGGER-ERROR,METHOD-DOES-NOT-EXIST,"
+            "METHOD-DOES-NOT-EXIST,METHOD-DOES-NOT-EXIST,METHOD-DOES-NOT-EXIST";
 
-        #! the methods of Logger that change the logger, or reach its appenders
-        const Mutators = ("setLevel", "incLevel", "decLevel", "setParent", "setAdditivity", "addAppender",
-            "removeAppender", "removeAllAppenders", "callAppenders", "getAppenders");
+        #! the methods of LoggerInterface that change the logger, which a RestrictedLogger refuses
+        const Mutators = ("setLevel", "incLevel", "decLevel");
+
+        #! the methods of Logger that change the logger, reach its appenders or return an object of the host, which a
+        #! RestrictedLogger does not have
+        const Absent = ("setParent", "setAdditivity", "addAppender", "removeAppender", "removeAllAppenders",
+            "callAppenders", "getAppenders", "getParent", "getAdditivity");
 
         #! the other methods of Logger and LoggerInterface, which a RestrictedLogger delegates
         const Delegated = (
-            "getName", "getParent", "getLevel", "getAdditivity", "log", "logArgs", "logPreformatted", "logEvent",
+            "getName", "getLevel", "log", "logArgs", "logPreformatted", "logEvent",
             "trace", "debug", "detail", "info", "warn", "error", "fatal", "assertLog", "traceVar", "debugVar",
             "isEnabledFor", "isTraceEnabled", "isDebugEnabled", "isDetailEnabled", "isInfoEnabled", "isWarnEnabled",
             "isErrorEnabled", "isFatalEnabled", "isLogger",
@@ -600,8 +603,8 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
         }
         object c = a.callFunction("own_client");
         hash<auto> r = b.callFunction("other_client", c);
-        assertEq({"getLogger": True, "options": True, "getLogger.setLevel": "PERMISSION-DENIED",
-            "options.setLevel": "PERMISSION-DENIED"}, r - "client.setLevel", "tenant B on tenant A's client");
+        assertEq({"getLogger": True, "options": True, "getLogger.setLevel": "RESTRICTED-LOGGER-ERROR",
+            "options.setLevel": "RESTRICTED-LOGGER-ERROR"}, r - "client.setLevel", "tenant B on tenant A's client");
         assertNeq("ok", r."client.setLevel", "tenant B cannot change the level of tenant A's client");
         # tenant A's logger is unchanged; the trusted host reads it from the client
         assertEq("INFO", c.getConstructorOptions().logger.getLevel().getStr(), "tenant A's logger");
@@ -697,14 +700,18 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
                 names{m.getName()} = True;
             }
         }
-        # the serialization methods of Serializable, which serialize the RestrictedLogger, not the logger
+        # the serialization methods of Serializable, which refuse to serialize the RestrictedLogger
         list<string> unclassified = select keys names, !inlist($1, Mutators) && !inlist($1, Delegated)
-            && !inlist($1, ("serialize", "serializeToData"));
+            && !inlist($1, Absent) && !inlist($1, ("serialize", "serializeToData"));
         assertEq((), unclassified, "the methods of Logger that the test does not classify");
         foreach string name in (keys names) {
-            assertTrue(w.hasCallableMethod(name), "RestrictedLogger::" + name + "()");
+            if (inlist(name, Absent)) {
+                assertFalse(w.hasCallableMethod(name), "RestrictedLogger::" + name + "() does not exist");
+            } else {
+                assertTrue(w.hasCallableMethod(name), "RestrictedLogger::" + name + "()");
+            }
         }
-        # every mutator is refused, and the logger is unchanged
+        # every mutator is refused or does not exist, and the logger is unchanged
         LoggerAppenderNull app("other");
         LoggerEvent ev(logger, LoggerLevel::getLevelInfo(), "event");
         hash<string, list<auto>> args = {
@@ -716,13 +723,17 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
             "callAppenders": (ev,),
         };
         foreach string name in (Mutators) {
-            assertThrows("PERMISSION-DENIED", sub () { call_object_method_args(w, name, args{name}); }, NOTHING,
+            assertThrows("RESTRICTED-LOGGER-ERROR", sub () { call_object_method_args(w, name, args{name}); }, NOTHING,
+                "RestrictedLogger::" + name + "()");
+        }
+        foreach string name in (Absent) {
+            assertThrows("METHOD-DOES-NOT-EXIST", sub () { call_object_method_args(w, name, args{name}); }, NOTHING,
                 "RestrictedLogger::" + name + "()");
         }
         foreach string lvl in ("ALL", "TRACE") {
-            assertThrows("PERMISSION-DENIED", \w.setLevel(), lvl, "setLevel(string)");
+            assertThrows("RESTRICTED-LOGGER-ERROR", \w.setLevel(), lvl, "setLevel(string)");
         }
-        assertThrows("PERMISSION-DENIED", \w.setLevel(), LoggerLevel::ALL, "setLevel(int)");
+        assertThrows("RESTRICTED-LOGGER-ERROR", \w.setLevel(), LoggerLevel::ALL, "setLevel(int)");
         assertEq("INFO", logger.getLevel().getStr(), "the level is unchanged");
         assertEq(("rec",), (map $1.getName(), logger.getAppenders()), "the appenders are unchanged");
         assertTrue(logger.getAdditivity(), "the additivity is unchanged");
@@ -731,17 +742,12 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
         assertEq("host", w.getName(), "getName()");
         assertEq("INFO", w.getLevel().getStr(), "getLevel()");
         assertEq("INFO", w.getLevel(False).getStr(), "getLevel(False)");
-        assertTrue(w.getAdditivity(), "getAdditivity()");
         assertTrue(w.isInfoEnabled() && w.isWarnEnabled() && w.isErrorEnabled() && w.isFatalEnabled(),
             "the enabled levels");
         assertFalse(w.isTraceEnabled() || w.isDebugEnabled() || w.isDetailEnabled(), "the disabled levels");
         assertTrue(w.isEnabledFor(LoggerLevel::getLevelWarn()) && w.isEnabledFor(LoggerLevel::WARN)
             && w.isEnabledFor("WARN"), "isEnabledFor()");
         assertFalse(w.isEnabledFor("DEBUG"), "isEnabledFor() of a disabled level");
-        auto p = w.getParent();
-        assertTrue(p instanceof RestrictedLogger && p !== parent, "getParent() gives a RestrictedLogger");
-        assertEq("parent", p.getName(), "the parent's name");
-        assertThrows("PERMISSION-DENIED", \p.setLevel(), LoggerLevel::getLevelAll(), "the parent's setLevel()");
         # the logging methods log into the logger
         rec.msgs = ();
         w.log(LoggerLevel::getLevelInfo(), "log %d", 1);
@@ -801,17 +807,12 @@ class LentLoggerWrapperOnlyTest inherits QUnit::Test {
                 rec.msgs = ();
                 r.copy.info("copy");
                 assertEq(("copy",), rec.msgs, b.key + " copy logs into the logger");
-                assertThrows("PERMISSION-DENIED", \r.copy.setLevel(), LoggerLevel::getLevelAll(), b.key + " copy");
+                assertThrows("RESTRICTED-LOGGER-ERROR", \r.copy.setLevel(), LoggerLevel::getLevelAll(), b.key + " copy");
             } else {
                 assertEq("string", r.copy.type(), b.key + " copy");
             }
-            # a deserialized RestrictedLogger has no logger (the logger is not serialized)
-            assertTrue(r.serialize instanceof RestrictedLogger, b.key + " serialization: " + r.serialize.type());
-            rec.msgs = ();
-            r.serialize.info("deserialized");
-            assertEq((), rec.msgs, b.key + " a deserialized RestrictedLogger logs nothing");
-            assertEq("", r.serialize.getName(), b.key + " a deserialized RestrictedLogger has no logger");
-            assertNothing(r.serialize.getLevel(), b.key + " a deserialized RestrictedLogger has no level");
+            # a RestrictedLogger cannot be serialized (the logger is not serialized)
+            assertEq("SERIALIZATION-ERROR", r.serialize, b.key + " serialization");
             assertTrue(r.equals === w, b.key + " the RestrictedLogger");
         }
     }
