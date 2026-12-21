@@ -26,7 +26,7 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) ConnectionProvider
-%requires(reexport) McpClient
+%requires(reexport) McpClient >= 1.2
 %requires HttpClientIo
 # masks the request and response data in the log
 %requires HttpServerUtil >= 1.6
@@ -115,6 +115,9 @@ module McpClientDataProvider {
     @section mcpclientdataprovider_relnotes Release Notes
 
     @subsection mcpclientdataprovider_v1_1 McpClientDataProvider v1.1
+    - the MCP client created from the \c url option is initialized with the server when the first request needs it;
+      every request failed with \c MCP-NOT-INITIALIZED before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9607">issue 9607</a>)
     - added the \c tls_options constructor option accepting the standard TLS client options validated by
       \c HttpClientIo::http_client_tls_client_options() (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
       \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,

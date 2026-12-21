@@ -115,6 +115,7 @@ public class McpResourcesListDataProvider inherits McpClientDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @debug("Listing resources");
+        initializeMcpClient();
         list<auto> resources = mcp.listResources();
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -177,6 +178,7 @@ public class McpResourceReadDataProvider inherits McpClientDataProviderBase {
             debug("Reading resource: %y",
                 req.uri.typeCode() == NT_STRING ? http_mask_url(get_masked_url(req.uri)) : req.uri);
         }
+        initializeMcpClient();
         hash<auto> result = mcp.readResource(req.uri);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {

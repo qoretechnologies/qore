@@ -445,6 +445,12 @@ public class McpClient {
         #! Lock for thread safety
         Mutex lck();
 
+        #! Serializes initialization, so that concurrent callers perform one handshake (qore#9607)
+        Mutex init_lck();
+
+        #! The client information of the \c client_info constructor option, used by @ref initializeIfNeeded()
+        *hash<McpClientInfo> init_client_info;
+
         #! Default headers to include in all requests (e.g., auth tokens); a value is converted to a string, and a
         #! list to a list of strings, which are sent as repeated headers
         hash<string, union<softstring, list<softstring>>> default_headers = {};
@@ -587,9 +593,11 @@ public class McpClient {
         \c ssl_key_password and the others of the list) apply to every connection of the client, also after
         close() (see @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
         "HttpConnection::getAsyncTlsManagerOptions()"; the client certificate and key are read when the client is
-        created)
+        created); the \c client_info option gives the @ref McpClientInfo "client information" that
+        @ref initializeIfNeeded() reports to the server when it is called without one
 
-        @throw MCP-CLIENT-ERROR if URL is invalid
+        @throw MCP-CLIENT-ERROR if URL is invalid, or the \c client_info option is not a hash with string \c name and
+        \c version members
         @throw RUNTIME-TYPE-ERROR a value of the \c headers option is a hash, \c NULL or has no value
         @throw SENSITIVE-HEADER-ERROR a name of the \c sensitive_headers option is not a non-empty string or contains a
         control character
@@ -673,6 +681,17 @@ public class McpClient {
                 "mimeTypes": (MCP_UiMimeType,),
             };
         }
+        if (exists opts.client_info) {
+            if (opts.client_info.typeCode() != NT_HASH || opts.client_info.name.typeCode() != NT_STRING
+                || opts.client_info.version.typeCode() != NT_STRING) {
+                throw "MCP-CLIENT-ERROR", sprintf("the client_info option must be a hash with string \"name\" and "
+                    "\"version\" members; got type %y", opts.client_info.fullType());
+            }
+            init_client_info = <McpClientInfo>{
+                "name": opts.client_info.name,
+                "version": opts.client_info.version,
+            };
+        }
         if (opts.protocol_version.typeCode() == NT_STRING) {
             if (!AllMcpVersions{opts.protocol_version}) {
                 throw "MCP-CLIENT-ERROR", sprintf("unknown MCP protocol version %y; known "
@@ -713,13 +732,58 @@ public class McpClient {
         @param client_info information about this client
         @return server information including capabilities and protocol version
 
-        @throw MCP-INIT-ERROR if initialization fails
+        @throw MCP-INIT-ERROR if initialization fails or the client is already initialized
         @throw MCP-VERSION-ERROR if no compatible protocol version is available
+
+        @see @ref initializeIfNeeded()
     */
     hash<auto> initialize(hash<McpClientInfo> client_info) {
+        init_lck.lock();
+        on_exit init_lck.unlock();
+
         if (initialized) {
             throw "MCP-INIT-ERROR", "Client is already initialized";
         }
+        return initializeIntern(client_info);
+    }
+
+    #! Initializes the MCP connection unless the client is already initialized
+    /** Concurrent calls perform one initialization: the others wait for it and return @ref False.  A failed
+        initialization leaves the client uninitialized, so a later call tries again; a client that was closed with
+        @ref close() is initialized again.
+
+        @param client_info information about this client; if not given, the \c client_info option of the
+        constructor, or else the client information of the last initialization of this object, or else
+        @ref McpClientName and @ref McpClientVersion
+
+        @return @ref True if this call initialized the client, @ref False if it was already initialized
+
+        @throw MCP-INIT-ERROR if initialization fails
+        @throw MCP-VERSION-ERROR if no compatible protocol version is available
+
+        @since McpClient 1.2
+    */
+    bool initializeIfNeeded(*hash<McpClientInfo> client_info) {
+        if (initialized) {
+            return False;
+        }
+
+        init_lck.lock();
+        on_exit init_lck.unlock();
+
+        # check again: another thread may have initialized the client while this one waited for the lock
+        if (initialized) {
+            return False;
+        }
+        initializeIntern(client_info ?? init_client_info ?? self.client_info ?? <McpClientInfo>{
+            "name": McpClientName,
+            "version": McpClientVersion,
+        });
+        return True;
+    }
+
+    #! Initializes the MCP connection; called with the initialization lock held
+    private hash<auto> initializeIntern(hash<McpClientInfo> client_info) {
         self.client_info = client_info;
 
         # Determine which protocol era the server speaks.  With a modern server there is no

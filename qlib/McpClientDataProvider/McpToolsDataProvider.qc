@@ -115,6 +115,7 @@ public class McpToolsListDataProvider inherits McpClientDataProviderBase {
     #! Performs the request
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         @debug("Listing tools");
+        initializeMcpClient();
         list<auto> tools = mcp.listTools();
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
@@ -178,6 +179,7 @@ public class McpToolCallDataProvider inherits McpClientDataProviderBase {
             debug("Calling tool %y with arguments: %s", http_mask_value(req.name),
                 http_get_value_summary(req.arguments));
         }
+        initializeMcpClient();
         hash<auto> result = mcp.callTool(req.name, req.arguments);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {

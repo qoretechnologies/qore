@@ -93,7 +93,9 @@ public class McpClientDataProvider inherits McpClientDataProviderBase {
 
     #! Returns a list of child data provider names
     /** The set depends on the protocol version in use: operations that a given protocol
-        revision does not define are not advertised.
+        revision does not define are not advertised.  Before the MCP client is initialized (a client of the \c url
+        option is initialized by the first request), the protocol version is not known, and the children of the
+        handshake-based protocol versions are returned.
     */
     private *list<string> getChildProviderNamesImpl() {
         return keys getChildMap();
@@ -105,7 +107,13 @@ public class McpClientDataProvider inherits McpClientDataProviderBase {
     }
 
     #! Returns the given child provider or \c NOTHING if the given child is unknown
+    /** The child providers that depend on the protocol version (\c ping and \c discover) initialize the MCP client
+        first, as the protocol version is known only then (qore#9607)
+    */
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
+        if (LegacyChildMap{name} || ModernChildMap{name}) {
+            initializeMcpClient();
+        }
         *Class cls = getChildMap(){name};
         if (!cls) {
             return NOTHING;
