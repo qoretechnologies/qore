@@ -868,6 +868,18 @@ public class SafeConnectionUrlTest inherits QUnit::Test {
             assertFalse(getShown(rc4) =~ /ZQX/, ac.className() + ": " + getShown(rc4));
             assertEq(ac.getInfo().url_hash, rc4.getInfo().url_hash, ac.className());
         }
+        # data without the URL, as a subclass that gives its URL itself after deserialization has (qore#6385): the
+        # connection is deserialized, and nothing of a URL is shown, also of a stored safe URL
+        foreach AbstractConnection ac in (c, oc) {
+            hash<SerializationInfo> dd = Serializable::serializeToData(ac);
+            string root = dd._data._index;
+            string cls = "ConnectionProvider::AbstractConnection";
+            remove dd._index{root}._class_data{cls}.url;
+            AbstractConnection rc5 = Serializable::deserialize(dd);
+            assertEq("<masked>", rc5.getSafeUrl(), ac.className() + " without a URL");
+            assertEq({}, rc5.getInfo().url_hash, ac.className() + " without a URL");
+            assertFalse(getShown(rc5) =~ /ZQX/, ac.className() + " without a URL: " + getShown(rc5));
+        }
 
         # a subclass that masks a part of the safe URL after the connection is created (the pattern of module-v8's
         # TypeScriptAppRestConnection): the masked part stays masked after a round trip

@@ -5116,17 +5116,23 @@ scheme://user:pass@hostname:port/path
         own_safe_url = False;
         *string shown;
         bool parsed = False;
-        try {
-            urlh = parseUrl(self.url);
-            parsed = True;
-            own_safe_url = True;
-            shown = getSafeUrl(urlh);
-        } catch (hash<ExceptionInfo> ex) {
-            own_safe_url = False;
-            remove shown;
-            if (!parsed) {
-                # nothing of the serialized parsed URL is shown
-                urlh = {};
+        # data without a URL (a subclass that gives its URL itself after deserialization, qore#6385) has no parsed URL
+        # and shows nothing of a URL
+        if (!exists self.url) {
+            urlh = {};
+        } else {
+            try {
+                urlh = parseUrl(self.url);
+                parsed = True;
+                own_safe_url = True;
+                shown = getSafeUrl(urlh);
+            } catch (hash<ExceptionInfo> ex) {
+                own_safe_url = False;
+                remove shown;
+                if (!parsed) {
+                    # nothing of the serialized parsed URL is shown
+                    urlh = {};
+                }
             }
         }
         if (own_safe_url) {
@@ -5134,7 +5140,7 @@ scheme://user:pass@hostname:port/path
         } else {
             if (!exists shown) {
                 # the base rules on the URL
-                *hash<auto> h = Qore::parseURL(self.url);
+                *hash<auto> h = exists self.url ? Qore::parseURL(self.url) : NOTHING;
                 shown = h ? AbstractConnection::buildSafeUrl(h) : SafeUrlMask;
             }
             if (exists stored_safe_url && AbstractConnection::isMaskedFormOf(stored_safe_url, shown)) {
