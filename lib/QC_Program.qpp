@@ -1968,7 +1968,8 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
 }
 
 //! Creates a new Program object with parse options from a ParseOptions object
-/** @param parse_options A @ref Qore::ParseOptions object specifying parse options (supports extended options beyond 64 bits);
+/** @param parse_options A @ref Qore::ParseOptions object specifying parse options (supports extended options beyond
+    64 bits);
     as with the integer constructor, @ref PO_ALLOW_REPARSE is kept for both child and independent Programs even when
     the parent lacks it and @ref PO_NO_CHILD_PO_RESTRICTIONS
     @param independent create an independent Program object with no connection or imports from the calling context;

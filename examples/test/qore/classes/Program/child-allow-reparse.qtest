@@ -221,7 +221,8 @@ class ChildAllowReparseTest inherits QUnit::Test {
         assertThrows("PARSE-ERROR", "only happen once", \child.parse(), ("int sub second() { return 2; }", "second"));
 
         Program child2(PO_NEW_STYLE);
-        assertThrows("PARSE-EXCEPTION", "locked", \child2.parse(), ("%allow-reparse\nint sub f() { return 1; }", "dir"));
+        assertThrows("PARSE-EXCEPTION", "locked", \child2.parse(),
+            ("%allow-reparse\nint sub f() { return 1; }", "dir"));
     }
 
     reparseLifecycleTest() {
