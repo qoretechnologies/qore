@@ -4,7 +4,9 @@
 
 # Regression test for qore#9575: a connection lost during Datasource::commit() or DatasourcePool::commit() must
 # never be re-executed on a new session and reported as a successful commit.
-# Skips gracefully if the external pgsql binary module is absent or QORE_DB_CONNSTR_PGSQL is unset.
+# Skips gracefully if the external pgsql binary module is absent or QORE_DB_CONNSTR_PGSQL is unset; the cases of the
+# driver's half of qore#9575 (a lost transaction stays lost and is never continued in autocommit mode, and a lost
+# commit has an unknown outcome) skip with a pgsql driver older than 3.6.
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
@@ -65,6 +67,23 @@ class CommitLostConnectionTest inherits QUnit::Test {
         }
     }
 
+    #! skips a case that checks the pgsql driver's half of qore#9575 (module-pgsql 3.6) with an older driver
+    /** The driver records a transaction lost with its session, raises until it is ended and never continues it in
+        autocommit mode, and gives a commit whose connection is lost an unknown outcome; older drivers give
+        \c "transaction has been lost" and continue in autocommit mode.
+    */
+    private checkPgsqlDriver() {
+        checkPgsql();
+%ifndef NoPgsql
+        string version = get_module_hash().pgsql.version;
+        list<int> v = map $1.toInt(), (version.split(".") + ("0", "0"))[0..1];
+        if (v[0] < 3 || (v[0] == 3 && v[1] < 6)) {
+            testSkip(sprintf("the pgsql driver %s does not have the lost-transaction handling of qore#9575 (3.6)",
+                version));
+        }
+%endif
+    }
+
     globalSetUp() {
         if (!ds_opts) {
             return;
@@ -114,7 +133,7 @@ class CommitLostConnectionTest inherits QUnit::Test {
     }
 
     datasourceKilledBeforeCommitTest() {
-        checkPgsql();
+        checkPgsqlDriver();
         truncateTable();
         Datasource ds(ds_opts);
         on_exit ds.close();
@@ -137,7 +156,7 @@ class CommitLostConnectionTest inherits QUnit::Test {
     }
 
     datasourcePoolKilledBeforeCommitTest() {
-        checkPgsql();
+        checkPgsqlDriver();
         truncateTable();
         DatasourcePool dsp(ds_opts + {"min": 1, "max": 2});
         dsp.beginTransaction();
@@ -254,7 +273,7 @@ class CommitLostConnectionTest inherits QUnit::Test {
     }
 
     beginKilledBeforeFirstStatementTest() {
-        checkPgsql();
+        checkPgsqlDriver();
         truncateTable();
         Datasource ds = beginThenKill();
         on_exit ds.close();
@@ -268,7 +287,7 @@ class CommitLostConnectionTest inherits QUnit::Test {
     }
 
     lostTransactionStaysLostTest() {
-        checkPgsql();
+        checkPgsqlDriver();
         truncateTable();
         Datasource ds = beginThenKill();
         on_exit ds.close();
@@ -286,7 +305,7 @@ class CommitLostConnectionTest inherits QUnit::Test {
     }
 
     poolBeginKilledBeforeFirstStatementTest() {
-        checkPgsql();
+        checkPgsqlDriver();
         truncateTable();
         string app = sprintf("q9575-%d-%d", getpid(), rand() % 100000);
         DatasourcePool dsp(ds_opts + {"options": (ds_opts.options ?? {}) + {"application-name": app, "min": "1",
