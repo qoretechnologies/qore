@@ -2301,6 +2301,14 @@ DLLLOCAL extern std::atomic<void (*)(const int* fds)> qore_dbg_cloexec_window_ho
 //! program start of the library) and when it has it (qore#8595)
 DLLLOCAL extern std::atomic<void (*)(bool waiting)> qore_dbg_cloexec_window_wait_hook;
 
+//! debug builds, tests: called right before qore_dup2_cloexec() closes its kept reference to the replaced open file
+//! description, so a test can verify that the close-on-exec window is no longer held (qore#8844)
+DLLLOCAL extern std::atomic<void (*)(int keep_fd)> qore_dbg_cloexec_keep_close_hook;
+
+//! debug builds, tests: returns true if the close-on-exec window rwlock is currently unlocked (no reader or writer
+//! holds it), checked non-blockingly via pthread_rwlock_trywrlock() (qore#8844)
+DLLLOCAL bool qore_dbg_cloexec_window_is_unlocked();
+
 //! debug builds, tests: true to make the library create and accept sockets and duplicate descriptors as on a system
 //! without \c SOCK_CLOEXEC, \c accept4() and \c dup3() (macOS): with qore_socket_cloexec_fallback(),
 //! qore_accept_cloexec_fallback() and the fallback of qore_dup2_cloexec() (qore#8844)
