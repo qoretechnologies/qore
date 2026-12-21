@@ -214,6 +214,41 @@ static hash<auto> ProgramContextProbe::callEnteredPending(Program[QoreProgram] p
     return rv.release();
 }
 
+//! Makes an object of a class of the current Program with the constructor API for C++ code
+/** As a binary module (the reflection API, a foreign-language bridge) makes one; in a lent Program call, an object of
+    a class of a Program that answers for the host is refused with \c CREATE-OBJECT-ERROR (qore#8690)
+
+    @param cls the path of the class in the current Program
+    @param api the entry used: 0: QoreClass::execConstructor(args), 1: QoreClass::execConstructor(args, type), 2:
+    QoreClass::execConstructor(cls, args, allow_abstract), 3: QoreClass::execConstructorVariant()
+
+    @return the object made
+*/
+static object ProgramContextProbe::construct(string cls, int api) {
+    QoreProgram* pgm = getProgram();
+    const QoreClass* qc = pgm->findClass(cls->c_str(), xsink);
+    if (!qc) {
+        if (!*xsink) {
+            xsink->raiseException("PROBE-ERROR", "class '%s' not found", cls->c_str());
+        }
+        return QoreValue();
+    }
+    switch (api) {
+        case 0:
+            return qc->execConstructor(nullptr, xsink);
+        case 1:
+            return qc->execConstructor(nullptr, nullptr, xsink);
+        case 2:
+            return qc->execConstructor(*qc, nullptr, false, xsink);
+        case 3:
+            return qc->execConstructorVariant(nullptr, nullptr, xsink);
+        default:
+            break;
+    }
+    xsink->raiseException("PROBE-ERROR", "unknown api %lld", api);
+    return QoreValue();
+}
+
 //! Enters a Program with QoreExternalProgramContextHelper and reports what the entry leaves
 /** With dbg_fail_next_program_entry() armed (debug builds), an allocation fails while the helper enters the Program:
     the std::bad_alloc propagates from the helper's constructor, and the thread must be as it was before the entry

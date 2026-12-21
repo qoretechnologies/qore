@@ -2019,7 +2019,7 @@ static void raise_invalid_function_access(ExceptionSink* xsink, const QoreFuncti
 // the domains that the check of the calling code's restrictions of a call whose builtin variant was fixed when the
 // code was parsed covers: those that check_sandbox_uncontrolled_api() takes out of line already, so that the calls of
 // the variants of the other domains pay nothing for it
-static_assert(!(QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS & ~(QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO)),
+static_assert(!(QORE_FIXED_VARIANT_CALLER_CHECKED_DOMAINS & ~QORE_CALL_DECIDED_DOMAINS),
     "the domains checked for fixed builtin variants must be taken out of line by check_sandbox_uncontrolled_api()");
 
 int64 qore_relieve_lent_caller_domains(int64 denied) {
@@ -2163,8 +2163,8 @@ static QORE_INTERN_NOINLINE int64 qore_get_fixed_builtin_caller_denied_domains(
     return denied ? qore_relieve_lent_caller_domains(denied) : QDOM_DEFAULT;
 }
 
-//! the part of check_sandbox_uncontrolled_api() for a builtin variant of the uncontrolled-API or external-information
-//! domain: out of line, so that the frame of the per-call code that calls it does not grow (qore#7678)
+//! the part of check_sandbox_uncontrolled_api() for a builtin variant of the uncontrolled-API, external-information or
+//! debugger domain: out of line, so that the frame of the per-call code that calls it does not grow (qore#7678)
 /** @param fixed the code making the call if its variant was fixed when the code was parsed, whose restrictions are
     checked then (qore_get_fixed_builtin_caller_denied_domains()); nullptr for a variant found at run time, which the
     variant search checked
@@ -2197,6 +2197,19 @@ static QORE_INTERN_NOINLINE int check_sandbox_restricted_builtin(const QoreFunct
         std::string class_path = func->classPath();
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
             "external information cannot access builtin %s '%s%s%s(%s)'; functional domain: EXTERNAL_INFO",
+            !class_path.empty() ? "method" : "function", !class_path.empty() ? class_path.c_str() : "",
+            !class_path.empty() ? "::" : "", func->getName(), variant->getSignature()->getSignatureText());
+        return -1;
+    }
+    // a function of the DEBUGGER domain called by the code of a host Program in a lent call is decided for the
+    // borrower, which could otherwise get the control of any Program through the host's debugger (qore#8782); not the
+    // destructor of a builtin class (see below)
+    if ((functionality & QDOM_DEBUGGER) && qore_lent_program_refuses_debugger_builtin()
+            && !dynamic_cast<const DestructorMethodFunction*>(func)) {
+        std::string class_path = func->classPath();
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code that does not allow "
+            "the debugger (see Program::callFunction()) cannot access builtin %s '%s%s%s(%s)'; "
+            "functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)",
             !class_path.empty() ? "method" : "function", !class_path.empty() ? class_path.c_str() : "",
             !class_path.empty() ? "::" : "", func->getName(), variant->getSignature()->getSignatureText());
         return -1;
@@ -2257,7 +2270,7 @@ static QORE_INTERN_ALWAYS_INLINE int check_sandbox_uncontrolled_api(const QoreFu
         return 0;
     }
     int64 functionality = variant->getFunctionality();
-    if (!(functionality & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))) {
+    if (!(functionality & QORE_CALL_DECIDED_DOMAINS)) {
         return 0;
     }
     if constexpr (std::is_same_v<F, std::nullptr_t>) {
@@ -2391,6 +2404,14 @@ int qore_check_builtin_member_code_domain(int64 domain, const QoreClass& cls, co
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code restricted from "
             "external information cannot access %s%s%s of builtin class '%s'; functional domain: EXTERNAL_INFO",
             member ? "member '" : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
+        return -1;
+    }
+    if ((domain & QDOM_DEBUGGER) && qore_lent_program_refuses_debugger_builtin()) {
+        std::string class_path = cls.getNamespacePath(true);
+        xsink->raiseException("INVALID-FUNCTION-ACCESS", "the code of a Program called for code that does not allow "
+            "the debugger (see Program::callFunction()) cannot access %s%s%s of builtin class '%s'; "
+            "functional domain: DEBUGGER (requires PO_ALLOW_DEBUGGER)", member ? "member '"
+            : "a static variable", member ? member : "", member ? "'" : "", class_path.c_str());
         return -1;
     }
     if (domain & QDOM_UNCONTROLLED_API) {

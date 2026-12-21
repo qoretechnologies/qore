@@ -270,8 +270,23 @@ public:
 */
 DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
 
+//! set once a Program may not hold the DEBUGGER domain (see qore_program_holds_debugger_domain()) for a reason that
+//! need not set qore_program_restrictions_seen: it was locked, sandboxed, or given options that its creator passes on
+//! (qore_program_private_base::getCreatorRestrictions()); never cleared (qore#8782)
+/** A lent Program call can need a record (a debugger-only record) once either flag is set: the decisions of lent calls
+    test both (qore_lent_records_possible() in qore_thread_intern.h).  Set before the state that it notes is stored
+*/
+DLLLOCAL extern std::atomic<bool> qore_program_debugger_lack_seen;
+
+//! sets qore_program_debugger_lack_seen (qore#8782)
+DLLLOCAL inline void qore_note_program_debugger_lack() {
+    if (!qore_program_debugger_lack_seen.load(std::memory_order_relaxed)) {
+        qore_program_debugger_lack_seen.store(true, std::memory_order_relaxed);
+    }
+}
+
 //! returns true if the given options of a Program restrict a functional domain; sets qore_program_restrictions_seen
-//! if they do
+//! if they do (and qore_program_debugger_lack_seen if they hold options that the Program's creator passes on)
 DLLLOCAL bool qore_note_program_parse_options(const QoreParseOptions& po);
 
 //! notes the given options of a Program (qore_note_program_parse_options()) and returns them, for an initializer that

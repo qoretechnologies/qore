@@ -1225,8 +1225,34 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
         // the calling code cannot be resolved: the Program has every restriction (fails closed)
         cr.restrictions = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
             & ~QoreParseOptions(PO_IN_MODULE);
+        cr.positive = QoreParseOptions();
         cr.lock = true;
+        cr.restrict_positive = true;
         cr.failed = true;
+        return cr;
+    }
+    // during a lent Program call, positive/allow options (PO_ALLOW_DEBUGGER, PO_ALLOW_INJECTION,
+    // ALLOW_OPAQUE_REFERENCES, etc.) are granted only if every borrower in the lent-call chain allows them
+    // (failing closed if a borrower is unknown or a lent record could not be pushed; qore#9559)
+    QoreParseOptions lent_positive;
+    bool lent_info = false;
+    bool lent_full_lock = true;
+    bool lent_lacks_debugger = false;
+    if (qore_lent_call_positive_options(lent_positive, lent_info, lent_full_lock, lent_lacks_debugger)) {
+        cr.positive = lent_positive;
+        cr.restrict_positive = true;
+        // a chain whose records are all debugger-only records restricts only the debugger: the Program cannot get
+        // the options that make it hold the DEBUGGER domain, and its other options are not locked (qore#8782)
+        if (lent_full_lock) {
+            cr.lock = true;
+        } else if (lent_lacks_debugger) {
+            cr.debugger_lock = true;
+        }
+        // not in a call whose only records are debugger-only, which restricts the debugger, not external information
+        // (qore#8782)
+        if (lent_info) {
+            cr.restrictions |= QoreParseOptions(PO_NO_EXTERNAL_INFO);
+        }
     }
     return cr;
 }
@@ -1270,6 +1296,8 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
         po_module_caller_lock = true;
     }
     locked_restrictions |= restrictions;
+    // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+    qore_note_program_debugger_lack();
     po_locked = true;
     return 0;
 }
@@ -1319,7 +1347,7 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
         QoreProgram* p_pgm, const QoreParseOptions* p_parse_options, ExceptionSink* xsink,
         const CallerCreationRestrictions& cr)
         : qore_program_private_base(n_pgm, applyCallerCreationRestrictions(n_parse_options, cr), p_pgm,
-            p_parse_options) {
+            p_parse_options, cr.restrict_positive ? &cr.positive : nullptr) {
     // a Program that cannot be constructed (std::bad_alloc) leaves the registry, where it could otherwise be found
     // after it has been freed, and releases its sandbox managers, its thread hub and what the base made, whatever
     // fails: the destructor does not run; the base's destructor makes it leave the thread-local data family of its
@@ -1331,8 +1359,19 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
         // already, as the options that it was created with
         if (cr.lock) {
             assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
+            pwo.parse_options &= ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
             locked_restrictions |= cr.restrictions;
+            // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+            qore_note_program_debugger_lack();
             po_locked = true;
+        }
+        // a Program created in a lent call for a chain with a borrower that does not hold the DEBUGGER domain cannot
+        // get the options that make it hold the domain, and does not hold it (qore#8782); the positive options that it
+        // was given lack them already (qore_lent_call_positive_options())
+        if (cr.debugger_lock) {
+            pwo.parse_options &= ~debuggerDomainOptions();
+            qore_note_program_debugger_lack();
+            po_debugger_locked.store(true, std::memory_order_release);
         }
         // a Program created with no Program running is a host Program, whose code is not restricted for time zones
         // (QoreTimeZoneManager::callerRestricted())
@@ -2558,6 +2597,19 @@ void qore_program_private_base::setDefines() {
     }
 }
 
+void qore_program_private_base::clearStrippedDefines(const QoreParseOptions& stripped) {
+    for (const auto& i : pomaps.pomap) {
+        if (i.first && (stripped & i.first) == i.first) {
+            dmap_t::iterator di = dmap.find(i.second);
+            if (di != dmap.end()) {
+                di->second.discard(nullptr);
+                dmap.erase(di);
+            }
+            source_defines.erase(i.second);
+        }
+    }
+}
+
 namespace {
 
 // module API version as a formatted string for ${QORE_MODULE_VERSION}
@@ -3122,6 +3174,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     // if children inherit restrictions, then set all child restrictions
     if (!(p_po & PO_NO_CHILD_PO_RESTRICTIONS)) {
         // lock child parse options
+        // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+        qore_note_program_debugger_lack();
         po_locked = true;
         // turn on all restrictions in the child that are set in the parent, and make sure all options that give more
         // freedom and are off in the parent program are turned off in the child; the mask must be the full-width one:
@@ -3134,6 +3188,8 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
         pwo.parse_options = n_parse_options;
         po_locked = !(n_parse_options & PO_NO_CHILD_PO_RESTRICTIONS);
         if (po_locked) {
+            // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+            qore_note_program_debugger_lack();
             // a locked child keeps the restrictions that it was created with
             locked_restrictions = n_parse_options & ~QoreParseOptions::POSITIVE_OPTIONS;
         }
@@ -7251,6 +7307,8 @@ void QoreProgram::lockOptions() {
         & qore_program_private_base::modernIncompatibleOptions();
     // a lock of all options, also in the Program of a module (qore#7860)
     priv->po_module_caller_lock = false;
+    // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+    qore_note_program_debugger_lack();
     priv->po_locked = true;
     // the restrictions that a file with %push-parse-options locks are kept after it: they are the Program's own from
     // now on (issue #6207)
@@ -7272,6 +7330,32 @@ QoreParseOptions qore_program_private_base::getCreatorRestrictions(const QorePar
     return creator_po & ~not_inherited;
 }
 
+bool qore_program_private_base::createsUnrestrictedPrograms(const QoreProgram* creator, bool sandboxed) {
+    if (!creator || sandboxed) {
+        return false;
+    }
+    // decided without po_mutex, so that the DEBUGGER decisions of lent calls and of the work that they hand on take
+    // no lock (qore#8782): the options are read first (acquire), then the locks (acquire), which are set once and
+    // never cleared after the Program is constructed (po_locked, po_debugger_locked); so a Program that is found
+    // unlocked was unlocked when its options were read, and the answer was true at that time, as with the snapshot
+    // that po_mutex gave (a change made at the same time is decided before or after it, either way)
+    QoreParseOptions creator_po = creator->priv->pwo.parse_options.loadShared();
+    if (creator->priv->po_debugger_locked.load(std::memory_order_acquire)) {
+        return false;
+    }
+    bool creator_locked = creator->priv->po_locked.load(std::memory_order_acquire);
+    return (creator_po & PO_NO_CHILD_PO_RESTRICTIONS)
+        || (!getCreatorRestrictions(creator_po) && !creator_locked);
+}
+
+bool qore_program_holds_debugger_domain(const QoreProgram* pgm, bool sandboxed) {
+    if (!pgm) {
+        return false;
+    }
+    return (qore_program_private::getParseOptions(*pgm).getLo() & PO_ALLOW_DEBUGGER)
+        || qore_program_private_base::createsUnrestrictedPrograms(pgm, sandboxed);
+}
+
 QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram* creator,
         const QoreParseOptions& po, QoreParseOptions& restrictions, bool& restricted) {
     restricted = false;
@@ -7279,15 +7363,6 @@ QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram
     if (!creator) {
         return po;
     }
-    QoreParseOptions creator_po;
-    bool creator_locked;
-    {
-        // the options of the creator may be changed in another thread
-        std::lock_guard<std::mutex> po_guard(creator->priv->po_mutex);
-        creator_po = creator->priv->pwo.parse_options;
-        creator_locked = creator->priv->po_locked;
-    }
-    QoreParseOptions creator_restrictions = getCreatorRestrictions(creator_po);
     // restricted code cannot create a Program that is free of its restrictions; code that a trusted (governed)
     // sandbox governs can, as trusted code (the Program still keeps its sandbox for its interrupts and limits, see the
     // constructor) (qore#7737)
@@ -7296,9 +7371,16 @@ QoreParseOptions qore_program_private_base::restrictForCreator(const QoreProgram
     // independent Program with the options it gives, as before (QoreRepl, for example, creates one with
     // PO_ALLOW_REPARSE); a locked Program has no positive options that it cannot have, which the new Program does not
     // get either
-    if (!sandboxed && ((creator_po & PO_NO_CHILD_PO_RESTRICTIONS) || (!creator_restrictions && !creator_locked))) {
+    if (createsUnrestrictedPrograms(creator, sandboxed)) {
         return po;
     }
+    QoreParseOptions creator_po;
+    {
+        // the options of the creator may be changed in another thread
+        std::lock_guard<std::mutex> po_guard(creator->priv->po_mutex);
+        creator_po = creator->priv->pwo.parse_options;
+    }
+    QoreParseOptions creator_restrictions = getCreatorRestrictions(creator_po);
     restricted = true;
     restrictions = creator_restrictions;
     // the restrictions of the creator are added, and the options that give more freedom that it does not have are
@@ -7317,6 +7399,8 @@ void qore_program_private_base::lockCreatorRestrictions(QoreProgram& pgm, const 
     // the options were given by restrictForCreator(), so the Program has the restrictions already
     assert((pgm.priv->pwo.parse_options & restrictions) == restrictions);
     pgm.priv->locked_restrictions |= restrictions;
+    // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+    qore_note_program_debugger_lack();
     pgm.priv->po_locked = true;
 }
 
@@ -7331,6 +7415,8 @@ void qore_program_private_base::lockModuleCallerRestrictions(QoreProgram& pgm, c
     }
     if (restrictions) {
         pgm.priv->locked_restrictions |= restrictions;
+        // a locked Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+        qore_note_program_debugger_lack();
         pgm.priv->po_locked = true;
     }
 }
@@ -8195,7 +8281,8 @@ void QoreProgram::runClass(const char* classname, ExceptionSink* xsink) {
         // deadlocks or use-after-free.  The instance is discarded in
         // waitForTerminationAndClear() after all threads have terminated.
         priv->exec_class_inst.discard(xsink);
-        priv->exec_class_inst = qc->execConstructor((QoreListNode*)0, xsink);
+        // the Program's own instance of its exec class, also in a lent Program call (qore#8690)
+        priv->exec_class_inst = qore_class_exec_own_constructor(*qc, nullptr, xsink);
         // the debugger's exit event of the exec class gets the value that Program::run() returns (the return value
         // that the class set), which it can replace (#3401)
         priv->dbgRunExit(priv->exec_class_rv, xsink);
@@ -8431,6 +8518,59 @@ static FetchedObject qore_fetched_object_kind(const QoreObject* obj, const QoreP
     return rv;
 }
 
+//! returns the first class of the hierarchy of \a cls whose methods answer for the host in a lent Program call of the
+//! borrower \a borrower (nullptr if none is known), nullptr if none does
+/** Every class of the hierarchy: the methods of a parent class run as code of its Program (see
+    qore_fetched_object_kind()); a module's or a builtin class is library code, which acts for its caller
+*/
+static const QoreClass* qore_lent_call_host_class_for(const QoreClass& cls, const QoreProgram* borrower) {
+    std::vector<const QoreClass*> todo = {&cls};
+    std::set<const QoreClass*> seen;
+    while (!todo.empty()) {
+        const QoreClass* c = todo.back();
+        todo.pop_back();
+        if (!seen.insert(c).second) {
+            continue;
+        }
+        if (!c->isSystem()) {
+            const QoreProgram* cpgm = c->getProgram();
+            if (cpgm && !qore_program_is_module_inline(cpgm)
+                    && qore_fetched_code_program_answers_for_host(cpgm, borrower)) {
+                return c;
+            }
+        }
+        QoreParentClassIterator i(*c);
+        while (i.next()) {
+            todo.push_back(&i.getParentClass());
+        }
+    }
+    return nullptr;
+}
+
+const QoreClass* qore_lent_call_host_class(const QoreClass& cls, const QoreCarriedLentCall& rec) {
+    // a record that could not be made answers as for a borrower that is not known (fails closed): every class
+    if (!rec.getTarget()) {
+        return &cls;
+    }
+    return qore_lent_call_host_class_for(cls, rec.getBorrower());
+}
+
+int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsink) {
+    const QoreProgram* borrower = nullptr;
+    if (!qore_lent_program_call_borrower(borrower)) {
+        return 0;
+    }
+    const QoreClass* c = qore_lent_call_host_class_for(cls, borrower);
+    if (c) {
+        xsink->raiseException("CREATE-OBJECT-ERROR", "an object of class '%s' cannot be created by name, "
+            "from data or by C++ code (such as the reflection API) in a call of a Program for code restricted "
+            "from external information (see Program::callFunction()): the methods of class '%s' would run as "
+            "the code of that Program outside of the call", cls.getName(), c->getName());
+        return -1;
+    }
+    return 0;
+}
+
 //! returns true if the value holds code that would answer for the host: a closure or a call reference, or an object
 //! (whose methods are code, see qore_fetched_object_kind()), also in a hash, a list, the members of an object or a
 //! Queue, or through a weak reference (qore#7693)
@@ -8526,14 +8666,16 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
         switch (v.getType()) {
             case NT_FUNCREF: {
                 const AbstractQoreNode* n = v.getInternalNode();
-                // a reference that a Program object gave is called as a lent call, which answers as the borrower
+                // a reference that a Program object gave is called as a lent call, which answers as the code that
+                // calls it (qore#7678); one that carries the record of a lent call answers as the borrower of that
+                // call, so it is given only to that borrower (qore#8690)
                 if (const FunctionCallReferenceNode* f = dynamic_cast<const FunctionCallReferenceNode*>(n)) {
-                    if (f->isLentProgram()) {
+                    if (f->isLentProgram() || f->getCarriedLentCall().isForBorrower(caller_pgm)) {
                         break;
                     }
                 } else if (const StaticMethodCallReferenceNode* m
                         = dynamic_cast<const StaticMethodCallReferenceNode*>(n)) {
-                    if (m->isLentProgram()) {
+                    if (m->isLentProgram() || m->getCarriedLentCall().isForBorrower(caller_pgm)) {
                         break;
                     }
                 }

@@ -53,6 +53,11 @@
     whose code has fewer privileges than the helper Program; the destructor of an object that the sandbox does not
     own; the casts of a typed hash of the helper Program), as it did before; the restricted caller's cases cover them.
 
+    For a sandboxed or restricted caller, the reflection API also refuses to create an object of a class of the helper
+    Program (its constructor methods and variants and the constructor calls of Class) with \c CREATE-OBJECT-ERROR: an
+    object made by C++ code in a lent Program call cannot carry the record of the call, and its methods would run
+    outside of it (qore#8690); the unrestricted caller's cases create the objects.
+
     Each case runs the same script with the source modules and with the modules AOT-compiled with \c -O0 and \c -O3, in
     the default execution mode and in every execution mode, and expects the output in
     reflection-sandboxed-override/expected-<caller>.txt, where \c "<caller-tmp>" is the caller's temporary directory.

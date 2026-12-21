@@ -1232,10 +1232,10 @@ public:
     /** Only a variant without parameters (so no argument conversion and no default argument), with no flag that
         the variant search tests at run time (QCF_NOOP, QCF_RUNTIME_NOOP), without QCF_NO_DOMAIN_THROW (which a debug
         build's CodeEvaluationHelper verifies), without QCF_USES_EXTRA_ARGS (a variant that reads extra arguments
-        gets an argument list from CodeEvaluationHelper, qore#9594), without the uncontrolled API domain (which
-        CodeEvaluationHelper checks against the sandbox), and public (so the access check of the variant search
-        cannot refuse it); the functional domains are checked by the caller (see
-        ConstructorMethodFunction::evalConstructor())
+        gets an argument list from CodeEvaluationHelper, qore#9594), without the domains that the call decides
+        (QORE_CALL_DECIDED_DOMAINS, which CodeEvaluationHelper checks against the sandbox and the borrower of a lent
+        call, qore#8782), and public (so the access check of the variant search cannot refuse it); the functional
+        domains are checked by the caller (see ConstructorMethodFunction::evalConstructor())
     */
     DLLLOCAL const BuiltinConstructorValueVariant* getDirectBuiltinConstructor() const override;
 
@@ -10192,6 +10192,21 @@ DLLLOCAL QoreParseOptions qore_get_entered_call_parse_options(const QoreProgram*
 */
 DLLLOCAL int qore_check_external_fixed_method_variant(const QoreFunction* func, const QoreClass& cls,
         const AbstractQoreFunctionVariant* variant, ExceptionSink* xsink);
+
+//! Makes an object of \a cls as the running code's own new would, with the constructor selected for \a args
+/** As QoreClass::execConstructor(), without the check of an object made by C++ code in a lent Program call
+    (qore_lent_call_check_object_by_name(), qore#8690): for the library's own construction of an object that the code
+    of the class's Program makes itself (a new expression whose class an AOT build resolves at run time, the
+    instance of a Program's exec class), which is a hand-out of that Program, as an object made with new is
+
+    @param cls the class of the object
+    @param args the arguments of the constructor, or nullptr
+    @param xsink for the exception
+
+    @return the object, or nullptr with an exception raised
+*/
+DLLLOCAL QoreObject* qore_class_exec_own_constructor(const QoreClass& cls, const QoreListNode* args,
+        ExceptionSink* xsink);
 
 //! Returns the Program that a call of a function runs in; \a holder keeps that Program for the call
 /** A user function runs in the Program that defined it, as a method runs in the source Program of its class (see

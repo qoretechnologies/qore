@@ -1369,7 +1369,20 @@ public:
     std::atomic<bool> code_pending{false};
 
     //! true if the parse options cannot be changed; set by QoreProgram::lockOptions() from any thread
+    /** Never cleared once the Program is constructed: qore_program_holds_debugger_domain() reads it without po_mutex
+        after the options (see createsUnrestrictedPrograms())
+    */
     std::atomic<bool> po_locked{false};
+
+    //! true if the Program may never get the options that would make it hold the DEBUGGER domain
+    //! (debuggerDomainOptions(): \c PO_ALLOW_DEBUGGER and \c PO_NO_CHILD_PO_RESTRICTIONS), and does not hold it
+    /** Set when the Program is created in a lent Program call whose records are all debugger-only records, for a
+        chain with a borrower that does not hold the DEBUGGER domain (qore#8782): instead of the lock of all positive
+        options (po_locked), which a record of a borrower restricted from external information sets, only these two
+        options cannot be set, and createsUnrestrictedPrograms() is false for the Program, so that neither it nor the
+        Programs that it creates regain the domain.  Set before the Program is published and never cleared
+    */
+    std::atomic<bool> po_debugger_locked{false};
 
     //! true if the lock of the parse options (po_locked) is only the lock of the restrictions of the code that loads
     //! the Program's module (qore#7860), which allows the module's own code the positive options that change only
@@ -1997,6 +2010,8 @@ public:
         if (pwo.parse_options.lent_gate) {
             pwo.parse_options.lent_gate->store(true, std::memory_order_release);
         }
+        // a sandboxed Program does not hold the DEBUGGER domain unless it allows the debugger (qore#8782)
+        qore_note_program_debugger_lack();
         sandboxed.store(true, std::memory_order_release);
     }
 
@@ -2241,7 +2256,8 @@ public:
     QoreProgram* pgm;
 
     DLLLOCAL qore_program_private_base(QoreProgram* n_pgm, const QoreParseOptions& n_parse_options,
-            QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr)
+            QoreProgram* p_pgm = nullptr, const QoreParseOptions* p_parse_options = nullptr,
+            const QoreParseOptions* positive_mask = nullptr)
             : plock(&ma_recursive),
             pwo(n_parse_options),
             sb(this),
@@ -2273,6 +2289,18 @@ public:
                 // a Program without a parent takes the execution mode requested for the process, if any
                 // (qore_set_default_exec_mode())
                 inheritExecMode(nullptr);
+            }
+            // Narrow positive options before applyParseOptionImplications() and setDefines(), so that a child
+            // created during a lent call (e.g. a child of a module Program) neither keeps the parent's positive
+            // options nor retains copied %ifdef PO_ALLOW_* defines for stripped options (qore#9559)
+            if (positive_mask) {
+                QoreParseOptions keep = *positive_mask | ~QoreParseOptions::POSITIVE_OPTIONS
+                    | QoreParseOptions(PO_ALLOW_REPARSE);
+                QoreParseOptions stripped = pwo.parse_options & ~keep;
+                pwo.parse_options &= keep;
+                if (p_pgm && stripped) {
+                    clearStrippedDefines(stripped);
+                }
             }
             // Apply parse-option implications once pwo.parse_options is fully populated
             // (setParent may OR in inherited restrictions from the parent Program).
@@ -2561,7 +2589,15 @@ public:
     DLLLOCAL bool checkSetParseOptions(const QoreParseOptions& po) {
         // only return an error if parse options are locked and the option is not a "free option"
         // also check if options may be made more restrictive and the option also does so
-        if (((po & QoreParseOptions::FREE_OPTIONS) == po) || !po_locked) {
+        if ((po & QoreParseOptions::FREE_OPTIONS) == po) {
+            return false;
+        }
+        // a Program created in a lent call for a borrower that does not hold the DEBUGGER domain cannot get it
+        // (qore#8782)
+        if (po_debugger_locked.load(std::memory_order_relaxed) && !!(po & debuggerDomainOptions())) {
+            return true;
+        }
+        if (!po_locked) {
             return false;
         }
         if (!po_allow_restrict) {
@@ -2574,6 +2610,12 @@ public:
             positive &= ~moduleLockMaySet();
         }
         return !!positive;
+    }
+
+    //! the options that make a Program hold the DEBUGGER domain (qore_program_holds_debugger_domain()): a Program with
+    //! po_debugger_locked cannot set them (qore#8782)
+    DLLLOCAL static QoreParseOptions debuggerDomainOptions() {
+        return QoreParseOptions(PO_ALLOW_DEBUGGER | PO_NO_CHILD_PO_RESTRICTIONS);
     }
 
     //! the positive options that the code of a module may set when the lock of its Program is only that of the
@@ -2683,6 +2725,12 @@ public:
         @param restricted set to true if the options were restricted, in which case the new Program must be locked
         with lockCreatorRestrictions() and \a restrictions once it is created
     */
+    //! returns true if \a creator can create an independent Program free of its restrictions (not sandboxed, not
+    //! locked for the DEBUGGER domain (po_debugger_locked), and either has PO_NO_CHILD_PO_RESTRICTIONS or has neither
+    //! creator restrictions nor locked parse options) (shared by restrictForCreator() and
+    //! qore_program_holds_debugger_domain(); qore#9559, qore#8782); takes no lock (see its definition)
+    DLLLOCAL static bool createsUnrestrictedPrograms(const QoreProgram* creator, bool sandboxed);
+
     DLLLOCAL static QoreParseOptions restrictForCreator(const QoreProgram* creator, const QoreParseOptions& po,
             QoreParseOptions& restrictions, bool& restricted);
 
@@ -2906,6 +2954,8 @@ protected:
     DLLLOCAL void newProgram();
 
     DLLLOCAL void setDefines();
+    //! removes copied parent parse-option defines whose options were stripped during construction (qore#9559)
+    DLLLOCAL void clearStrippedDefines(const QoreParseOptions& stripped);
 
     //! see setModuleOwnDomains()
     DLLLOCAL int64 setModuleOwnDomainsIntern(int64 dom, bool apply);
@@ -3362,8 +3412,16 @@ public:
     struct CallerCreationRestrictions {
         //! the restrictions that the Program takes and locks
         QoreParseOptions restrictions;
+        //! the positive options that every lent-call borrower allows (empty on resolution failure; qore#9559)
+        QoreParseOptions positive = QoreParseOptions::POSITIVE_OPTIONS;
         //! true if the Program locks its restrictions and does not get PO_NO_CHILD_PO_RESTRICTIONS
         bool lock = false;
+        //! true if the Program cannot get the options that make it hold the DEBUGGER domain (po_debugger_locked): it
+        //! is created in a lent call whose records are all debugger-only records, for a chain with a borrower that
+        //! does not hold the domain; without \a lock, its other options stay as they would be (qore#8782)
+        bool debugger_lock = false;
+        //! true if positive options are narrowed by an active lent call or a resolution failure (qore#9559)
+        bool restrict_positive = false;
         //! true if the calling code could not be resolved: the Program has every functional-domain restriction, and
         //! its creation fails where it can (fails closed)
         bool failed = false;
@@ -3442,10 +3500,17 @@ public:
     //! returns \a po with the restrictions that the Program takes from the code on the call stack
     DLLLOCAL static QoreParseOptions applyCallerCreationRestrictions(const QoreParseOptions& po,
             const CallerCreationRestrictions& cr) {
-        if (!cr.lock) {
-            return po;
+        QoreParseOptions rv = po;
+        if (cr.lock) {
+            rv = (rv | cr.restrictions) & ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
         }
-        return (po | cr.restrictions) & ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        if (cr.restrict_positive) {
+            // keep PO_ALLOW_REPARSE, as restrictForCreator() does (QoreRepl creates its Program with it);
+            // every other positive option requires every lent-call borrower to allow it (empty on resolution failure;
+            // qore#9559)
+            rv &= cr.positive | ~QoreParseOptions::POSITIVE_OPTIONS | QoreParseOptions(PO_ALLOW_REPARSE);
+        }
+        return rv;
     }
 
     //! deletes a child Program whose creation failed, as its external data could not be copied (issue #6786)
@@ -6871,8 +6936,9 @@ public:
                 return -1;
             }
             std::lock_guard<std::mutex> po_guard(po_mutex);
-            refused = po_locked && (checkDisableParseOptions(current & ~po)
-                || checkSetParseOptions(po & ~current));
+            // (also the options that a Program locked for the DEBUGGER domain cannot set, qore#8782)
+            refused = (po_locked || po_debugger_locked.load(std::memory_order_relaxed))
+                && (checkDisableParseOptions(current & ~po) || checkSetParseOptions(po & ~current));
             if (!refused) {
                 //printd(5, "qore_program_private::replaceParseOptions() this: %p pgm: %p replacing po: %lld with po: %lld\n", this, pgm, pwo.parse_options, po);
                 // a change of the Program's own options, also during a parse with scoped options (see
@@ -8971,9 +9037,14 @@ public:
                 keep = pgm.priv->locked_restrictions & ~lockedMayDisable();
             }
         }
+        // nor does a Program locked for the DEBUGGER domain get the options that make it hold it (qore#8782)
+        QoreParseOptions drop;
+        if (pgm.priv->po_debugger_locked.load(std::memory_order_acquire)) {
+            drop = debuggerDomainOptions();
+        }
         // the options that a directive set and that the replacement keeps are still the code's own (issue #6382)
         pgm.priv->directive_compat &= po;
-        pgm.priv->storeOwnParseOptions(withImplications(po | keep));
+        pgm.priv->storeOwnParseOptions(withImplications(po | keep) & ~drop);
         pgm.priv->noteOwnOptionsChanged();
         pgm.priv->syncExecModeWithParseOptions();
         return rv;
@@ -10265,6 +10336,8 @@ public:
             ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onAttach(pgm, rs, rts, xsink);
     }
 
@@ -10272,6 +10345,8 @@ public:
             ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDetach(pgm, rs, rts, xsink);
     }
 
@@ -10286,6 +10361,8 @@ public:
             unsigned bkptId, int& flow, DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onStep(pgm, blockStatement, statement, bkptId, flow, rs, rts, xsink);
     }
 
@@ -10293,6 +10370,8 @@ public:
             const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onFunctionEnter(pgm, statement, rs, rts, xsink);
     }
 
@@ -10303,6 +10382,8 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onFunctionExit(pgm, statement, returnValue, rs, rts, xsink);
     }
     /**
@@ -10312,6 +10393,8 @@ public:
             const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onException(pgm, statement, rs, rts, xsink);
     }
     /**
@@ -10321,6 +10404,8 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onExit(pgm, statement, returnValue, rs, rts, xsink);
     }
 
@@ -10329,6 +10414,8 @@ public:
             ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onWarning(pgm, err, desc, info, xsink);
     }
 
@@ -10337,6 +10424,8 @@ public:
             DebugRunStateEnum& rs, const AbstractStatement*& rts, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpoint(pgm, statement, hits, rs, rts, xsink);
     }
 
@@ -10345,6 +10434,8 @@ public:
     DLLLOCAL void onDataBreakpointExpired(QoreProgram* pgm, const QoreListNode* ids, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointExpired(pgm, ids, xsink);
     }
 
@@ -10354,6 +10445,8 @@ public:
             const QoreListNode* hits, ExceptionSink* xsink) {
         CallbackRef cr(dpgm, xsink);
         AutoQoreCounterDec ad(&debug_program_counter);
+        // the debugger's code is not a part of a lent call running on the thread (qore#8782)
+        QoreLentCallMaskHelper lcm;
         dpgm->onDataBreakpointForeignChange(pgm, statement, hits, xsink);
     }
 
@@ -10688,6 +10781,14 @@ DLLLOCAL void qore_dbg_fail_next_system_thread_starts(int count);
 //! Returns the number of system thread starts reserved and not released (debug builds, for tests)
 DLLLOCAL int qore_dbg_system_threads_starting();
 #endif
+
+//! Returns true if \a pgm holds the DEBUGGER domain (shared by lent-call checks and ProgramControl gating; qore#9559, qore#8782)
+/** Holds when \a pgm is non-null and either has \c PO_ALLOW_DEBUGGER or can create unrestricted Programs
+    (qore_program_private_base::createsUnrestrictedPrograms()).  Takes no lock: the options are read before the locks
+    of the Program, which are never cleared after its construction, so a true answer was true when the options were
+    read (qore#8782).
+*/
+DLLLOCAL bool qore_program_holds_debugger_domain(const QoreProgram* pgm, bool sandboxed);
 
 //! Releases the exit hooks of a Program without running them; called when the Program is destroyed
 /** A Program that is cleared runs its hooks first (see qore_run_exit_hooks()), so this releases only the hooks of a

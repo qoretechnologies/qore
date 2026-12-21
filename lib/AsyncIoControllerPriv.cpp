@@ -2881,9 +2881,13 @@ AsyncIoSandboxContext capture_async_io_sandbox_context() {
     // Programs that they create, as a thread that the capturing code starts does: with those that the capturing
     // thread carries, also for code without restrictions of its own (qore#8023)
     ctx->caller_program_creation.record(ctx->caller_restrictions, ctx->lent_to_restrictions);
+    // and the debugger-only record of the lent Program call that the capturing code runs in, which code that may read
+    // external information has without restrictions of its own, and whether that code acts for a borrower that does
+    // not hold the DEBUGGER domain, also without a record (qore#8782)
     if (ctx->manager || ctx->policy_manager || ctx->module_cleanup_delegate || ctx->isolation
             || ctx->caller_restrictions || ctx->lent_to_restrictions || ctx->origin_sandboxed
-            || ctx->caller_program_creation.carries()) {
+            || ctx->caller_program_creation.carries() || (ctx->lent && ctx->lent_debugger_only)
+            || ctx->lent_lacks_debugger) {
         return ctx;
     }
     // the origin of the capturing code's call chain, when it is clean (qore#8257): kept in a context that carries
@@ -4575,15 +4579,24 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         // references to its Programs while they are installed
         const bool submitter_lent = async_item.sandbox_ctx && async_item.sandbox_ctx->lent;
         if (submitter_lent) {
-            item_po.setLentCall(async_item.sandbox_ctx->lent_target, async_item.sandbox_ctx->lent_borrower);
+            item_po.setLentCall(async_item.sandbox_ctx->lent_target, async_item.sandbox_ctx->lent_borrower,
+                async_item.sandbox_ctx->lent_debugger_only);
         }
+        // and whether the submitting code acted for a borrower that does not hold the DEBUGGER domain, also without a
+        // record (qore#8782)
+        const bool submitter_lacks_debugger = async_item.sandbox_ctx && async_item.sandbox_ctx->lent_lacks_debugger;
+        item_po.lent_lacks_debugger = submitter_lacks_debugger;
+        // decided for the step, which runs for the submitting code: it replaces the decision for the work that the
+        // worker ran before (a context is kept for a submitter that lacks the domain, see
+        // capture_async_io_sandbox_context(), so without one the submitter does not lack it)
+        item_po.lent_decided = true;
         // the item is work of the code that submitted the operation or added the timer, whose generation its context
         // carries, or else work of its own: a worker does not share one generation between the work of different
         // callers (qore#7010)
         QoreWorkGenerationHelper work_gen_helper(async_item.sandbox_ctx && async_item.sandbox_ctx->work_gen
             ? async_item.sandbox_ctx->work_gen : qore_new_work_generation());
-        QoreThreadRuntimeParseOptionsHelper item_po_helper((async_item.pgm || submitter_restrictions || submitter_lent)
-            ? &item_po : nullptr);
+        QoreThreadRuntimeParseOptionsHelper item_po_helper((async_item.pgm || submitter_restrictions || submitter_lent
+            || submitter_lacks_debugger) ? &item_po : nullptr);
         // a callback that is not run in a Program (a timer's) runs with the options of the code that registered it,
         // which for module code running for a sandboxed caller include the caller's restrictions (qore#6208)
         QoreThreadRuntimeParseOptionsHelper registrar_po_helper(async_item.runtime_po.get());
