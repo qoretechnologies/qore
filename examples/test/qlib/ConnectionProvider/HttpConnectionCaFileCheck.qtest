@@ -61,6 +61,7 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         addTestCase("a file of begin words in one line is checked in linear time", \unclosedBegins());
         addTestCase("a large CRL is checked in linear time", \largeCrls());
         addTestCase("unclosed certificate BEGIN lines are checked in linear time", \unclosedCertBegins());
+        addTestCase("every search of the content is counted", \countedScans());
         addTestCase("a file larger than 8 MiB is refused", \largeFile());
         addTestCase("a missing file is left to the handshake", \missingFile());
         addTestCase("a file is not read for restricted code", \restrictedCode());
@@ -617,82 +618,50 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         }
     }
 
-    #! the fewest microseconds that the connections take, in the given number of runs, to check a file of a
-    #! certificate, a comment with "private" and the given words "begin" in one line, with CR line ends (the best run
-    #! is the one least disturbed by the load of the host)
-    private int checkTime(string name, int bytes, int runs) {
-        return checkContentTime(name, "# private\n" + s.pki.ca_pem + strmul("begin \r", bytes / 7), runs,
-            "begin words in one line");
+    #! the work of the rule on the given content (see HttpClientIo::http_client_ca_data_has_private_key()), whose
+    #! result is checked: the characters that it reads and its steps, which are the same in every run, also under
+    #! load or under valgrind
+    private int ruleWork(data content, bool expect, string what) {
+        int work = 0;
+        assertEq(expect, http_client_ca_data_has_private_key(content, \work), what);
+        if (m_options.verbose) {
+            printf("%s: %d bytes, work %d\n", what, content.size(), work);
+        }
+        return work;
     }
 
-    #! the fewest microseconds that the connections take, in the given number of runs, to check a file of the given
-    #! content
-    private int checkContentTime(string name, string content, int runs, string what) {
-        string file = writeFile(name, content);
-        on_exit unlink(file);
-        *int best;
-        for (int i = 0; i < runs; ++i) {
-            date start = now_us();
-            accepted(file, what);
-            int us = get_duration_microseconds(now_us() - start);
-            if (!exists best || us < best) {
-                best = us;
-            }
-        }
-        return best;
+    #! checks that the rule is linear in the size of the content: the larger content costs from \a min to \a max
+    #! work more for each byte more than the smaller one; with 8 times the size, a rule whose time is quadratic in
+    #! the size costs about 8 times as much for each byte more, and more for a larger size, and a rule that searches
+    #! the content without counting it costs less than \a min (the work is the same in every run, so that the bounds
+    #! are those of the passes of the rule over the content, which the comments of the callers list)
+    private linearWork(string what, data small, data large, int min, int max, bool expect = False) {
+        int small_work = ruleWork(small, expect, what + ", small");
+        int large_work = ruleWork(large, expect, what + ", large");
+        int bytes = large.size() - small.size();
+        string msg = sprintf("%s: the work of the rule is %d for %d bytes and %d for %d bytes", what, small_work,
+            small.size(), large_work, large.size());
+        assertLe(max * bytes, large_work - small_work, msg + sprintf(": at most %d for each byte more", max));
+        assertGe(min * bytes, large_work - small_work, msg + sprintf(": at least %d for each byte more", min));
     }
 
     unclosedBegins() {
         checkPki();
-        # a certificate and about 2 MiB of words "begin" in one line: the check searches the rest of the line after
-        # its first "begin" once (a search to the end of the line from each "begin", as a regular expression of a
-        # BEGIN header anywhere in a line does, takes minutes for such a file of 8 MiB);
-        # the time is compared with that of a file of 256 KiB, so that the bound holds on a slow host and under
-        # valgrind: 8 times the size takes at most 8 times as long when the check is linear (less with the fixed
-        # cost of creating each connection), and 64 times as long when it is quadratic; each is the best of a few
-        # runs, and the bound allows 2.5 times the linear ratio and 50 ms more, so that a quadratic check fails also
-        # when the small file takes only a few milliseconds (64 x 2 ms = 128 ms > 20 x 2 ms + 50 ms)
-        int small = checkTime("unclosed-begins-256k.pem", 256 * 1024, 5);
-        int large = checkTime("unclosed-begins-2m.pem", 2 * 1024 * 1024, 3);
-        assertLt(20 * small + 50000, large, sprintf("%d connections checked 256 KiB in %d us and 2 MiB in %d us",
-            conns.size(), small, large));
-    }
-
-    #! the fewest microseconds that the rule takes, in the given number of runs, to check the given content
-    private int ruleTime(string content, int runs, bool expect) {
-        *int best;
-        for (int i = 0; i < runs; ++i) {
-            date start = now_us();
-            bool rv = http_client_ca_data_has_private_key(content);
-            int us = get_duration_microseconds(now_us() - start);
-            assertEq(expect, rv);
-            if (!exists best || us < best) {
-                best = us;
-            }
-        }
-        return best;
-    }
-
-    #! the fewest microseconds that an HTTP connection takes, in the given number of runs, to check the CA file and
-    #! the CA certificate data of the given content
-    private int connectionTime(string name, string content, int runs) {
-        string file = writeFile(name, content);
+        # a certificate and words "begin" in one line, with CR line ends: the check searches the rest of the line
+        # after its first "begin" once (a search to the end of the line from each "begin", as a regular expression of
+        # a BEGIN header anywhere in a line does, takes minutes for such a file of 8 MiB); the work of the rule is
+        # counted instead of its time, so that the bounds hold on a loaded host and under valgrind (qore#9593): 12
+        # for each byte (OpenSSL's reader, the two copies of the content, the search of the line for its end, its
+        # copy and its search for "private", the substitution and the match of binary data, the search for the last
+        # END, and in the certificate's block the search for the next BEGIN, the copy of the rest of the text and the
+        # search for a BEGIN after the block)
+        linearWork("begin words in one line", "# private\n" + s.pki.ca_pem + strmul("begin \r", 64 * 1024 / 7),
+            "# private\n" + s.pki.ca_pem + strmul("begin \r", 512 * 1024 / 7), 12, 12);
+        # a file of 2 MiB through every connection
+        string file = writeFile("unclosed-begins-2m.pem", "# private\n" + s.pki.ca_pem
+            + strmul("begin \r", 2 * 1024 * 1024 / 7));
         on_exit unlink(file);
-        *int best;
-        for (int i = 0; i < runs; ++i) {
-            date start = now_us();
-            foreach hash<auto> opt in ({"ssl_ca_file": file}, {"ssl_ca_cert_data": content}) {
-                assertThrows("CONNECTION-OPTION-ERROR", sub () {
-                    HttpConnection c("ca", "", s.url, {}, opt);
-                    c.get(False);
-                }, (), opt.firstKey());
-            }
-            int us = get_duration_microseconds(now_us() - start);
-            if (!exists best || us < best) {
-                best = us;
-            }
-        }
-        return best;
+        accepted(file, "begin words in one line");
     }
 
     unclosedCertBegins() {
@@ -700,37 +669,37 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         # BEGIN lines of certificates without their END lines: a search to the end of the data for the END line of
         # each one took time quadratic in their number (1 MiB: 13 s, the limit of 8 MiB: about 12 minutes;
         # qore#9593); the END line of a block is searched for only up to the next BEGIN, and the BEGIN lines after
-        # the last END line are read with one search; each bound is that of the BEGIN words above: 8 times the size
-        # takes at most 20 times as long, and 50 ms more (64 times as long when the check is quadratic)
+        # the last END line are read with one search; the work of the rule is counted instead of its time, so that
+        # the bounds hold on a loaded host and under valgrind
         string line = "-----BEGIN CERTIFICATE-----\n";
         string end = "-----END CERTIFICATE-----\n";
-        # through an HTTP connection: a CA file and CA certificate data, after a certificate
-        int small = connectionTime("unclosed-certs-1m.pem", s.pki.ca_pem + strmul(line, 1024 * 1024 / line.size()), 3);
-        int large = connectionTime("unclosed-certs-8m.pem", s.pki.ca_pem + strmul(line, 8 * 1024 * 1024 / line.size()
-            - 64), 2);
-        assertLt(20 * small + 50000, large, sprintf("a connection checked 1 MiB of unclosed BEGIN lines in %d us and "
-            "8 MiB in %d us", small, large));
-        # the rule alone, up to the limit of 8 MiB: one search of the BEGIN lines after the last END line (a loop over
-        # them took about 8 s in a debug build; the bound holds under valgrind)
-        small = ruleTime(strmul(line, 1024 * 1024 / line.size()), 3, False);
-        large = ruleTime(strmul(line, 8 * 1024 * 1024 / line.size()), 2, False);
-        assertLt(20 * small + 50000, large, sprintf("the rule checked 1 MiB of unclosed BEGIN lines in %d us and 8 MiB "
-            "in %d us", small, large));
-        # no slower than 10 times the line scan of 8 MiB of "begin" words, which is native code too (a loop over the
-        # BEGIN lines in Qore code takes about 40 times as long); a ratio, so that it holds under valgrind
-        int words = ruleTime("# private\n" + strmul("begin ", 8 * 1024 * 1024 / 6), 2, False);
-        assertLt(10 * words + 50000, large, sprintf("the rule checked 8 MiB of unclosed BEGIN lines in %d us and 8 MiB "
-            "of begin words in %d us", large, words));
-        # BEGIN lines before one END line: each BEGIN, up to the next one, is read in the loop
-        small = ruleTime(strmul(line, 64 * 1024 / line.size()) + end, 5, False);
-        large = ruleTime(strmul(line, 512 * 1024 / line.size()) + end, 3, False);
-        assertLt(20 * small + 50000, large, sprintf("the rule checked 64 KiB of BEGIN lines before one END line in "
-            "%d us and 512 KiB in %d us", small, large));
-        # and a closed certificate block after each of them
-        small = ruleTime(strmul(line + caPemBlock(), 64 * 1024 / (line.size() + caPemBlock().size())), 5, False);
-        large = ruleTime(strmul(line + caPemBlock(), 512 * 1024 / (line.size() + caPemBlock().size())), 3, False);
-        assertLt(20 * small + 50000, large, sprintf("the rule checked 64 KiB of unclosed BEGIN lines between "
-            "certificates in %d us and 512 KiB in %d us", small, large));
+        # up to the limit of 8 MiB: 9 for each byte (OpenSSL's reader, the two copies, the search for "private", the
+        # substitution and the match of binary data, the search for the last END, and the copy and the match of the
+        # BEGIN lines after it), as one search of the BEGIN lines; a loop of Qore code over them costs about 26
+        linearWork("unclosed BEGIN lines", strmul(line, 1024 * 1024 / line.size()),
+            strmul(line, 8 * 1024 * 1024 / line.size()), 9, 9);
+        # BEGIN lines before one END line: each BEGIN, up to the next one, is read in the loop: about 25.2 for each
+        # byte (6 passes of the content: OpenSSL's reader, the two copies, the search for "private", the substitution
+        # and the match of binary data; and 7 steps of 64 and 90 characters for each line of 28 bytes)
+        linearWork("BEGIN lines before one END line", strmul(line, 64 * 1024 / line.size()) + end,
+            strmul(line, 512 * 1024 / line.size()) + end, 25, 26);
+        # and a closed certificate block after each of them: at least the 6 passes, and less for each byte than the
+        # BEGIN lines alone, as the data of a block is read a fixed number of times (the size of the certificate is
+        # that of the test's CA, so that no closer bounds are given)
+        string block = caPemBlock();
+        linearWork("unclosed BEGIN lines between certificates", strmul(line + block, 64 * 1024 / (line.size()
+            + block.size())), strmul(line + block, 512 * 1024 / (line.size() + block.size())), 6, 26);
+        # through an HTTP connection, up to the limit of 8 MiB: a CA file and CA certificate data, after a
+        # certificate
+        string content = s.pki.ca_pem + strmul(line, 8 * 1024 * 1024 / line.size() - 64);
+        string file = writeFile("unclosed-certs-8m.pem", content);
+        on_exit unlink(file);
+        foreach hash<auto> opt in ({"ssl_ca_file": file}, {"ssl_ca_cert_data": content}) {
+            assertThrows("CONNECTION-OPTION-ERROR", sub () {
+                HttpConnection c("ca", "", s.url, {}, opt);
+                c.get(False);
+            }, (), opt.firstKey());
+        }
     }
 
     #! the CA certificate as one PEM block
@@ -742,25 +711,56 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
         checkPki();
         # a certificate and a CRL of about 128 KiB and 1 MiB (27 bytes for each revoked certificate): the bytes of
         # the CRL are searched natively for the start of a private key, and only such an element is parsed, so that
-        # the time is linear and small (a walk of every element in Qore code took 5 s for 1 MiB in a debug build);
-        # the bound is that of the BEGIN words above, and the large CRL must be checked in at most 2 s by each
-        # connection
-        int small = checkContentTime("crl-128k.pem", s.pki.ca_pem + largeCrl(4800), 5, "a CRL of 128 KiB");
-        int large = checkContentTime("crl-1m.pem", s.pki.ca_pem + largeCrl(38400), 3, "a CRL of 1 MiB");
-        assertLt(20 * small + 50000, large, sprintf("%d connections checked a CRL of 128 KiB in %d us and of 1 MiB in "
-            "%d us", conns.size(), small, large));
-        assertLt(2000000 * conns.size(), large, "a CRL of 1 MiB is checked in at most 2 s by each connection");
+        # the work is linear and small (a walk of every element in Qore code took 5 s for 1 MiB in a debug build):
+        # about 14.6 for each byte (the 6 passes of the content above; in the CRL block the search for the next BEGIN,
+        # the copy of the rest of the text and its search for the END line, and the copy and the decoding of the
+        # base64; and, for each byte of the DER data, three quarters of a byte of base64, a copy and four searches for
+        # the object identifiers and the versions of a key)
+        string small = s.pki.ca_pem + largeCrl(4800);
+        string large = s.pki.ca_pem + largeCrl(38400);
+        linearWork("a CRL", small, large, 14, 15);
         # a block of 1 MiB of 63 nested elements, each of which starts with the version of a key and runs to the end
-        # of the data: no element larger than 64 KiB is parsed as a key, so that it takes about as long as the CRL of
-        # the same size (parsing each one, which copies 1 MiB, takes many times as long)
+        # of the data: no element larger than 64 KiB is parsed as a key, so that it costs as much for each byte as
+        # the CRL (parsing each one, which copies 1 MiB, costs about 7 times as much)
         binary nested = tlv(0x04, binary(strmul("x", 1024 * 1024)));
         for (int i = 0; i < 63; ++i) {
             nested = tlv(0xa0, <020100> + nested);
         }
-        int candidates = checkContentTime("candidates-1m.pem", s.pki.ca_pem + derBlock("X509 CRL", tlv(0x30, nested)),
-            3, "63 large elements that start with the version of a key");
-        assertLt(3 * large + 50000, candidates, sprintf("%d connections checked a CRL of 1 MiB in %d us and 63 large "
-            "elements in %d us", conns.size(), large, candidates));
+        string candidates = s.pki.ca_pem + derBlock("X509 CRL", tlv(0x30, nested));
+        linearWork("63 large elements that start with the version of a key, after a CRL", small, candidates, 14, 15);
+        # through every connection
+        foreach hash<auto> i in ({"name": "crl-1m.pem", "content": large, "what": "a CRL of 1 MiB"},
+            {"name": "candidates-1m.pem", "content": candidates,
+                "what": "63 large elements that start with the version of a key"}) {
+            string file = writeFile(i.name, i.content);
+            on_exit unlink(file);
+            accepted(file, i.what);
+        }
+    }
+
+    countedScans() {
+        # the work of the rule (see linearWork()) counts the searches, copies and matches of the content that go
+        # through ca_scan_find(), ca_scan_rfind(), ca_scan_substr() and ca_scan_count() of HttpClientIo: a search of
+        # the content made without them, also one more beside the counted ones, would not be counted, so that the
+        # functions of the rule must search the content only through them; a guard of the usual forms (a method that
+        # searches or copies the text, its parts or the DER bytes by their names in these functions, or a match of
+        # them), not a proof: the bounds of the work above find a search that is no longer counted
+        string src = ReadOnlyFile::readTextFile(get_script_dir() + "/../../../../qlib/HttpClientIo/HttpClientIo.qm");
+        foreach string name in ("http_client_ca_data_has_private_key", "ca_pem_blocks_have_private_key",
+            "ca_der_hides_private_key") {
+            int start = src.find(" sub " + name + "(");
+            assertGe(0, start, name + ": found");
+            # the body of the function, up to its closing brace
+            int end = src.find("\n    }\n", start);
+            assertGt(start, end, name + ": its end found");
+            string body = src.substr(start, end - start);
+            # a method call that searches or copies the text, its lower-case copy, a line of it, the base64 data of a
+            # block or the bytes of DER data, or a match of them
+            *list<*string> direct = regex_extract(body, "(\\b(?:text|lower|rest|bytes|tail|b64)\\s*\\.\\s*"
+                "(?:find|rfind|substr|split|regex|regexExtract|regexSubst)\\s*\\(|\\b(?:text|lower|rest|bytes|b64)"
+                "\\s*[=!]~)", RE_Global);
+            assertEq((), direct ?? (), name + ": every search of the content is counted");
+        }
     }
 
     validCa() {
