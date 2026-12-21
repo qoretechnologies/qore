@@ -101,6 +101,12 @@ public:
         return isUniqueForMutationImpl(b);
     }
 
+#ifdef DEBUG
+    //! Returns the number of live QoreObject owners registered on this buffer's storage root (tests, qore#9574,
+    //! qore#9576)
+    DLLLOCAL size_t dbgSharedOwnerCount() const;
+#endif
+
     DLLLOCAL static QoreBufferNode* wrapExternalStorageImpl(QoreBufferElementType element_type,
         bool nullable_elements, size_t offset, size_t length, const void* data, const uint8_t* validity,
         std::shared_ptr<const void> owner, int64_t null_count, bool has_decimal_metadata,
