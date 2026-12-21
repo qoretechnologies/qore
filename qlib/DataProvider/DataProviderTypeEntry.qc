@@ -126,6 +126,11 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         transient bool shared = False;
     }
 
+    #! Allocates a fresh ephemeral type ID respecting the sign mode (qore#9071)
+    private static int nextTypeId() {
+        return neg ? -seq.next() : seq.next();
+    }
+
     #! Marks the entry as an entry of the process-wide type cache, whose entries sandboxed code cannot change
     /** The children of the entry, also the entries of the fields of its type, are marked too, as are the children
         that it creates later.  An entry cannot be unmarked.
@@ -304,7 +309,7 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         @note
         - Locking is a one-way operation
         - An entry of a type cache is locked under the cache's write lock, so the call waits while another thread holds
-          it, such as a registration running the code of its type (qore#8950)
+          it (qore#8950)
     */
     bool lock() {
         checkChange();
@@ -364,11 +369,12 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
         cache (see DataProviderTypeCache::getLock())
 
         @note An entry of a type cache (DataProviderTypeCache::getRoot() and the entries below it) is changed through
-        the cache, under its lock, as by DataProviderTypeCache::registerType() for its path: the type gets the path of
-        the entry, and the cache indexes the type (DataProviderTypeCache::size(),
-        DataProviderTypeCache::lookupTypeEntryFromId(), DataProviderTypeCache::lookupTypeEntryFromPath()); the change
-        is made under the cache's write lock, so the call waits while another thread holds it, such as a registration
-        running the code of its type; an entry that is not in a type cache is changed alone (qore#8950)
+        the cache, as by DataProviderTypeCache::registerType() for its path: the type gets the path of the entry, its
+        own code (getName(), getFields(), freeze()) runs outside the cache's lock unless the calling thread already
+        holds the write lock, and the cache commits and indexes the type under its write lock
+        (DataProviderTypeCache::size(), DataProviderTypeCache::lookupTypeEntryFromId(),
+        DataProviderTypeCache::lookupTypeEntryFromPath()); an entry that is not in a type cache is changed alone
+        (qore#8950, qore#9071)
     */
     bool setType(AbstractDataProviderType type, bool locked = False) {
         checkChange();
@@ -908,21 +914,34 @@ class DataProviderTypeEntryPrivate inherits DataProviderTypeEntry {
 
     #! Stores the type that DataProviderTypeEntry::setOrReplaceType() set on a new entry for the same path (qore#8950)
     /** The entry is checked as by setOrReplaceType(); the type, its information and the entries of its fields are
-        copied from the new entry, and its ID if the type is not the one that the entry has.  Runs no code of the type.
+        copied from the new entry, and its ID if the type is not the one that the entry has.  If \a inherited_id is
+        @ref True (the prepared ID was inherited from the entry's pre-check type without a caller-supplied ID) and a
+        different type replaced the entry while unlocked, a fresh sequence ID is allocated instead of reusing the
+        evicted ID (qore#9071).  Runs no code of the type.
 
         @return the type that was replaced, if any
 
         @throw TYPE-LOCK-ERROR type entry cannot be replaced, because it is locked
     */
-    static *AbstractDataProviderType commitReplaceType(DataProviderTypeEntry entry, DataProviderTypeEntry prepared) {
+    static *AbstractDataProviderType commitReplaceType(DataProviderTypeEntry entry, DataProviderTypeEntry prepared,
+            bool inherited_id = False) {
         checkReplaceType(entry, prepared.type);
         *AbstractDataProviderType rv = entry.type;
         if (!rv || prepared.type != rv) {
-            entry.epheremal_type_id = prepared.epheremal_type_id;
+            if (inherited_id && rv) {
+                entry.epheremal_type_id = DataProviderTypeEntry::nextTypeId();
+            } else {
+                entry.epheremal_type_id = prepared.epheremal_type_id;
+            }
         }
         copyType(entry, prepared);
         entry.info = prepared.info;
         return rv;
+    }
+
+    #! Allocates a fresh ephemeral type ID on \a entry (qore#9071)
+    static renewTypeId(DataProviderTypeEntry entry) {
+        entry.epheremal_type_id = DataProviderTypeEntry::nextTypeId();
     }
 
     #! Copies the type and the entries of its fields from a new entry for the same path (qore#8950)

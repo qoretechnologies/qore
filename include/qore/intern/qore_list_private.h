@@ -1562,15 +1562,10 @@ private:
 
 public:
 
-    // mergesort for controlled and interruptible sorts (stable)
-    //! sorts the list with a stable merge sort; \a copy_weak is false in the recursive calls, whose entries the first
-    //! call made the copies of (copyWeakSharedEntries())
-    DLLLOCAL int mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink,
-            bool copy_weak = true);
-
-    // quicksort for controlled and interruptible sorts (unstable)
-    DLLLOCAL int qsort(const ResolvedCallReferenceNode* fr, size_t left, size_t right, bool ascending,
-            ExceptionSink* xsink);
+    //! sorts the list with a stable merge sort that makes O(n log n) comparisons for any input, with a binary insertion
+    //! sort for short runs and one scratch buffer (qore#9332); returns -1 if an exception was raised, when the list
+    //! holds the same entries in an unspecified order
+    DLLLOCAL int mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink);
 
     DLLLOCAL void incScanCount(int dt) {
         assert(dt);

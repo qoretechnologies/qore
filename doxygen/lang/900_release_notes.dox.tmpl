@@ -3629,7 +3629,7 @@
       - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
         \c uniqueHash() (see @ref dataprovider_v3_24;
         <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
-      - see @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+      - see @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
         @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
@@ -4806,6 +4806,10 @@
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
 
+    - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
+      with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
+      500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order
+      (<a href="https://github.com/qoretechnologies/qore/issues/9332">issue 9332</a>)
     - inherited member initializers that require evaluation now run in their declaring class's context (see
       @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
@@ -4970,6 +4974,11 @@
       failed left the entries of their paths and the types' IDs in the type cache (see
       @ref DataProvider::ImplicitModuleTransaction::rollback() "ImplicitModuleTransaction::rollback()")
       (<a href="https://github.com/qoretechnologies/qore/issues/8961">issue 8961</a>)
+
+    - @ref DataProvider::ImplicitModuleTransaction::destructor() "ImplicitModuleTransaction::destructor()" now runs
+      every rollback closure even if one throws and raises the first exception afterwards, and
+      @ref DataProvider::DataProviderTypeCache "DataProviderTypeCache" runs type code outside the write lock during
+      registration (<a href="https://github.com/qoretechnologies/qore/issues/9071">issue 9071</a>)
 
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
@@ -5491,9 +5500,9 @@
       class is injected in place of itself, directly or through other classes, is no longer loaded
       (<a href="https://github.com/qoretechnologies/qore/issues/7664">issue 7664</a>)
     - a host @ref Qore::Program "Program" called through its object by code restricted from external information
-      answers for that code, also in its threads (@ref sandbox_lent_program_information;
-      <a href="https://github.com/qoretechnologies/qore/issues/7678">issue 7678</a>,
-      <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>)
+      answers for that code, and any @ref Qore::Program "Program" created during the call takes
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" and only positive allow-options every borrower allows
+      (@ref sandbox_lent_program_information; issues #7678, #7693, #9559)
     - storing a value whose @ref reference_complex_type "reference" elements need a type check of the variables they
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own

@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - the TLS handshake and ALPN negotiation of a connection driven by an I/O thread of the asynchronous I/O controller, and the hand-over of its socket to a concrete connection
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class NegotiateHandoverInStepBatchTest
+
+#! An ALPN-negotiating connection reports ready only after the controller has retired its negotiation (qore#9617)
+/** The concrete connection that takes the negotiated socket over submits it under the socket's key; while the
+    negotiation is still registered under that key, the submission is refused ("operation with key ... already
+    exists"), which an HTTPClient request stepped later in the same batch of the I/O thread ran into
+*/
+public class NegotiateHandoverInStepBatchTest inherits QUnit::Test {
+    constructor() : QUnit::Test("NegotiateHandoverInStepBatchTest", "1.0") {
+%ifdef QoreDebug
+        addTestCase("a connection is not ready in the step batch that decided it", \readyAfterRetireTest());
+%else
+        addTestCase("requires a debug build", \requiresDebugBuildTest());
+%endif
+        set_return_value(main());
+    }
+
+%ifdef QoreDebug
+    readyAfterRetireTest() {
+        # each negotiation is decided in one step, so every iteration checks the same interleaving
+        for (int i = 0; i < 3; ++i) {
+            string what = sprintf("negotiation %d", i);
+            hash<auto> h = dbg_negotiate_handover_in_step_batch();
+            assertTrue(h.decided_seen, what + ": the step that decided the negotiation was seen");
+            assertFalse(h.ready_in_batch, what + ": the connection is not ready while its negotiation is registered");
+            assertFalse(h.handed_over_in_batch, what + ": nothing hands it over in the batch");
+            assertEq(NOTHING, h.batch_error, what + ": no hand-over error in the batch");
+            assertTrue(h.ready, what + ": the connection becomes ready");
+            assertTrue(h.handed_over, what + ": the connection is handed over once ready");
+            assertEq(NOTHING, h.error, what + ": the hand-over is not refused");
+        }
+    }
+%else
+    requiresDebugBuildTest() {
+        testSkip("dbg_negotiate_handover_in_step_batch() needs a debug build");
+    }
+%endif
+}

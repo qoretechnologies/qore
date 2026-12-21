@@ -179,22 +179,56 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         - the registration is atomic: one that is refused or fails leaves the cache as it was, with no entries of the
           path that it created and no entry changed, so that a later lookup of the path, a type loader for it and a
           later registration at it are not affected (qore#8950)
-        - the code of the type that the registration runs (AbstractDataProviderType::getFields() and, in the
-          process-wide cache, AbstractDataProviderType::freeze()) can register types in the cache on the same thread:
-          the path is resolved after it ran, so such a registration takes effect as if it had run first (qore#8950)
+        - the code of the type that the registration runs (AbstractDataProviderType::getName(),
+          AbstractDataProviderType::getFields() and, in the process-wide cache, AbstractDataProviderType::freeze())
+          runs outside the cache's lock unless the calling thread already holds the write lock (see getLock()), so
+          concurrent cache operations are not blocked and the type's code can call back into the cache on the same
+          thread or on another thread without deadlocking; the path is resolved and committed atomically under the
+          write lock afterwards, so any concurrent or re-entrant registration takes effect as if it had run first
+          (qore#8950, qore#9071)
     */
     registerType(string path, AbstractDataProviderType type, bool locked = False, *bool set_rollback) {
         checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
 
         # a failure clears only the path that this call set, not the path of a type that is registered at it
-        # (qore#8950)
+        # (qore#8950, qore#9071)
         bool path_set = setTypePath(type, path);
         on_error if (path_set) {
-            type.clearPath();
+            clearTypePathOnError(type, type_path);
         }
 
+        # refuse a thread that holds the read lock before running any code of the type (qore#8950, qore#9071)
+        if (rwlock.readLockOwner()) {
+            rwlock.writeLock();
+        }
         bool needs_lock = !rwlock.writeLockOwner();
+
+        # the name of the type is read outside the lock (unless the caller holds it), for a refusal by the entry that
+        # the cache has at the path, which calls no method of a type (qore#8950, qore#9071)
+        string type_name = type.getName();
+        # an entry that has a type refuses another one, and has nothing to do for the same one, before any code runs
+        {
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            if ((*DataProviderTypeEntry entry = getPathEntry(type_path))
+                && !DataProviderTypeEntryPrivate::canSetType(entry, type, type_name)) {
+                return;
+            }
+        }
+
+        # the code of the type (getFields(), and freeze() in the process-wide cache) runs once, in setType() on a new
+        # detached entry that no other code can reach, outside the cache's lock (unless the caller holds it), so it
+        # cannot stall other threads or deadlock if it accesses the cache on another thread (qore#8950, qore#9071);
+        # the path is resolved and committed under the write lock after it runs, with no code running until the type
+        # is stored
+        DataProviderTypeEntry leaf = newPathEntry(type_path);
+        leaf.setType(type, locked);
+
         if (needs_lock) {
             rwlock.writeLock();
         }
@@ -202,20 +236,6 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        # the code of the type (getFields(), and freeze() in the process-wide cache) can register, remove or roll back
-        # types in this cache on this thread, as its lock is reentrant: it runs once, in setType() on a new entry that
-        # no other code can reach, and the path is resolved only after it ran, with no code running until the type is
-        # stored (qore#8950)
-        # the name of the type is read first, for a refusal by the entry that the cache has at the path, which calls
-        # no method of a type (qore#8950)
-        string type_name = type.getName();
-        # an entry that has a type refuses another one, and has nothing to do for the same one, before any code runs
-        if ((*DataProviderTypeEntry entry = getPathEntry(type_path))
-            && !DataProviderTypeEntryPrivate::canSetType(entry, type, type_name)) {
-            return;
-        }
-        DataProviderTypeEntry leaf = newPathEntry(type_path);
-        leaf.setType(type, locked);
         hash<Priv::TypeCachePathEntries> attached = attachPathEntry(type_path, leaf);
         DataProviderTypeEntry type_entry = attached.entry;
         # the entries that this registration created (qore#8961)
@@ -268,21 +288,52 @@ public class DataProviderTypeCache inherits Qore::Serializable {
           and therefore not suitable for indexing)
         - the registration is atomic: one that is refused or fails leaves the cache as it was, with no entries of the
           path that it created and the type, ID and information of an existing entry unchanged (qore#8950)
-        - the code of the type that the registration runs can register types in the cache on the same thread, as
-          with registerType()
+        - the code of the type that the registration runs runs outside the cache's lock (unless the caller holds it)
+          and can access or update the cache on the same thread or on another thread, as with registerType()
+          (qore#9071)
     */
     bool registerOrReplaceType(string path, AbstractDataProviderType type, *int id, *hash<auto> info) {
         checkChange(path);
         list<string> type_path = DataProvider::getPathList(\path);
 
         # a failure clears only the path that this call set, not the path of a type that is registered at it
-        # (qore#8950)
+        # (qore#8950, qore#9071)
         bool path_set = setTypePath(type, path);
         on_error if (path_set) {
-            type.clearPath();
+            clearTypePathOnError(type, type_path);
         }
 
+        # refuse a thread that holds the read lock before running any code of the type (qore#8950, qore#9071)
+        if (rwlock.readLockOwner()) {
+            rwlock.writeLock();
+        }
         bool needs_lock = !rwlock.writeLockOwner();
+
+        # as in registerType(): pre-check under a brief read lock, then run the code of the type once in
+        # setOrReplaceType() on a new detached entry outside the lock (unless the caller holds it), and resolve and
+        # commit the path under the write lock afterwards (qore#8950, qore#9071)
+        *int leaf_id = id;
+        bool inherited_id = False;
+        {
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            if (*DataProviderTypeEntry entry = getPathEntry(type_path)) {
+                # a locked entry refuses another type before any code runs
+                DataProviderTypeEntryPrivate::checkReplaceType(entry, type);
+                # the same type keeps its ID: none is taken from the sequence for it
+                if (entry.getType() == type) {
+                    leaf_id = entry.getEpheremalTypeId();
+                    inherited_id = !exists id;
+                }
+            }
+        }
+        DataProviderTypeEntry leaf = newPathEntry(type_path);
+        leaf.setOrReplaceType(type, leaf_id, info);
+
         if (needs_lock) {
             rwlock.writeLock();
         }
@@ -290,19 +341,6 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             rwlock.writeUnlock();
         }
 
-        # as in registerType(): the code of the type runs once, in setOrReplaceType() on a new entry, and the path is
-        # resolved only after it ran (qore#8950)
-        *int leaf_id = id;
-        if (*DataProviderTypeEntry entry = getPathEntry(type_path)) {
-            # a locked entry refuses another type before any code runs
-            DataProviderTypeEntryPrivate::checkReplaceType(entry, type);
-            # the same type keeps its ID: none is taken from the sequence for it
-            if (entry.getType() == type) {
-                leaf_id = entry.getEpheremalTypeId();
-            }
-        }
-        DataProviderTypeEntry leaf = newPathEntry(type_path);
-        leaf.setOrReplaceType(type, leaf_id, info);
         DataProviderTypeEntry type_entry = attachPathEntry(type_path, leaf).entry;
         *AbstractDataProviderType old_type;
         # the ID of the type that is replaced, if any
@@ -310,7 +348,10 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         if (type_entry != leaf) {
             old_id = type_entry.getEpheremalTypeId();
             # the cache has an entry at the path: it gets the type, checked again, as in registerType()
-            old_type = DataProviderTypeEntryPrivate::commitReplaceType(type_entry, leaf);
+            old_type = DataProviderTypeEntryPrivate::commitReplaceType(type_entry, leaf, inherited_id);
+        } else if (inherited_id && exists tmap{leaf.getEpheremalTypeId()}) {
+            # if the inherited ID is already bound to another entry after the unlocked window, allocate a fresh ID
+            DataProviderTypeEntryPrivate::renewTypeId(leaf);
         }
         indexReplaced(type_entry, type, old_type, old_id, type_path);
         return old_type != type;
@@ -374,6 +415,36 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return True;
     }
 
+    #! Clears the path that this call set on \a type only if \a type is not currently registered at \a type_path
+    #! (qore#9071)
+    private:internal clearTypePathOnError(AbstractDataProviderType type, list<string> type_path) {
+        bool needs_lock = !rwlock.lockOwner();
+        if (needs_lock) {
+            rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.readUnlock();
+        }
+        *DataProviderTypeEntry entry = getPathEntry(type_path);
+        if (!entry || entry.getType() != type) {
+            type.clearPath();
+        }
+    }
+
+    #! Clears the path that this call set on \a type only if \a type is not currently registered on \a entry (qore#9071)
+    private:internal clearEntryTypePathOnError(DataProviderTypeEntry entry, AbstractDataProviderType type) {
+        bool needs_lock = !rwlock.lockOwner();
+        if (needs_lock) {
+            rwlock.readLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.readUnlock();
+        }
+        if (!isAttached(entry) || entry.getType() != type) {
+            type.clearPath();
+        }
+    }
+
     #! Returns True if the given entry is an entry of this cache (qore#8950)
     /** The cache's write lock must be held
     */
@@ -390,10 +461,11 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         return True;
     }
 
-    #! Sets the type of an entry of the cache for DataProviderTypeEntry::setType() (qore#8950)
-    /** As registerType() does for the path of the entry: the code of the type runs once, on a new entry for its
-        path, and the entry gets the type afterwards, checked again, with no code running until it is indexed; an
-        entry that the code of the type detached from the cache gets the type alone
+    #! Sets the type of an entry of the cache for DataProviderTypeEntry::setType() (qore#8950, qore#9071)
+    /** As registerType() does for the path of the entry: the code of the type runs once, on a new detached entry for
+        its path, outside the cache's lock (unless the caller holds it), and the entry gets the type under the write
+        lock afterwards, checked again, with no code running until it is indexed; an entry that the code of the type
+        or another thread detached from the cache gets the type alone
 
         @param entered set to @ref True first, so that the caller can tell a call that the cache refused because it
         is being destroyed
@@ -401,28 +473,59 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     private:internal hash<Priv::TypeCacheEntryChange> setEntryTypeIntern(reference<bool> entered,
             DataProviderTypeEntry entry, AbstractDataProviderType type, bool locked) {
         entered = True;
-        bool needs_lock = writeLockIntern();
-        on_exit if (needs_lock) {
-            rwlock.writeUnlock();
+        # refuse a thread that holds the read lock before running any code of the type (qore#8950, qore#9071)
+        if (rwlock.readLockOwner()) {
+            rwlock.writeLock();
         }
-        # an entry detached since the caller read its cache is changed alone
-        if (!isAttached(entry)) {
-            return <Priv::TypeCacheEntryChange>{};
+        bool needs_lock = !rwlock.writeLockOwner();
+        string path;
+        {
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            # an entry detached since the caller read its cache is changed alone
+            if (!isAttached(entry)) {
+                return <Priv::TypeCacheEntryChange>{};
+            }
+            path = entry.getPath();
         }
-        # the type has the path of its entry, as with registerType()
-        bool path_set = setTypePath(type, entry.getPath());
+        # the type has the path of its entry, as with registerType(); runs outside the lock unless the caller holds it
+        bool path_set = setTypePath(type, path);
         on_error if (path_set) {
-            type.clearPath();
+            clearEntryTypePathOnError(entry, type);
         }
-        # read first, as in registerType()
+        # read outside the lock, as in registerType()
         string type_name = type.getName();
-        if (!DataProviderTypeEntryPrivate::canSetType(entry, type, type_name)) {
-            return <Priv::TypeCacheEntryChange>{"routed": True};
+        {
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            if (!isAttached(entry)) {
+                if (path_set) {
+                    clearEntryTypePathOnError(entry, type);
+                }
+                return <Priv::TypeCacheEntryChange>{};
+            }
+            if (!DataProviderTypeEntryPrivate::canSetType(entry, type, type_name)) {
+                return <Priv::TypeCacheEntryChange>{"routed": True};
+            }
         }
-        string path = entry.getPath();
         list<string> type_path = DataProvider::getPathList(\path);
         DataProviderTypeEntry leaf = newPathEntry(type_path);
         leaf.setType(type, locked);
+
+        if (needs_lock) {
+            rwlock.writeLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
         bool added = DataProviderTypeEntryPrivate::commitType(entry, leaf, type_name);
         if (added && isAttached(entry)) {
             indexAdded(entry, type_path);
@@ -433,37 +536,71 @@ public class DataProviderTypeCache inherits Qore::Serializable {
         };
     }
 
-    #! Sets or replaces the type of an entry of the cache for DataProviderTypeEntry::setOrReplaceType() (qore#8950)
+    #! Sets or replaces the type of an entry of the cache for DataProviderTypeEntry::setOrReplaceType() (qore#8950, qore#9071)
     /** As registerOrReplaceType() does for the path of the entry; see setEntryTypeIntern()
     */
     private:internal hash<Priv::TypeCacheEntryChange> setOrReplaceEntryTypeIntern(reference<bool> entered,
             DataProviderTypeEntry entry, AbstractDataProviderType type, *int id, *hash<auto> info) {
         entered = True;
-        bool needs_lock = writeLockIntern();
-        on_exit if (needs_lock) {
-            rwlock.writeUnlock();
+        # refuse a thread that holds the read lock before running any code of the type (qore#8950, qore#9071)
+        if (rwlock.readLockOwner()) {
+            rwlock.writeLock();
         }
-        if (!isAttached(entry)) {
-            return <Priv::TypeCacheEntryChange>{};
+        bool needs_lock = !rwlock.writeLockOwner();
+        string path;
+        {
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            if (!isAttached(entry)) {
+                return <Priv::TypeCacheEntryChange>{};
+            }
+            path = entry.getPath();
         }
-        # the type has the path of its entry, as with registerOrReplaceType()
-        bool path_set = setTypePath(type, entry.getPath());
+        # the type has the path of its entry, as with registerOrReplaceType(); runs outside the lock unless the caller
+        # holds it
+        bool path_set = setTypePath(type, path);
         on_error if (path_set) {
-            type.clearPath();
+            clearEntryTypePathOnError(entry, type);
         }
-        # a locked entry refuses another type before any code runs
-        DataProviderTypeEntryPrivate::checkReplaceType(entry, type);
-        # the same type keeps its ID: none is taken from the sequence for it
         *int leaf_id = id;
-        if (entry.getType() == type) {
-            leaf_id = entry.getEpheremalTypeId();
+        bool inherited_id = False;
+        {
+            if (needs_lock) {
+                rwlock.readLock();
+            }
+            on_exit if (needs_lock) {
+                rwlock.readUnlock();
+            }
+            if (!isAttached(entry)) {
+                if (path_set) {
+                    clearEntryTypePathOnError(entry, type);
+                }
+                return <Priv::TypeCacheEntryChange>{};
+            }
+            # a locked entry refuses another type before any code runs
+            DataProviderTypeEntryPrivate::checkReplaceType(entry, type);
+            # the same type keeps its ID: none is taken from the sequence for it
+            if (entry.getType() == type) {
+                leaf_id = entry.getEpheremalTypeId();
+                inherited_id = !exists id;
+            }
         }
-        string path = entry.getPath();
         list<string> type_path = DataProvider::getPathList(\path);
         DataProviderTypeEntry leaf = newPathEntry(type_path);
         leaf.setOrReplaceType(type, leaf_id, info);
+
+        if (needs_lock) {
+            rwlock.writeLock();
+        }
+        on_exit if (needs_lock) {
+            rwlock.writeUnlock();
+        }
         *int old_id = entry.getEpheremalTypeId();
-        *AbstractDataProviderType old_type = DataProviderTypeEntryPrivate::commitReplaceType(entry, leaf);
+        *AbstractDataProviderType old_type = DataProviderTypeEntryPrivate::commitReplaceType(entry, leaf, inherited_id);
         if (isAttached(entry)) {
             indexReplaced(entry, type, old_type, old_id, type_path);
         }
@@ -1048,8 +1185,8 @@ public class DataProviderTypeCache inherits Qore::Serializable {
     #! Locks all types
     /** @throw LOCK-ERROR the calling thread holds the read lock of the cache (see getLock())
 
-        @note The types are locked under the cache's write lock, so the call waits while another thread holds it, such
-        as a registration running the code of its type (qore#8950)
+        @note The types are locked under the cache's write lock, so the call waits while another thread holds it
+        (qore#8950)
     */
     lockAll() {
         checkChange("*");

@@ -165,10 +165,12 @@ public:
     }
 
     //! Releases a reference; deletes the region, and releases the ones it depends on, with the last one
-    DLLLOCAL static void deref(RRegion* r);
+    DLLLOCAL static void deref(RRegion* r) noexcept;
 
 private:
     std::atomic<int> refs{1};
+    //! Intrusive link used by deref() when a region's reference count reaches 0 (allocation-free iterative teardown)
+    RRegion* deref_next = nullptr;
 
     DLLLOCAL ~RRegion() = default;
 };
@@ -809,6 +811,11 @@ public:
 
     // returns the name of the object
     DLLLOCAL virtual const char* getName() const = 0;
+
+    //! Intrusive link for the allocation-free DGC OOM retry list (protected by node_watch_lock in RSet.cpp; qore#9057)
+    RObject* dgc_retry_next = nullptr;
+    //! True while this object is queued on the DGC OOM retry list (which holds a weak tRef)
+    bool dgc_retry_queued = false;
 };
 
 //! Registers the calling thread's hazard slot; called by ThreadEntry::activate() on the thread itself
@@ -885,7 +892,7 @@ public:
         references from the set; false if one has changed since the decision read it: the record is released, and
         the decision has to be made again with a scan
     */
-    DLLLOCAL bool recordDecision(RSet& rs, RObject& initiator);
+    DLLLOCAL bool recordDecision(RSet& rs, RObject& initiator, bool* alloc_failed = nullptr);
 
     //! Returns true if a member of the set other than the initiator, or a node, has been referenced since the
     //! decision recorded by recordDecision(), and lowers the members' collect_pending
@@ -1216,6 +1223,12 @@ DLLLOCAL inline bool qore_dgc_watchable_type(qore_type_t t) {
     accessed unless it is watched, as the caller no longer holds a reference to it.
 */
 DLLLOCAL void qore_dgc_node_dereferenced(AbstractQoreNode* n, ExceptionSink* xsink);
+
+//! The number of objects queued for a deferred DGC retry after a persistent allocation failure (qore#9057)
+DLLLOCAL extern std::atomic<size_t> qore_dgc_retry_count;
+
+//! Drains objects queued after a persistent DGC allocation failure and rechecks their cycles (qore#9057)
+DLLLOCAL void qore_dgc_drain_retry_list(ExceptionSink* xsink);
 
 //! Finds the strongly connected components of the graph reachable from an object and assigns its recursive sets
 /** The scan is a depth-first search with an explicit stack. Each object and closure-bound variable reached is locked

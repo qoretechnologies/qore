@@ -249,13 +249,13 @@ public:
     */
     DLLEXPORT QoreListNode* copyListFrom(size_t index) const;
 
-    //! returns a new list based on quicksorting the source list ("this")
+    //! returns a new list based on sorting the source list ("this")
     /** "soft" comparisons are made using OP_LOG_LT, meaning that the list can be made up of
         different data types and still be sorted
     */
     DLLEXPORT QoreListNode* sort(ExceptionSink* xsink) const;
 
-    //! returns a new list based on quicksorting the source list ("this") using the passed function reference to determine lexical order
+    //! returns a new list based on sorting the source list ("this") using the passed function reference to determine lexical order
     /**
         @param fr the function reference to be executed for each comparison to give lexical order to the elements
         @param xsink if an error occurs, the Qore-language exception information will be added here
@@ -275,13 +275,13 @@ public:
     */
     DLLEXPORT QoreListNode* sortStable(const ResolvedCallReferenceNode* fr, ExceptionSink* xsink) const;
 
-    //! returns a new list based on quicksorting the source list ("this") in descending order
+    //! returns a new list based on sorting the source list ("this") in descending order
     /** "soft" comparisons are made using OP_LOG_LT, meaning that the list can be made up of
         different data types and still be sorted
     */
     DLLEXPORT QoreListNode* sortDescending(ExceptionSink* xsink) const;
 
-    //! returns a new list based on quicksorting the source list ("this") in descending order, using the passed function reference to determine lexical order
+    //! returns a new list based on sorting the source list ("this") in descending order, using the passed function reference to determine lexical order
     /**
         @param fr the function reference to be executed for each comparison to give lexical order to the elements
         @param xsink if an error occurs, the Qore-language exception information will be added here

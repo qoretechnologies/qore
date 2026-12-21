@@ -45,7 +45,9 @@
 class ProgramEntryLentCallTest inherits QUnit::Test {
     public {
         #! the code of the host Program, which is not restricted
-        const HostCode = "%new-style\n"
+        const HostCode = "%new-style\n%requires cppapiuser\n"
+            "class H { constructor() {} string uid() { return probe(); } }\n"
+            "object sub mk(string cls, int api) { return ProgramContextProbe::construct(cls, api); }\n"
             "string sub probe() {\n"
             "    string uid;\n"
             "    try { uid = sprintf(\"uid %s\", getuid().type()); } catch (hash<ExceptionInfo> ex) { uid = ex.err; }\n"
@@ -57,10 +59,30 @@ class ProgramEntryLentCallTest inherits QUnit::Test {
         const CallerCode = "%new-style\n%requires cppapiuser\n"
             "string sub entered(Program hp) { return ProgramContextProbe::callEntered(hp, \"probe\"); }\n"
             "string sub direct(Program hp) { return hp.callFunction(\"probe\"); }\n"
+            "string sub make(Program hp, string cls, int api) {\n"
+            "    try { object o = hp.callFunction(\"mk\", cls, api); return o.className(); }\n"
+            "    catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "}\n"
+            "string sub run_exec(Program hx) {\n"
+            "    try { hx.run(); return \"run\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+            "}\n"
             "string sub pending(Program hp) {\n"
             "    hash<auto> h = ProgramContextProbe::callEnteredPending(hp, \"probe\");\n"
             "    return sprintf(\"entered %y; %s\", h.entered, h.result);\n"
             "}\n";
+    }
+
+    public {
+        #! the code of a host Program with an exec class, whose instance its Program makes itself
+        const ExecCode = "%new-style\n%exec-class E\nclass E { constructor() { our bool made = True; } }\n";
+
+        #! the entries of the constructor API for C++ code (see ProgramContextProbe::construct())
+        const Apis = (
+            0: "execConstructor(args)",
+            1: "execConstructor(args, type)",
+            2: "execConstructor(cls, args, allow_abstract)",
+            3: "execConstructorVariant()",
+        );
     }
 
     private {
@@ -71,6 +93,10 @@ class ProgramEntryLentCallTest inherits QUnit::Test {
         addTestCase("a restricted caller", sub () { restrictedTest(False); });
         addTestCase("a sandboxed caller", sub () { restrictedTest(True); });
         addTestCase("a caller that is not restricted", \unrestrictedTest());
+        addTestCase("objects that C++ code makes in a lent call", sub () { constructTest(False); });
+        addTestCase("objects that C++ code makes in a lent call of a sandboxed caller",
+            sub () { constructTest(True); });
+        addTestCase("objects that C++ code makes outside of a lent call", \constructNotLentTest());
         set_return_value(main());
     }
 
@@ -101,6 +127,35 @@ class ProgramEntryLentCallTest inherits QUnit::Test {
         assertEq(expected, p.callFunction("entered", hp), "the entry of the module's C++ code");
         assertEq("entered True; " + expected, p.callFunction("pending", hp),
             "the entry made while an exception propagates");
+    }
+
+    #! C++ code in a lent call makes no object of a class of the host Program, whose methods would answer for the host
+    #! outside of the call (qore#8690), through any entry of the constructor API; builtin classes are library code
+    private constructTest(bool sandboxed) {
+        Program hp = ProgramEntryLentCallTest::host();
+        Program p = caller(True, sandboxed);
+        foreach hash<auto> i in (Apis.pairIterator()) {
+            assertEq("CREATE-OBJECT-ERROR", p.callFunction("make", hp, "H", i.key.toInt()), i.value + ": host class");
+            assertEq("Queue", p.callFunction("make", hp, "Qore::Thread::Queue", i.key.toInt()),
+                i.value + ": builtin class");
+        }
+        # the instance of an exec class that its Program makes itself in Program::run() is not refused
+        Program hx(PO_NEW_STYLE);
+        hx.parse(ExecCode, "exec");
+        assertEq("run", p.callFunction("run_exec", hx), "Program::run() of an exec class");
+        assertTrue(hx.getGlobalVariable("made"), "the exec class's constructor ran");
+    }
+
+    #! outside of a lent call, C++ code makes objects of the host's classes
+    private constructNotLentTest() {
+        Program hp = ProgramEntryLentCallTest::host();
+        Program p = caller(False, False);
+        foreach hash<auto> i in (Apis.pairIterator()) {
+            assertEq("H", p.callFunction("make", hp, "H", i.key.toInt()),
+                i.value + ": a caller that is not restricted");
+            object o = hp.callFunction("mk", "H", i.key.toInt());
+            assertEq("H", o.className(), i.value + ": trusted code");
+        }
     }
 
     #! a caller that is not restricted: nothing is lent, the host's code reads external information and answers for

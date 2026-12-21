@@ -2459,7 +2459,7 @@ if (action.data_provider_info) {
         created (qore#8245).
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED code that no sandbox governs and that has no restrictions registers
-        an initializer that reaches what restricted code created or that cannot be checked (see
+        an initializer that cannot be checked (see
         Qore::SandboxManager::checkUnrestrictedOrigin(); since %DataProvider 3.14)
 
         @since DataProvider 3.0

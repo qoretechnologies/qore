@@ -1,0 +1,114 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose caller Programs set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentProgramCallablesTest
+
+#! A callable or a timer that a builtin makes in a lent Program call is decided by the lent rule wherever and whenever
+#! it runs (qore#8690)
+/** Code restricted from external information calls a host Program through the methods of its Program object (a lent
+    call, qore#7678).  Before qore#8690, a call reference that get_call_reference() made in such a call (also when the
+    method of the Program object called the builtin directly, from a name that the caller chose) ran the host's code
+    without the record of the lent call when it was called later (on another thread, after the call returned, or by
+    trusted code that the caller gave it to), as did a reference that Program::getCallReference() gave to the caller
+    when trusted code called it, and an object that create_object() made of a host class; the host's code then read
+    external information for the restricted caller.  Now:
+    - a call reference that a builtin makes by name in a lent call, and one that Program::getCallReference() gives to
+      restricted code, carries the record of the call: each of its calls is part of it, also a call by trusted code
+    - create_object() and create_object_args() of a class of the host in a lent call refuse the object, which cannot
+      carry the record (fails closed)
+    - a timer that the host's code adds in the call runs as part of it, also after the call returned (qore#7693)
+    - what the host's own code makes without a name (a closure, a reference with the \c \\ operator, an object with
+      \c new) is a hand-out, which runs as the host's code
+    - a builtin that the caller calls itself in a callback that the host's code calls, and a static method of a builtin
+      class called with Program::callStaticMethod(), take no record of the host
+    - a reference that trusted code makes by name in a call of its own is not restricted
+
+    The worker (\c lent-program-callables/cases.q) prints each case for a sandboxed and for a restricted caller; every
+    execution mode of the caller, the IR tier and qcc executables must print
+    \c lent-program-callables/expected.txt.
+*/
+class LentProgramCallablesTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/lent-program-callables";
+        string worker = dir + "/cases.q";
+
+        const Kinds = ("sandboxed", "restricted");
+    }
+
+    constructor() : QUnit::Test("LentProgramCallablesTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the expected output", \testModes());
+        addTestCase("the IR tier prints the expected output", \testIrTier());
+        addTestCase("qcc executables print the expected output", \testCompiled());
+        set_return_value(main());
+    }
+
+    private string env() {
+        return "QORE_MODULE_DIR=" + quote(get_script_dir() + "/../../../../qlib") + ":${QORE_MODULE_DIR} ";
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string expected() {
+        return ReadOnlyFile::readTextFile(dir + "/expected.txt");
+    }
+
+    testModes() {
+        foreach string kind in (Kinds) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+                    "%s %s %s %s", env(), quote(qore_bin), mode == "default" ? "" : "--exec-mode=" + mode,
+                    quote(worker), kind, mode));
+                string desc = sprintf("%s, %s", kind, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected(), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+
+    testIrTier() {
+        foreach string kind in (Kinds) {
+            assertEq(expected(), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug --exec-mode=tiered %s "
+                "%s tiered", env(), quote(qore_bin), quote(worker), kind)), kind);
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("lentpgmcallables");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/cases-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env(), quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            foreach string kind in (Kinds) {
+                # -b must be the first argument of a compiled program; its output apart from the warnings of the module
+                # loader, which are about the environment (qore#7805)
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b %s jit", env(),
+                    quote(exe), kind));
+                string desc = sprintf("-O%s, %s", opt, kind);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected(), r.stdout, desc);
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+}

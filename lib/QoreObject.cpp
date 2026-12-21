@@ -5334,6 +5334,15 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
     // A weak reference does not keep the object alive, only allocated (see design/dgc.md), so this
     // does not change when the object is deleted or when its destructor runs -- only that the
     // storage this frame is still touching cannot be handed back underneath it.
+    // If an earlier dereference queued objects on the DGC OOM retry list, drain it once this dereference finishes
+    // releasing all locks and helpers (qore#9057)
+    bool drain_dgc_retry = qore_dgc_retry_count.load(std::memory_order_relaxed) != 0;
+    ON_BLOCK_EXIT([&]() {
+        if (drain_dgc_retry) {
+            qore_dgc_drain_retry_list(xsink);
+        }
+    });
+
     tRef();
     ON_BLOCK_EXIT_OBJ(*this, &qore_object_private::tDeref);
 

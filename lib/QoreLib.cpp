@@ -1947,6 +1947,24 @@ QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* iden
     return QoreValue();
 }
 
+QoreValue qore_call_reference_with_lent_call(QoreValue rv, const QoreCarriedLentCall& rec, ExceptionSink* xsink) {
+    if (!rec || !rv) {
+        return rv;
+    }
+    if (qore_call_reference_carry_lent_call(rv, rec, xsink)) {
+        rv.discard(xsink);
+        return QoreValue();
+    }
+    return rv;
+}
+
+QoreValue get_call_reference_by_name(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink) {
+    // a reference made by name in a lent Program call carries the record of the call, if any (qore#8690)
+    QoreCarriedLentCall rec;
+    rec.captureInCall();
+    return qore_call_reference_with_lent_call(get_call_reference_intern(self, identifier, xsink), rec, xsink);
+}
+
 static void concatASCII(QoreString &str, unsigned char c) {
     str.sprintf("ascii %03d", c);
     if (c >= 32 && c < 127) {
@@ -7044,6 +7062,16 @@ void qore_dbg_fail_rt_helper_creation(int64 n) {
 
 bool qore_dbg_rt_helper_creation_fails() {
     return qore_dbg_rt_helper_creation_fail_countdown && !--qore_dbg_rt_helper_creation_fail_countdown;
+}
+
+static thread_local int64 qore_dbg_dgc_alloc_fail_countdown = 0;
+
+void qore_dbg_fail_dgc_allocation(int64 n) {
+    qore_dbg_dgc_alloc_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_dgc_allocation_fails() {
+    return qore_dbg_dgc_alloc_fail_countdown && !--qore_dbg_dgc_alloc_fail_countdown;
 }
 #endif
 

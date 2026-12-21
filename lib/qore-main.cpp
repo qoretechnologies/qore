@@ -46,6 +46,7 @@
 #include "qore/intern/qore_stdio.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/RSet.h"
 #ifndef _Q_WINDOWS
 #include "qore/intern/qore_relocated_dirs.h"
 #endif
@@ -530,6 +531,7 @@ void qore_cleanup() {
     // the value that a test keeps to this point (dbg_keep_until_cleanup(); qore#7540)
     qore_dbg_release_cleanup_holder();
 #endif
+    qore_dgc_drain_retry_list(nullptr);
     qore_program_private::clearRemainingPrograms();
 
     // a Program that a foreign thread runs in was left as it is (see qore_program_private::leaveForeignThreads()): the

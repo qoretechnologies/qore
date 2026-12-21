@@ -272,8 +272,8 @@ int lazy_shared_check_value(const QoreValue v, const char* what, bool deep, bool
         if (provenance_failure) {
             // desc names the offending value and the cause of its origin (qore_append_refused_origin()); the origin
             // clause keeps the rule of a lazy shared value that refuses it
-            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that is sandboxed or "
-                "restricted created, or that runs the code of a sandboxed Program; it is not published", what,
+            xsink->raiseException("SHARED-INIT-ERROR", "the builder of %s returned %s that code that a sandbox "
+                "governs created, or that runs the code of a sandboxed Program; it is not published", what,
                 desc.c_str());
         } else {
             // non-provenance refusal (limit, reference, unreadable/busy members, unwalkable private data, stopped

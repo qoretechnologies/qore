@@ -82,7 +82,10 @@ bool qore_call_context_private::coversRestrictionsOf(const QoreThreadRuntimePars
             || (cur.override.caller_restrictions & ~runtime_po.override.caller_restrictions)) {
         return false;
     }
-    // the override (the options of a call of module code, its application and its sandbox) is the same
+    // the override (the options of a call of module code, its application and its sandbox) is the same; a context
+    // carries no lent Program call (it is captured with QoreThreadRuntimeParseOptions::capture(), as is \a cur): the
+    // code that it runs is not part of the call that captured it, so neither its record nor whether its borrower
+    // lacks the DEBUGGER domain is compared (qore#7693, qore#8782)
     const QoreCallParseOptionsOverride& o = runtime_po.override;
     const QoreCallParseOptionsOverride& co = cur.override;
     return o.mask == co.mask && o.value == co.value && o.replace == co.replace && o.module_pgm == co.module_pgm

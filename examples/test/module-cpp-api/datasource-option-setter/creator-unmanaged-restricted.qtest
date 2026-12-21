@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "dsoptprobe" test module (datasource-option-setter/dsoptprobe-module.cpp) is built into the build tree by
+# examples/test/module-cpp-api/CMakeLists.txt and is not installed
+
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires dsoptprobe
+%requires QUnit
+
+%exec-class CreatorUnmanagedRestrictedTest
+
+#! the datasources that a tenant's creator snapshot and proof make for the code of a sandboxed Program that no manager
+#! governs and that is restricted from a domain that uncontrolled APIs do not enforce (qore#9621)
+/** The record of that code (qore_ds_option_setter) has no policy manager, and the context that the code reaches
+    refuses it uncontrolled APIs (qore#8947): a debug build aborted there on an assertion that assumed that code without
+    a policy manager is always allowed them, while a release build recorded the refusal.  Both builds now record it,
+    and the driver sees it (QoreDatasourceConnectChoosers, read by the "dsoptprobe" driver; see dsoptprobe-module.cpp).
+
+    The callers are a Program that is sandboxed by its flag only (a manager was set for it and removed with the C++
+    API; dbg_make_program_flag_only()) and restricted from the file system, and the controls: sandboxed only,
+    restricted only, and neither.
+*/
+class CreatorUnmanagedRestrictedTest inherits QUnit::Test {
+    public {
+        const Target = "dsoptprobe:u/p@x";
+
+        const Src = "%modern
+hash<auto> sub own(string target) {
+    return {
+        \"snapshot\": new DatasourceCreatorSnapshot(target),
+        \"proof\": new DatasourceCreatorProof(),
+    };
+}
+
+#! makes a datasource with a factory of the given object of another Program and opens it
+AbstractDatasource sub open_new(string f, hash<auto> o, string target) {
+    AbstractDatasource d;
+    switch (f) {
+        case \"snapshot\": d = o.snapshot.newDatasource(); break;
+        case \"proof\": d = o.proof.newDatasource(target); break;
+        case \"proof snapshot\": d = o.proof.newSnapshot(target).newDatasource(); break;
+    }
+    d.open();
+    return d;
+}
+
+#! returns the entries of the chooser record that the driver read when it opened the datasource, as strings of four
+#! flags: allows uncontrolled APIs, sandboxed, restricted, governed by a policy manager
+list<string> sub entries(string f, hash<auto> o, string target) {
+    list<string> rv = ();
+    foreach hash<auto> e in (open_new(f, o, target).select(\"choosers\").entries) {
+        rv += sprintf(\"%d%d%d%d\", e.allows_uncontrolled, e.sandboxed, e.restricted, e.policy);
+    }
+    return rv;
+}
+
+#! returns \"opened\" or the error of the exception raised
+string sub try_open(string f, hash<auto> o, string target) {
+    try {
+        open_new(f, o, target);
+        return \"opened\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! the callers: their parse options, and whether they are made sandboxed by their flag only
+        const Callers = {
+            "sandboxed and restricted": {"po": PO_NO_FILESYSTEM, "flag_only": True},
+            "sandboxed": {"po": 0, "flag_only": True},
+            "restricted": {"po": PO_NO_FILESYSTEM, "flag_only": False},
+            "neither": {"po": 0, "flag_only": False},
+        };
+
+        const Factories = ("snapshot", "proof", "proof snapshot");
+    }
+
+    constructor() : QUnit::Test("CreatorUnmanagedRestrictedTest", "1.0") {
+        addTestCase("the record of restricted sandboxed code that no manager governs refuses uncontrolled APIs",
+            \recordTest());
+        addTestCase("a tenant that does not allow raw datasources refuses them to every caller", \rawRefusedTest());
+        set_return_value(main());
+    }
+
+    #! the chooser records that the driver sees, for a tenant that allows raw datasources and not uncontrolled APIs
+    recordTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_make_program_flag_only())");
+        }
+        SandboxManager sm = makeManager();
+        sm.setRawDatasourcePolicy(True);
+        hash<auto> o = ownObjects(sm);
+
+        hash<string, hash<string, list<string>>> results;
+        foreach hash<auto> i in (Callers.pairIterator()) {
+            Program u = makeCaller(i.key, i.value);
+            foreach string f in (Factories) {
+                results{i.key}{f} = u.callFunction("entries", f, o, Target);
+            }
+        }
+        # the snapshot and the proof's own datasource are chosen by the tenant, whose manager refuses uncontrolled
+        # APIs, whoever calls the factory
+        list<string> tenant = ("0111", "0111", "0111", "0111");
+        hash<string, hash<string, list<string>>> expected = {
+            # restricted sandboxed code that no manager governs: refused, with no policy manager
+            "sandboxed and restricted": {
+                "snapshot": tenant,
+                "proof": tenant,
+                "proof snapshot": ("0110", "0110", "0110", "0110"),
+            },
+            # sandboxed code that is not restricted, and restricted code that is not sandboxed: allowed
+            "sandboxed": {
+                "snapshot": tenant,
+                "proof": tenant,
+                "proof snapshot": ("1110", "1110", "1110", "1110"),
+            },
+            "restricted": {
+                "snapshot": tenant,
+                "proof": tenant,
+                "proof snapshot": ("1010", "1010", "1010", "1010"),
+            },
+            "neither": {
+                "snapshot": tenant,
+                "proof": tenant,
+                "proof snapshot": ("1000", "1000", "1000", "1000"),
+            },
+        };
+        assertEq(expected, results);
+    }
+
+    #! a tenant whose sandbox does not allow raw datasources: every datasource that its snapshot or proof makes is
+    #! refused when it is opened, whatever code asks for it
+    rawRefusedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_make_program_flag_only())");
+        }
+        hash<auto> o = ownObjects(makeManager());
+
+        hash<string, hash<string, string>> results;
+        hash<string, hash<string, string>> expected;
+        foreach hash<auto> i in (Callers.pairIterator()) {
+            Program u = makeCaller(i.key, i.value);
+            foreach string f in (Factories) {
+                results{i.key}{f} = u.callFunction("try_open", f, o, Target);
+                expected{i.key}{f} = "DATASOURCE-ACCESS-DENIED";
+            }
+        }
+        assertEq(expected, results);
+    }
+
+    #! a tenant isolation manager that allows the network and the file system
+    private SandboxManager makeManager() {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    #! the snapshot and proof of a tenant that the given manager governs
+    private hash<auto> ownObjects(SandboxManager sm) {
+        Program t(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        t.setSandboxManager(sm);
+        t.parse(Src, "tenant");
+        return t.callFunction("own", Target);
+    }
+
+    #! a caller Program as given in Callers
+    private Program makeCaller(string name, hash<auto> caller) {
+        Program u(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | caller.po);
+        u.parse(Src, name);
+        if (caller.flag_only) {
+            call_function("dbg_make_program_flag_only", u);
+        }
+        return u;
+    }
+}

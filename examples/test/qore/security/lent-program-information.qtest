@@ -24,8 +24,9 @@
     Program's code.  They are now answered as for the borrower: the functions of the external-information domain
     (gethostname(), getenv(), getcwd()) are refused, tmp_location() does not give the host Program's directory, and
     SandboxManager::callerMayReadExternalInfo() is False.  Every other check (here a file read that the borrower may not
-    make itself), an exception in the lent call, and the host's own calls (also of a reference that the borrower
-    obtained) are as before.  The worker (\c lent-program-information/lent-program-information.q) prints each answer;
+    make itself), an exception in the lent call, and the host's own calls are as before; a reference that the borrower
+    obtained answers as for the borrower also when the host calls it (it carries the record of the lent call,
+    qore#8690).  The worker (\c lent-program-information/lent-program-information.q) prints each answer;
     every mode, the IR tier and qcc executables must print \c lent-program-information.expected.
 */
 class LentProgramInformationTest inherits QUnit::Test {

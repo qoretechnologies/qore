@@ -2478,6 +2478,40 @@ static QoreValue f_dbg_type_retirement_hold_release(const QoreListNode* params, 
 #endif
 }
 
+//! Arms a one-shot ABA address-reuse simulation in qore_type_retirement_free() for \a tid (0: any, <0: disarm)
+//! (qore#9622)
+static QoreValue f_dbg_type_retirement_aba_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_type_dbg_retirement_aba_arm(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)));
+#endif
+    return QoreValue();
+}
+
+//! Returns the number of candidates matched to live newer-epoch owners by the last armed ABA simulation in
+//! qore_type_retirement_free() (qore#9622)
+static QoreValue f_dbg_type_retirement_aba_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_type_dbg_retirement_aba_count();
+#else
+    return 0;
+#endif
+}
+
+//! Returns epoch and match diagnostics from the last armed ABA simulation in qore_type_retirement_free() (qore#9622)
+static QoreValue f_dbg_type_retirement_aba_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+#ifdef DEBUG
+    QoreTypeRetirementAbaInfo info = qore_type_dbg_retirement_aba_info();
+    h->setKeyValue("count", info.count, xsink);
+    h->setKeyValue("retargeted", info.retargeted, xsink);
+    h->setKeyValue("genuine_reuse", info.genuine_reuse, xsink);
+    h->setKeyValue("min_epoch", static_cast<int64>(info.min_epoch), xsink);
+    h->setKeyValue("max_cand_epoch", static_cast<int64>(info.max_cand_epoch), xsink);
+    h->setKeyValue("min_live_epoch", static_cast<int64>(info.min_live_epoch), xsink);
+#endif
+    return h.release();
+}
+
 //! Sets whether the declarations that a Program makes from now on are mortal bases of derived types (issue #8442)
 /** With False, the derived types built on them are kept until library cleanup and orphaned when they are retired, as
     those of a Program that an embedder creates without Program::constructor()
@@ -33907,6 +33941,174 @@ static QoreValue f_dbg_close_socket_directly(const QoreListNode* params, Runtime
     return QoreValue();
 }
 
+//! The state of dbg_negotiate_handover_in_step_batch(), shared with its controller step hook (qore#9617)
+/** Lives for the process, as the hook can still be running on an I/O thread when the function returns
+*/
+struct DLLLOCAL DbgNegotiateBatchHandover {
+    std::mutex m;
+    //! signaled when the hook is done with the step that decided the negotiation
+    std::condition_variable done_cond;
+    //! the hook is done with the step that decided the negotiation
+    bool hook_done = false;
+    //! the hook saw the step that decided the negotiation
+    bool decided_seen = false;
+    //! the connection reported ready right after that step, in the controller's batch of steps
+    bool ready_in_batch = false;
+    //! the hook handed the connection over there, as an operation stepped later in the batch would
+    bool handed_over_in_batch = false;
+    //! the error of that handover, if any
+    std::string batch_error;
+};
+
+static QoreNeverDestroyed<DbgNegotiateBatchHandover> dbg_negotiate_batch_handover_storage;
+static DbgNegotiateBatchHandover& dbg_negotiate_batch_handover = dbg_negotiate_batch_handover_storage.value;
+
+//! Returns "ERR: desc" for the exception in the sink
+static std::string dbg_exception_text(ExceptionSink& xsink) {
+    QoreStringValueHelper err(xsink.getExceptionErr());
+    QoreStringValueHelper desc(xsink.getExceptionDesc());
+    std::string rv(err->c_str());
+    rv += ": ";
+    rv += desc->c_str();
+    return rv;
+}
+
+//! The controller step hook of dbg_negotiate_handover_in_step_batch(): after the step that decides a negotiation,
+//! hands its connection over if it reports ready, as an HTTPClient request waiting for it does when the controller
+//! steps it later in the same batch (on the same I/O thread)
+static void dbg_negotiate_batch_step_hook(SocketPollOperationBase* op) {
+    NegotiatingConnectionPollOpPriv* neg = dynamic_cast<NegotiatingConnectionPollOpPriv*>(op);
+    if (!neg || neg->getNegState() != NegotiatingConnectionPollOpPriv::NegState::DECIDED) {
+        return;
+    }
+    DbgNegotiateBatchHandover& st = dbg_negotiate_batch_handover;
+    {
+        std::lock_guard<std::mutex> l(st.m);
+        if (st.decided_seen) {
+            return;
+        }
+        st.decided_seen = true;
+    }
+    // the thread that negotiates waits until the hook is done with the deciding step before it reads the result or
+    // hands the connection over itself
+    struct DoneSignal {
+        DbgNegotiateBatchHandover& st;
+        ~DoneSignal() {
+            std::lock_guard<std::mutex> l(st.m);
+            st.hook_done = true;
+            st.done_cond.notify_all();
+        }
+    } done_signal{st};
+    ExceptionSink xsink;
+    ReferenceHolder<NegotiatingHttpClientConnection> conn(neg->dbgGetOwnerRef(), &xsink);
+    if (!conn || !conn->isReady()) {
+        return;
+    }
+    HttpClientConnectionBase* concrete = conn->takeOver(100, nullptr, &xsink);
+    std::string err;
+    if (xsink) {
+        err = dbg_exception_text(xsink);
+        xsink.clear();
+    }
+    if (concrete) {
+        concrete->closeConnection(&xsink);
+        concrete->deref(&xsink);
+        xsink.clear();
+    }
+    std::lock_guard<std::mutex> l(st.m);
+    st.ready_in_batch = true;
+    st.handed_over_in_batch = concrete != nullptr;
+    st.batch_error = std::move(err);
+}
+
+//! Debug-only: negotiates a TLS connection with a local server and hands it over to a concrete connection (qore#9617)
+/** A controller step hook hands the connection over on the I/O thread right after the step that decided the
+    negotiation, if the connection reports ready there, as an HTTPClient request waiting for it does when the
+    controller steps it later in the same batch; then this thread waits for the connection and hands it over.
+
+    @return a hash: \c "decided_seen": the hook saw the deciding step; \c "ready_in_batch": the connection reported
+    ready right after it; \c "handed_over_in_batch": the hook handed it over; \c "batch_error": the error of that
+    handover, if any; \c "ready": the connection reported ready to this thread; \c "handed_over": this thread handed it
+    over; \c "error": the error of that handover, if any
+*/
+static QoreValue f_dbg_negotiate_handover_in_step_batch(const QoreListNode* params, RuntimeConfig&,
+        ExceptionSink* xsink) {
+    // one at a time: the hook and its state are process-wide
+    static QoreNeverDestroyed<std::mutex> call_lock;
+    std::lock_guard<std::mutex> cl(call_lock.value);
+    {
+        DbgNegotiateBatchHandover& st = dbg_negotiate_batch_handover;
+        std::lock_guard<std::mutex> l(st.m);
+        st.hook_done = st.decided_seen = st.ready_in_batch = st.handed_over_in_batch = false;
+        st.batch_error.clear();
+    }
+
+    UtTlsPeer peer;
+    if (peer.start(0, false)) {
+        xsink->raiseException("DBG-NEGOTIATE-ERROR", "the TLS server could not be started");
+        return QoreValue();
+    }
+
+    qore_dbg_controller_step_hook.store(dbg_negotiate_batch_step_hook, std::memory_order_release);
+    struct HookClear {
+        ~HookClear() {
+            qore_dbg_controller_step_hook.store(nullptr, std::memory_order_release);
+        }
+    } hook_clear;
+
+    Http1SslConfig ssl_cfg;
+    ssl_cfg.accept_all = true;
+    ReferenceHolder<NegotiatingHttpClientConnection> conn(
+        new NegotiatingHttpClientConnection("127.0.0.1", peer.port, ssl_cfg, 30000, xsink), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    bool ready = conn->waitForReadyOrError(30000, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("ready", ready, xsink);
+    // the hook runs on the I/O thread right after the step that decided the negotiation of a connection that is ready:
+    // its result is complete before this thread reads it or hands the connection over
+    if (ready) {
+        DbgNegotiateBatchHandover& st = dbg_negotiate_batch_handover;
+        std::unique_lock<std::mutex> l(st.m);
+        if (!st.done_cond.wait_for(l, std::chrono::seconds(30), [&st] { return st.hook_done; })) {
+            xsink->raiseException("DBG-NEGOTIATE-ERROR", "the controller step hook did not see the deciding step");
+            return QoreValue();
+        }
+    }
+    if (ready) {
+        ExceptionSink hx;
+        HttpClientConnectionBase* concrete = conn->takeOver(100, nullptr, &hx);
+        rv->setKeyValue("handed_over", concrete != nullptr, xsink);
+        if (hx) {
+            rv->setKeyValue("error", new QoreStringNode(dbg_exception_text(hx)), xsink);
+            hx.clear();
+        }
+        if (concrete) {
+            concrete->closeConnection(&hx);
+            concrete->deref(&hx);
+            hx.clear();
+        }
+    } else {
+        rv->setKeyValue("handed_over", false, xsink);
+    }
+    {
+        DbgNegotiateBatchHandover& st = dbg_negotiate_batch_handover;
+        std::lock_guard<std::mutex> l(st.m);
+        rv->setKeyValue("decided_seen", st.decided_seen, xsink);
+        rv->setKeyValue("ready_in_batch", st.ready_in_batch, xsink);
+        rv->setKeyValue("handed_over_in_batch", st.handed_over_in_batch, xsink);
+        if (!st.batch_error.empty()) {
+            rv->setKeyValue("batch_error", new QoreStringNode(st.batch_error), xsink);
+        }
+    }
+    return rv.release();
+}
+
 //! Debug-only: arms the step hold of a socket poll operation at a point (qore#8298)
 /** The next step of the operation that reaches the point waits there until dbg_poll_step_release() releases it: at 0,
     a step that qore_socket_poll_op_continue() has admitted, before it calls the operation; at 1, the step of the
@@ -54789,6 +54991,7 @@ static QoreValue f_dbg_get_closure_var_collections(const QoreListNode* params, R
 #ifdef DEBUG
 std::atomic<qore_dbg_http1_defer_close_hook_t> qore_dbg_http1_defer_close_hook{nullptr};
 std::atomic<qore_dbg_conn_close_notify_hook_t> qore_dbg_conn_close_notify_hook{nullptr};
+std::atomic<qore_dbg_controller_step_hook_t> qore_dbg_controller_step_hook{nullptr};
 #endif
 
 namespace {
@@ -60008,6 +60211,12 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_lent_state_frame(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
+    // -11 makes a DGC allocation in customDeref()/RSet/RSetHelper/RSetDerefHelper/deleteOrDefer() fail instead
+    // (qore#9057)
+    if (min_size == -11) {
+        qore_dbg_fail_dgc_allocation(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());
@@ -60111,6 +60320,13 @@ static QoreValue f_dbg_stack_block_failures(const QoreListNode* params, RuntimeC
     h->setKeyValue("local_frame_boundary", local_frame_boundary, xsink);
     h->setKeyValue("closure_frame_boundary", closure_frame_boundary, xsink);
     return h.release();
+}
+
+//! Makes the push of the next record of a lent Program call that a call reference carries fail (qore#8782)
+static QoreValue f_dbg_fail_next_carried_lent_record(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_fail_next_carried_lent_record();
+    return QoreValue();
 }
 
 static QoreValue f_dbg_fail_next_program_entry(const QoreListNode* params, RuntimeConfig& rc,
@@ -62388,6 +62604,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_type_retirement_hold_release", f_dbg_type_retirement_hold_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "done_timeout_ms");
+    qns.addBuiltinVariant("dbg_type_retirement_aba_arm", f_dbg_type_retirement_aba_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_type_retirement_aba_count", f_dbg_type_retirement_aba_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_aba_info", f_dbg_type_retirement_aba_info, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_program_set_deletable_decls", f_dbg_program_set_deletable_decls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", boolTypeInfo,
         QORE_PARAM_NO_ARG, "on");
@@ -62663,6 +62885,8 @@ void init_debug_functions(QoreNamespace& qns) {
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_note_aot_code_without_debugging", f_dbg_note_aot_code_without_debugging,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "label");
+    qns.addBuiltinVariant("dbg_fail_next_carried_lent_record", f_dbg_fail_next_carried_lent_record,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 0);
     qns.addBuiltinVariant("dbg_fail_next_program_entry", f_dbg_fail_next_program_entry,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "site");
@@ -63202,6 +63426,8 @@ void init_debug_functions(QoreNamespace& qns) {
         boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_poll_step_release", f_dbg_poll_step_release, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point");
+    qns.addBuiltinVariant("dbg_negotiate_handover_in_step_batch", f_dbg_negotiate_handover_in_step_batch,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, autoHashTypeInfo, 0);
     qns.addBuiltinVariant("dbg_close_socket_at_next_ssl_io", f_dbg_close_socket_at_next_ssl_io,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");

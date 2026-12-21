@@ -3149,17 +3149,18 @@ static void check_operator_bin_xor(const QoreProgramLocation* loc, QoreValue n, 
 %error-verbose
 
 // CONFLICT BUDGET (enforced by cmake/check-grammar-conflicts.sh in CI): this grammar must have
-// ZERO shift/reduce conflicts and EXACTLY ONE reduce/reduce conflict.  %expect / %expect-rr cannot be
+// ZERO shift/reduce conflicts and AT MOST TWO reduce/reduce conflicts.  %expect / %expect-rr cannot be
 // used to lock this in (%expect-rr applies only to GLR parsers, and a LALR parser treats any
 // reduce/reduce conflict as a hard error under %expect), so the budget is checked out-of-band instead.
 //
-// The single accepted reduce/reduce conflict is inherent to generic syntax: after "Foo<T>(args)" the
-// token '{' is ambiguous between an out-of-line generic method definition body ("Foo<T>(args) { ... }",
-// with an empty base-constructor list and no return type) and the hash-object-dereference operator
-// applied to a generic call result ("Foo<T>(args){key}").  bison resolves it (by rule order) in favour
-// of the method definition, matching how the non-generic "Class::method(){}" already binds at namespace
-// scope.  Reaching zero would require splitting the method-def tail to make '{' shiftable, duplicating
-// return_value's deprecated-keyword handling — not worth it for one benign, correctly-resolved case.
+// The two accepted reduce/reduce conflicts are the same inherent case for ANGLE_IDENTIFIER and
+// SCOPED_REF (qore#9537): after "Foo<T>(args)" or "Class::method(args)" at top-level, the token '{'
+// is ambiguous between an out-of-line method definition body ("Class::method(args) { ... }", with an
+// empty base-constructor list and no return type) and the hash-object-dereference operator applied to
+// a call result ("Class::method(args){key}").  bison resolves both (by rule order) in favour of the
+// method definition, while all other trailing tokens ('.', '[', ';', operators) reduce to exp_c.
+// Reaching zero would require splitting the method-def tail to make '{' shiftable, duplicating
+// return_value's deprecated-keyword handling — not worth it for two benign, correctly-resolved cases.
 
 %union {
     QoreSimpleValue qv;
@@ -4216,16 +4217,6 @@ statement:
 
         ignore_return_value($1);
         $$ = new ExpressionStatement(loc, $1);
-    }
-    // this should be covered as an expression, but for some reason it isn't...
-    | SCOPED_REF '(' call_args ')' ';' {
-        NamedScope *ns = new NamedScope($1);
-        assert(ns->size() > 1);
-        printd(5, "statement: parsing static method call: %s() size=%d\n", ns->ostr, ns->size());
-        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @4.last_line, @1.first_col, @4.last_col);
-        auto* call = qore_make_function_call<StaticMethodCallNode>(@2.semantic_policy, loc, ns, $3);
-        ParseNode::bindSemanticPolicy(QoreValue(call), @2.semantic_policy);
-        $$ = new ExpressionStatement(loc, call);
     }
     | try_statement
     { $$ = $1; }
@@ -6300,6 +6291,21 @@ exp_c:
             $$ = node;
         }
         ParseNode::bindSemanticPolicy($$, @2.semantic_policy);
+    }
+    | SCOPED_REF '(' call_args ')' {
+        // Share the "SCOPED_REF '(' call_args ')'" prefix with outofline_methoddef so the
+        // method-def-vs-call decision is deferred to the token after ')' (qore#9537).
+        LexicalParsePolicyHelper lexical_policy(@2.semantic_policy);
+        NamedScope* ns = new NamedScope($1);
+        assert(ns->size() > 1);
+        const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(
+            @1.first_line, @4.last_line, @1.first_col, @4.last_col);
+        $$ = qore_make_function_call<StaticMethodCallNode>(@2.semantic_policy, loc, ns, $3);
+        ParseNode::bindSemanticPolicy($$, @2.semantic_policy);
+        // the call is one level of nesting, as in the postfix call "exp '(' call_args ')'" that parsed it before
+        // (qore#9537): the exp_c and exp rules that hold it add a level of their own, so the rule does not add
+        // another, or each nested static method call would use three levels instead of two
+        @$.depth = @3.depth;
     }
     | SCOPED_REF
     {

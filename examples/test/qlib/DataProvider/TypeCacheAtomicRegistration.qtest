@@ -36,12 +36,15 @@ class FailingType inherits HashDataType {
 }
 
 #! a hash type whose getFields() runs code once, as one that loads a module that registers types in the cache
-/** The code runs while the cache's write lock is held, on the thread of the registration (qore#8950)
+/** The code runs outside the cache's write lock unless the caller already holds it (qore#8950, qore#9071)
 */
 class ReentrantType inherits HashDataType {
     public {
         #! the code to run in the next call of getFields()
         *code on_fields;
+
+        #! the code to run in the next call of getName()
+        *code on_name;
 
         #! the number of calls of getFields()
         int calls = 0;
@@ -52,6 +55,11 @@ class ReentrantType inherits HashDataType {
 
     string getName() {
         ++name_calls;
+        if (on_name) {
+            code c = on_name;
+            remove on_name;
+            c();
+        }
         return HashDataType::getName();
     }
 
@@ -216,6 +224,9 @@ string sub register_or_replace(string path) {
         addTestCase("the same type keeps its ID in a replacement", \sameTypeIdTest());
         addTestCase("the ID of a replaced type no longer finds the entry", \replacedIdTest());
         addTestCase("the types below a removed entry go with it", \removedDescendantsTest());
+        addTestCase("type code runs outside the cache write lock during registration", \typeCodeOutsideLockTest());
+        addTestCase("concurrent Queue-gated interleavings and commit lock exclusion", \concurrentInterleavingTest());
+        addTestCase("8-thread start-barrier concurrent registration stress", \concurrentStressTest());
         set_return_value(main());
     }
 
@@ -1277,5 +1288,730 @@ string sub register_or_replace(string path) {
         assertEq(2, cache.size(), "the rollback finds nothing to remove");
         assertEq(("/a/x/y", "/k"), sort(cache.listTypes()));
         assertEq(("a", "k"), sort(cache.getRoot().getChildNames()));
+    }
+
+    #! runs a background cache read and registration while type code is active, returning True if it finished
+    #! without blocking on the cache lock (uses a bounded wait so a held write lock fails cleanly without hanging)
+    private static bool runConcurrentDuringTypeCode(DataProviderTypeCache cache, string existing_path,
+            string bg_path, AbstractDataProviderType bg_type, reference<list<Counter>> pending) {
+        Counter done(1);
+        *AbstractDataProviderType seen;
+        *hash<ExceptionInfo> bg_ex;
+        background sub () {
+            on_exit done.dec();
+            try {
+                seen = cache.getType(existing_path);
+                cache.registerType(bg_path, bg_type);
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        bool completed_in_code = (done.waitForZero(5s) == 0);
+        if (!completed_in_code) {
+            pending += done;
+            return False;
+        }
+        if (bg_ex) {
+            throw bg_ex.err, bg_ex.desc, bg_ex.arg;
+        }
+        return exists seen;
+    }
+
+    #! type code (getName(), getFields(), freeze()) runs outside the cache's write lock during registration so
+    #! concurrent threads are neither deadlocked nor stalled; caller-held write locks are preserved (qore#9071)
+    typeCodeOutsideLockTest() {
+        # 1. registerType() and registerOrReplaceType() on a local cache
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "registerOrReplaceType" : "registerType";
+            DataProviderTypeCache cache();
+            RWLock lock = cache.getLock();
+            AbstractDataProviderType existing = new HashDataType("q9071-existing");
+            cache.registerType("/p/existing", existing);
+
+            ReentrantType outer("q9071-outer");
+            AbstractDataProviderType bg_type = new HashDataType("q9071-bg");
+            *bool name_held;
+            *bool fields_held;
+            bool bg_ran_during_code = False;
+            list<Counter> pending = ();
+            outer.on_name = sub () {
+                name_held = lock.lockOwner();
+            };
+            outer.on_fields = sub () {
+                fields_held = lock.lockOwner();
+                bg_ran_during_code = runConcurrentDuringTypeCode(cache, "/p/existing", "/p/bg", bg_type, \pending);
+            };
+            register(cache, "/p/outer", outer, replace);
+            map $1.waitForZero(), pending;
+            if (!replace) {
+                assertFalse(name_held, label + ": lock not held during getName()");
+            }
+            assertFalse(fields_held, label + ": lock not held during getFields()");
+            assertTrue(bg_ran_during_code, label + ": background thread read and registered without blocking");
+            assertEq(outer, cache.getTypeImpl("/p/outer", True), label + ": outer registered");
+            assertEq(bg_type, cache.getTypeImpl("/p/bg", True), label + ": background sibling registered");
+            assertEq(3, cache.size(), label + ": size");
+        }
+
+        # 2. DataProviderTypeEntry::setType() and setOrReplaceType() on attached entries of a cache
+        foreach bool replace in ((False, True)) {
+            string label = replace ? "entry.setOrReplaceType" : "entry.setType";
+            DataProviderTypeCache cache();
+            RWLock lock = cache.getLock();
+            cache.registerType("/p/existing", new HashDataType("q9071-existing"));
+            DataProviderTypeEntry entry = cache.getRoot().getChildEx("p").getCreateChild("entry");
+
+            ReentrantType outer("q9071-entry-outer");
+            AbstractDataProviderType bg_type = new HashDataType("q9071-entry-bg");
+            *bool name_held;
+            *bool fields_held;
+            bool bg_ran_during_code = False;
+            list<Counter> pending = ();
+            outer.on_name = sub () {
+                name_held = lock.lockOwner();
+            };
+            outer.on_fields = sub () {
+                fields_held = lock.lockOwner();
+                bg_ran_during_code = runConcurrentDuringTypeCode(cache, "/p/existing", "/p/bg", bg_type, \pending);
+            };
+            if (replace) {
+                assertNothing(entry.setOrReplaceType(outer));
+            } else {
+                assertTrue(entry.setType(outer));
+            }
+            map $1.waitForZero(), pending;
+            if (!replace) {
+                assertFalse(name_held, label + ": lock not held during getName()");
+            }
+            assertFalse(fields_held, label + ": lock not held during getFields()");
+            assertTrue(bg_ran_during_code, label + ": background thread read and registered without blocking");
+            assertEq(outer, cache.getTypeImpl("/p/entry", True), label + ": entry type indexed");
+            assertEq(bg_type, cache.getTypeImpl("/p/bg", True), label + ": background sibling indexed");
+            assertEq(3, cache.size(), label + ": size");
+        }
+
+        # 3. process-wide cache: freezeImpl() runs outside the write lock
+        {
+            string top = newTop();
+            DataProviderTypeCache cache = DataProvider::getTypeCache();
+            RWLock lock = cache.getLock();
+            DataProvider::registerType("/" + top + "/existing", new HashDataType("q9071-shared-existing"));
+            ReentrantFreezeType fouter("q9071-shared-freeze");
+            AbstractDataProviderType bg_type = new HashDataType("q9071-shared-bg");
+            *bool freeze_held;
+            bool bg_ran_during_freeze = False;
+            list<Counter> pending = ();
+            fouter.on_freeze = sub () {
+                freeze_held = lock.lockOwner();
+                bg_ran_during_freeze = runConcurrentDuringTypeCode(cache, "/" + top + "/existing",
+                    "/" + top + "/bg", bg_type, \pending);
+            };
+            DataProvider::registerType("/" + top + "/outer", fouter);
+            map $1.waitForZero(), pending;
+            assertFalse(freeze_held, "shared cache: lock not held during freezeImpl()");
+            assertTrue(bg_ran_during_freeze, "shared cache: background thread accessed cache during freezeImpl()");
+            assertEq(fouter, DataProvider::getTypeEx("/" + top + "/outer"));
+            assertEq(bg_type, DataProvider::getTypeEx("/" + top + "/bg"));
+        }
+
+        # 4. concurrent conflict at the same path during unlocked getFields()
+        {
+            DataProviderTypeCache cache();
+            ReentrantType outer("q9071-conflict-outer");
+            AbstractDataProviderType winner = new HashDataType("q9071-conflict-winner");
+            bool bg_ok = False;
+            list<Counter> pending = ();
+            outer.on_fields = sub () {
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    cache.registerType("/race/x", winner);
+                }();
+                bg_ok = (done.waitForZero(5s) == 0);
+                if (!bg_ok) {
+                    pending += done;
+                }
+            };
+            assertThrows("TYPE-ERROR", "already contains a type of class", \cache.registerType(), ("/race/x", outer));
+            map $1.waitForZero(), pending;
+            assertTrue(bg_ok, "conflict registerType: background thread finished during getFields()");
+            assertEq(winner, cache.getTypeImpl("/race/x", True));
+            assertNothing(outer.getPath(), "conflict registerType: refused type path cleared");
+            assertEq(1, cache.size());
+
+            # concurrent lock at the same path refuses registerOrReplaceType() at commit
+            ReentrantType repl("q9071-conflict-repl");
+            AbstractDataProviderType locked_winner = new HashDataType("q9071-conflict-locked");
+            bg_ok = False;
+            pending = ();
+            repl.on_fields = sub () {
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    cache.registerType("/race/locked", locked_winner, True);
+                }();
+                bg_ok = (done.waitForZero(5s) == 0);
+                if (!bg_ok) {
+                    pending += done;
+                }
+            };
+            assertThrows("TYPE-LOCK-ERROR", "because it is locked", \cache.registerOrReplaceType(),
+                ("/race/locked", repl));
+            map $1.waitForZero(), pending;
+            assertTrue(bg_ok, "conflict registerOrReplaceType: background thread finished during getFields()");
+            assertEq(locked_winner, cache.getTypeImpl("/race/locked", True));
+            assertNothing(repl.getPath(), "conflict registerOrReplaceType: refused type path cleared");
+            assertEq(2, cache.size());
+        }
+
+        # 5. caller-held write lock is preserved across type code
+        {
+            DataProviderTypeCache cache();
+            RWLock lock = cache.getLock();
+            ReentrantType t("q9071-held");
+            *bool name_held;
+            *bool fields_held;
+            t.on_name = sub () { name_held = lock.writeLockOwner(); };
+            t.on_fields = sub () { fields_held = lock.writeLockOwner(); };
+            lock.writeLock();
+            {
+                on_exit lock.writeUnlock();
+                cache.registerType("/held/t", t);
+                assertTrue(lock.writeLockOwner(), "caller write lock still held after registerType()");
+            }
+            assertTrue(name_held, "caller write lock held during getName()");
+            assertTrue(fields_held, "caller write lock held during getFields()");
+        }
+
+        # 6. caller-held read lock is refused with LOCK-ERROR before running any type code
+        {
+            DataProviderTypeCache cache();
+            DataProviderTypeEntry e = cache.getRoot().getCreateChild("rl");
+            RWLock lock = cache.getLock();
+            lock.readLock();
+            on_exit lock.readUnlock();
+            ReentrantType t("q9071-read-lock");
+            assertThrows("LOCK-ERROR", \cache.registerType(), ("/rl/a", t));
+            assertThrows("LOCK-ERROR", \cache.registerOrReplaceType(), ("/rl/a", t));
+            assertThrows("LOCK-ERROR", \e.setType(), (t,));
+            assertThrows("LOCK-ERROR", \e.setOrReplaceType(), (t,));
+            assertEq(0, t.name_calls, "readLock refusal calls no getName()");
+            assertEq(0, t.calls, "readLock refusal calls no getFields()");
+            assertNothing(t.getPath(), "readLock refusal leaves type path unset");
+        }
+    }
+
+    #! deterministic Queue-gated concurrent interleavings and commit write-lock exclusion (qore#9071)
+    concurrentInterleavingTest() {
+        # 1. Commit write-lock exclusion across all 4 entry points:
+        #    a registration paused in getFields() must block on the cache's write lock when committing while another
+        #    thread holds lock.writeLock(), and complete only after writeUnlock()
+        foreach hash<auto> mode in ((
+            {"label": "registerType", "entry": False, "replace": False},
+            {"label": "registerOrReplaceType", "entry": False, "replace": True},
+            {"label": "entry.setType", "entry": True, "replace": False},
+            {"label": "entry.setOrReplaceType", "entry": True, "replace": True},
+        )) {
+            DataProviderTypeCache cache();
+            RWLock lock = cache.getLock();
+            *DataProviderTypeEntry target_entry = mode.entry ? cache.getRoot().getCreateChild("p") : NOTHING;
+            Queue entered();
+            Queue go();
+            ReentrantType t("q9071-lock-gate-" + mode.label);
+            t.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            Counter done(1);
+            *hash<ExceptionInfo> bg_ex;
+            background sub () {
+                on_exit done.dec();
+                try {
+                    if (mode.entry) {
+                        if (mode.replace) {
+                            target_entry.setOrReplaceType(t);
+                        } else {
+                            target_entry.setType(t);
+                        }
+                    } else if (mode.replace) {
+                        cache.registerOrReplaceType("/p", t);
+                    } else {
+                        cache.registerType("/p", t);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    bg_ex = ex;
+                }
+            }();
+            # wait deterministically until bg is inside getFields() (outside lock)
+            assertTrue(entered.get(30s), mode.label + ": entered getFields()");
+            {
+                lock.writeLock();
+                on_exit lock.writeUnlock();
+                # release bg from getFields() while main holds the write lock
+                go.push(True);
+                # bg must block on commit writeLock() until main releases the lock
+                assertNeq(0, done.waitForZero(250ms), mode.label + ": commit blocked while writeLock held");
+                assertEq(1, done.getCount(), mode.label + ": bg still waiting on writeLock");
+                assertNothing(cache.getType("/p"), mode.label + ": type not visible while writeLock held");
+            }
+            assertEq(0, done.waitForZero(30s), mode.label + ": commit finished after writeUnlock");
+            assertNothing(bg_ex, mode.label + ": no error");
+            assertEq(t, cache.getTypeImpl("/p", True), mode.label + ": type committed");
+            assertEq(1, cache.size(), mode.label + ": size");
+        }
+
+        # 2. Queue-gated registerType() race with distinct types (20 rounds):
+        #    A blocks in getFields(), B registers the same path, A resumes -> A gets TYPE-ERROR, B stays
+        for (int r = 0; r < 20; ++r) {
+            DataProviderTypeCache cache();
+            Queue entered();
+            Queue go();
+            ReentrantType type_a(sprintf("q9071-race-a-%d", r));
+            type_a.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            HashDataType type_b(sprintf("q9071-race-b-%d", r));
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    cache.registerType("/race/x", type_a);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            cache.registerType("/race/x", type_b);
+            DataProviderTypeEntry entry_b = cache.lookupTypeEntryFromPathEx("/race/x");
+            int id_b = entry_b.getEpheremalTypeId();
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertEq("TYPE-ERROR", ex_a.err, sprintf("round %d: loser got TYPE-ERROR", r));
+            assertEq(type_b, cache.getTypeImpl("/race/x", True));
+            assertEq(1, cache.size());
+            assertEq(entry_b, cache.lookupTypeEntryFromId(id_b));
+            assertNothing(type_a.getPath(), sprintf("round %d: loser path cleared", r));
+        }
+
+        # 3. Queue-gated registerType() race with the SAME type object from two threads:
+        #    no error, size 1, path and ID consistent
+        {
+            DataProviderTypeCache cache();
+            Queue entered();
+            Queue go();
+            ReentrantType shared_t("q9071-same-obj");
+            shared_t.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    cache.registerType("/race/same", shared_t);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            # B registers the exact same type object while A is paused in getFields()
+            cache.registerType("/race/same", shared_t);
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertNothing(ex_a, "same type race: no error");
+            assertEq(shared_t, cache.getTypeImpl("/race/same", True));
+            assertEq(1, cache.size());
+            assertEq("/race/same", shared_t.getPath());
+            DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/race/same");
+            assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()));
+        }
+
+        # 4. Queue-gated registerOrReplaceType() race:
+        #    last writer wins, replaced ID no longer finds the entry
+        {
+            DataProviderTypeCache cache();
+            Queue entered();
+            Queue go();
+            ReentrantType type_a("q9071-rep-a");
+            type_a.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            HashDataType type_b("q9071-rep-b");
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            *bool res_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    res_a = cache.registerOrReplaceType("/race/rep", type_a);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            assertTrue(cache.registerOrReplaceType("/race/rep", type_b));
+            int id_b = cache.lookupTypeEntryFromPathEx("/race/rep").getEpheremalTypeId();
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertNothing(ex_a, "replace race: no error");
+            assertTrue(res_a, "replace race: last writer replaced B");
+            assertEq(type_a, cache.getTypeImpl("/race/rep", True), "replace race: last writer wins");
+            assertEq(1, cache.size());
+            DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/race/rep");
+            int id_a = e.getEpheremalTypeId();
+            assertNeq(id_b, id_a);
+            assertNothing(cache.lookupTypeEntryFromId(id_b), "replace race: replaced ID evicted");
+            assertEq(e, cache.lookupTypeEntryFromId(id_a), "replace race: winning ID finds entry");
+        }
+
+        # 5. Queue-gated registerType() vs registerOrReplaceType():
+        #    registerType() loser gets TYPE-ERROR, replace winner stays
+        {
+            DataProviderTypeCache cache();
+            Queue entered();
+            Queue go();
+            ReentrantType type_a("q9071-rvr-a");
+            type_a.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            HashDataType type_b("q9071-rvr-b");
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    cache.registerType("/race/rvr", type_a);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            assertTrue(cache.registerOrReplaceType("/race/rvr", type_b));
+            int id_b = cache.lookupTypeEntryFromPathEx("/race/rvr").getEpheremalTypeId();
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertEq("TYPE-ERROR", ex_a.err, "registerType vs replace: registerType gets TYPE-ERROR");
+            assertEq(type_b, cache.getTypeImpl("/race/rvr", True), "registerType vs replace: replace stays");
+            assertEq(1, cache.size());
+            assertEq(cache.lookupTypeEntryFromPathEx("/race/rvr"), cache.lookupTypeEntryFromId(id_b));
+            assertNothing(type_a.getPath());
+        }
+
+        # 6. Queue-gated entry.setType() and entry.setOrReplaceType() commit conflicts
+        {
+            DataProviderTypeCache cache();
+            DataProviderTypeEntry e = cache.getRoot().getCreateChild("e");
+            Queue entered();
+            Queue go();
+            ReentrantType type_a("q9071-eset-a");
+            type_a.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            HashDataType type_b("q9071-eset-b");
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    e.setType(type_a);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            assertTrue(e.setType(type_b, True));
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertEq("TYPE-ERROR", ex_a.err, "entry.setType race: loser gets TYPE-ERROR");
+            assertEq(type_b, cache.getTypeImpl("/e", True));
+            assertEq(1, cache.size());
+            assertNothing(type_a.getPath());
+
+            # entry.setOrReplaceType() against concurrently locked entry
+            DataProviderTypeEntry e2 = cache.getRoot().getCreateChild("e2");
+            Queue entered2();
+            Queue go2();
+            ReentrantType type_c("q9071-esrep-c");
+            type_c.on_fields = sub () {
+                entered2.push(True);
+                go2.get(30s);
+            };
+            HashDataType type_d("q9071-esrep-d");
+            Counter done_c(1);
+            *hash<ExceptionInfo> ex_c;
+            background sub () {
+                on_exit done_c.dec();
+                try {
+                    e2.setOrReplaceType(type_c);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_c = ex;
+                }
+            }();
+            assertTrue(entered2.get(30s));
+            assertTrue(e2.setType(type_d, True));
+            go2.push(True);
+            assertEq(0, done_c.waitForZero(30s));
+            assertEq("TYPE-LOCK-ERROR", ex_c.err, "entry.setOrReplaceType race: locked entry raises TYPE-LOCK-ERROR");
+            assertEq(type_d, cache.getTypeImpl("/e2", True));
+            assertEq(2, cache.size());
+            assertNothing(type_c.getPath());
+        }
+
+        # 7. Shared type object clearPath race: failing thread must NOT clear path of a type another thread registered
+        {
+            DataProviderTypeCache cache();
+            Queue entered();
+            Queue go();
+            ReentrantType shared_t("q9071-shared-clear");
+            shared_t.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+                throw "Q9071-TRANSIENT-FAIL", "first thread fails after second thread registered";
+            };
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    cache.registerType("/race/shared-clear", shared_t);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            # B registers the same type object (succeeds; on_fields was already consumed by A)
+            cache.registerType("/race/shared-clear", shared_t);
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertEq("Q9071-TRANSIENT-FAIL", ex_a.err, "shared clearPath race: first thread error propagated");
+            assertEq(shared_t, cache.getTypeImpl("/race/shared-clear", True), "shared clearPath race: type stays");
+            assertEq("/race/shared-clear", shared_t.getPath(),
+                "shared clearPath race: failing thread did not wipe path of registered type");
+        }
+
+        # 8. Stale inherited leaf_id race in registerOrReplaceType():
+        #    A inherits id_a in pre-check, B replaces with type_b (evicting id_a), A commits -> gets a fresh ID
+        {
+            DataProviderTypeCache cache();
+            Queue entered();
+            Queue go();
+            ReentrantType type_a("q9071-stale-id-a");
+            cache.registerType("/race/stale-id", type_a);
+            int id_a = cache.lookupTypeEntryFromPathEx("/race/stale-id").getEpheremalTypeId();
+            type_a.on_fields = sub () {
+                entered.push(True);
+                go.get(30s);
+            };
+            HashDataType type_b("q9071-stale-id-b");
+            Counter done_a(1);
+            *hash<ExceptionInfo> ex_a;
+            background sub () {
+                on_exit done_a.dec();
+                try {
+                    cache.registerOrReplaceType("/race/stale-id", type_a);
+                } catch (hash<ExceptionInfo> ex) {
+                    ex_a = ex;
+                }
+            }();
+            assertTrue(entered.get(30s));
+            assertTrue(cache.registerOrReplaceType("/race/stale-id", type_b));
+            int id_b = cache.lookupTypeEntryFromPathEx("/race/stale-id").getEpheremalTypeId();
+            assertNothing(cache.lookupTypeEntryFromId(id_a), "stale id race: id_a evicted when B replaced A");
+            go.push(True);
+            assertEq(0, done_a.waitForZero(30s));
+            assertNothing(ex_a, "stale id race: A replaced B cleanly");
+            DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/race/stale-id");
+            int id_a2 = e.getEpheremalTypeId();
+            assertEq(type_a, e.getType());
+            assertNeq(id_a, id_a2, "stale id race: A got a fresh ID instead of reusing evicted id_a");
+            assertNeq(id_b, id_a2, "stale id race: new ID differs from replaced id_b");
+            assertNothing(cache.lookupTypeEntryFromId(id_a), "stale id race: old evicted id_a still absent");
+            assertNothing(cache.lookupTypeEntryFromId(id_b), "stale id race: replaced id_b evicted");
+            assertEq(e, cache.lookupTypeEntryFromId(id_a2), "stale id race: fresh id_a2 finds entry");
+            assertEq(1, cache.size());
+        }
+    }
+
+    #! 8-thread start-barrier stress tests covering same-path races and disjoint concurrent registrations (qore#9071)
+    concurrentStressTest() {
+        const int Threads = 8;
+        const int Rounds = 20;
+
+        # 1. 8 threads racing registerType() on the same path with distinct types (20 rounds):
+        #    exactly 1 succeeds, 7 raise TYPE-ERROR, size 1, ID lookup consistent
+        for (int r = 0; r < Rounds; ++r) {
+            DataProviderTypeCache cache();
+            Counter ready(Threads);
+            Counter start(1);
+            Counter done(Threads);
+            Mutex m();
+            int ok = 0;
+            int type_errs = 0;
+            list<string> other_errs = ();
+            list<HashDataType> types = map new HashDataType(sprintf("q9071-s1-%d-%d", r, $1)), xrange(Threads);
+            *HashDataType winner;
+            for (int i = 0; i < Threads; ++i) {
+                background sub (HashDataType t) {
+                    on_exit done.dec();
+                    ready.dec();
+                    start.waitForZero();
+                    try {
+                        cache.registerType("/stress/same", t);
+                        AutoLock al(m);
+                        ++ok;
+                        winner = t;
+                    } catch (hash<ExceptionInfo> ex) {
+                        AutoLock al(m);
+                        if (ex.err == "TYPE-ERROR") {
+                            ++type_errs;
+                        } else {
+                            other_errs += sprintf("%s: %s", ex.err, ex.desc);
+                        }
+                    }
+                }(types[i]);
+            }
+            assertEq(0, ready.waitForZero(30s));
+            start.dec();
+            assertEq(0, done.waitForZero(30s));
+            assertEq((), other_errs, sprintf("stress distinct round %d: unexpected errors", r));
+            assertEq(1, ok, sprintf("stress distinct round %d: exactly 1 winner", r));
+            assertEq(Threads - 1, type_errs, sprintf("stress distinct round %d: 7 TYPE-ERROR", r));
+            assertEq(1, cache.size(), sprintf("stress distinct round %d: size 1", r));
+            DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/stress/same");
+            assertEq(winner, e.getType(), sprintf("stress distinct round %d: winner stored", r));
+            assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()),
+                sprintf("stress distinct round %d: id lookup consistent", r));
+            foreach HashDataType t in (types) {
+                if (t == winner) {
+                    assertEq("/stress/same", t.getPath());
+                } else {
+                    assertNothing(t.getPath());
+                }
+            }
+        }
+
+        # 2. 8 threads racing registerType() on the same path with the SAME type object (20 rounds):
+        #    no errors, size 1, ID lookup consistent
+        for (int r = 0; r < Rounds; ++r) {
+            DataProviderTypeCache cache();
+            HashDataType shared_t(sprintf("q9071-s2-%d", r));
+            Counter ready(Threads);
+            Counter start(1);
+            Counter done(Threads);
+            Mutex m();
+            list<string> errs = ();
+            for (int i = 0; i < Threads; ++i) {
+                background sub () {
+                    on_exit done.dec();
+                    ready.dec();
+                    start.waitForZero();
+                    try {
+                        cache.registerType("/stress/shared", shared_t);
+                    } catch (hash<ExceptionInfo> ex) {
+                        AutoLock al(m);
+                        errs += sprintf("%s: %s", ex.err, ex.desc);
+                    }
+                }();
+            }
+            assertEq(0, ready.waitForZero(30s));
+            start.dec();
+            assertEq(0, done.waitForZero(30s));
+            assertEq((), errs, sprintf("stress same-obj round %d: no errors", r));
+            assertEq(1, cache.size(), sprintf("stress same-obj round %d: size 1", r));
+            DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/stress/shared");
+            assertEq(shared_t, e.getType());
+            assertEq("/stress/shared", shared_t.getPath());
+            assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()));
+        }
+
+        # 3. 8 threads racing registerOrReplaceType() on the same path with distinct types (20 rounds):
+        #    no errors, size 1, exactly 1 live ID
+        for (int r = 0; r < Rounds; ++r) {
+            DataProviderTypeCache cache();
+            Counter ready(Threads);
+            Counter start(1);
+            Counter done(Threads);
+            Mutex m();
+            list<string> errs = ();
+            list<HashDataType> types = map new HashDataType(sprintf("q9071-s3-%d-%d", r, $1)), xrange(Threads);
+            for (int i = 0; i < Threads; ++i) {
+                background sub (HashDataType t) {
+                    on_exit done.dec();
+                    ready.dec();
+                    start.waitForZero();
+                    try {
+                        cache.registerOrReplaceType("/stress/rep", t);
+                    } catch (hash<ExceptionInfo> ex) {
+                        AutoLock al(m);
+                        errs += sprintf("%s: %s", ex.err, ex.desc);
+                    }
+                }(types[i]);
+            }
+            assertEq(0, ready.waitForZero(30s));
+            start.dec();
+            assertEq(0, done.waitForZero(30s));
+            assertEq((), errs, sprintf("stress replace round %d: no errors", r));
+            assertEq(1, cache.size(), sprintf("stress replace round %d: size 1", r));
+            assertEq(("/stress/rep",), cache.listTypes(), sprintf("stress replace round %d: listTypes", r));
+            DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx("/stress/rep");
+            int live_id = e.getEpheremalTypeId();
+            assertEq(e, cache.lookupTypeEntryFromId(live_id),
+                sprintf("stress replace round %d: live id finds entry", r));
+            assertEq(1, cache.listRegisteredTypeEntries().size(),
+                sprintf("stress replace round %d: exactly 1 registered entry", r));
+        }
+
+        # 4. 8 threads x 25 distinct paths = 200 concurrent registrations:
+        #    no errors, size 200, all paths and IDs indexed and consistent
+        {
+            const int PerThread = 25;
+            DataProviderTypeCache cache();
+            Counter ready(Threads);
+            Counter start(1);
+            Counter done(Threads);
+            Mutex m();
+            list<string> errs = ();
+            hash<string, HashDataType> expected = {};
+            for (int i = 0; i < Threads; ++i) {
+                list<hash<auto>> batch = ();
+                for (int j = 0; j < PerThread; ++j) {
+                    string p = sprintf("/stress/t%d/g%d/k%d", i, j / 5, j);
+                    HashDataType t(sprintf("q9071-s4-%d-%d", i, j));
+                    expected{p} = t;
+                    batch += {"path": p, "type": t};
+                }
+                background sub (list<hash<auto>> worker_batch) {
+                    on_exit done.dec();
+                    ready.dec();
+                    start.waitForZero();
+                    try {
+                        foreach hash<auto> item in (worker_batch) {
+                            cache.registerType(item.path, item.type);
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        AutoLock al(m);
+                        errs += sprintf("%s: %s", ex.err, ex.desc);
+                    }
+                }(batch);
+            }
+            assertEq(0, ready.waitForZero(30s));
+            start.dec();
+            assertEq(0, done.waitForZero(30s));
+            assertEq((), errs, "stress 8x25: no errors");
+            assertEq(Threads * PerThread, cache.size(), "stress 8x25: size 200");
+            assertEq(Threads * PerThread, cache.listTypes().size(), "stress 8x25: listTypes 200");
+            foreach hash<auto> pair in (expected.pairIterator()) {
+                DataProviderTypeEntry e = cache.lookupTypeEntryFromPathEx(pair.key);
+                assertEq(pair.value, e.getType(), "stress 8x25: type matches for " + pair.key);
+                assertEq(e, cache.lookupTypeEntryFromId(e.getEpheremalTypeId()),
+                    "stress 8x25: id matches for " + pair.key);
+            }
+        }
     }
 }

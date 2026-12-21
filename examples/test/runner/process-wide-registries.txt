@@ -133,6 +133,7 @@ gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern
 gate - lib/thread.cpp qore_sandbox_limit_caps
 gate - lib/thread.cpp qore_scope_creator_is_restricted
+gate - lib/thread.cpp qore_thread_carries_debugger_restrictions
 gate - lib/thread.cpp qore_thread_sandboxed_entered_since
 gate - lib/thread.cpp qore_walk_call_chain
 gate - lib/thread.cpp thread_capability_call_refusal
