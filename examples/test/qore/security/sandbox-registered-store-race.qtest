@@ -149,6 +149,11 @@ string sub program_parse_blocking() {
 string sub program_load_module() {
     return run(sub () { host_program().loadModule('Util'); return 'done'; });
 }
+
+#! the tenant parses code into the Program that its host lends it, which makes it a sandboxed Program
+string sub program_parse() {
+    return run(sub () { host_program().parse('our int tparsed = 1;', 'tp'); return 'done'; });
+}
 ";
     }
 
@@ -177,6 +182,10 @@ string sub program_load_module() {
             \attachImportRaceTest());
         addTestCase("a registration of another thread fails when tenant code loads a module into the Program meanwhile",
             \attachLoadRaceTest());
+        addTestCase("a registration of another thread fails when tenant code imports into a sandboxed Program handle "
+            "meanwhile", \handleAttachRaceTest(), ("program_import_fn", "import a function into"));
+        addTestCase("a registration of another thread fails when tenant code loads a module into a sandboxed Program "
+            "handle meanwhile", \handleAttachRaceTest(), ("program_load_module", "load a module in"));
         addTestCase("a registration of another thread accepts a Program that the host imports into",
             \attachHostRaceTest());
         addTestCase("every registration that finds an import of tenant code fails", \attachImportTwoWaitersTest());
@@ -528,6 +537,32 @@ string sub program_load_module() {
         assertGovernedAttach(r.reg_ex, "load a module in", t);
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-load-%d", getpid())));
         assertGovernedAttach(registerEx("attach-load-later", hp), "load a module in", t);
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the same with a Program that a parse of the tenant made a sandboxed Program, which code that no sandbox governs
+    #! registers as an opaque handle without marking it: the registration finds the pin of the change too, and fails
+    #! with its cause, as does every later one; before the change it is accepted (qore#9569)
+    handleAttachRaceTest(string func, string what) {
+%ifdef QoreDebug
+        Program t = tenant();
+        # a Program with nothing parsed yet, as the tenant's parse is its first
+        Program hp(PO_NEW_STYLE);
+        lent_program = hp;
+        assertEq("\"done\"", t.callFunction("program_parse"), "the tenant's parse");
+        # an opaque handle now: accepted before the change
+        string name = "handle-" + func;
+        string k = register(name + "-pre", hp);
+        assertFalse(SandboxManager::isRegisteredObject(hp), "a handle is not marked");
+        set_app_registry(k, NOTHING);
+        hash<auto> r = registerDuringStore(t, name, hp, func);
+        assertTrue(r.hooked, "the change made a pinned check");
+        assertEq("\"done\"", r.store);
+        assertGovernedAttach(r.reg_ex, what, t);
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-%s-%d", name, getpid())), "not in the registry");
+        assertGovernedAttach(registerEx(name + "-later", hp), what, t, "later registration");
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif

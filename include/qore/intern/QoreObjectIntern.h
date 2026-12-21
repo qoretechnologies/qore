@@ -196,6 +196,17 @@ DLLLOCAL int qore_registered_store_mark(const QoreObject* obj, bool refuse_gover
         void (*mark)(qore_object_private* opriv, void* arg), void* arg, std::vector<QoreValue>* recorded = nullptr,
         std::string* attach_desc = nullptr);
 
+//! Returns true if code that a sandbox governs attaches code to \a obj by name now (a pin of the change), or did when
+//! it was not registered (qore#9569)
+/** Tested under the lock of the entry of \a obj, as qore_registered_store_mark() tests it, but without marking
+    \a obj: for an object that a walk accepts without marking it (the opaque handle of a sandboxed Program), which a
+    change that is being made into it would otherwise reach once the change ends
+
+    @param attach_desc if not null, gets the description of a change that is being made (the description of one that
+    ended is qore_object_governed_attach_desc())
+*/
+DLLLOCAL bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc = nullptr);
+
 #ifdef DEBUG
 //! Runs the code that qore_dbg_set_registered_store_hook() set once, if any, and if it was set for this point
 //! (\a before_record: before the store records its values on its pin); returns -1 if it raised an exception (tests,
@@ -303,6 +314,7 @@ private:
     friend int qore_registered_store_mark(const QoreObject* obj, bool refuse_governed_attach,
         void (*mark)(qore_object_private* opriv, void* arg), void* arg, std::vector<QoreValue>* recorded,
         std::string* attach_desc);
+    friend bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc);
 
     //! Links the pin, under the lock of the entry of the pin table, unless \a self is registered
     DLLLOCAL void pin();

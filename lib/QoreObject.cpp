@@ -2933,6 +2933,52 @@ int qore_registered_store_mark(const QoreObject* obj, bool refuse_governed_attac
     return rc;
 }
 
+//! true if the governed change \a what attaches code by name (an import or a module load), which makes no Program a
+//! sandboxed one; a parse or a commit makes it one (see WG_GOVERNED_ATTACH_BY_NAME); the texts are those of the
+//! QoreRegisteredAttach objects of the parse and commit methods of Program
+static bool qore_governed_attach_by_name(const char* what) noexcept {
+    return !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
+}
+
+bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* attach_desc) {
+    assert(obj);
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
+    const char* what = nullptr;
+    bool has_pgm = false;
+    qore_program_id_t pgm_id = 0;
+    {
+        std::lock_guard<std::mutex> lk(st.m);
+        for (const QoreRegisteredStore* rs = st.head; rs; rs = rs->pin_next) {
+            // a governed parse or commit that runs now is tested as one that has ended: it makes the Program a
+            // sandboxed one, which is accepted as a handle (as the mark that its end sets is not by name)
+            if (rs->self == obj && rs->governed_attach && qore_governed_attach_by_name(rs->attach_what)) {
+                what = rs->attach_what;
+                has_pgm = rs->attach_has_pgm;
+                pgm_id = rs->attach_pgm_id;
+                break;
+            }
+        }
+        // the mark of a change that ended is set before its pin is released, under this lock
+        if (!what) {
+            return qore_object_private::get(*obj)->hasGovernedAttachByName();
+        }
+    }
+    if (attach_desc) {
+        try {
+            *attach_desc = "code that a sandbox governs is making the change \"";
+            *attach_desc += what;
+            *attach_desc += "\"";
+            if (has_pgm) {
+                *attach_desc += " (the code of Program ";
+                *attach_desc += std::to_string(pgm_id);
+                *attach_desc += ")";
+            }
+        } catch (...) {
+        }
+    }
+    return true;
+}
+
 #ifdef DEBUG
 int qore_dbg_registered_store_stripe(const QoreObject* obj) {
     return (int)qore_registered_store_pin_stripe_index(obj);
@@ -3018,9 +3064,8 @@ std::unordered_map<const QoreObject*, QoreGovernedAttachRecord>* qore_governed_a
 
 void qore_object_mark_governed_attach(const QoreObject* obj, const char* what) noexcept {
     assert(obj);
-    // a parse or a commit also makes the Program a sandboxed one (see WG_GOVERNED_ATTACH_BY_NAME); the texts are those
-    // of the QoreRegisteredAttach objects of the parse and commit methods of Program
-    bool by_name = !what || (strcmp(what, "parse code into") && strcmp(what, "commit code into"));
+    // a parse or a commit also makes the Program a sandboxed one (see qore_governed_attach_by_name())
+    bool by_name = qore_governed_attach_by_name(what);
     // the mark first: it is what every walk tests, and it is set even if the description cannot be kept
     const_cast<qore_object_private*>(qore_object_private::get(*obj))->setGovernedAttach(by_name);
     try {

@@ -6517,11 +6517,14 @@ private:
         // visitor gives; the private data of a class without a rule can hold anything and is refused (fails closed)
         // for every caller, governed or ungoverned (qore#6948)
         std::vector<const AbstractPrivateData*> visited_pd;
-        // governed code attached code to the object by name when it was not registered: no registration accepts it,
-        // also one that did not mark it yet, and also as an opaque handle of a sandboxed Program, which a governed
-        // parse into it can have made it after the attach (qore#9569)
-        if (!pdl.data.empty() && qore_object_private::get(*obj)->hasGovernedAttachByName()) {
-            return failGovernedAttach(obj);
+        // governed code attached code to the object by name when it was not registered, or is attaching code to it
+        // now: no registration accepts it, also one that did not mark it yet, and also as an opaque handle of a
+        // sandboxed Program, which a governed parse into it can have made it (qore#9569)
+        if (!pdl.data.empty()) {
+            std::string attach_desc;
+            if (qore_registered_store_governed_attach(obj, &attach_desc)) {
+                return failGovernedAttach(obj, attach_desc.empty() ? nullptr : &attach_desc);
+            }
         }
         for (const auto& i : pdl.data) {
             q_private_data_values_t visitor = nullptr;
@@ -6685,12 +6688,12 @@ private:
 
     //! code that a sandbox governs attached code to the object by name when it was not registered: no registration
     //! accepts it (qore#9569; see qore_object_mark_governed_attach())
-    bool failGovernedAttach(const QoreObject* obj) {
+    bool failGovernedAttach(const QoreObject* obj, const std::string* cause_now = nullptr) {
         if (desc) {
             *desc = "an object of class '";
             *desc += obj->getClassName();
             *desc += "' that code that a sandbox governs attached code to (";
-            std::string cause = qore_object_governed_attach_desc(obj);
+            std::string cause = cause_now ? *cause_now : qore_object_governed_attach_desc(obj);
             *desc += cause.empty() ? std::string("the cause was not kept") : cause;
             *desc += "), which no registration accepts";
         }
@@ -7841,10 +7844,13 @@ private:
         // depend on whether its lock is free now: the walk waits for a lock of another thread when it may wait, and
         // fails as busy otherwise, as for any lock that it cannot wait for
         if (!checked) {
-            // not one that code that a sandbox governs attached code to by name when it was not registered: a governed
-            // parse into it after the attach can have made it a handle (qore#9569)
-            if (opriv->hasGovernedAttachByName()) [[unlikely]] {
-                setGovernedAttachFailure(obj);
+            // not one that code that a sandbox governs attached code to by name when it was not registered, nor one
+            // that it is attaching code to now: a governed parse into it can have made it a handle, which is not
+            // marked, so the change would reach it once it ends; tested under the lock of the entry of the pin table,
+            // as the pins are when the object is marked (qore#9569)
+            std::string attach_desc;
+            if (qore_registered_store_governed_attach(obj, &attach_desc)) [[unlikely]] {
+                setGovernedAttachFailure(obj, attach_desc.empty() ? nullptr : &attach_desc);
                 return -1;
             }
             // with no lock held, the walk waits for the lock of another thread, however often it is taken (qore#6948)
