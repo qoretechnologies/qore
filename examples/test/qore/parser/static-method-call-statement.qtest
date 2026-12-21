@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class StaticMethodCallStatementTest
+
+#! Verifies statements starting with a static method call followed by postfix/binary operations
+#! parse and execute cleanly at both top-level and inside functions/methods, while out-of-line
+#! method definitions continue to parse (qore#9537).
+class StaticMethodCallStatementTest inherits QUnit::Test {
+    public {
+        const BaseDefs = "
+%modern
+
+our int calls = 0;
+our int assigned = 0;
+
+class Base {
+    public {
+        int b = 10;
+    }
+    constructor(int v) {
+        b = v;
+    }
+}
+
+class C inherits Base {
+    public {
+        int x = 1;
+    }
+    constructor() : Base(10) {}
+    static C make() {
+        ++calls;
+        return new C();
+    }
+    static list<int> makeList() {
+        ++calls;
+        return (10, 20);
+    }
+    static hash<string, int> makeHash() {
+        ++calls;
+        return {\"k\": 42};
+    }
+    static code makeFn() {
+        ++calls;
+        return int sub (int n) { assigned = n; return n * 2; };
+    }
+    C next() {
+        ++calls;
+        return self;
+    }
+    int v() {
+        ++calls;
+        return 7;
+    }
+}
+
+namespace N {
+    class D {
+        public {
+            int y = 0;
+        }
+        static D make() {
+            ++calls;
+            return new D();
+        }
+        int v() {
+            ++calls;
+            return 9;
+        }
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("StaticMethodCallStatementTest", "1.0", \ARGV) {
+        addTestCase("top-level static method call followed by method call", \topLevelMethodChainTest());
+        addTestCase("inside-function static method call followed by method call", \insideFunctionMethodChainTest());
+        addTestCase("namespace-qualified static method call statements", \namespaceQualifiedTest());
+        addTestCase("postfix member, assignment, subscript, callable, and hash deref", \postfixFormsTest());
+        addTestCase("out-of-line method and constructor definitions still parse", \outOfLineMethodDefTest());
+        addTestCase("bare static method call statement and call reference", \bareCallAndCallRefTest());
+        set_return_value(main());
+    }
+
+    private Program runSnippet(string body, string label) {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse(BaseDefs + "\n" + body + "\n", label);
+        p.run();
+        return p;
+    }
+
+    topLevelMethodChainTest() {
+        Program p = runSnippet("C::make().v();\nC::make().next().v();", "top-level-chain");
+        assertEq(5, p.getGlobalVariable("calls"), "top-level C::make().v() and C::make().next().v() executed");
+    }
+
+    insideFunctionMethodChainTest() {
+        Program p = runSnippet("
+sub run_it() {
+    C::make().v();
+    C::make().next().v();
+}
+run_it();
+", "inside-sub-chain");
+        assertEq(5, p.getGlobalVariable("calls"), "inside-sub C::make().v() and C::make().next().v() executed");
+    }
+
+    namespaceQualifiedTest() {
+        Program p1 = runSnippet("N::D::make().v();", "top-level-ns");
+        assertEq(2, p1.getGlobalVariable("calls"), "top-level N::D::make().v() executed");
+
+        Program p2 = runSnippet("
+sub run_ns() {
+    N::D::make().v();
+}
+run_ns();
+", "inside-sub-ns");
+        assertEq(2, p2.getGlobalVariable("calls"), "inside-sub N::D::make().v() executed");
+    }
+
+    postfixFormsTest() {
+        # Top-level callable invocation on static method return value
+        Program p1 = runSnippet("
+C::makeFn()(5);
+", "top-level-postfix");
+        assertEq(1, p1.getGlobalVariable("calls"), "top-level callable call executed");
+        assertEq(5, p1.getGlobalVariable("assigned"), "callable invoked with argument");
+
+        # Inside-function callable invocation, subscript, and hash dereference
+        Program p2 = runSnippet("
+int sub run_postfix() {
+    C::makeFn()(6);
+    int a = C::makeList()[1];
+    int b = C::makeHash(){\"k\"};
+    return a + b;
+}
+assigned = run_postfix();
+", "inside-sub-postfix");
+        assertEq(3, p2.getGlobalVariable("calls"), "inside-sub postfix calls executed");
+        assertEq(62, p2.getGlobalVariable("assigned"), "subscript + hash deref result");
+
+        # Member assignment on a temporary static-call result parses as an assignment expression
+        # (and is rejected semantically as a non-lvalue, not with a syntax error)
+        *string err_desc;
+        try {
+            runSnippet("C::make().x = 99;", "non-lvalue-assign");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-EXCEPTION", ex.err);
+            err_desc = ex.desc;
+        }
+        assertRegex("requires an lvalue", err_desc ?? "", "parsed as assignment expression, not syntax error");
+    }
+
+    outOfLineMethodDefTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("
+%new-style
+%require-types
+%strict-args
+
+our int result = 0;
+
+class Base {
+    public { int b = 10; }
+    constructor(int v) { b = v; }
+}
+class C inherits Base {
+    public { int x = 1; }
+    constructor() : Base(10) {}
+}
+C::constructor(int v) : Base(v) {
+    x = v + 1;
+}
+int C::outOfLine() {
+    return x + b;
+}
+C obj(5);
+result = obj.outOfLine();
+", "out-of-line-defs");
+        p.run();
+        assertEq(11, p.getGlobalVariable("result"), "out-of-line constructor and method definition work");
+    }
+
+    bareCallAndCallRefTest() {
+        Program p = runSnippet("
+C::make();
+code ref = \\C::make();
+ref().v();
+", "bare-and-ref");
+        assertEq(3, p.getGlobalVariable("calls"), "bare C::make() statement and \\C::make() call ref work");
+    }
+}

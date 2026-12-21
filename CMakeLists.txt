@@ -1825,7 +1825,7 @@ flex_target(qorescanner "${CMAKE_CURRENT_SOURCE_DIR}/lib/scanner.lpp"
     ${CMAKE_CURRENT_BINARY_DIR}/scanner.cpp COMPILE_FLAGS --nowarn)
 add_flex_bison_dependency(qorescanner qoreparser)
 
-# Enforce the parser grammar conflict budget (0 shift/reduce, 1 reduce/reduce).  Re-runs whenever
+# Enforce the parser grammar conflict budget (0 shift/reduce, 2 reduce/reduce).  Re-runs whenever
 # parser.ypp changes and fails the build if ambiguity is (re)introduced — see
 # cmake/check-grammar-conflicts.sh and the conflict comment in lib/parser.ypp.
 add_custom_command(

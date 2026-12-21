@@ -13,7 +13,8 @@
 #
 # Budget (see the comment near %error-verbose in lib/parser.ypp):
 #   shift/reduce  : 0  (must always be zero)
-#   reduce/reduce : 1  (one inherent, documented, correctly-resolved generic-call-vs-method-def case)
+#   reduce/reduce : 2  (two inherent, documented, correctly-resolved call-vs-outofline-method-def cases:
+#                       ANGLE_IDENTIFIER and SCOPED_REF on '{')
 #
 # Usage: check-grammar-conflicts.sh /path/to/parser.ypp
 # Exits non-zero (failing the build) if the actual counts exceed the budget.
@@ -22,7 +23,7 @@ set -eu
 
 YPP="${1:-lib/parser.ypp}"
 MAX_SR=0
-MAX_RR=1
+MAX_RR=2
 
 if ! command -v bison >/dev/null 2>&1; then
     echo "check-grammar-conflicts: bison not found; skipping conflict check" >&2
