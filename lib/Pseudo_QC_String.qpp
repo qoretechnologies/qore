@@ -812,7 +812,8 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 list<string> <string>::splitRegex(string separator_pattern, int options = 0, bool with_separator = False, int limit = -1) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
-    QoreRegex qr(*separator_pattern, options, xsink);
+    bool enable_jit = limit != 1 && str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD;
+    QoreRegex qr(*separator_pattern, options, xsink, enable_jit);
     if (*xsink) {
         return QoreValue();
     }
@@ -849,7 +850,8 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @ref Qore::<string>::isEncodingValid() "<string>::isEncodingValid()")
  */
 list<string> <string>::splitRegex(string separator_pattern, bool with_separator = False, int limit = -1) [const;flags=RET_VALUE_ONLY] {
-    QoreRegex qr(*separator_pattern, 0, xsink);
+    bool enable_jit = limit != 1 && str->size() >= QoreRegex::ONESHOT_JIT_THRESHOLD;
+    QoreRegex qr(*separator_pattern, 0, xsink, enable_jit);
     if (*xsink) {
         return QoreValue();
     }

@@ -81,27 +81,59 @@ class RegexSplitParityTest inherits QUnit::Test {
         }
     }
 
+    private string splitEngine(string pat, int opts, string subj, *bool use_three_arg) {
+        try {
+            if (use_three_arg) {
+                subj.splitRegex("(*LIMIT_DEPTH=1)" + pat, False);
+            } else {
+                subj.splitRegex("(*LIMIT_DEPTH=1)" + pat, opts, False);
+            }
+            return "jit";
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REGEX-ERROR", ex.err);
+            return "interpreter";
+        }
+    }
+
     anchoredJitDecisions() {
         # Probe whether PCRE2 JIT is active in this process (disabled under QORE_PCRE2_NO_JIT=1 or Valgrind).
         string baseline = regexEngine("a", 0);
         string want_jit = baseline;
 
-        # Ordinary anchored patterns keep using PCRE2 JIT across match, subst, extract, and split paths.
+        # Ordinary anchored patterns keep using PCRE2 JIT across match, subst, extract, and reusable split paths.
         assertEq(want_jit, regexEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345"), "ordinary anchored Regex");
         assertEq(want_jit, substEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345"), "ordinary anchored RegexSubst");
         assertEq(want_jit, extractEngine("([a-z]+)([0-9]+)", RE_Anchored, "abc12345"), "ordinary anchored RegexExtract");
 
-        # splitRegex and StringRegexSplitIterator share QoreRegex::parseRT.
-        {
-            string split_engine = "jit";
-            try {
-                assertEq(("",), "a".splitRegex("(*LIMIT_DEPTH=1)a", RE_Anchored, False));
-            } catch (hash<ExceptionInfo> ex) {
-                assertEq("REGEX-ERROR", ex.err);
-                split_engine = "interpreter";
-            }
-            assertEq(want_jit, split_engine, "ordinary anchored splitRegex");
+        # One-shot splitRegex() skips PCRE2 JIT compilation on short subjects (< 256 bytes) so per-call
+        # pcre2_jit_compile() overhead does not regress short splits (qore#9534), and keeps JIT at >= 256 bytes.
+        assertEq("interpreter", splitEngine("a", RE_Anchored, "a"), "short anchored splitRegex (1 byte)");
+        assertEq("interpreter", splitEngine("[a-z]+[0-9]+", RE_Anchored, "abc12345abc12345"),
+            "short anchored splitRegex (16 bytes / split2)");
+        assertEq("interpreter", splitEngine("a", RE_Anchored, strmul("a", 255)),
+            "short anchored splitRegex (255 bytes, below threshold)");
+        assertEq("interpreter", splitEngine("a", 0, "a", True),
+            "short unanchored 3-arg splitRegex (1 byte)");
+        assertEq("interpreter", splitEngine("a", 0, strmul("a", 255), True),
+            "short unanchored 3-arg splitRegex (255 bytes, below threshold)");
 
+        assertEq(want_jit, splitEngine("a", RE_Anchored, strmul("a", 256)),
+            "long anchored splitRegex (256 bytes, at threshold)");
+        assertEq(want_jit, splitEngine("[a-z]+[0-9]+", RE_Anchored, strmul("abc12345", 128)),
+            "long anchored splitRegex (1024 bytes / split128)");
+        assertEq(want_jit, splitEngine("a", 0, strmul("a", 256), True),
+            "long unanchored 3-arg splitRegex (256 bytes, at threshold)");
+        # Anchored (*SKIP on a long subject (>= 256 bytes) still falls back to the interpreter.
+        assertEq("interpreter", splitEngine("(?:a(*SKIP)(*FAIL)|a)", RE_Anchored, strmul("a", 256)),
+            "long anchored SKIP splitRegex uses interpreter");
+        # Short subjects and limit == 1 still validate pattern syntax and options.
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { "a".splitRegex("[", RE_Anchored, False); });
+        assertThrows("REGEX-COMPILATION-ERROR", sub () { strmul("a", 512).splitRegex("[", RE_Anchored, False, 1); });
+        assertThrows("REGEX-OPTION-ERROR", sub () { "a".splitRegex("a", -1, False); });
+        assertEq((strmul("a", 512),), strmul("a", 512).splitRegex("a", RE_Anchored, False, 1));
+
+        # StringRegexSplitIterator (reusable via reset()) keeps JIT for ordinary anchored patterns.
+        {
             string iter_engine = "jit";
             try {
                 assertEq(("",), collect("a".splitLinesRegex("(*LIMIT_DEPTH=1)a", RE_Anchored)));
@@ -197,6 +229,14 @@ class RegexSplitParityTest inherits QUnit::Test {
         assertEq("Xabc12345", (new RegexSubst("[a-z]+[0-9]+", "X", RE_Anchored)).subst("abc12345abc12345"));
         assertEq(("", ""), "abc12345abc12345".splitRegex("[a-z]+[0-9]+", RE_Anchored, False));
         assertEq(("", ""), collect("abc12345abc12345".splitLinesRegex("[a-z]+[0-9]+", RE_Anchored)));
+        # Long anchored (*SKIP split (>= 256 bytes) still refuses past-offset retry.
+        {
+            string long_subj = "a" + strmul("b", 300);
+            assertEq((long_subj,), long_subj.splitRegex("a(*SKIP)(*FAIL)|b", RE_Anchored, False),
+                "long anchored SKIP split does not retry at offset 1");
+            assertEq((long_subj,), collect(long_subj.splitLinesRegex("a(*SKIP)(*FAIL)|b", RE_Anchored)),
+                "long anchored SKIP iterator does not retry at offset 1");
+        }
         assertEq(("ä",), regex_extract("äaβ", "(ä(*ACCEPT)x|a)", RE_Anchored));
         assertTrue((new Regex("", RE_Anchored)).match("abc"));
         assertTrue((new Regex("", RE_Anchored)).match(""));

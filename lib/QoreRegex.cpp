@@ -58,14 +58,15 @@ void qore_regex_set_named_capture(QoreHashNode& groups, const char* utf8_name, Q
 QoreRegex::QoreRegex() : QoreRegexBase(new QoreString(QCS_UTF8)) {
 }
 
-QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink) : QoreRegexBase(PCRE2_UTF | (int)opts),
-        global(opts & QRE_GLOBAL ? true : false) {
+QoreRegex::QoreRegex(const QoreString& s, int64 opts, ExceptionSink* xsink, bool enable_jit)
+        : QoreRegexBase(PCRE2_UTF | (int)opts),
+          global(opts & QRE_GLOBAL ? true : false) {
     if (check_re_options(options)) {
         xsink->raiseException("REGEX-OPTION-ERROR", QLLD " contains invalid option bits", opts);
         options = 0;
     }
     setPatternCache(s.c_str());  // preserve pattern for AOT serialization
-    parseRT(&s, xsink);
+    parseRT(&s, xsink, enable_jit);
 }
 
 QoreRegex::QoreRegex(const char* s, int64 opts, ExceptionSink* xsink) : QoreRegexBase(PCRE2_UTF | (int)opts),
@@ -87,17 +88,17 @@ void QoreRegex::concat(char c) {
    str->concat(c);
 }
 
-void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink) {
+void QoreRegex::parseRT(const QoreString* pattern, ExceptionSink* xsink, bool enable_jit) {
     // convert to UTF-8 if necessary
     TempEncodingHelper t(pattern, QCS_UTF8, xsink);
     if (*xsink) {
         return;
     }
 
-    parseRT(t->c_str(), xsink);
+    parseRT(t->c_str(), xsink, enable_jit);
 }
 
-void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink) {
+void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink, bool enable_jit) {
     int errorcode;
     PCRE2_SIZE eo;
 
@@ -115,7 +116,9 @@ void QoreRegex::parseRT(const char* pattern, ExceptionSink* xsink) {
             eo, pattern, buffer);
         return;
     }
-    jitCompile(pattern, pattern ? std::strlen(pattern) : 0);
+    if (enable_jit) {
+        jitCompile(pattern, pattern ? std::strlen(pattern) : 0);
+    }
 }
 
 void QoreRegex::parse(q_get_loc_t get_loc) {
