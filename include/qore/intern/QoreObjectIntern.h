@@ -2474,6 +2474,10 @@ public:
     */
     DLLLOCAL void customDeref(ExceptionSink* xsink, bool real);
 
+    //! Slow path of customDeref() once tryFastDeref() declines (qore#9629); split out of line so the lock-free
+    //! fast path has no stack frame, canary, callee-saved spills, or retry-list guard overhead
+    DLLLOCAL QORE_INTERN_NOINLINE void customDerefSlow(ExceptionSink* xsink, bool real, int fast);
+
     //! Runs the destructor and releases the object's data; see RObject::deleteOrDefer()
     DLLLOCAL virtual void deleteNow(ExceptionSink* xsink) {
         // only a dereference that decided to delete the object defers or makes its deletion, and it has taken the

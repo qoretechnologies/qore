@@ -5309,7 +5309,7 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::customDeref() this: %p '%s': references %d->%d "
         "rrefs %d->%d\n", this, status == OS_OK ? getClassName() : "<deleted>", references.load(),
         references.load() - 1, rrefs.load(), rrefs.load() - (real ? 1 : 0));
-    if (qore_trace_object_refs_enabled) {
+    if (__builtin_expect(qore_trace_object_refs_enabled, 0)) {
         qore_trace_object_ref("deref", this, obj, status == OS_OK ? getClassName() : "<deleted>",
             references.load(), references.load() - 1, real);
     }
@@ -5318,11 +5318,17 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
     // and does not touch the object again; see RObject::tryFastDeref().  This is the reference that every method
     // call on the object releases when its frame is torn down.
     int fast = tryFastDeref(real);
-    if (fast > 0) {
+    if (__builtin_expect(fast > 0, 1)) {
         return;
     }
 
-    // Keep this object ALLOCATED for the duration of the call.
+    customDerefSlow(xsink, real, fast);
+}
+
+void qore_object_private::customDerefSlow(ExceptionSink* xsink, bool real, int fast) {
+    // Keep this object ALLOCATED for the duration of the call, and if an earlier dereference queued objects on the
+    // DGC OOM retry list, drain it once this dereference finishes releasing all locks, helpers, and its weak
+    // reference (qore#9057, qore#9629).
     //
     // A scan started here holds references on the graph it walks and releases them when it ends
     // (RSetHelper::releaseHeld(), called from ~RSetHelper inside this frame).  Releasing them runs
@@ -5334,17 +5340,7 @@ void qore_object_private::customDeref(ExceptionSink* xsink, bool real) {
     // A weak reference does not keep the object alive, only allocated (see design/dgc.md), so this
     // does not change when the object is deleted or when its destructor runs -- only that the
     // storage this frame is still touching cannot be handed back underneath it.
-    // If an earlier dereference queued objects on the DGC OOM retry list, drain it once this dereference finishes
-    // releasing all locks and helpers (qore#9057)
-    bool drain_dgc_retry = qore_dgc_retry_count.load(std::memory_order_relaxed) != 0;
-    ON_BLOCK_EXIT([&]() {
-        if (drain_dgc_retry) {
-            qore_dgc_drain_retry_list(xsink);
-        }
-    });
-
-    tRef();
-    ON_BLOCK_EXIT_OBJ(*this, &qore_object_private::tDeref);
+    RObjectDerefGuard deref_guard(this, xsink);
 
     RSetDerefHelper cycle_cleanup(xsink);
 

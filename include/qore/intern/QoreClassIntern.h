@@ -6922,7 +6922,11 @@ public:
         the member (whose own methods use it on the objects of this class): a subclass of this class, another base
         class of it or another class with private access to it cannot use it
     */
-    DLLLOCAL bool runtimeCheckMemberAccess(const QoreMemberInfo* info, const qore_class_private* class_ctx) const {
+    // Always inline the tiny fast-path checks into callers (8 call sites, including checkMemberAccessGetTypeInfoT);
+    // the hierarchy walk is already split out of line into QORE_INTERN_NOINLINE runtimeCheckMemberAccessContext(),
+    // so SCU inline-unit-growth shifts cannot push this fast path out of line (qore#9629)
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool runtimeCheckMemberAccess(const QoreMemberInfo* info,
+            const qore_class_private* class_ctx) const {
         // the usual cases inline, so that the member access stays small enough to be inlined in its callers
         if (info->access <= Public) {
             return true;
