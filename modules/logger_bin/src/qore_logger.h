@@ -265,4 +265,19 @@ DLLLOCAL inline QoreValue qore_logger_eval_method(QoreObject* self, const QoreMe
     return self->evalMethod(*m, args, xsink);
 }
 
+#ifdef DEBUG
+enum QoreLoggerStaticHoldTarget {
+    QLSH_LEVEL = 0,
+    QLSH_EVENT = 1,
+    QLSH_LAYOUT = 2,
+};
+
+//! Parks the first reader thread entering the target static-read lock while armed (qore#9070 deterministic race test)
+DLLLOCAL void qore_logger_dbg_hold_read(QoreLoggerStaticHoldTarget target);
+//! Signals that the target del() has arrived before acquiring its write/exclusive lock
+DLLLOCAL void qore_logger_dbg_del_arrived(QoreLoggerStaticHoldTarget target);
+//! Signals that the target del() has finished releasing its statics
+DLLLOCAL void qore_logger_dbg_del_finished(QoreLoggerStaticHoldTarget target);
+#endif
+
 #endif

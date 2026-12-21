@@ -43,7 +43,11 @@
 #include "QC_LoggerInterface.h"
 #include "QC_Logger.h"
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <string.h>
+#include "qore/intern/QoreNeverDestroyed.h"
 
 static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink);
 static void logger_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink);
@@ -166,6 +170,136 @@ static QoreValue f_dbg_logger_values_busy(const QoreListNode* params, RuntimeCon
     }
     return QoreValue();
 }
+
+//! Releases the module's static objects without purging LoggerNS, to test post-module-delete safety (qore#9070)
+static QoreValue f_dbg_logger_delete_statics(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreLoggerLevel::del();
+    QoreLoggerEvent::del();
+    QoreLoggerLayoutPattern::del();
+    return QoreValue();
+}
+
+struct LoggerStaticHoldSlot {
+    bool armed = false;
+    bool parked = false;
+    bool released = false;
+    bool del_arrived = false;
+    bool del_finished = false;
+};
+
+struct LoggerStaticHoldState {
+    std::mutex mtx;
+    std::condition_variable cv;
+    LoggerStaticHoldSlot slots[3];
+};
+
+static QoreNeverDestroyed<LoggerStaticHoldState> logger_static_hold_storage;
+
+static int parse_static_hold_target(QoreValue val, ExceptionSink* xsink) {
+    if (val.getType() != NT_STRING) {
+        xsink->raiseException("DEBUG-ERROR", "missing static hold target");
+        return -1;
+    }
+    QoreStringDataHelper name(val);
+    if (!strcmp(name.c_str(), "level")) {
+        return QLSH_LEVEL;
+    }
+    if (!strcmp(name.c_str(), "event")) {
+        return QLSH_EVENT;
+    }
+    if (!strcmp(name.c_str(), "layout")) {
+        return QLSH_LAYOUT;
+    }
+    xsink->raiseException("DEBUG-ERROR", "unknown static hold target '%s' (expected 'level', 'event', or 'layout')",
+        name.c_str());
+    return -1;
+}
+
+void qore_logger_dbg_hold_read(QoreLoggerStaticHoldTarget target) {
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::unique_lock<std::mutex> lk(st.mtx);
+    LoggerStaticHoldSlot& s = st.slots[target];
+    if (!s.armed || s.parked) {
+        return;
+    }
+    s.parked = true;
+    st.cv.notify_all();
+    st.cv.wait(lk, [&]() { return s.released; });
+}
+
+void qore_logger_dbg_del_arrived(QoreLoggerStaticHoldTarget target) {
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::lock_guard<std::mutex> lk(st.mtx);
+    LoggerStaticHoldSlot& s = st.slots[target];
+    if (!s.armed) {
+        return;
+    }
+    s.del_arrived = true;
+    st.cv.notify_all();
+}
+
+void qore_logger_dbg_del_finished(QoreLoggerStaticHoldTarget target) {
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::lock_guard<std::mutex> lk(st.mtx);
+    LoggerStaticHoldSlot& s = st.slots[target];
+    if (!s.armed) {
+        return;
+    }
+    s.del_finished = true;
+    st.cv.notify_all();
+}
+
+static QoreValue f_dbg_logger_static_hold_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int idx = parse_static_hold_target(get_param_value(params, 0), xsink);
+    if (idx < 0) {
+        return QoreValue();
+    }
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::lock_guard<std::mutex> lk(st.mtx);
+    st.slots[idx] = LoggerStaticHoldSlot{true, false, false, false, false};
+    st.cv.notify_all();
+    return QoreValue();
+}
+
+static QoreValue f_dbg_logger_static_hold_wait_parked(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int idx = parse_static_hold_target(get_param_value(params, 0), xsink);
+    if (idx < 0) {
+        return QoreValue();
+    }
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::unique_lock<std::mutex> lk(st.mtx);
+    st.cv.wait(lk, [&]() { return st.slots[idx].parked || st.slots[idx].released; });
+    return QoreValue();
+}
+
+static QoreValue f_dbg_logger_static_hold_wait_del_blocked(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int idx = parse_static_hold_target(get_param_value(params, 0), xsink);
+    if (idx < 0) {
+        return QoreValue(false);
+    }
+    int64 timeout_ms = get_param_value(params, 1).getAsBigInt();
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::unique_lock<std::mutex> lk(st.mtx);
+    st.cv.wait(lk, [&]() { return st.slots[idx].del_arrived || st.slots[idx].del_finished; });
+    st.cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&]() { return st.slots[idx].del_finished; });
+    return QoreValue(!st.slots[idx].del_finished);
+}
+
+static QoreValue f_dbg_logger_static_hold_release(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    int idx = parse_static_hold_target(get_param_value(params, 0), xsink);
+    if (idx < 0) {
+        return QoreValue();
+    }
+    LoggerStaticHoldState& st = logger_static_hold_storage.value;
+    std::lock_guard<std::mutex> lk(st.mtx);
+    st.slots[idx].released = true;
+    st.slots[idx].armed = false;
+    st.cv.notify_all();
+    return QoreValue();
+}
 #endif
 
 static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
@@ -178,6 +312,17 @@ static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
         codeTypeInfo, QORE_PARAM_NO_ARG, "code");
     LoggerNS.addBuiltinVariant("dbg_logger_lock_free", f_dbg_logger_lock_free, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, objectTypeInfo, QORE_PARAM_NO_ARG, "obj");
+    LoggerNS.addBuiltinVariant("dbg_logger_delete_statics", f_dbg_logger_delete_statics, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 0);
+    LoggerNS.addBuiltinVariant("dbg_logger_static_hold_arm", f_dbg_logger_static_hold_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "target");
+    LoggerNS.addBuiltinVariant("dbg_logger_static_hold_wait_parked", f_dbg_logger_static_hold_wait_parked, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "target");
+    LoggerNS.addBuiltinVariant("dbg_logger_static_hold_wait_del_blocked", f_dbg_logger_static_hold_wait_del_blocked,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "target",
+        bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+    LoggerNS.addBuiltinVariant("dbg_logger_static_hold_release", f_dbg_logger_static_hold_release, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, stringTypeInfo, QORE_PARAM_NO_ARG, "target");
 #endif
     QoreLoggerEvent::init(&xsink);
     if (xsink) {

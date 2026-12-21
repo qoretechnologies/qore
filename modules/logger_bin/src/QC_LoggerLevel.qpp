@@ -171,61 +171,61 @@ static *LoggerLevel LoggerLevel::getNextHigherLevel(int level) {
 /**
 */
 static LoggerLevel LoggerLevel::getLevelOff() {
-    return QoreLoggerLevel::getLevelOff();
+    return QoreLoggerLevel::getLevelOff(xsink);
 }
 
 //! Returns a FATAL Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelFatal() {
-    return QoreLoggerLevel::getLevelFatal();
+    return QoreLoggerLevel::getLevelFatal(xsink);
 }
 
 //! Returns an ERROR Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelError() {
-    return QoreLoggerLevel::getLevelError();
+    return QoreLoggerLevel::getLevelError(xsink);
 }
 
 //! Returns a WARN Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelWarn() {
-    return QoreLoggerLevel::getLevelWarn();
+    return QoreLoggerLevel::getLevelWarn(xsink);
 }
 
 //! Returns an INFO Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelInfo() {
-    return QoreLoggerLevel::getLevelInfo();
+    return QoreLoggerLevel::getLevelInfo(xsink);
 }
 
 //! Returns a DETAIL Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelDetail() {
-    return QoreLoggerLevel::getLevelDetail();
+    return QoreLoggerLevel::getLevelDetail(xsink);
 }
 
 //! Returns a DEBUG Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelDebug() {
-    return QoreLoggerLevel::getLevelDebug();
+    return QoreLoggerLevel::getLevelDebug(xsink);
 }
 
 //! Returns a TRACE Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelTrace() {
-    return QoreLoggerLevel::getLevelTrace();
+    return QoreLoggerLevel::getLevelTrace(xsink);
 }
 
 //! Returns an ALL Level
 /**
 */
 static LoggerLevel LoggerLevel::getLevelAll() {
-    return QoreLoggerLevel::getLevelAll();
+    return QoreLoggerLevel::getLevelAll(xsink);
 }
