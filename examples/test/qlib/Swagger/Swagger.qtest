@@ -3037,6 +3037,8 @@ public class SwaggerTest inherits QUnit::Test {
         rex = so.getExampleRequest("POST", "/pet");
         assertEq("POST /pet HTTP/1.1", rex.request_uri);
         assertEq(MimeTypeJson, rex.hdr."Content-Type");
+        # the operation's produces types in order of preference: the document has XML first
+        assertEq(MimeTypeJson + ",application/xml", rex.hdr.Accept);
 
         qex = so.getQoreExampleResponse("GET", "/user/login", 200);
         assertEq(True, qex.example =~ /makeResponse.200/);

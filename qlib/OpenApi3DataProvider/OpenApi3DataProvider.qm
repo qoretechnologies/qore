@@ -33,8 +33,8 @@
 %allow-weak-references
 
 %requires(reexport) DataProvider
-%requires(reexport) OpenApi3
-%requires(reexport) RestClientIo
+%requires(reexport) OpenApi3 >= 1.4
+%requires(reexport) RestClientIo >= 1.4
 
 module OpenApi3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -68,6 +68,24 @@ module OpenApi3DataProvider {
       - results in a
         @ref OpenApi3DataProvider::OpenApi3RequestDataProvider "OpenApi3RequestDataProvider" object where the
         request and response messages can be queried and requests can be sent to the server
+    - a templated segment of a URI path (\c "{id}" in \c "/pets/{id}") is given as the wildcard \c "*" (as the
+      data provider lists it), as the template segment itself, or as a value:
+      - ex: <tt><b>pets/1/GET</b></tt>: a request for \c "/pets/1"
+      - ex: <tt><b>pets/&#42;/GET</b></tt> or <tt><b>pets/{id}/GET</b></tt>: the request gives the value of the
+        path parameter in its \c path field (ex: <tt>{"path": {"id": 1}}</tt>), or in the \c path_vars request
+        option; the value of the \c path field is serialized in the \c simple style (a list as its elements
+        separated by commas), or in the media type of a parameter with \c content, and every reserved character of
+        a value is escaped, so that it is one path segment; a parameter of the \c label or \c matrix style, or an
+        object value, raises \c INVALID-REQUEST there, as the request validation reads a path parameter as one
+        value in the \c simple style only; a value in another style is given serialized in the \c path_vars
+        request option
+
+    A request sends an \c Accept header with the media types of the operation's responses in order of preference
+    (see @ref OpenApi3::OperationObject::getResponseContentTypes() "OperationObject::getResponseContentTypes()":
+    the types of the successful responses first, each group with JSON first), unless the request (with any case of
+    the header name) or the default headers of the REST client give an \c Accept header other than the client's
+    default (see @ref RestClient::AbstractRestClient::getOperationAcceptHeader()
+    "AbstractRestClient::getOperationAcceptHeader()").
 
     This module transparently supports both @ref RestClient::RestClient "RestClient" (synchronous HTTP/1.x
     transport) and @ref RestClientIo::RestClientIo "RestClientIo" (async transport supporting HTTP/1.x, HTTP/2,
