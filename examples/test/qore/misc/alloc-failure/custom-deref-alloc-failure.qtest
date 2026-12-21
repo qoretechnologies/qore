@@ -168,7 +168,7 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
     #! inside member teardown before reaching the TreeMap deref decision (qore#9057 F1 / G2).
     privateContainerHeldEdgeRetryConcurrentReplaceTest() {
         checkDebug();
-        for (int n = 1; n <= 6; ++n) {
+        for (int n = 1; n <= 8; ++n) {
             int before = CycleNode::destroyed;
             {
                 MapBox box();

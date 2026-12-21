@@ -2765,6 +2765,9 @@ bool RSetHelper::checkNode(AbstractQoreNode* n) {
 #endif
         held_nodes.push_back(n);
         try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
             held.insert(n);
         } catch (...) {
             held_nodes.pop_back();
@@ -2824,6 +2827,9 @@ bool RSetHelper::checkNode(RObject& robj) {
 #endif
         held_objects.push_back(&robj);
         try {
+#ifdef DEBUG
+            qore_dbg_dgc_alloc_fail_point();
+#endif
             held.insert(&robj);
         } catch (...) {
             held_objects.pop_back();
