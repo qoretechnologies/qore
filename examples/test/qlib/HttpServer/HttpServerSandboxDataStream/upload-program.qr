@@ -1,0 +1,115 @@
+# the code of a restricted Program that runs both an HTTP server with a DataStream handler and a DataStream client of
+# it, on a port of the loopback interface (qore#9584); parsed by ../HttpServerSandboxDataStream.qtest and by
+# run-restricted.qr in a Program restricted with PO_NO_EXTERNAL_INFO, PO_NO_FILESYSTEM and other options under a
+# sandbox that allows only the loopback network; its run() streams an upload of records in batches to its own server
+
+%requires HttpServer
+%requires RestHandler
+%requires DataStreamRequestHandler
+%requires DataStreamClient
+%requires Logger
+
+# a stream handler for each upload, which keeps running totals of the batches that it gets
+class ImportStream inherits AbstractDataStreamRequestHandler {
+    private {
+        int records = 0;
+        int batches = 0;
+        int total = 0;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+    }
+
+    private nothing recvDataImpl(auto batch) {
+        ++batches;
+        records += batch.size();
+        total += foldl $1 + $2, (map $1.amount, batch);
+    }
+
+    private auto sendDataImpl() {
+    }
+
+    hash<auto> getResponseHeaderMessageImpl() {
+        return getErrorResponse() ?? {"code": 200, "body": {"records": records, "batches": batches, "total": total}};
+    }
+}
+
+# the REST resource /orders, whose POST with a DataStream body is served by an ImportStream
+class OrdersResource inherits AbstractRestClass {
+    string name() {
+        return "orders";
+    }
+
+    AbstractRestStreamRequestHandler streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new ImportStream(cx, ah);
+    }
+}
+
+# collects the messages of the server about its dispatch capability
+class CapabilityLog inherits LoggerAppenderWithLayout {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capability", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params =~ /dispatch capability/) {
+            messages += params;
+        }
+    }
+}
+
+#! the number of records of an upload, and of each of its batches
+const Records = 2000;
+const BatchSize = 500;
+
+#! streams an upload of the given number of records to the program's own server; returns its reply and, with
+#! \a with_log, what the server logged about its dispatch capability (a server with a logger publishes it to the
+#! process's async I/O controller, which code restricted with PO_NO_PROCESS_CONTROL may not do)
+hash<auto> sub run(int records = Records, bool with_log = False) {
+    CapabilityLog log();
+    *hash<HttpServerOptionInfo> opts;
+    if (with_log) {
+        Logger logger("server", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        opts = <HttpServerOptionInfo>{"logger": logger};
+    }
+    RestHandler rest();
+    rest.addClass(new OrdersResource());
+    HttpServer server(opts);
+    on_exit server.stop();
+    server.setDefaultHandler("rest", rest);
+    int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+    int sent = 0;
+    code next_batch = auto sub () {
+        if (sent == records) {
+            return;
+        }
+        int end = min(sent + BatchSize, records);
+        list<hash<auto>> batch = map ("id": $1, "amount": $1 % 10), xrange(sent, end);
+        sent = end;
+        return batch;
+    };
+
+    *hash<auto> reply;
+    *string error;
+    DataStreamClient client({"url": "http://127.0.0.1:" + port});
+    on_exit client.disconnect();
+    try {
+        reply = client.sendDataStream(next_batch, "POST", "orders");
+    } catch (hash<ExceptionInfo> ex) {
+        error = ex.err + ": " + ex.desc;
+    }
+    return {
+        "status": reply.status_code,
+        "body": reply.body,
+        "error": error,
+        "logged": with_log ? log.messages : NOTHING,
+        # the path of a module stays withheld from the code of the Program
+        "module_path_visible": get_module_hash().HttpServer.hasKey("filename"),
+    };
+}

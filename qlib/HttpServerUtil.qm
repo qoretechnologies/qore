@@ -4712,13 +4712,24 @@ class HttpServerDispatchCapability {
         refused while its other requests are served.  The file is never resolved with the policy of the caller
         instead, and the check is never skipped.
 
-        @return the call, or @ref NOTHING if it cannot be created
+        The call also reads the record of the loaded module: the path of a module is external information, which code
+        that a caller restricted from it (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") calls does not get,
+        while the system-policy call lends it, so that the check is made the same for every caller (qore#9584)
+
+        @return the call, or @ref NOTHING if it cannot be created; the call returns a hash with \c loaded: @ref True
+        if a module named HttpServer is loaded, \c path: the canonical path of its file, if it has one, and
+        \c path_visible: @ref True if the record gives the path of the file (@ref False if it is withheld from the
+        code of the call)
     */
     private:internal static *code initResolve() {
         try {
-            return call_static_method("SandboxManager", "createSystemPolicyCall", *string sub () {
-                *string filename = get_module_hash().HttpServer.filename;
-                return filename ? realpath(filename) : NOTHING;
+            return call_static_method("SandboxManager", "createSystemPolicyCall", hash<auto> sub () {
+                *hash<auto> rec = get_module_hash().HttpServer;
+                return {
+                    "loaded": exists rec,
+                    "path": rec.filename ? realpath(rec.filename) : NOTHING,
+                    "path_visible": rec.hasKey("filename"),
+                };
             });
         } catch (hash<ExceptionInfo> ex) {
             # no call: the capability of the HTTP server fails closed (see check())
@@ -4862,10 +4873,10 @@ class HttpServerDispatchCapability {
     #! checks that the module that claimed the capability is the HttpServer module that is loaded (its record)
     /** A capability whose module is not the loaded HttpServer module is unusable: it makes no request current, so that
         the stream requests of its dispatch are refused (fails closed) while its other requests are served.  A check
-        that cannot be made (the file of the module cannot be resolved now) makes no request current for the request
-        being dispatched, and is made again for the next one.  A capability without the system-policy call that
-        resolves the file (see initResolve()) is unusable: the check is never made with the policy of the caller
-        instead.  Each is reported once (see takeWarning()).
+        that cannot be made (the file of the module cannot be resolved now, or the record of the module withholds its
+        path) makes no request current for the request being dispatched, and is made again for the next one.  A
+        capability without the system-policy call that resolves the file (see initResolve()) is unusable: the check is
+        never made with the policy of the caller instead.  Each is reported once (see takeWarning()).
 
         @return @ref True if the capability makes the request current
     */
@@ -4884,13 +4895,15 @@ class HttpServerDispatchCapability {
             return False;
         }
         # a private copy of the module (Program::loadApplyToPrivateUserModule()) has no record of its own: it is
-        # checked against the record of the HttpServer module loaded in the process, if any
-        *hash<auto> rec;
-        *string rp;
+        # checked against the record of the HttpServer module loaded in the process, if any; the record is read in the
+        # system-policy call, as the path of a module is withheld from the code that a caller restricted from external
+        # information calls, such as the dispatch of a listener of a sandboxed Program (qore#9584)
+        hash<auto> loaded;
         try {
-            rec = get_module_hash().HttpServer;
-            if (rec.filename) {
-                rp = resolve();
+            loaded = resolve();
+            # a record without the path of its file: not decided, as the path cannot be compared (fails closed)
+            if (loaded.loaded && !loaded.path_visible) {
+                throw "HTTP-SERVER-ERROR", "the path of the loaded HttpServer module is withheld";
             }
         } catch (hash<ExceptionInfo> ex) {
             # not decided: the stream requests of this request are refused, and the check is made again
@@ -4902,7 +4915,8 @@ class HttpServerDispatchCapability {
             return False;
         }
         checked = True;
-        if (rec && rp != path) {
+        *string rp = loaded.path;
+        if (loaded.loaded && rp != path) {
             unusable = True;
             warning = sprintf("the dispatch capability of the HTTP server was claimed by the initialization of a module "
                 "(%y) that is not the loaded HttpServer module (%y): its stream requests are refused", path, rp);
