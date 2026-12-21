@@ -25,10 +25,9 @@
     the borrower restricted only from the \c NETWORK domain, which could otherwise choose the target of the host's
     later clients (\c PERMISSION-DENIED, and \c update_options is not called), while the host and a tenant that
     created the connection itself give it one; the same borrowers cannot replace or clear the \c update_options
-    callback of a lent connection or client.  Nor do they get that callback or the host's logger: the options of a
-    lent connection (\c getConnectionOptions()) and the constructor options of the clients that it creates for them
-    (\c getConstructorOptions()) have the credentials and the URL but no \c update_options and \c logger, while the
-    clients themselves have them.  The functional domain still holds: the borrower that is restricted from the
+    callback of a lent connection or client.  Borrowers receive \c update_options in \c getConnectionOptions() and
+    \c getConstructorOptions(), while the host's \c logger is stripped from both (the clients created by the
+    connection still have it internally).  The functional domain still holds: the borrower that is restricted from the
     \c NETWORK domain cannot create a REST client of its own, which the sandboxed borrower, whose sandbox allows the
     address, can.
 */
@@ -161,7 +160,7 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
         addTestCase("a borrower reads the OAuth2 options of a lent RestConnection but cannot update its stored "
             "options", \connectionTest());
         addTestCase("the code that created a RestConnection updates its stored options", \connectionCreatorTest());
-        addTestCase("a borrower gets neither the update_options callback nor the logger of a lent connection",
+        addTestCase("a borrower gets update_options but not the logger of a lent connection",
             \optionsTest());
         addTestCase("a borrower cannot replace the update_options callback of a lent connection or client",
             \callbackTest());
@@ -344,7 +343,7 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
             foreach string k in (clients ? ("options", "sync", "async") : ("options",)) {
                 string label = i.key + " " + k;
                 hash<auto> opts = r{k};
-                assertFalse(opts.hasKey("update_options"), label + ": no update_options callback");
+                assertTrue(exists opts.update_options, label + ": borrower gets update_options callback");
                 assertFalse(opts.hasKey("logger"), label + ": no logger");
                 # what the connection holds is still given
                 assertEq(ClientSecret, opts.oauth2_client_secret, label + ": client secret");
@@ -380,7 +379,7 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
                 hash<auto> rc = i.value.callFunction("readClient", c);
                 foreach string k in ("options", "copy_options") {
                     string label = sprintf("%s %s %s", i.key, c.className(), k);
-                    assertFalse(rc{k}.hasKey("update_options"), label + ": no update_options callback");
+                    assertTrue(exists rc{k}.update_options, label + ": borrower gets update_options callback");
                     assertFalse(rc{k}.hasKey("logger"), label + ": no logger");
                     assertEq(Token, rc{k}.token, label + ": token");
                 }

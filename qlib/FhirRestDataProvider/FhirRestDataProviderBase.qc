@@ -186,9 +186,9 @@ public class FhirRestDataProviderBase inherits DataProvider::AbstractDataProvide
     */
     static FhirRestClient::FhirRestClientIo getAsyncClient(FhirRestClient::FhirRestClient fhir) {
         hash<auto> opts = fhir.getConstructorOptions();
-        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
+        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
         if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= ("logger", "update_options");
+            opts -= "logger";
         }
         # use the current token, if any, so that the new client does not have to log in again
         *string token = fhir.getToken();

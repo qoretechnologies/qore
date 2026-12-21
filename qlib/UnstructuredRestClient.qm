@@ -179,8 +179,11 @@ printf("%y\n", result.extracted_data[0].data);
     @section UnstructuredRestClientRelnotes Release Notes
 
     @subsection UnstructuredRestClientv1_1 UnstructuredRestClient v1.1
-    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
-      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
+    - clients that the connection creates for code it is lent to no longer expose the host's logger; requires
+      RestClient 2.12 (see @ref sandbox_lent_ownership)
+    - \c UnstructuredRestConnection::getPlatformClient() no longer forwards the connection's \c logger to a Platform
+      API client built for a borrower (sandboxed, restricted from external information, or lent while restricted from
+      the \c NETWORK domain; \c update_options is preserved; see @ref sandbox_lent_ownership)
 
     @subsection UnstructuredRestClientv1_0 UnstructuredRestClient v1.0
     - initial release
@@ -1467,15 +1470,20 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns the options of the Platform API client: the REST connection's options
-    /** With the logger of the connection and the callback that persists its stored options, which
-        \c getConnectionOptions() does not give to code that was lent the connection (as
-        \c RestClient::AbstractRestConnection::getClientCreationOptions() adds them to the options of this class)
+    /** Includes the connection's \c update_options callback for all callers and includes \c logger for host callers,
+        stripping \c logger for borrowers (sandboxed, restricted from external information, or lent while restricted
+        from the \c NETWORK domain) so a borrower-owned Platform API client does not hold the host's logger
     */
     private hash<auto> getPlatformClientOptions(*hash<auto> rtopts) {
-        return (RestConnection::getConnectionOptions(rtopts) ?? {}) + {
+        hash<auto> rv = (RestConnection::getConnectionOptions(rtopts) ?? {}) + {
             "logger": logger,
             "update_options": update_options,
         };
+        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
+        if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+            rv -= "logger";
+        }
+        return rv;
     }
 
     #! Returns the deployments to try when the configured one rejects the API key

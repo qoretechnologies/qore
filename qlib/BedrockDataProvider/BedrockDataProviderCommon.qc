@@ -508,8 +508,12 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
         if (rest instanceof BedrockEndpointRestClientIo) {
             self.rest = rest;
         } else {
-            self.rest = new BedrockEndpointRestClientIo(rest.getConstructorOptions(), rest.getConnectionManager(),
-                rest);
+            hash<auto> opts = rest.getConstructorOptions();
+            # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
+            if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+                opts -= "logger";
+            }
+            self.rest = new BedrockEndpointRestClientIo(opts, rest.getConnectionManager(), rest);
         }
     }
 
@@ -523,10 +527,16 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
         *hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", ConstructorOptions, options);
         if (copts.restclient) {
             AwsRestClient::AwsRestClientIo supplied = copts.restclient;
-            rest = supplied instanceof BedrockEndpointRestClientIo
-                ? supplied
-                : new BedrockEndpointRestClientIo(supplied.getConstructorOptions(),
-                    supplied.getConnectionManager(), supplied);
+            if (supplied instanceof BedrockEndpointRestClientIo) {
+                rest = supplied;
+            } else {
+                hash<auto> ropts = supplied.getConstructorOptions();
+                # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
+                if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+                    ropts -= "logger";
+                }
+                rest = new BedrockEndpointRestClientIo(ropts, supplied.getConnectionManager(), supplied);
+            }
             return;
         }
         if (!copts.aws_region.val()) {

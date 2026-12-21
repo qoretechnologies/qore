@@ -92,9 +92,9 @@ public class EmpathicBuildingDataProviderBase inherits DataProvider::AbstractDat
         # the options can have values of different types, so the hash must not take a narrower type
         hash<auto> opts = {};
         opts += sync_rest.getConstructorOptions();
-        # strip host-wide logger and stored-options persistence callback for borrowers (Option C S3)
+        # strip host-wide logger for borrowers (Option C A2; update_options is kept for borrowers)
         if (!SandboxManager::callerMayReceiveHostSecrets() || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
-            opts -= ("logger", "update_options");
+            opts -= "logger";
         }
         # the synchronous client has already logged in if possible; its token is used
         *string token = sync_rest.getToken();

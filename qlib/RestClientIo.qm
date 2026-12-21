@@ -312,7 +312,7 @@ resp = rc.restGet("/api/data");
       information or restricted from the \c NETWORK functional domain, as the callback persists the options that the
       creator of the connection stores
     - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" no longer gives the
-      \c logger and \c update_options options to code that was lent the client
+      \c logger option to code that was lent the client (borrowers still receive \c update_options)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -2050,14 +2050,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 the names declared sensitive for this client, also those declared later
                 with @ref addSensitiveHeaders(), so that a client created from the options
                 strips them on a redirect to another origin, also on a shared connection
-                manager; the \c logger and \c update_options options are given only to the code of a library
+                manager; the \c logger option is given only to the code of a library
                 module that is not restricted (see
                 @ref Qore::SandboxManager::getImmediateCaller() "SandboxManager::getImmediateCaller()"), which
                 creates clients from them, and to code that may receive the host's secrets and is not restricted
                 from the \c NETWORK functional domain (as
                 @ref Qore::SandboxManager::isLentToRestricted() "SandboxManager::isLentToRestricted()" judges it):
-                the logger and the callback that persists the options that the creator of a connection stores are
-                not given to code that was lent the client
+                the host's logger is not given to code that was lent the client; \c update_options is given to
+                borrowers as well
         */
         hash<auto> getConstructorOptions() {
             # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
@@ -2068,7 +2068,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if ((!caller || !caller.library || caller.restricted)
                 && (!SandboxManager::callerMayReceiveHostSecrets()
                     || SandboxManager::isLentToRestricted(DOM_NETWORK))) {
-                rv -= ("logger", "update_options");
+                rv -= "logger";
             }
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;

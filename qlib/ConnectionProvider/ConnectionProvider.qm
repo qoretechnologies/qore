@@ -595,9 +595,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a connection object that is lent to restricted code lends its configuration and credentials with it, while a
       data provider created from a connection does not give restricted code that it is lent the connection object or
       credentials that it keeps from it, while restricted code that created the data provider itself gets them: the
-      providers' methods that return them call the new
-      @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-      "AbstractConnection::checkCallerMayReceiveConnection()" (see @ref connectionprovider_caller_scoped)
+      providers' methods that return them call the new \c AbstractConnection::checkCallerMayReceiveConnection()
+      (later removed in @ref connectionprovider_3_9 "ConnectionProvider 3.9"; see
+      @ref connectionprovider_caller_scoped)
       (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - a connection is a capability of the code that creates it: code restricted from the functional domain of a
       connection's clients (\c NETWORK, \c FILESYSTEM or \c DATABASE) cannot create the connection, by a constructor
