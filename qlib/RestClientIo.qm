@@ -6658,8 +6658,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             # Check for errors
             if (raw.status_code >= 300) {
                 auto resp_body = raw.body;
+                # a body that is not valid text is kept as binary data: converting it would replace this error with
+                # an encoding error (qore#9536)
                 if (resp_body.typeCode() == NT_BINARY) {
-                    resp_body = resp_body.toString();
+                    try {
+                        string str = resp_body.toString();
+                        if (str.isEncodingValid()) {
+                            resp_body = str;
+                        }
+                    } catch () {
+                    }
                 }
                 if (resp_body.typeCode() == NT_STRING && raw.headers."content-type" =~ /json/i) {
                     try {
@@ -6668,11 +6676,19 @@ rest.addSensitiveHeaders("Qorus-Token");
                         # keep as string
                     }
                 }
+                # scrub echoed OAuth2 token-request credentials (the Basic Authorization header with the client
+                # credentials and the secrets of the form: the client secret, refresh token, password, authorization
+                # code or client assertion) and response URL credentials from the error body and headers (qore#8885,
+                # qore#9536)
+                *hash<string, bool> sens = getSensitiveHeaderSet();
+                *hash<string, bool> val_hdrs = getRedactedValueHeaderSet();
+                list<auto> form_secrets = RestClient::RestDiagnostics::getSecretFieldValues(login);
                 throw "OAUTH2-ERROR",
                     sprintf("OAuth2 token request failed with HTTP %d", raw.status_code),
-                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
-                    {"status_code": raw.status_code, "body": resp_body,
-                        "headers": RestClient::RestDiagnostics::redact(raw.headers, NOTHING, getSensitiveHeaderSet())};
+                    {"status_code": raw.status_code,
+                        "body": RestClient::RestDiagnostics::redact(resp_body, hdr, sens, val_hdrs, form_secrets),
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers, hdr, sens, val_hdrs,
+                            form_secrets)};
             }
 
             # Parse response body
@@ -6959,9 +6975,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             # Direct HTTP request via connection manager — no restDoRequest recursion,
             # no OAuth2 auth injection, no REST schema validation
             hash<string, bool> extra = getSensitiveHeaderSet();
+            # the password of the body, which the token endpoint can echo in an error, is scrubbed as the secrets of
+            # the form of an OAuth2 token request are (qore#9564)
+            list<auto> body_secrets = RestClient::RestDiagnostics::getSecretFieldValues(body);
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra,
-                    getRedactedValueHeaderSet());
+                    getRedactedValueHeaderSet(), body_secrets);
                 # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
                 set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
@@ -6978,10 +6997,20 @@ rest.addSensitiveHeaders("Qorus-Token");
                 auto deserialized_body;
                 bool has_deserialized = False;
                 *string body_msg;
-                if (raw.body.val()) {
-                    raw_str = raw.body.typeCode() == NT_BINARY
-                        ? raw.body.toString("UTF-8")
-                        : string(raw.body);
+                if (raw.body.typeCode() == NT_BINARY) {
+                    # a body that is not valid UTF-8 is kept as binary data in response_body_raw only: converting it
+                    # would replace this error with an encoding error (qore#9564)
+                    try {
+                        string str = raw.body.toString("UTF-8");
+                        if (str.isEncodingValid()) {
+                            raw_str = str;
+                        }
+                    } catch () {
+                    }
+                } else if (raw.body.val()) {
+                    raw_str = string(raw.body);
+                }
+                if (raw_str.val()) {
                     string media_type = content_type ? trim(content_type.split(";")[0]).lwr() : "";
                     bool is_json = media_type == MimeTypeJson || media_type == "text/json"
                         || media_type =~ /^application\/[^\s\/;]+\+json$/;
