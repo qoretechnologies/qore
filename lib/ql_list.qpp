@@ -137,7 +137,7 @@ auto sort(auto arg) [flags=NOOP] {
    return arg.refSelf();
 }
 
-//! Performs an unstable sort in ascending order and returns the new list
+//! Performs a stable sort in ascending order and returns the new list
 /** This variant will only sort basic data types
 
     @par Example:
@@ -149,9 +149,8 @@ list<auto> nl = sort(l);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sortStable(list)
@@ -162,7 +161,7 @@ list<auto> sort(list<auto> values) [flags=CONSTANT,NAMED_ARGS] {
    return values->sort(xsink);
 }
 
-//! Performs an unstable sort in ascending order and returns the new list
+//! Performs a stable sort in ascending order and returns the new list
 /** Accepts the name of a function to use to sort complex data types or to give a special sort order
 
     @par Example:
@@ -177,9 +176,8 @@ list<auto> nl = sort(l, "my_sort_function");
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sortStable(list, string)
@@ -191,7 +189,7 @@ list<auto> sort(list<auto> values, string comparator) [flags=RET_VALUE_ONLY,NAME
    return !fr ? QoreValue() : values->sort(*fr, xsink);
 }
 
-//! Performs an unstable sort in ascending order and returns the new list
+//! Performs a stable sort in ascending order and returns the new list
 /** Accepts a @ref call_reference "call reference" or a @ref closure "closure" to use to sort complex data types or to
     give a special sort order
 
@@ -208,9 +206,8 @@ list<auto> nl = sort(l, sort_func);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sort_stable(list, code)
@@ -223,7 +220,7 @@ list<auto> sort(list<auto> values, code<int(auto, auto)> comparator) [flags=RET_
    return values->sort(comparator, xsink);
 }
 
-//! Performs an unstable sort in ascending order and returns the new list
+//! Performs a stable sort in ascending order and returns the new list
 /** Accepts a @ref call_reference "call reference" or a @ref closure "closure" to use to sort complex data types or to
     give a special sort order
 
@@ -249,16 +246,15 @@ auto sortDescending(auto arg) [flags=NOOP,DEPRECATED] {
    return arg.refSelf();
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** This variant will only sort basic data types
 
     @param l the list to sort
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sort(list)
@@ -271,7 +267,7 @@ list<auto> sortDescending(list<auto> l) [flags=CONSTANT,DEPRECATED] {
    return l->sortDescending(xsink);
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** Accepts the name of a function to use to sort complex data types or to give a special sort order
 
     @param l the list to sort
@@ -281,9 +277,8 @@ list<auto> sortDescending(list<auto> l) [flags=CONSTANT,DEPRECATED] {
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sortStable(list, string)
@@ -297,7 +292,7 @@ list<auto> sortDescending(list<auto> l, string func) [flags=CONSTANT,DEPRECATED]
    return !fr ? QoreValue() : l->sortDescending(*fr, xsink);
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** Accepts a @ref call_reference "call reference" or a @ref closure "closure" to use to sort complex data types or to
     give a special sort order
 
@@ -308,9 +303,8 @@ list<auto> sortDescending(list<auto> l, string func) [flags=CONSTANT,DEPRECATED]
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sortStable(list, code)
@@ -352,7 +346,7 @@ auto sort_descending(auto arg) [flags=NOOP] {
    return arg.refSelf();
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** This variant will only sort basic data types
 
     @par Example:
@@ -364,9 +358,8 @@ list<auto> nl = sort_descending(l);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sort(list)
@@ -379,7 +372,7 @@ list<auto> sort_descending(list<auto> values) [flags=CONSTANT,NAMED_ARGS] {
    return values->sortDescending(xsink);
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** Accepts the name of a function to use to sort complex data types or to give a special sort order
 
     @par Example:
@@ -394,9 +387,8 @@ list<auto> nl = sort_descending(l, "my_sort_function");
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sort_stable(list, string)
@@ -410,7 +402,7 @@ list<auto> sort_descending(list<auto> values, string comparator) [flags=CONSTANT
    return !fr ? QoreValue() : values->sortDescending(*fr, xsink);
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** Accepts a @ref call_reference "call reference" or a @ref closure "closure" to use to sort complex data types or to
     give a special sort order
 
@@ -427,9 +419,8 @@ list<auto> nl = sort_descending(l, sort_func);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a stable merge sort, which makes O(n log n) comparisons for any input: elements that
+    compare as equal keep their order in the list, as with @ref sort_stable()
 
     @see
     - sort_stable(list, code)
@@ -443,7 +434,7 @@ list<auto> sort_descending(list<auto> values, code<int(auto, auto)> comparator) 
    return values->sortDescending(comparator, xsink);
 }
 
-//! Performs an unstable sort in descending order and returns the new list
+//! Performs a stable sort in descending order and returns the new list
 /** Accepts a @ref call_reference "call reference" or a @ref closure "closure" to use to sort complex data types or to
     give a special sort order
 

@@ -4806,6 +4806,10 @@
       longer overflows the allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR without modifying
       the list in all execution modes (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
 
+    - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" now use a stable merge sort
+      with O(n log n) comparisons for any input; the quicksort used for lists of up to 1000 elements took about
+      500,000 comparisons for a sorted, reverse-sorted or all-equal list of 1000; equal elements now keep their order
+      (<a href="https://github.com/qoretechnologies/qore/issues/9332">issue 9332</a>)
     - inherited member initializers that require evaluation now run in their declaring class's context (see
       @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
