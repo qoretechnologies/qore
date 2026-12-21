@@ -55,7 +55,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.25";
+    version = "3.26";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2308,6 +2308,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_26 DataProvider v3.26
+    - @ref DataProvider::AbstractDataField::freeze() "AbstractDataField::freeze()" now tracks its own \c frozen
+      state separately from the shared-object mark, so fields marked shared by publication
+      (@ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") or
+      @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" still freeze their held type in their
+      update scope instead of returning early while leaving the type mutable
+      (<a href="https://github.com/qoretechnologies/qore/issues/9085">issue 9085</a>)
+
     @section dataprovider_v3_25 DataProvider v3.25
     - registered factories and the types of the process-wide type cache are published to every %Program, and the
       type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
@@ -2353,12 +2361,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       <tt>,</tt> between them are also errors, in lists and hashes of any depth, after \c in and in the arguments of
       a function (see @ref dataprovider_dpql "DPQL")
       (<a href="https://github.com/qoretechnologies/qore/issues/9596">issue 9596</a>)
-    - @ref DataProvider::AbstractDataField::freeze() "AbstractDataField::freeze()" now tracks its own \c frozen
-      state separately from the shared-object mark, so fields marked shared by publication
-      (@ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()") or
-      @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" still freeze their held type in their
-      update scope instead of returning early while leaving the type mutable
-      (<a href="https://github.com/qoretechnologies/qore/issues/9085">issue 9085</a>)
 
     @section dataprovider_v3_24 DataProvider v3.24
     - Provider discovery reports recoverable module load, catalog, action option, output and registration failures to

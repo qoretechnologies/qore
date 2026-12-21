@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.10";
+    version = "3.11";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -367,6 +367,14 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 */
 /** @page connectionproviderrelnotes Release Notes
 
+    @section connectionprovider_3_11 ConnectionProvider 3.11
+    - security fix: the safe URL of a connection
+      (@ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()") and the \c url
+      and \c url_hash of its information are rebuilt from the parsed URL, with the values of sensitive query and
+      \c ";" parameters and what follows them masked, an ambiguous section masked as a whole, and a URL that
+      @ref Qore::parse_url() "parse_url()" refuses given as \c "<masked>" (see @ref connectionprovider_safe_urls;
+      <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
+
     @section connectionprovider_3_10 ConnectionProvider 3.10
     - a connection that takes the \c ssl_ca_file option refuses, with \c CONNECTION-OPTION-ERROR naming the option
       but neither the path nor the content, a CA file at a path that holds a private key or no PEM certificate when it
@@ -400,12 +408,6 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
-    - security fix: the safe URL of a connection
-      (@ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()") and the \c url
-      and \c url_hash of its information are rebuilt from the parsed URL, with the values of sensitive query and
-      \c ";" parameters and what follows them masked, an ambiguous section masked as a whole, and a URL that
-      @ref Qore::parse_url() "parse_url()" refuses given as \c "<masked>" (see @ref connectionprovider_safe_urls;
-      <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
       header options whose values the connection information redacts, for the clients of a connection to redact in
       their diagnostics
