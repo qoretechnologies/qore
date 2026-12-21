@@ -159,7 +159,9 @@ public:
     //! returns true if the code may use uncontrolled APIs now (qore#6142)
     /** With a policy manager, its current QoreSandboxManager::getUncontrolledApiPolicy(), so that a host that changes
         the policy later is honored in both directions; without one (no sandbox policy governed the code, or it ran
-        under a trusted barrier), the value captured when the record was made, which is always true then
+        under a trusted barrier), the value captured when the record was made: true, unless a context that the code
+        reached refused them, as for sandboxed code that no manager governs and that is restricted from a domain that
+        they do not enforce (qore#8947, qore#9621)
     */
     DLLLOCAL bool allowsUncontrolledApis() const;
 

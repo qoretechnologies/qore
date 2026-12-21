@@ -556,9 +556,9 @@ qore_ds_option_setter::qore_ds_option_setter(const qore_ds_option_setter* source
     if (source && raw_policy) {
         raw_policy->ref();
     }
-    // the policy resolution allows code that no manager governs (under a barrier, or with no sandbox); not compared
-    // with the manager's policy, which another thread can change at any time
-    assert(policy || allows_uncontrolled);
+    // without a policy manager, allows_uncontrolled is not always true: a context that the code reaches can refuse
+    // uncontrolled APIs without a manager, such as that of sandboxed code that no manager governs and that is
+    // restricted from a domain that they do not enforce (qore#8947, qore#9621); allowsUncontrolledApis() then refuses
 }
 
 bool qore_ds_option_setter::allowsRawDatasources() const {
