@@ -5620,7 +5620,8 @@ constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
     closed).  A class is listed here only if its private data holds only scalars, strings, handles of the operating
     system, its own object or the private data of other classes listed here; the classes whose private data declares
     a rule (\c noQoreValues or a visitor, such as Mutex, Counter, Queue or File) are not listed, as their rule
-    decides, and neither is Program, which the check judges by its own restrictions.  The rest of the builtin classes
+    decides, and neither is Program, which the check accepts: its restrictions (parse options), without a sandbox,
+    need no protection (qore#8245).  The rest of the builtin classes
     with private data and no rule (the iterators of lists and hashes, the streams that wrap other streams, Socket,
     Datasource and the poll operations, for example) can hold values and are refused.
 */
@@ -5722,8 +5723,9 @@ public:
     }
 
     //! Returns true if \a obj itself passes the test that the check makes of every object, not of what it holds
-    /** Refused: an object that records the provenance of a sandbox, that runs the code of a class of a sandboxed Program, which that Program's sandbox governs whoever calls it, or
-        that describes a class (a reflection object of a class) declared by sandboxed code, whose code a registry that
+    /** Refused: an object that records the provenance of a sandbox, that runs the code of a class of a sandboxed
+        Program, which that Program's sandbox governs whoever calls it, or that describes a class (a reflection
+        object of a class) declared by sandboxed code, whose code a registry that
         creates objects of it runs for every later user (fails closed for one whose class is not known).  Allocates
         nothing.  The marking walk of a publication of host code applies it to each object before it marks it, so that
         a refused publication never marks an object that it refuses itself (qore#9012).  The restrictions (parse
@@ -5753,8 +5755,9 @@ public:
     //! not of what it holds
     /** Refused: a reference that records the provenance of a sandbox (the host attestation's tag alone is none;
         qore#8257), or whose code is a sandboxed Program's; the restrictions (parse options) of the code that created
-        it, without a sandbox, refuse nothing (qore#8245).  Allocates nothing.  The marking walk of a publication of host code applies it to each call reference before it
-        follows it, as objectPassesSelfTest() to each object (qore#9012)
+        it, without a sandbox, refuse nothing (qore#8245).  Allocates nothing.  The marking walk of a publication of
+        host code applies it to each call reference before it follows it, as objectPassesSelfTest() to each object
+        (qore#9012)
     */
     static bool callReferencePassesSelfTest(const QoreValue v) {
         const ResolvedCallReferenceNode* ref = v.get<const ResolvedCallReferenceNode>();
@@ -5854,11 +5857,10 @@ public:
 
     //! Makes the check the check of the restricted origin of a value that trusted code registers to run later as its
     //! own code (qore_check_unrestricted_origin_intern(); qore#8245)
-    /** It answers only whether the value reaches anything that restricted code created, whatever sandbox provenance
-        the value has: an object or callback is refused only for the restrictions of the code that created it, that
-        declared its class or whose code it runs (also the creator of a sandboxed Program, whose restrictions the
-        Program keeps), or for the provenance of restricted code; the provenance of a sandbox and the code of a
-        sandboxed Program are accepted.  The walk reaches everything that the value can run with: references (also
+    /** It refuses no object or callback for its origin: the provenance of a sandbox and the code of a sandboxed
+        Program are not a restricted origin, and the restrictions (parse options) of the code that created it, that
+        declared its class or whose code it runs, without a sandbox, need no protection (qore#8245); it refuses what
+        it cannot read.  The walk reaches everything that the value can run with: references (also
         those that a closure captured) and weak references to lists and hashes are followed, the contents of a Queue
         are read, and the objects that closures and method references are bound to are walked, the host's own
         included.  The private data of a builtin class with no rule is accepted only for a class that holds no values
@@ -7574,8 +7576,8 @@ private:
         in a detached call, and marks their objects), and only if:
         - the reference records no provenance and no origin restrictions, was not created in a detached call
           (qore_call_reference_created_detached()), and its code is not a sandboxed Program's
-        - the object passes the tests of a registration of the object itself (no provenance, no restrictions of its
-          creator, no class of a sandboxed Program)
+        - the object passes the check of the object itself (no provenance that names a sandbox, no class of a
+          sandboxed Program; the restrictions of its creator, without a sandbox, refuse nothing: qore#8245)
         - no sandbox owns the object
         - the object was not created in a detached call (qore_object_private::created_detached)
 
@@ -9120,8 +9122,9 @@ void qore_registration_raise(int rc, const char* what, const std::string& desc, 
 }
 
 //! The publication of code that no sandbox governs, or the trusted build of a lazy value (qore#6945)
-/** The value is checked first, before any mark (an object or callback that records the provenance of a sandbox, of a
-    class that sandboxed code declared, or with origin restrictions is refused), then its graph is marked as
+/** The value is checked first, before any mark (an object or callback that records the provenance of a sandbox, or of
+    a class that sandboxed code declared, is refused; origin restrictions without a sandbox refuse nothing: qore#8245),
+    then its graph is marked as
     registered (mark-first), then the registered graph is checked again, which collects the objects of the selected
     classes: an object that was attached between the first check and the marks is checked too.  Waits for no lock.
 */

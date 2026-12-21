@@ -239,7 +239,8 @@ private:
     publishes: an object or a call reference (also in lists and hashes, in the members of objects at every access
     level and in the objects of method references; each visited once; fails closed for a value nested too deeply or
     too large, or whose members cannot be read now) passes if it
-    records no sandbox provenance and no restrictions of the code that created it, and its code (an object's class, a
+    records no sandbox provenance (the restrictions of the code that created it, without a sandbox, refuse nothing:
+    qore#8245), and its code (an object's class, a
     closure's, function's or method's code) is not the code of a sandboxed Program (D1: such code is governed by that
     Program's sandbox whoever calls it)
 

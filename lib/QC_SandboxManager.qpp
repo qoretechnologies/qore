@@ -3862,8 +3862,9 @@ static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [fla
     that governs the code (also a trusted (governed) one, unless callDetached() leaves it out) and every restriction
     of the creating code, of any functional domain (see @ref sandbox_manager_classes), also those of a restricted
     %Program that calls code without restrictions of its own, such as a closure of the host's code that it is given,
-    and the restrictions for the creation of Programs that the thread carries.  Such a value cannot be registered for
-    every caller of the process by trusted code (isProcessWideRegistrationAllowedFor()).
+    and the restrictions for the creation of Programs that the thread carries.  Such a value that records a sandbox
+    cannot be registered for every caller of the process by trusted code (isProcessWideRegistrationAllowedFor()); the
+    restrictions of the creating code alone, without a sandbox, do not prevent it (qore#8245).
 
     Trusted infrastructure that builds a value for its caller and publishes it for every caller of the process (a
     process-wide cache) uses it to decide whether the calling code may build the value itself, or trusted code must
