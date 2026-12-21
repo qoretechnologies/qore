@@ -109,6 +109,7 @@ public class AppExternalIoTest inherits QUnit::Test {
         addTestCase("a subclass of a refused factory is refused", \factorySubclassTest());
         addTestCase("an action hash naming an allowed app is decided by the class it creates", \forgedActionTest());
         addTestCase("an action that names a class that is not a data provider class constructs nothing", \forgedClassTypeTest());
+        addTestCase("a sandboxed caller constructs only the classes registered for the app", \forgedProviderClassTest());
         addTestCase("a factory of a module with a deferred app is decided by the app's declarations",
             \pendingAppTest());
         addTestCase("the declarations survive the provider index", \indexRoundTripTest());
@@ -647,13 +648,13 @@ public class AppExternalIoTest inherits QUnit::Test {
             "QoreTestExternalIoFactoryApp", "run");
         # the allowed app's action with the class of the app that is not allowed
         hash<DataProviderActionInfo> forged = cast<hash<DataProviderActionInfo>>(aware + external{"cls", "cls_mod"});
-        assertThrows("APP-SANDBOX-ACCESS-DENIED", "QoreTestExternalIoFactoryApp", sub () {
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
             p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(forged); });
         }, NOTHING, "a forged action");
         # an action that is not registered, with the class of the app that is not allowed
         hash<DataProviderActionInfo> unregistered = cast<hash<DataProviderActionInfo>>(forged
             + {"action": newName("unregistered")});
-        assertThrows("APP-SANDBOX-ACCESS-DENIED", "QoreTestExternalIoFactoryApp", sub () {
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
             p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(unregistered); });
         }, NOTHING, "an unregistered action");
         # the registered action is allowed
@@ -682,20 +683,72 @@ public class AppExternalIoTest inherits QUnit::Test {
         foreach hash<auto> c in (({"label": "forged action", "action": forged},
                 {"label": "unregistered action", "action": unregistered})) {
             hash<DataProviderActionInfo> action = c.action;
-            # a caller that a sandbox manager governs
-            assertThrows("PROVIDER-ERROR", "not a data provider class", sub () {
+            # a caller that a sandbox manager governs is refused the class the catalog did not register for the app
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
                 p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(action); });
             }, NOTHING, "managed: " + c.label);
-            # a caller that no sandbox governs
+            # trusted code is refused a class that is not a data provider class
             assertThrows("PROVIDER-ERROR", "not a data provider class", sub () {
                 DataProviderActionCatalog::getDataProviderForAction(action);
-            }, NOTHING, "unmanaged: " + c.label);
+            }, NOTHING, "trusted: " + c.label);
         }
         assertEq(before, call_function("RcTarget::getConstructed"), "the class was not constructed");
         # the registered action constructs its provider
         assertEq("SandboxAwareFixtureProvider", p.callFunction("through", auto sub () {
             return DataProviderActionCatalog::getDataProviderForAction(aware).getName();
         }), "the registered action");
+    }
+
+    #! a sandboxed caller constructs only the classes that the catalog registered for the app, and no class that
+    #! inherits the data provider base privately is constructed by anyone (qore#9526)
+    forgedProviderClassTest() {
+        load_module(aware_factory_module);
+        load_module(normalize_dir(get_script_dir()) + "/sandboxed-reflection-create/RcTarget.qm");
+        hash<DataProviderActionInfo> aware = DataProviderActionCatalog::getAppActionEx(
+            "QoreTestSandboxAwareFactoryApp", "run");
+        # a data provider class of the same module, which no action registers
+        hash<DataProviderActionInfo> other = cast<hash<DataProviderActionInfo>>(aware
+            + {"cls": "SandboxAwareFixtureOtherProvider"});
+        hash<DataProviderActionInfo> other_unregistered = cast<hash<DataProviderActionInfo>>(other
+            + {"action": newName("unregistered")});
+        Program p = getSandboxed();
+        int before = call_function("getOtherConstructed");
+        foreach hash<auto> c in (({"label": "registered action name", "action": other},
+                {"label": "unregistered action name", "action": other_unregistered})) {
+            hash<DataProviderActionInfo> action = c.action;
+            assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
+                p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(action); });
+            }, NOTHING, "managed sandbox: " + c.label);
+        }
+        assertEq(before, call_function("getOtherConstructed"), "nothing was constructed for the sandboxed caller");
+        # an unregistered action name with the class that the catalog registered for the app is allowed
+        hash<DataProviderActionInfo> same_class = cast<hash<DataProviderActionInfo>>(aware
+            + {"action": newName("unregistered")});
+        assertEq("SandboxAwareFixtureProvider", p.callFunction("through", auto sub () {
+            return DataProviderActionCatalog::getDataProviderForAction(same_class).getName();
+        }), "the registered class under another action name");
+        # the trusted host constructs the provider class that it names
+        assertEq("SandboxAwareFixtureOtherProvider", DataProviderActionCatalog::getDataProviderForAction(other)
+            .getName(), "the trusted host");
+        assertEq(before + 1, call_function("getOtherConstructed"), "the trusted host constructed it once");
+
+        # a class that inherits the base privately is refused before its constructor runs, for the trusted host too
+        hash<DataProviderActionInfo> priv = cast<hash<DataProviderActionInfo>>(aware
+            + {"cls": "SandboxAwareFixturePrivateProvider"});
+        int pbefore = call_function("getPrivateConstructed");
+        assertThrows("PROVIDER-ERROR", "not a data provider class", sub () {
+            DataProviderActionCatalog::getDataProviderForAction(priv);
+        }, NOTHING, "trusted host: private inheritance");
+        # a sandboxed caller is refused it earlier, as the catalog did not register it
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
+            p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(priv); });
+        }, NOTHING, "managed sandbox: private inheritance");
+        # the registered class under a module path that the catalog did not register
+        hash<DataProviderActionInfo> forged_mod = cast<hash<DataProviderActionInfo>>(aware + {"cls_mod": "RcTarget"});
+        assertThrows("APP-SANDBOX-ACCESS-DENIED", "did not register", sub () {
+            p.callFunction("through", sub () { DataProviderActionCatalog::getDataProviderForAction(forged_mod); });
+        }, NOTHING, "managed sandbox: forged cls_mod");
+        assertEq(pbefore, call_function("getPrivateConstructed"), "the private-inheritance class was not constructed");
     }
 
     pendingAppTest() {

@@ -5471,6 +5471,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         check.check("data provider class", action.cls, (Class::forName(action.cls),), True);
     }
 
+    #! Returns True if the catalog registered the action's class (and module) for any action of the action's app
+    private:internal static bool isClassRegisteredForApp(hash<DataProviderActionInfo> action) {
+        foreach hash<DataProviderActionInfo> registered in (app_actionmap{action.app}.values()) {
+            if (registered.cls == action.cls && registered.cls_mod == action.cls_mod) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Records an app with uncontrolled external I/O under the module that registers it; the catalog lock is held
     private:internal static addExternalIoModuleApp(hash<DataProviderAppInfo> app, string module_path) {
         if (!DataProviderActionCatalog::isSandboxAllowed(app)) {
@@ -6074,6 +6084,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             throw "PROVIDER-ERROR", sprintf("application %y is not loaded and cannot be loaded from a sandbox",
                 action.app);
         }
+        # sandboxed code (also one whose sandbox allows uncontrolled APIs) is given only the classes that the catalog
+        # registered for the app: the action hash is the caller's, and the class it names is constructed here, with the
+        # caller's options, whether or not the caller can see it; refused before the class is looked up, so the refusal
+        # does not tell which classes exist (qore#9526)
+        if (action.cls && SandboxManager::isSandboxed() && !DataProviderActionCatalog::isClassRegisteredForApp(action)) {
+            throw "APP-SANDBOX-ACCESS-DENIED", sprintf("data provider action %y of application %y names class %y of "
+                "module %y, which the catalog did not register for that application, so sandboxed code cannot "
+                "construct it", action.action, action.app, action.cls, action.cls_mod);
+        }
         # the provider reaches the app's I/O: a sandboxed caller is refused an app whose external I/O its sandbox does
         # not control (see @ref dataprovider_external_io); checked after the module is loaded, which can register the
         # app; an app that is not registered is refused to sandboxed callers too
@@ -6084,7 +6103,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # loaded module that is not a data provider class must not run that class's constructor, with the options of
         # this caller, before a type check of the result could refuse it (qore#9526)
         Class cls = Class::forName(action.cls);
-        if (!DataProviderActionCatalog::classInherits(cls, Class::forName("DataProvider::AbstractDataProvider"))) {
+        if (!DataProviderActionCatalog::classInheritsPublicly(cls,
+                Class::forName("DataProvider::AbstractDataProvider"))) {
             throw "PROVIDER-ERROR", sprintf("data provider action %y of application %y names class %y, which is not "
                 "a data provider class", action.action, action.app, action.cls);
         }
@@ -6094,13 +6114,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return cls.newObject(constructor_opts);
     }
 
-    #! Returns True if the class is the base class or inherits it, directly or through its parent classes
-    private:internal static bool classInherits(AbstractClass cls, AbstractClass base) {
+    #! Returns True if the class is the base class or inherits it publicly, directly or through public parent classes
+    private:internal static bool classInheritsPublicly(AbstractClass cls, AbstractClass base) {
         if (cls.isEqual(base)) {
             return True;
         }
         foreach hash<ClassAccessInfo> parent in (cls.getParentClasses()) {
-            if (DataProviderActionCatalog::classInherits(parent.cls, base)) {
+            # a class that inherits the base privately is not a data provider: its object cannot be used as one
+            if (parent.access == AC_PUBLIC && DataProviderActionCatalog::classInheritsPublicly(parent.cls, base)) {
                 return True;
             }
         }

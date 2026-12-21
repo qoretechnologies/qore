@@ -65,6 +65,57 @@ public class SandboxAwareFixtureProvider inherits AbstractDataProvider {
     }
 }
 
+#! A data provider class of the module that no action registers: it counts its constructions
+public class SandboxAwareFixtureOtherProvider inherits AbstractDataProvider {
+    public {
+        static int constructed = 0;
+
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "SandboxAwareFixtureOtherProvider",
+            "supports_request": True,
+        };
+    }
+
+    constructor(*hash<auto> options) {
+        ++SandboxAwareFixtureOtherProvider::constructed;
+    }
+
+    string getName() {
+        return "SandboxAwareFixtureOtherProvider";
+    }
+
+    *string getDesc() {
+        return "unregistered fixture provider";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+}
+
+#! A class that inherits AbstractDataProvider privately, so it is not a data provider: it counts its constructions
+public class SandboxAwareFixturePrivateProvider inherits private AbstractDataProvider {
+    public {
+        static int constructed = 0;
+    }
+
+    constructor(*hash<auto> options) {
+        ++SandboxAwareFixturePrivateProvider::constructed;
+    }
+
+    string getName() {
+        return "SandboxAwareFixturePrivateProvider";
+    }
+
+    *string getDesc() {
+        return "private inheritance fixture";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"type": "SandboxAwareFixturePrivateProvider"};
+    }
+}
+
 #! The fixture's factory: it belongs to this module, which registers the app
 public class SandboxAwareFixtureFactory inherits AbstractDataProviderFactory {
     private {
@@ -87,4 +138,13 @@ public class SandboxAwareFixtureFactory inherits AbstractDataProviderFactory {
     private Class getClassImpl() {
         return cls;
     }
+}
+
+#! the number of constructions of the unregistered provider class
+public int sub getOtherConstructed() {
+    return SandboxAwareFixtureOtherProvider::constructed;
+}
+
+public int sub getPrivateConstructed() {
+    return SandboxAwareFixturePrivateProvider::constructed;
 }
