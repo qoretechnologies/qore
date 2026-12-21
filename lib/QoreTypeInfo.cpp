@@ -2576,6 +2576,19 @@ static void qore_type_dbg_retirement_hold_done(int point) {
     h.cond.notify_all();
 }
 
+//! One-shot ABA simulation state for qore_type_retirement_free() (qore#9622): >= 0 armed for that tid (0: any), -1 disarmed
+static std::atomic<int> dbg_retirement_aba_tid{-1};
+static std::atomic<int64_t> dbg_retirement_aba_retargeted{0};
+
+void qore_type_dbg_retirement_aba_arm(int tid) {
+    dbg_retirement_aba_retargeted.store(0, std::memory_order_relaxed);
+    dbg_retirement_aba_tid.store(tid, std::memory_order_release);
+}
+
+int64_t qore_type_dbg_retirement_aba_count() {
+    return dbg_retirement_aba_retargeted.load(std::memory_order_acquire);
+}
+
 void qore_type_dbg_decl_spec_tombstones(const QoreTypeInfo* ti, std::vector<bool>& out, int depth) {
     if (!ti) {
         return;
@@ -5656,6 +5669,32 @@ size_t qore_type_retirement_free(bool drain_all) {
             to_free.reserve(candidates.size());
             {
                 AutoLocker al(ctl);
+#ifdef DEBUG
+                int aba_tid = dbg_retirement_aba_tid.load(std::memory_order_acquire);
+                if (aba_tid >= 0 && (aba_tid == 0 || aba_tid == q_gettid())
+                        && dbg_retirement_aba_tid.compare_exchange_strong(aba_tid, -1, std::memory_order_acq_rel)) {
+                    int64_t retargeted = 0;
+                    size_t next_live = 0;
+                    for (auto& c : candidates) {
+                        if (std::find(retired_type_owners.begin(), retired_type_owners.end(), c.first)
+                                != retired_type_owners.end()) {
+                            continue;
+                        }
+                        while (next_live < retired_type_owners.size()) {
+                            QoreTypeOwner* live = retired_type_owners[next_live++];
+                            if (live->type_owner_retire_epoch > c.second && !live->type_owner_kept_by
+                                    && !live->type_owner_derived_head && !live->type_owner_unfreeable
+                                    && !live->type_owner_group && live->type_owner_retirement_ref
+                                    && live->getTypeOwnerReferenceCount() == 1) {
+                                c.first = live;
+                                ++retargeted;
+                                break;
+                            }
+                        }
+                    }
+                    dbg_retirement_aba_retargeted.store(retargeted, std::memory_order_release);
+                }
+#endif
                 for (auto& c : candidates) {
                     if (min_epoch && min_epoch < c.second) {
                         continue;

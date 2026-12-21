@@ -84,6 +84,8 @@ list<auto> sub mk() { list<C> a = (); list<hash<HD>> b = (); list<E> c = (); ret
         addTestCase("a free of retired declarations whose epoch changes", \freeCandidateEpoch());
         addTestCase("a concurrent free erases and frees candidates while another free is held",
             \concurrentFreeCandidateFreed());
+        addTestCase("a concurrent free with ABA address reuse does not free a newer-epoch owner",
+            \concurrentFreeCandidateAba());
         addTestCase("a free of a group whose declaration's epoch changes", \freeGroupEpoch());
         addTestCase("the hand-off of a type made immortal", \immortalHandOff());
         addTestCase("the hand-off of a type made immortal to a retirement that took its record",
@@ -102,7 +104,8 @@ list<auto> sub mk() { list<C> a = (); list<hash<HD>> b = (); list<E> c = (); ret
     }
 
     globalSetUp() {
-        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_type_retirement_hold_arm")) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_type_retirement_hold_arm")
+                || !exists_function("dbg_type_retirement_aba_arm")) {
             testSkip("requires a debug build of the library");
         }
     }
@@ -356,6 +359,97 @@ list<auto> sub mk() { list<C> a = (); list<hash<HD>> b = (); list<E> c = (); ret
             assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept1));
             assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept2));
         }
+    }
+
+    #! deterministic ABA test (qore#9622): thread A holds at QTRH_FREE_CANDIDATES after reading batch 1 candidates
+    #! (epoch E1); thread B frees batch 1, starts a Qore thread holding min_epoch >= E1 and < E2, and retires batch 2
+    #! (epoch E2 > E1); dbg_type_retirement_aba_arm() deterministically retargets thread A's freed candidate pointers
+    #! to batch 2's live retired owners while preserving E1, so std::find succeeds and only the monotonic
+    #! o->type_owner_retire_epoch != c.second check prevents thread A from prematurely freeing batch 2
+    concurrentFreeCandidateAba() {
+        flush();
+        Program p1(Opts);
+        call_function("dbg_program_set_deletable_decls", p1, False);
+        p1.parse(SrcTriple, "aba-1");
+        list<auto> kept1 = p1.callFunction("mk");
+        int freed = freedCount();
+        delete p1;
+        assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+            "ABA batch 1 is pending retirement");
+
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        list<int> tids;
+        on_exit {
+            call_function("dbg_type_retirement_aba_arm", -1);
+            if (locked) {
+                m.unlock();
+            }
+            releaseAll(tids);
+        }
+        Queue go();
+        Queue res();
+        tids += background sub () {
+            try {
+                go.get();
+                res.push({"freed": call_function("dbg_type_retirement_free")});
+            } catch (hash<ExceptionInfo> ex) {
+                res.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        assertTrue(arm(P_FREE_CANDIDATES, tids[0]));
+        go.push(1);
+        assertTrue(wait(P_FREE_CANDIDATES), "thread A is held with batch 1 candidates");
+
+        # thread B frees batch 1 while thread A is held
+        assertGe(3, call_function("dbg_type_retirement_free"), "thread B freed batch 1");
+        assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations",
+            "batch 1 erased while thread A is held");
+
+        # start a live Qore thread whose epoch is >= batch 1 and < batch 2 so min_epoch < c.second is false
+        Queue started();
+        tids += background sub () {
+            started.push(1);
+            m.lock();
+            m.unlock();
+        }();
+        started.get();
+
+        # retire batch 2 (class, hashdecl, enum) with strictly newer monotonic retire epoch E2 > E1
+        Program p2(Opts);
+        call_function("dbg_program_set_deletable_decls", p2, False);
+        p2.parse(SrcTriple, "aba-2");
+        list<auto> kept2 = p2.callFunction("mk");
+        delete p2;
+        assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+            "ABA batch 2 is pending retirement");
+
+        # arm deterministic ABA retargeting for thread A so its stale batch 1 pointers land on live batch 2 owners
+        call_function("dbg_type_retirement_aba_arm", tids[0]);
+        int freed_before_resume = freedCount();
+        assertTrue(release(P_FREE_CANDIDATES, WaitTimeout), "thread A resumed and returned");
+        thread_join(tids[0]);
+        hash<auto> a_res = res.get();
+        assertFalse(exists a_res.err, "thread A threw no exception: " + sprintf("%y", a_res));
+        assertEq(3, call_function("dbg_type_retirement_aba_count"),
+            "ABA hook retargeted all 3 stale candidates onto batch 2 owners");
+        assertEq(0, a_res.freed, "thread A must not free newer-epoch batch 2 owners on address reuse");
+        assertEq(freed_before_resume, freedCount(), "freed count unchanged after ABA resume");
+        assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+            "batch 2 remains pending while blocker thread holds older epoch");
+
+        m.unlock();
+        locked = False;
+        thread_join(tids[1]);
+        tids = ();
+
+        call_function("dbg_type_retirement_free");
+        assertGe(freed + 6, freedCount(), "both ABA batches freed after blocker exited");
+        assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations",
+            "no pending declarations left after ABA test");
+        assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept1));
+        assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept2));
     }
 
     #! a group whose snapshot was taken before its declaration's epoch was taken again is not freed
