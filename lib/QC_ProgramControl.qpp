@@ -252,11 +252,8 @@ Program ProgramControl::createEvalProgram(softint parse_options = PO_DEFAULT) [f
     if (restricted) {
         qore_program_private::lockCreatorRestrictions(*pgm, restrictions);
     }
-    // a child Program has only the positive options of its parent; this one only allows the new Program to be
-    // parsed again
-    if (parse_options & PO_ALLOW_REPARSE) {
-        qore_program_private::get(*pgm)->setParseOptionsIntern(PO_ALLOW_REPARSE);
-    }
+    // setParent() and restrictForCreator() both keep PO_ALLOW_REPARSE when requested (qore#9481)
+    assert(!(parse_options & PO_ALLOW_REPARSE) || (qore_program_private::getParseOptions(*pgm) & PO_ALLOW_REPARSE));
     // the new Program already has the creator chain of this Program, its parent
     if (creator) {
         qore_program_private::addCreator(*pgm, *creator);

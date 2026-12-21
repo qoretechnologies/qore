@@ -1,0 +1,295 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ChildAllowReparseTest
+
+#! Tests that an ordinary child Program keeps PO_ALLOW_REPARSE when requested, consistent with independent and
+#! evaluation Programs, while still dropping all other positive options the parent lacks and locking restrictions
+#! (qore#9481).
+class ChildAllowReparseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("ChildAllowReparseTest", "1.0", \ARGV) {
+        addTestCase("ordinary child and independent Program both keep PO_ALLOW_REPARSE (int and ParseOptions)",
+            \childAndIndependentReparseTest());
+        addTestCase("ordinary child keeps only PO_ALLOW_REPARSE and drops all other positive options parent lacks",
+            \otherPositiveOptionsStillDroppedTest());
+        addTestCase("restricted parent child keeps PO_ALLOW_REPARSE while inheriting and locking restrictions",
+            \restrictedParentChildTest());
+        addTestCase("sandboxed parent child keeps PO_ALLOW_REPARSE while governed by sandbox",
+            \sandboxedParentChildTest());
+        addTestCase("ordinary child without PO_ALLOW_REPARSE refuses second parse and enabling it later",
+            \childWithoutReparseLockedTest());
+        addTestCase("ordinary child with PO_ALLOW_REPARSE: restate, rollback, disable, and refusal to re-enable",
+            \reparseLifecycleTest());
+        addTestCase("grandchild of locked child keeps PO_ALLOW_REPARSE and parent restrictions",
+            \grandchildTest());
+        addTestCase("parent with PO_ALLOW_REPARSE still propagates it to child without PO_ALLOW_REPARSE",
+            \parentWithReparseInheritsTest());
+
+        set_return_value(main());
+    }
+
+    #! Precondition check: this test Program itself must lack both PO_NO_CHILD_PO_RESTRICTIONS and PO_ALLOW_REPARSE
+    private checkTestParentPreconditions() {
+        int self_po = get_parse_options();
+        assertEq(0, self_po & PO_NO_CHILD_PO_RESTRICTIONS,
+            "precondition: test parent lacks PO_NO_CHILD_PO_RESTRICTIONS");
+        assertEq(0, self_po & PO_ALLOW_REPARSE,
+            "precondition: test parent lacks PO_ALLOW_REPARSE");
+        assertEq(0, self_po & PO_ALLOW_INJECTION,
+            "precondition: test parent lacks PO_ALLOW_INJECTION");
+        assertEq(0, self_po & PO_ALLOW_WEAK_REFERENCES,
+            "precondition: test parent lacks PO_ALLOW_WEAK_REFERENCES");
+        assertEq(0, self_po & PO_ALLOW_DEBUGGER,
+            "precondition: test parent lacks PO_ALLOW_DEBUGGER");
+    }
+
+    childAndIndependentReparseTest() {
+        checkTestParentPreconditions();
+
+        foreach bool indep in ((False, True)) {
+            string kind = indep ? "independent" : "child";
+
+            # integer parse_options constructor
+            Program p_int(PO_NEW_STYLE | PO_ALLOW_REPARSE, indep);
+            assertTrue(boolean(p_int.getParseOptions() & PO_ALLOW_REPARSE),
+                kind + " (int ctor): getParseOptions() includes PO_ALLOW_REPARSE");
+            assertTrue(p_int.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+                kind + " (int ctor): getFullParseOptions() includes PO_ALLOW_REPARSE");
+            p_int.parse("int sub f1() { return 1; }", "a");
+            p_int.parse("int sub f2() { return 2; }", "b");
+            assertEq(1, p_int.callFunction("f1"), kind + " (int ctor): first parsed function works");
+            assertEq(2, p_int.callFunction("f2"), kind + " (int ctor): second parsed function works");
+
+            # ParseOptions object constructor
+            ParseOptions po(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            Program p_obj(po, indep);
+            assertTrue(boolean(p_obj.getParseOptions() & PO_ALLOW_REPARSE),
+                kind + " (ParseOptions ctor): getParseOptions() includes PO_ALLOW_REPARSE");
+            assertTrue(p_obj.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+                kind + " (ParseOptions ctor): getFullParseOptions() includes PO_ALLOW_REPARSE");
+            p_obj.parsePending("int sub g1() { return 10; }", "ga");
+            p_obj.parseCommit();
+            p_obj.parsePending("int sub g2() { return 20; }", "gb");
+            p_obj.parseCommit();
+            assertEq(10, p_obj.callFunction("g1"), kind + " (ParseOptions ctor): first commit works");
+            assertEq(20, p_obj.callFunction("g2"), kind + " (ParseOptions ctor): second commit works");
+        }
+    }
+
+    otherPositiveOptionsStillDroppedTest() {
+        checkTestParentPreconditions();
+
+        ParseOptions req(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION
+            | PO_ALLOW_WEAK_REFERENCES | PO_ALLOW_DEBUGGER | PO_ENABLE_DEBUG);
+        req.set("allow-opaque-references");
+        assertTrue(req.hasAll("allow-opaque-references"), "precondition: requested ParseOptions includes opaque refs");
+
+        Program child(req, False);
+        ParseOptions actual = child.getFullParseOptions();
+        assertTrue(actual.hasAll(PO_ALLOW_REPARSE), "ordinary child keeps PO_ALLOW_REPARSE");
+        assertFalse(actual.hasAll(PO_NO_CHILD_PO_RESTRICTIONS), "ordinary child drops PO_NO_CHILD_PO_RESTRICTIONS");
+        assertFalse(actual.hasAll(PO_ALLOW_INJECTION), "ordinary child drops PO_ALLOW_INJECTION");
+        assertFalse(actual.hasAll(PO_ALLOW_WEAK_REFERENCES), "ordinary child drops PO_ALLOW_WEAK_REFERENCES");
+        assertFalse(actual.hasAll(PO_ALLOW_DEBUGGER), "ordinary child drops PO_ALLOW_DEBUGGER");
+        assertEq(boolean(get_parse_options() & PO_ENABLE_DEBUG), actual.hasAll(PO_ENABLE_DEBUG),
+            "ordinary child keeps PO_ENABLE_DEBUG iff parent had it");
+        assertFalse(actual.hasAll("allow-opaque-references"), "ordinary child drops extended allow-opaque-references");
+
+        # explicitly verify PO_ENABLE_DEBUG is dropped when parent lacks it (even under --enable-debug)
+        Program no_dbg_parent(PO_NEW_STYLE);
+        no_dbg_parent.disableParseOptions(PO_ENABLE_DEBUG);
+        assertFalse(no_dbg_parent.getFullParseOptions().hasAll(PO_ENABLE_DEBUG),
+            "precondition: no_dbg_parent lacks PO_ENABLE_DEBUG");
+        no_dbg_parent.parse("hash<string, bool> sub probe() {
+    Program c(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_ENABLE_DEBUG);
+    return {
+        \"reparse\": c.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+        \"debug\": c.getFullParseOptions().hasAll(PO_ENABLE_DEBUG),
+    };
+}", "no-dbg");
+        assertEq({"reparse": True, "debug": False}, no_dbg_parent.callFunction("probe"),
+            "child keeps PO_ALLOW_REPARSE and drops PO_ENABLE_DEBUG when parent lacks both");
+
+        # verify second parse works while weak-reference syntax is still refused
+        child.parse("int sub ok1() { return 1; }", "ok1");
+        child.parse("int sub ok2() { return 2; }", "ok2");
+        assertEq(2, child.callFunction("ok2"));
+        assertThrows("PARSE-EXCEPTION", "weak", \child.parse(), ("sub w() { Mutex m(); m := m; }", "bad-weak"));
+    }
+
+    restrictedParentChildTest() {
+        checkTestParentPreconditions();
+
+        Program parent(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        assertTrue(parent.getFullParseOptions().hasAll(PO_NO_FILESYSTEM),
+            "precondition: parent has PO_NO_FILESYSTEM");
+        assertFalse(parent.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+            "precondition: parent lacks PO_ALLOW_REPARSE");
+        assertFalse(parent.getFullParseOptions().hasAll(PO_NO_CHILD_PO_RESTRICTIONS),
+            "precondition: parent lacks PO_NO_CHILD_PO_RESTRICTIONS");
+
+        parent.parse("hash<string, auto> sub run() {
+    Program child(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS);
+    hash<string, auto!> rv = {
+        \"reparse\": child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+        \"nofs\": child.getFullParseOptions().hasAll(PO_NO_FILESYSTEM),
+        \"injection\": child.getFullParseOptions().hasAll(PO_ALLOW_INJECTION),
+        \"no_child_rest\": child.getFullParseOptions().hasAll(PO_NO_CHILD_PO_RESTRICTIONS),
+    };
+    child.parse(\"int sub p1() { return 11; }\", \"p1\");
+    child.parse(\"int sub p2() { return 22; }\", \"p2\");
+    rv.p1 = child.callFunction(\"p1\");
+    rv.p2 = child.callFunction(\"p2\");
+    try {
+        child.disableParseOptions(PO_NO_FILESYSTEM);
+        rv.disable_nofs = \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.disable_nofs = ex.err;
+    }
+    try {
+        child.parse(\"sub bad_fs() { File f(); }\", \"p3-fs\");
+        rv.fs_parse = \"allowed\";
+    } catch (hash<ExceptionInfo> ex) {
+        rv.fs_parse = ex.err;
+    }
+    return rv;
+}", "restricted-parent");
+
+        hash<auto> rv = parent.callFunction("run");
+        assertEq(True, rv.reparse, "restricted parent's child keeps PO_ALLOW_REPARSE");
+        assertEq(True, rv.nofs, "restricted parent's child inherits PO_NO_FILESYSTEM");
+        assertEq(False, rv.injection, "restricted parent's child drops PO_ALLOW_INJECTION");
+        assertEq(False, rv.no_child_rest, "restricted parent's child drops PO_NO_CHILD_PO_RESTRICTIONS");
+        assertEq(11, rv.p1, "first parse works");
+        assertEq(22, rv.p2, "second parse works");
+        assertEq("OPTIONS-LOCKED", rv.disable_nofs, "inherited restriction stays locked");
+        assertEq("ILLEGAL-CLASS-INSTANTIATION", rv.fs_parse, "later parse still enforces inherited PO_NO_FILESYSTEM");
+    }
+
+    sandboxedParentChildTest() {
+        checkTestParentPreconditions();
+
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot("/nonexistent-9481-sandbox");
+        Program parent(PO_NEW_STYLE);
+        parent.setSandboxManager(sm);
+        assertFalse(parent.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+            "precondition: sandboxed parent lacks PO_ALLOW_REPARSE");
+
+        parent.parse("hash<string, auto> sub run() {
+    Program child(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_ALLOW_INJECTION);
+    hash<string, auto!> rv = {
+        \"reparse\": child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+        \"injection\": child.getFullParseOptions().hasAll(PO_ALLOW_INJECTION),
+    };
+    child.parse(\"int sub s1() { return 3; }\", \"s1\");
+    child.parse(\"int sub s2() { return 4; }\", \"s2\");
+    rv.sum = child.callFunction(\"s1\") + child.callFunction(\"s2\");
+    child.parse(\"string sub try_fs() {
+        try {
+            ReadOnlyFile::readTextFile('/etc/hosts');
+            return 'allowed';
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }\", \"s3\");
+    rv.fs_err = child.callFunction(\"try_fs\");
+    return rv;
+}", "sandboxed-parent");
+
+        hash<auto> rv = parent.callFunction("run");
+        assertEq(True, rv.reparse, "sandboxed parent's child keeps PO_ALLOW_REPARSE");
+        assertEq(False, rv.injection, "sandboxed parent's child drops PO_ALLOW_INJECTION");
+        assertEq(7, rv.sum, "sandboxed parent's child parses and runs multiple parses");
+        assertEq("FILESYSTEM-ACCESS-DENIED", rv.fs_err, "child remains governed by parent's SandboxManager");
+    }
+
+    childWithoutReparseLockedTest() {
+        checkTestParentPreconditions();
+
+        Program child(PO_NEW_STYLE);
+        assertFalse(child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+            "child created without PO_ALLOW_REPARSE does not get it");
+        assertThrows("OPTIONS-LOCKED", \child.setParseOptions(), PO_ALLOW_REPARSE);
+        child.parse("int sub only_once() { return 1; }", "first");
+        assertThrows("PARSE-ERROR", "only happen once", \child.parse(), ("int sub second() { return 2; }", "second"));
+
+        Program child2(PO_NEW_STYLE);
+        assertThrows("PARSE-EXCEPTION", "locked", \child2.parse(), ("%allow-reparse\nint sub f() { return 1; }", "dir"));
+    }
+
+    reparseLifecycleTest() {
+        checkTestParentPreconditions();
+
+        Program child(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        assertTrue(child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE));
+
+        # restating PO_ALLOW_REPARSE when already set is a no-op (qore#8070)
+        child.setParseOptions(PO_ALLOW_REPARSE);
+        child.parse("%allow-reparse\nint sub keep_me() { return 42; }", "first");
+        assertEq(42, child.callFunction("keep_me"));
+
+        # atomic rollback on failed second parse preserves committed state
+        assertThrows("PARSE-EXCEPTION", \child.parse(), ("int sub broken( {", "bad"));
+        assertEq(42, child.callFunction("keep_me"), "committed function survives failed reparse rollback");
+        child.parse("int sub after_rollback() { return 99; }", "after");
+        assertEq(99, child.callFunction("after_rollback"), "reparse succeeds after atomic rollback");
+
+        # disabling PO_ALLOW_REPARSE is allowed on a locked child (more restrictive), and cannot be re-enabled
+        child.disableParseOptions(PO_ALLOW_REPARSE);
+        assertFalse(child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+            "disableParseOptions(PO_ALLOW_REPARSE) clears it");
+        assertThrows("PARSE-ERROR", "only happen once", \child.parse(), ("int sub blocked() { return 0; }", "blocked"));
+        assertThrows("OPTIONS-LOCKED", \child.setParseOptions(), PO_ALLOW_REPARSE);
+    }
+
+    grandchildTest() {
+        checkTestParentPreconditions();
+
+        Program child(PO_NEW_STYLE | PO_NO_NETWORK);
+        assertFalse(child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+            "precondition: middle child lacks PO_ALLOW_REPARSE");
+        child.parse("hash<string, auto> sub run() {
+    Program grand(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_ALLOW_INJECTION);
+    grand.parse(\"int sub g1() { return 5; }\", \"g1\");
+    grand.parse(\"int sub g2() { return 6; }\", \"g2\");
+    return {
+        \"reparse\": grand.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+        \"nonet\": grand.getFullParseOptions().hasAll(PO_NO_NETWORK),
+        \"injection\": grand.getFullParseOptions().hasAll(PO_ALLOW_INJECTION),
+        \"sum\": grand.callFunction(\"g1\") + grand.callFunction(\"g2\"),
+    };
+}", "mid");
+        hash<auto> rv = child.callFunction("run");
+        assertEq(True, rv.reparse, "grandchild keeps PO_ALLOW_REPARSE");
+        assertEq(True, rv.nonet, "grandchild inherits PO_NO_NETWORK");
+        assertEq(False, rv.injection, "grandchild drops PO_ALLOW_INJECTION");
+        assertEq(11, rv.sum, "grandchild parses and executes both parses");
+    }
+
+    parentWithReparseInheritsTest() {
+        checkTestParentPreconditions();
+
+        Program parent(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        assertTrue(parent.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+            "precondition: parent has PO_ALLOW_REPARSE");
+        parent.parse("hash<string, auto> sub run() {
+    Program child(PO_NEW_STYLE);
+    child.parse(\"int sub a() { return 1; }\", \"a\");
+    child.parse(\"int sub b() { return 2; }\", \"b\");
+    return {
+        \"reparse\": child.getFullParseOptions().hasAll(PO_ALLOW_REPARSE),
+        \"sum\": child.callFunction(\"a\") + child.callFunction(\"b\"),
+    };
+}", "parent-reparse");
+        hash<auto> rv = parent.callFunction("run");
+        assertEq(True, rv.reparse, "child of parent with PO_ALLOW_REPARSE inherits it");
+        assertEq(3, rv.sum, "child parses twice via inherited PO_ALLOW_REPARSE");
+    }
+}

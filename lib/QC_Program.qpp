@@ -1364,6 +1364,10 @@ const PO_ALLOW_DEBUGGER = PO_ALLOW_DEBUGGER;
     @ref Qore::Program::skipPendingStatements() "Program::skipPendingStatements()".
 
     @note Parsing is only allowed when no threads are active in the Program.
+    @note A child, independent, or evaluation Program created with \c PO_ALLOW_REPARSE keeps it even when its parent
+    or creating Program lacks \c PO_ALLOW_REPARSE and @ref PO_NO_CHILD_PO_RESTRICTIONS, as it only allows parsing
+    more code into a Program the caller already controls; a locked Program created without \c PO_ALLOW_REPARSE still
+    refuses enabling it afterwards (\c OPTIONS-LOCKED).
 
     @see @ref Qore::Program::parsePending() "Program::parsePending()"
     @see @ref Qore::Program::parseCommit() "Program::parseCommit()"
@@ -1869,7 +1873,9 @@ qclass Program [arg=QoreProgram* p; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDD
     by the argument to the constructor.
 
     In other words, if @ref PO_NO_CHILD_PO_RESTRICTIONS is not set, it's not possible to create a child Program
-    object with fewer restrictions than the parent Program object (any attempt to do so will be silently ignored).
+    object with fewer restrictions than the parent Program object (any attempt to do so will be silently ignored),
+    except that @ref PO_ALLOW_REPARSE is kept when requested (consistent with independent and evaluation Programs), as
+    it only allows code to be parsed in the new Program more than once.
 
     However, if @ref PO_NO_CHILD_PO_RESTRICTIONS is set in the parent Program object, then the parse option argument
     to the constructor will be applied literally to the child object. Additionally in this case module-specific-
@@ -1962,7 +1968,9 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
 }
 
 //! Creates a new Program object with parse options from a ParseOptions object
-/** @param parse_options A @ref Qore::ParseOptions object specifying parse options (supports extended options beyond 64 bits)
+/** @param parse_options A @ref Qore::ParseOptions object specifying parse options (supports extended options beyond 64 bits);
+    as with the integer constructor, @ref PO_ALLOW_REPARSE is kept for both child and independent Programs even when
+    the parent lacks it and @ref PO_NO_CHILD_PO_RESTRICTIONS
     @param independent create an independent Program object with no connection or imports from the calling context;
     it takes and locks the restrictions of restricted or sandboxed calling code as with
     the constructor with integer options (see @ref locked_parse_options)
