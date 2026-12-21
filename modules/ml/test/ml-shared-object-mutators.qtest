@@ -9,6 +9,9 @@
 %requires QUnit
 %requires ml
 %requires QoreOnnxExport
+%try-module dataframe
+%define NoDataFrame
+%endtry
 
 %exec-class MlSharedObjectMutatorsTest
 
@@ -32,6 +35,12 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
         addTestCase("live shared-backing for views created before shareObject() (S1)", \viewBeforeShareTest());
         addTestCase("backing group stays valid when QoreTensor outlives QoreObject (qore#9574)",
             \backingGroupOutlivedObjectTest());
+        addTestCase("zero-copy bind/adopt only over caller-exclusive buffers: C1/C2/H1, MW1 (qore#9576)",
+            \zeroCopyExclusiveOnlyTest());
+        addTestCase("buffer-level aliases (B2a/B2b/B2c) and bind->share->run TOCTOU (SF1) (qore#9576)",
+            \bufferAliasAndRunToctouTest());
+        addTestCase("a tenant Tensor's own storage handed to other holders is not written into (G1/G2, qore#9576)",
+            \leakedStorageTest());
         set_return_value(main());
     }
 
@@ -86,6 +95,16 @@ auto sub run_call(code fn, auto obj) {
     private assertAllowedTrusted(auto obj, code fn, string label) {
         *string err = governed_trusted.callFunction("try_call", fn, obj);
         assertEq(NOTHING, err, sprintf("%s must succeed for governed-trusted caller", label));
+    }
+
+    # an unrestricted write through the "x" column buffer of a DataFrame
+    private hostWrite(ML::OnnxModel m, DataFrame d) {
+        ML::Tensor w(d.getColumnBuffer("x"), (1, 1), NOTHING, True);
+        ML::OnnxIoBinding b = m.createBinding();
+        b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+        b.bindOutputTensor("a_out", w);
+        b.bindOutput("b_out");
+        b.run();
     }
 
     private auto shareObj(auto obj) {
@@ -960,16 +979,570 @@ string sub try_bind_output(ML::OnnxModel m, ML::Tensor v) {
         }
     }
 
-    private binary identityModel() {
+    bufferAliasAndRunToctouTest() {
+        binary model_bytes = identityModel();
+        ML::OnnxModel model(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires ml
+
+string sub attack_buffer(ML::OnnxModel m, auto buf) {
+    ML::Tensor alias(buf, (1, 1), NOTHING, True);
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", alias);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+
+string sub attack_tensor(ML::OnnxModel m, ML::Tensor t) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", t);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+
+ML::OnnxIoBinding sub prepare_binding(ML::OnnxModel m, ML::Tensor t) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    b.bindOutputTensor("a_out", t);
+    b.bindOutput("b_out");
+    return b;
+}
+
+string sub run_binding(ML::OnnxIoBinding b) {
+    try {
+        b.run();
+        return "ran";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+}
+
+string sub run_bound_via_model(ML::OnnxModel m, ML::OnnxIoBinding b) {
+    try {
+        m.runBound(b);
+        return "ran";
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+}
+', "tenant-9576");
+
+        # B2a: host takes Buffer value from Tensor, shares Tensor, passes Buffer to tenant
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            auto buf = t.getBuffer();
+            shareObj(t);
+            assertEq("ran", tenant.callFunction("attack_buffer", model, buf),
+                "B2a: zero-copy Tensor over a host Buffer of a shared Tensor is a private copy (qore#9576)");
+            assertEq(((1.0,),), t.toList(), "B2a: shared Tensor data unchanged");
+        }
+
+        # B2b: host creates zero-copy Tensor alias over Buffer BEFORE sharing source Tensor
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor alias(t.getBuffer(), (1, 1), "float32", True);
+            shareObj(t);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("attack_tensor", model, alias),
+                "B2b: zero-copy Tensor alias created before shareObject() must be refused");
+            assertEq(((1.0,),), t.toList(), "B2b: shared Tensor data unchanged");
+        }
+
+        # B2c: shared DataFrame dense column buffer (direct, host-obtained before share, and slice view)
+%ifndef NoDataFrame
+        {
+            DataFrame df({"x": new buffer<float32>((1.0,))});
+            auto host_col_buf = df.getColumnBuffer("x");
+            DataFrame sliced = df.slice(0, 1);
+            shareObj(df);
+
+            # Host-obtained buffer before share -> refused at bindOutputTensor
+            assertEq("ran", tenant.callFunction("attack_buffer", model, host_col_buf),
+                "B2c (host colbuf before share): the tenant's zero-copy Tensor is a private copy (qore#9576)");
+            assertEq((1.0,), df.getColumn("x"), "B2c (host colbuf): shared DataFrame unchanged");
+
+            # Tenant calls df.getColumnBuffer("x") directly -> receives detached copy, shared DataFrame unchanged
+            auto tenant_buf = restricted.callFunction("run_call", auto sub (auto o) { return o.getColumnBuffer("x"); }, df);
+            tenant.callFunction("attack_buffer", model, tenant_buf);
+            assertEq((1.0,), df.getColumn("x"), "B2c (tenant getColumnBuffer): shared DataFrame unchanged");
+
+            # Tenant gets column buffer from a pre-share slice of the shared DataFrame -> refused / unchanged
+            auto slice_buf = restricted.callFunction("run_call", auto sub (auto o) { return o.getColumnBuffer("x"); }, sliced);
+            tenant.callFunction("attack_buffer", model, slice_buf);
+            assertEq((1.0,), df.getColumn("x"), "B2c (slice of shared DataFrame): shared DataFrame unchanged");
+        }
+%endif
+
+        # SF1: bind -> host shares -> tenant calls run() / runBound() (both view and direct)
+        foreach string how in (("view", "direct")) {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor target = how == "view" ? t.reshape((1, 1)) : t;
+            ML::OnnxIoBinding b = tenant.callFunction("prepare_binding", model, target);
+            shareObj(t);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("run_binding", b),
+                sprintf("SF1 (%s): b.run() after shareObject() must be refused", how));
+            assertEq(((1.0,),), t.toList(), sprintf("SF1 (%s): shared Tensor unchanged after b.run()", how));
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("run_bound_via_model", model, b),
+                sprintf("SF1 (%s): model.runBound(b) after shareObject() must be refused", how));
+            assertEq(((1.0,),), t.toList(), sprintf("SF1 (%s): shared Tensor unchanged after runBound()", how));
+        }
+
+        # Positive control (N1 preserved): host binds shared Tensor on host binding -> restricted run() allowed
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            shareObj(t);
+            ML::OnnxIoBinding b = model.createBinding();
+            b.bindInputs({"a_in": ((9.0,),), "b_in": ((2.0,),)});
+            b.bindOutputTensor("a_out", t);
+            b.bindOutput("b_out");
+            assertEq("ran", tenant.callFunction("run_binding", b),
+                "N1 control: host-bound shared output tensor remains runnable by restricted caller");
+            assertEq(((9.0,),), t.toList(), "N1 control: host-bound output updated");
+        }
+
+        # Positive control: unshared buffer alias remains writable by restricted caller
+        {
+            ML::Tensor t(data: ((1.0,),), dtype: "float32");
+            ML::Tensor alias(t.getBuffer(), (1, 1), "float32", True);
+            assertEq("ran", tenant.callFunction("attack_tensor", model, alias),
+                "unshared buffer alias remains writable by restricted caller");
+            assertEq(((666.0,),), t.toList(), "unshared Tensor updated through alias");
+        }
+    }
+
+    leakedStorageTest() {
+        ML::OnnxModel model(identityModel(), <ML::OnnxSessionConfig>{"providers": ()});
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires ml
+%requires dataframe
+
+ML::Tensor keep;
+string sub write_through(ML::OnnxModel m, ML::Tensor w) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", w);
+        b.bindOutput("b_out");
+        b.run();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    return "ran";
+}
+# G1: a zero-copy Tensor over the tenant own temporary (exclusive when it is adopted); its buffer is handed on
+auto sub give_zc() {
+    keep = new ML::Tensor(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    return keep.getBuffer();
+}
+# G2: a Tensor that copies its source (no zero-copy at all)
+auto sub give_copy() {
+    keep = new ML::Tensor(((1.0,),), (1, 1), "float32");
+    return keep.getBuffer();
+}
+# G3: a zero-copy row view of the tenant own Tensor, whose buffer is handed on
+auto sub give_view() {
+    keep = new ML::Tensor(new buffer<float32>((1.0, 2.0)), (2, 1), NOTHING, True);
+    return keep.sliceRows(0, 1, True).getBuffer();
+}
+# G4: toColumnBuffers() copies
+auto sub give_cols() {
+    keep = new ML::Tensor(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    return keep.toColumnBuffers()[0];
+}
+# the tenant binds, then hands the buffer on, then runs: the run refuses
+string sub leak_after_bind(ML::OnnxModel m) {
+    ML::Tensor t(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    b.bindOutputTensor("a_out", t);
+    b.bindOutput("b_out");
+    keep = t;
+    auto kept = t.getBuffer();
+    try {
+        b.run();
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    return "ran";
+}
+# the tenant binds and returns the binding and the tensor to its host
+list<auto> sub bind_for_host(ML::OnnxModel m) {
+    keep = new ML::Tensor(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    b.bindOutputTensor("a_out", keep);
+    b.bindOutput("b_out");
+    return (b, keep);
+}
+string sub strike(ML::OnnxModel m) {
+    return write_through(m, keep);
+}
+# the tenant itself keeps the buffer that getBuffer() returned
+string sub self_kept(ML::OnnxModel m) {
+    ML::Tensor t(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    auto b = t.getBuffer();
+    return write_through(m, t);
+}
+# getBuffer() whose result is dropped at once holds nothing
+list<auto> sub dropped(ML::OnnxModel m) {
+    ML::Tensor t(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    t.getBuffer();
+    string r = write_through(m, t);
+    return (r, t.toList());
+}
+# a zero-copy view of the tenant own Tensor binds without a false refusal
+list<auto> sub own_view(ML::OnnxModel m) {
+    ML::Tensor t(new buffer<float32>((1.0, 2.0)), (2, 1), NOTHING, True);
+    ML::Tensor v = t.sliceRows(1, 1, True);
+    string r = write_through(m, v);
+    return (r, t.toList());
+}
+# a reshaped alias of the tenant own Tensor binds without a false refusal
+list<auto> sub own_reshape(ML::OnnxModel m) {
+    ML::Tensor t(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    ML::Tensor r = t.reshape((1, 1));
+    string res = write_through(m, r);
+    return (res, t.toList());
+}
+', "tenant-9576-fu2");
+
+        # G1 / G2 / G3: the host stores the handed-over buffer in a shared object; the tenant write must be refused
+        foreach string fn in ("give_zc", "give_copy", "give_view") {
+            ZeroCopyHolder h();
+            h.b = tenant.callFunction(fn);
+            shareObj(h);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("strike", model),
+                fn + ": the write into a Tensor whose buffer the host holds is refused");
+            assertEq(1.0, h.b[0], fn + ": the shared object\'s buffer is unchanged");
+        }
+        # a handed-over buffer that the host merely keeps (no sharing) is a holder too
+        {
+            auto kept = tenant.callFunction("give_zc");
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("strike", model),
+                "a buffer that the host keeps in a variable is a holder");
+            assertEq(1.0, kept[0], "the kept buffer is unchanged");
+        }
+        # the host releases the buffer: nothing foreign holds it any more and the tenant writes again
+        {
+            tenant.callFunction("give_zc");
+            assertEq("ran", tenant.callFunction("strike", model), "the buffer was released: the write goes through");
+        }
+        # a buffer handed on after the bind refuses the run
+        assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("leak_after_bind", model),
+            "a buffer that the tenant hands on between bind and run refuses the run");
+        # the host runs a binding that the tenant bound, after it took the buffer of the tenant's Tensor
+        {
+            list<auto> bt = tenant.callFunction("bind_for_host", model);
+            ML::OnnxIoBinding hb = bt[0];
+            auto hbuf = bt[1].getBuffer();
+            try {
+                hb.run();
+                assertTrue(False, "the host run of a binding whose buffer the host holds must be refused");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SHARED-OBJECT-ERROR", ex.err, "the run is refused whoever runs it");
+            }
+            assertEq(1.0, hbuf[0], "the host's buffer is unchanged");
+        }
+        # the host runs it without holding the buffer
+        {
+            list<auto> bt = tenant.callFunction("bind_for_host", model);
+            ML::OnnxIoBinding hb = bt[0];
+            hb.run();
+            assertEq(((666.0,),), bt[1].toList(), "the host run writes in place when nothing else holds the buffer");
+        }
+        # copies hand out nothing
+        tenant.callFunction("give_cols");
+        assertEq("ran", tenant.callFunction("strike", model), "toColumnBuffers() copies: the write goes through");
+
+        # no false refusals from transient references
+        assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("self_kept", model),
+            "a buffer that the tenant itself keeps from getBuffer() is a holder");
+        assertEq(("ran", ((666.0,),)), tenant.callFunction("dropped", model),
+            "getBuffer() whose result is dropped holds nothing");
+        assertEq(("ran", ((1.0,), (666.0,))), tenant.callFunction("own_view", model),
+            "a zero-copy view of the tenant own Tensor is written in place without a refusal");
+        assertEq(("ran", ((666.0,),)), tenant.callFunction("own_reshape", model),
+            "a reshaped alias of the tenant own Tensor is written in place without a refusal");
+    }
+
+    zeroCopyExclusiveOnlyTest() {
+        ML::OnnxModel model(identityModel(), <ML::OnnxSessionConfig>{"providers": ()});
+        ML::OnnxModel model64(identityModel(11), <ML::OnnxSessionConfig>{"providers": ()});
+
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires ml
+%requires dataframe
+
+string sub write_through(ML::OnnxModel m, ML::Tensor w) {
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", w);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+string sub attack_buffer(ML::OnnxModel m, auto buf) {
+    ML::Tensor w(buf, (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+string sub attack_df_from(ML::OnnxModel m, object src, string col) {
+    DataFrame d = DataFrame::fromColumnarResult(src);
+    auto buf = d.getColumnBuffer(col);
+    ML::Tensor w(buf, (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+string sub attack_df_columns(ML::OnnxModel m, auto buf) {
+    DataFrame d({"x": buf});
+    ML::Tensor w(d.getColumnBuffer("x"), (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+string sub attack_member(ML::OnnxModel m, object h) {
+    ML::Tensor w(h.b, (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+# the buffer is held only by a list / hash member of the shared object (reference count 1 in the container)
+string sub attack_list_member(ML::OnnxModel m, object h) {
+    ML::Tensor w(h.lst[0], (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+string sub attack_list_elem(ML::OnnxModel m, list<auto> l) {
+    ML::Tensor w(l[0], (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+string sub attack_hash_member(ML::OnnxModel m, object h) {
+    DataFrame d(h.hh);
+    ML::Tensor w(d.getColumnBuffer("x"), (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+# a buffer view whose root another holder has (the view itself is held only by the argument)
+string sub attack_buffer_view(ML::OnnxModel m, object h) {
+    ML::Tensor w(h.b.view(0, 1), (1, 1), NOTHING, True);
+    return write_through(m, w);
+}
+# a view of a buffer that something else holds
+string sub attack_view(ML::OnnxModel m, object h) {
+    ML::Tensor src(h.b, (1, 1), NOTHING, False);
+    ML::Tensor w = src.reshape((1, 1));
+    return write_through(m, w);
+}
+# DataFrames that the tenant builds over buffers that a shared object holds: the host writes through them afterwards
+DataFrame sub df_of_columnar(object cr) {
+    return DataFrame::fromColumnarResult(cr);
+}
+DataFrame sub df_of_hash(hash<auto> h) {
+    return new DataFrame(h);
+}
+DataFrame sub df_of_buffer(auto buf) {
+    return new DataFrame({"x": buf});
+}
+# a DataFrame built from a temporary buffer of the tenant
+list<auto> sub df_exclusive(ML::OnnxModel m) {
+    DataFrame d({"x": new buffer<float32>((1.0,))});
+    ML::Tensor w(d.getColumnBuffer("x"), (1, 1), NOTHING, True);
+    string r = write_through(m, w);
+    return (r, d.getColumn("x"));
+}
+# a buffer that the tenant creates and holds only in its Tensor stays zero-copy
+list<auto> sub own_exclusive(ML::OnnxModel m) {
+    ML::Tensor w(new buffer<float32>((1.0,)), (1, 1), NOTHING, True);
+    string r = write_through(m, w);
+    return (r, w.toList());
+}
+# a buffer that the tenant also holds in a variable is not exclusive: private copy
+list<auto> sub own_aliased(ML::OnnxModel m) {
+    buffer<float32> buf = new buffer<float32>((1.0,));
+    ML::Tensor w(buf, (1, 1), NOTHING, True);
+    string r = write_through(m, w);
+    return (r, buf[0]);
+}
+', "tenant-9576-fu1");
+
+        # C1: shared ColumnarResult -> tenant DataFrame::fromColumnarResult() -> getColumnBuffer()
+        {
+            Qore::SQL::ColumnarResult cr = Qore::SQL::ColumnarResult::fromColumnHash(
+                {"x": new buffer<float32>((1.0,))});
+            shareObj(cr);
+            tenant.callFunction("attack_df_from", model, cr, "x");
+            assertEq(1.0, cr.getColumn("x")[0], "C1: shared ColumnarResult column unchanged");
+        }
+        # C2: shared ColumnarResult getColumn() buffer
+        {
+            Qore::SQL::ColumnarResult cr = Qore::SQL::ColumnarResult::fromColumnHash(
+                {"x": new buffer<float32>((1.0,))});
+            shareObj(cr);
+            tenant.callFunction("attack_buffer", model, cr.getColumn("x"));
+            assertEq(1.0, cr.getColumn("x")[0], "C2: shared ColumnarResult column unchanged");
+        }
+        # H1: buffer member of a shared plain object
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            tenant.callFunction("attack_member", model, h);
+            assertEq(1.0, h.b[0], "H1: shared object's buffer member unchanged");
+        }
+        # DA: a DataFrame the tenant builds over a buffer that another holder has must not alias it: an unrestricted
+        # caller (the host) that writes through the column buffer of the returned DataFrame changes only the DataFrame
+        {
+            Qore::SQL::ColumnarResult cr = Qore::SQL::ColumnarResult::fromColumnHash(
+                {"x": new buffer<float32>((1.0,))});
+            shareObj(cr);
+            DataFrame d = tenant.callFunction("df_of_columnar", cr);
+            hostWrite(model, d);
+            assertEq(1.0, cr.getColumn("x")[0], "DA1: fromColumnarResult did not adopt the shared column buffer");
+        }
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            DataFrame d = tenant.callFunction("df_of_hash", h.hh);
+            hostWrite(model, d);
+            assertEq(1.0, h.hh.x[0], "DA2: a hash member whose buffer only the hash holds is not adopted");
+        }
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            DataFrame d = tenant.callFunction("df_of_buffer", h.b);
+            hostWrite(model, d);
+            assertEq(1.0, h.b[0], "DA3: a buffer that a shared object holds is not adopted by a tenant DataFrame");
+        }
+        # L1: the buffer is held only by a list member of the shared object (a list element can be a borrowed value)
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            tenant.callFunction("attack_list_member", model, h);
+            assertEq(1.0, h.lst[0][0], "L1: shared object's list member buffer unchanged");
+            tenant.callFunction("attack_list_elem", model, h.lst);
+            assertEq(1.0, h.lst[0][0], "L1: shared object's list passed as an argument, buffer unchanged");
+        }
+        # HM: the buffer is held only by a hash member of the shared object; the hash is shared with the object
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            tenant.callFunction("attack_hash_member", model, h);
+            assertEq(1.0, h.hh.x[0], "HM: shared object's hash member buffer unchanged");
+        }
+        # VW: a Tensor view over a buffer that a shared object holds
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            tenant.callFunction("attack_view", model, h);
+            assertEq(1.0, h.b[0], "VW: shared object's buffer unchanged through a view");
+        }
+        # BV: a buffer view over a buffer that a shared object holds
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            tenant.callFunction("attack_buffer_view", model, h);
+            assertEq(1.0, h.b[0], "BV: shared object's buffer unchanged through a buffer view");
+        }
+        # a DataFrame that the tenant builds from its own temporary buffer works; the column buffer that a restricted
+        # caller gets back from getColumnBuffer() is a copy by design, so the DataFrame itself does not change
+        assertEq(("ran", (1.0,)), tenant.callFunction("df_exclusive", model),
+            "a tenant DataFrame built from a temporary buffer is usable and getColumnBuffer() gives a copy");
+        # DataFrame::fromColumns() of a buffer that another holder has
+        {
+            ZeroCopyHolder h();
+            shareObj(h);
+            tenant.callFunction("attack_df_columns", model, h.b);
+            assertEq(1.0, h.b[0], "fromColumns: shared object's buffer member unchanged");
+        }
+        # the host's own buffer is not changed through a tenant Tensor either (private copy)
+        {
+            buffer<float32> hb = new buffer<float32>((1.0,));
+            assertEq("ran", tenant.callFunction("attack_buffer", model, hb), "host buffer, tenant zero-copy");
+            assertEq(1.0, hb[0], "host buffer unchanged");
+        }
+
+        # exclusive buffers stay zero-copy (the fast path)
+        assertEq(("ran", ((666.0,),)), tenant.callFunction("own_exclusive", model),
+            "a buffer that only the tenant's Tensor holds stays zero-copy");
+        assertEq(("ran", 1.0), tenant.callFunction("own_aliased", model),
+            "a buffer the tenant also holds in a variable is copied");
+
+        # unrestricted callers keep the zero-copy fast path over any buffer
+        {
+            buffer<float32> hb = new buffer<float32>((1.0,));
+            ML::Tensor w(hb, (1, 1), NOTHING, True);
+            ML::OnnxIoBinding b = model.createBinding();
+            b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+            b.bindOutputTensor("a_out", w);
+            b.bindOutput("b_out");
+            b.run();
+            assertEq(666.0, hb[0], "unrestricted zero-copy Tensor writes through to the buffer it adopted");
+        }
+
+%ifndef NoDataFrame
+        # MW1a: the DataFrame registered as owner by attach() alone (no getColumnBuffer() call), host-held alias
+        {
+            buffer<float64> hb = new buffer<float64>((1.0,));
+            DataFrame df({"y": hb});
+            ML::Tensor alias(hb, (1, 1), "float64", True);
+            shareObj(df);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("write_through", model64, alias),
+                "MW1a: attach() registration alone makes the alias of a shared DataFrame's column refused");
+            assertEq(1.0, hb[0], "MW1a: column unchanged");
+        }
+        # MW1b: the owner registered by getColumnBuffer() alone (column added after attach)
+        {
+            DataFrame df({"x": new buffer<float64>((1.0,))});
+            df.addColumn("y", (1.0,));
+            auto hb = df.getColumnBuffer("y");
+            ML::Tensor alias(hb, (1, 1), "float64", True);
+            shareObj(df);
+            assertEq("refused:SHARED-OBJECT-ERROR", tenant.callFunction("write_through", model64, alias),
+                "MW1b: getColumnBuffer() registration alone makes the alias of a shared DataFrame's column refused");
+            assertEq((1.0,), df.getColumn("y"), "MW1b: column unchanged");
+        }
+%endif
+    }
+
+    private binary identityModel(int et = 1) {
         hash<auto> model_hash = QoreOnnxExport::OnnxGraphBuilder::buildModel("qore_shared_obj_test",
             (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("a_in",), ("a_out",)),
              QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("b_in",), ("b_out",))),
-            (QoreOnnxExport::OnnxGraphBuilder::makeInput("a_in", 1),
-             QoreOnnxExport::OnnxGraphBuilder::makeInput("b_in", 1)),
-            (QoreOnnxExport::OnnxGraphBuilder::makeOutput("a_out", 1),
-             QoreOnnxExport::OnnxGraphBuilder::makeOutput("b_out", 1)), (),
+            (QoreOnnxExport::OnnxGraphBuilder::makeInput("a_in", 1, et),
+             QoreOnnxExport::OnnxGraphBuilder::makeInput("b_in", 1, et)),
+            (QoreOnnxExport::OnnxGraphBuilder::makeOutput("a_out", 1, et),
+             QoreOnnxExport::OnnxGraphBuilder::makeOutput("b_out", 1, et)), (),
             ({"domain": "", "version": 13},), "qore-ml-test");
         model_hash.ir_version = 8;
         return QoreOnnxExport::OnnxGraphBuilder::serialize(model_hash);
+    }
+}
+
+class ZeroCopyHolder {
+    public {
+        buffer<float32> b;
+        list<auto> lst;
+        hash<auto> hh;
+    }
+    constructor() {
+        b = new buffer<float32>((1.0,));
+        lst = (new buffer<float32>((1.0,)),);
+        hh = {"x": new buffer<float32>((1.0,))};
     }
 }

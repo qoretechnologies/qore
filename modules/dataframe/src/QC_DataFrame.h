@@ -316,6 +316,8 @@ private:
     bool attached = false;
     //! The number of columns whose values the DataFrame reports while attached
     size_t scan_columns = 0;
+    //! Weak (tRef) QoreObject owner registered on dense column buffers' storage roots (qore#9576)
+    const QoreObject* owner_obj = nullptr;
 
     //! Get column index by name, or raise exception
     DLLLOCAL int getColIdx(const std::string& name, ExceptionSink* xsink) const;

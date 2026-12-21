@@ -277,8 +277,9 @@ nothing OnnxIoBinding::bindOutputsDevice(*hash<auto> device) [flags=NAMED_ARGS; 
 
     @throw ML-ONNX-BINDING-ERROR if the output name is unknown or has a NUL character, or the tensor does not match
     the output
-    @throw SHARED-OBJECT-ERROR if restricted code calls this method on a shared binding or passes a shared
-    @ref ML::Tensor or a zero-copy view of one
+    @throw SHARED-OBJECT-ERROR if restricted code calls this method on a shared binding, passes a shared
+    @ref ML::Tensor or a zero-copy view of one, or passes a Tensor whose buffer an object other than a Tensor holds
+    (ex: a buffer from Tensor::getBuffer() that was kept or handed on)
 */
 nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED_ARGS] {
     if (qore_check_shared_object_change(self, "bind an output tensor on OnnxIoBinding", xsink)) {
@@ -297,6 +298,12 @@ nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED
             xsink->raiseException("SHARED-OBJECT-ERROR",
                 "code that is sandboxed or acts for sandboxed code cannot write ONNX output into a view of a shared "
                 "Tensor");
+            return QoreValue();
+        }
+        if (out_tensor && out_tensor->getBuffer()->hasForeignHolder()) {
+            xsink->raiseException("SHARED-OBJECT-ERROR",
+                "code that is sandboxed or acts for sandboxed code cannot write ONNX output into a Tensor whose "
+                "buffer another object holds");
             return QoreValue();
         }
     }

@@ -1366,6 +1366,11 @@ QoreBufferNode::QoreBufferNode(QoreBufferNode* parent, size_t offset, size_t len
     assert(!parent->isView());
     assert(offset <= parent->length);
     assert(length <= parent->length - offset);
+    {
+        // registered first: if the registration throws, nothing else was done and no destructor runs
+        std::lock_guard<std::mutex> lg(view_parent->storage_mutex);
+        view_parent->live_views.push_back(this);
+    }
     view_parent->ref();
     ++view_parent->view_ref_count;
 }
@@ -1402,10 +1407,144 @@ QoreBufferNode::QoreBufferNode(QoreBufferElementType element_type, bool nullable
 }
 
 QoreBufferNode::~QoreBufferNode() {
+    for (const QoreObject* owner : shared_owners) {
+        const_cast<QoreObject*>(owner)->tDeref();
+    }
+    shared_owners.clear();
     if (view_parent) {
+        {
+            std::lock_guard<std::mutex> lg(view_parent->storage_mutex);
+            auto it = std::find(view_parent->live_views.begin(), view_parent->live_views.end(), this);
+            assert(it != view_parent->live_views.end());
+            if (it != view_parent->live_views.end()) {
+                view_parent->live_views.erase(it);
+            }
+        }
         --view_parent->view_ref_count;
         view_parent->deref(nullptr);
     }
+}
+
+void QoreBufferNode::registerSharedOwner(const QoreObject* obj) const {
+    if (!obj) {
+        return;
+    }
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (qore_object_is_shared(obj)) {
+        root->shared_owner_latched.store(true, std::memory_order_release);
+    }
+    if (std::find(root->shared_owners.begin(), root->shared_owners.end(), obj) == root->shared_owners.end()) {
+        root->shared_owners.push_back(obj);
+        obj->tRef();
+    }
+}
+
+void QoreBufferNode::unregisterSharedOwner(const QoreObject* obj) const {
+    if (!obj) {
+        return;
+    }
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    const QoreObject* removed = nullptr;
+    {
+        std::lock_guard<std::mutex> lg(root->storage_mutex);
+        if (qore_object_is_shared(obj)) {
+            root->shared_owner_latched.store(true, std::memory_order_release);
+        }
+        auto it = std::find(root->shared_owners.begin(), root->shared_owners.end(), obj);
+        if (it != root->shared_owners.end()) {
+            removed = *it;
+            root->shared_owners.erase(it);
+        }
+    }
+    if (removed) {
+        const_cast<QoreObject*>(removed)->tDeref();
+    }
+}
+
+bool QoreBufferNode::hasSharedOwner() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    if (root->shared_owner_latched.load(std::memory_order_acquire)) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (root->shared_owner_latched.load(std::memory_order_relaxed)) {
+        return true;
+    }
+    for (const QoreObject* owner : root->shared_owners) {
+        if (qore_object_is_shared(owner)) {
+            root->shared_owner_latched.store(true, std::memory_order_release);
+            return true;
+        }
+    }
+    return false;
+}
+
+void QoreBufferNode::addModuleHolder() const {
+    ++module_holders;
+}
+
+void QoreBufferNode::removeModuleHolder() const {
+    assert(module_holders.load() > 0);
+    --module_holders;
+}
+
+// the caller holds root->storage_mutex: true if a reference to the root or to one of its live views exists that no
+// module holder declared (a view's own reference to the root is counted by view_ref_count)
+bool qore_buffer_node_private::foreignHolderLocked(const QoreBufferNode* root) {
+    if (root->reference_count() > root->view_ref_count.load() + root->module_holders.load()) {
+        return true;
+    }
+    for (const QoreBufferNode* v : root->live_views) {
+        if (v->reference_count() > v->module_holders.load()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool QoreBufferNode::hasForeignHolder() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    return qore_buffer_node_private::foreignHolderLocked(root);
+}
+
+int QoreBufferNode::beginStorageWrite() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (qore_buffer_node_private::foreignHolderLocked(root)) {
+        return -1;
+    }
+    ++root->storage_writes;
+    return 0;
+}
+
+void QoreBufferNode::endStorageWrite() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    assert(root->storage_writes > 0);
+    --root->storage_writes;
+}
+
+QoreBufferNode* QoreBufferNode::refUnlessStorageWrite() const {
+    const QoreBufferNode* root = view_parent ? view_parent : this;
+    std::lock_guard<std::mutex> lg(root->storage_mutex);
+    if (root->storage_writes) {
+        return nullptr;
+    }
+    ref();
+    return const_cast<QoreBufferNode*>(this);
+}
+
+bool QoreBufferNode::isHeldOnlyByCaller() const {
+    if (hasExternalStorage() || hasExternalDeviceStorage()) {
+        return false;
+    }
+    if (reference_count() != 1) {
+        return false;
+    }
+    // a view holds a reference to its root, and so does every other view of it
+    return !view_parent || view_parent->reference_count() == 1;
 }
 
 void qore_buffer_node_private::normalizeDecimalMetadataImpl(QoreBufferNode* b) {
@@ -2334,7 +2473,9 @@ QoreBufferNode* qore_buffer_node_private::copyImpl(QoreBufferNode* b, bool n_nul
         }
     } else if (b->length) {
         size_t element_size = qore_buffer_element_storage_size(b->element_type);
-        memcpy(rv->data_buffer.data(), static_cast<const uint8_t*>(b->getRawData()), b->length * element_size);
+        // the const getRawData() reads external storage (Arrow); the non-const form gives nullptr for it
+        memcpy(rv->data_buffer.data(), static_cast<const uint8_t*>(static_cast<const QoreBufferNode*>(b)->getRawData()),
+            b->length * element_size);
     }
 
     if (n_nullable_elements && b->element_type != QoreBufferElementType::String) {

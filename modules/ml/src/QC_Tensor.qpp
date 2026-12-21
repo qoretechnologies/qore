@@ -692,6 +692,11 @@ qclass Tensor [arg=QoreTensor* tensor; ns=Qore::ML; flags=final];
     buffer writes immediately; set \c zero_copy when avoiding the construction
     copy matters and normal buffer copy-on-write isolation is acceptable.
 
+    Code that is restricted (sandboxed, or acting for sandboxed code) keeps the source buffer only when nothing else
+    can reach it (ex: the buffer is a temporary created in the call); a buffer that a variable, a container, a shared
+    object, a ColumnarResult, a DataFrame or another Tensor also holds is copied, so the Tensor never writes into
+    storage that another principal holds (ex: an ONNX output bound to it).  Unrestricted code always keeps the buffer.
+
     @throw ML-TENSOR-ERROR if the source contains null values or unsupported data
     @throw ML-TENSOR-SHAPE-ERROR if the shape is invalid or does not match the
     source element count
@@ -719,6 +724,8 @@ Tensor::copy() {
     @param zero_copy when True, keep a shared reference to \a data instead of
         copying its storage; later writes to ordinary Qore-owned buffers still
         detach through buffer copy-on-write
+        (restricted code gets a private copy unless nothing else holds the buffer; see
+        @ref Qore::ML::Tensor::constructor())
     @return a Tensor wrapping the buffer data with the given shape
 */
 static Tensor Tensor::fromBuffer(auto data, list<int> shape, bool zero_copy = False) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
@@ -1400,7 +1407,17 @@ int Tensor::size() [flags=CONSTANT] {
 }
 
 //! Returns the dense backing buffer
-/** @return a \c buffer<T> containing the flat tensor data
+/** @return a \c buffer<T> containing the flat tensor data; restricted callers receive a detached copy when the
+    tensor or its backing buffer is shared, and every caller receives a copy while an
+    @ref ML::OnnxIoBinding::run() "OnnxIoBinding::run()" is writing into the tensor as the output that restricted
+    code bound (the copy is not a consistent snapshot of the output being written)
+
+    @note ONNX output is not written into a tensor whose buffer anything other than ML::Tensor objects holds when
+    restricted code (sandboxed, or acting for sandboxed code) binds it: keeping the returned buffer, or handing it to
+    another object, makes @ref ML::OnnxIoBinding::bindOutputTensor() "OnnxIoBinding::bindOutputTensor()" raise
+    \c SHARED-OBJECT-ERROR for that code, and makes @ref ML::OnnxIoBinding::run() "OnnxIoBinding::run()" raise it for
+    that binding whoever runs it.  Tensors that alias one buffer (\c reshape(), \c sliceRows()) hold it for each
+    other.
 */
 auto Tensor::getBuffer() [flags=RET_VALUE_ONLY] {
     // Restricted callers receive a detached copy when the tensor is shared or shares backing storage with a shared
@@ -1408,7 +1425,13 @@ auto Tensor::getBuffer() [flags=RET_VALUE_ONLY] {
     if (tensor->isSharedOrBackedByShared(self) && !qore_caller_creates_shared_objects()) {
         return tensor->getBuffer()->copy(xsink);
     }
-    return tensor->refBuffer();
+    // an ONNX run that is writing into this storage holds it: hand out a snapshot instead of a reference, so no holder
+    // can appear between the run's check for other holders and its write (qore#9576)
+    QoreBufferNode* b = tensor->refUnlessStorageWrite();
+    if (!b) {
+        return tensor->getBuffer()->copy(xsink);
+    }
+    return b;
 }
 
 //! Returns @ref True if the tensor backing buffer has external device storage

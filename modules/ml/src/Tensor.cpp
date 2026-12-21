@@ -268,42 +268,33 @@ int64_t tensorTrailingElementCount(const std::vector<int64_t>& shape, ExceptionS
 QoreTensor::QoreTensor(QoreBufferNode* n_buffer, std::vector<int64_t> n_shape)
         : buffer(n_buffer), shape(std::move(n_shape)) {
     assert(buffer);
+    buffer->addModuleHolder();
 }
 
 QoreTensor::QoreTensor(const QoreBufferNode* n_buffer, std::vector<int64_t> n_shape)
         : buffer(const_cast<QoreBufferNode*>(n_buffer)), shape(std::move(n_shape)) {
     assert(buffer);
     buffer->ref();
+    buffer->addModuleHolder();
 }
 
 QoreTensor::~QoreTensor() {
-    std::shared_ptr<BackingGroup> grp;
     const QoreObject* obj = nullptr;
     {
-        std::lock_guard<std::mutex> lg(backing_group_mtx);
-        grp = std::move(backing_group);
+        std::lock_guard<std::mutex> lg(owner_mtx);
         obj = owner_obj;
         owner_obj = nullptr;
     }
-    const QoreObject* removed_member = nullptr;
-    if (grp && obj) {
-        std::lock_guard<std::mutex> lg(grp->mtx);
-        if (qore_object_is_shared(obj)) {
-            grp->shared.store(true, std::memory_order_release);
-        }
-        auto it = std::find(grp->members.begin(), grp->members.end(), obj);
-        if (it != grp->members.end()) {
-            removed_member = *it;
-            grp->members.erase(it);
-        }
-    }
-    if (removed_member) {
-        const_cast<QoreObject*>(removed_member)->tDeref();
-    }
     if (obj) {
+        if (buffer) {
+            buffer->unregisterSharedOwner(obj);
+        }
         const_cast<QoreObject*>(obj)->tDeref();
     }
     if (buffer) {
+        // declare the release first: a count that transiently exceeds the declarations only makes a concurrent check
+        // refuse (fail closed), never accept (qore#9576)
+        buffer->removeModuleHolder();
         ExceptionSink xsink;
         buffer->deref(&xsink);
     }
@@ -587,6 +578,13 @@ QoreTensor* QoreTensor::fromValue(QoreValue data, const QoreListNode* shape_arg,
                 "tensor shape expects " QLLD " elements, but source buffer contains %zu",
                 (int64)count, source->size());
             return nullptr;
+        }
+        // a Tensor that keeps the buffer is written in place (its mutators, an ONNX output bound to it), so code that
+        // must not write into storage that another principal holds gets a Tensor over the buffer only when nothing
+        // but its own reference can reach it (a temporary); a buffer that a variable, a container, a shared object, a
+        // ColumnarResult, a DataFrame or another view holds is copied instead (qore#9576)
+        if (zero_copy && !qore_caller_creates_shared_objects() && !source->isHeldOnlyByCaller()) {
+            zero_copy = false;
         }
         if (zero_copy) {
             return new QoreTensor(source, std::move(shape));
@@ -935,11 +933,10 @@ QoreTensor* QoreTensor::sliceRows(int64_t offset, int64_t count, bool zero_copy,
 
     std::vector<int64_t> n_shape = old_shape;
     n_shape[0] = count;
-    QoreTensor* rv = new QoreTensor(n_buffer.release(), std::move(n_shape));
-    if (zero_copy) {
-        rv->propagateSharedBackingFrom(this, self);
+    if (zero_copy && self) {
+        attachObject(self);
     }
-    return rv;
+    return new QoreTensor(n_buffer.release(), std::move(n_shape));
 }
 
 QoreBufferNode* QoreTensor::refBuffer() const {
