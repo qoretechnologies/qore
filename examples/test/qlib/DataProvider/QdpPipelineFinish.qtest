@@ -130,11 +130,14 @@ public class QdpPipelineFinishTest inherits QUnit::Test {
             assertEq(0, res.rc, i.write + ": " + res.err);
             assertRegex("pipeline complete: 4 records", res.out, i.write);
 
-            res = runQdp(tmp_dir.path, sprintf("'%s{path=%s,header_names=true}' search '@region == \"US\"' -Y",
-                i.read, i.file));
+            # the file is read back whole: the readers of a jni module before qore#9585 do not support search
+            # expressions, and every record written is checked
+            res = runQdp(tmp_dir.path, sprintf("'%s{path=%s,header_names=true}' search -Y", i.read, i.file));
             assertEq(0, res.rc, i.read + ": " + res.err);
             assertEq((
+                {"id": 1, "region": "EU", "amount": 120},
                 {"id": 2, "region": "US", "amount": 340},
+                {"id": 3, "region": "EU", "amount": 80},
                 {"id": 4, "region": "US", "amount": 210},
             ), parse_yaml(res.out), i.file);
         }
