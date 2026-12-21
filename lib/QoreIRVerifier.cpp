@@ -52,6 +52,7 @@
 #include <qore/intern/FindNode.h>
 #include <qore/intern/CallReferenceCallNode.h>
 #include <qore/intern/QoreDotEvalOperatorNode.h>
+#include <qore/intern/QoreQuestionMarkOperatorNode.h>
 #include <qore/intern/SelfVarrefNode.h>
 #include <qore/intern/ObjectMethodReferenceNode.h>
 #include <qore/intern/ParseReferenceNode.h>
@@ -2671,6 +2672,14 @@ static void collectLocalsFromExpr(const QoreValue& expr,
     // QoreSingleValueExpressionOperatorNode<QoreOperatorNode>)
     if (auto* unop = dynamic_cast<const QoreSingleValueExpressionOperatorNode<>*>(node)) {
         collectLocalsFromExpr(unop->getExp(), ast_locals, unknown_node_found, ref_created, seen);
+        return;
+    }
+
+    // Ternary conditional operator (cond ? true_expr : false_expr)
+    if (auto* qm = dynamic_cast<const QoreQuestionMarkOperatorNode*>(node)) {
+        collectLocalsFromExpr(qm->getExpression(0), ast_locals, unknown_node_found, ref_created, seen);
+        collectLocalsFromExpr(qm->getExpression(1), ast_locals, unknown_node_found, ref_created, seen);
+        collectLocalsFromExpr(qm->getExpression(2), ast_locals, unknown_node_found, ref_created, seen);
         return;
     }
 

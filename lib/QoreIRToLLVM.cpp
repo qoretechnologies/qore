@@ -63,6 +63,8 @@ static_assert(QORE_IR_MAX_OPCODE == 453,
     as ':=' and drop the ownership that separates them.
 */
 
+extern const VarRefNode* extractLValueBaseVarRef(const QoreValue&);
+
 static const char* qore_assignment_mode_value_helper(AssignmentMode mode) {
     assert(mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque);
     return mode == AssignmentMode::Opaque
@@ -6208,6 +6210,9 @@ bool QoreIRToLLVM::publishLocalsViaTable(llvm::Module& module) {
     // the locals that the inline code publishes, in the same order and by the same rules
     std::vector<const void*> keys;
     for (const void* key : getLocalsInReverseDeclarationOrder(local_allocas)) {
+        if (!needsPublishForHandlers(key)) {
+            continue;
+        }
         if (ir_only_locals_set && ir_only_locals_set->count(key)) {
             continue;
         }
@@ -6945,6 +6950,9 @@ void QoreIRToLLVM::syncLocalsToRuntimeForHandlers(llvm::Module& module) {
         if (!(++count % 100)) {
             (void)qore_check_cancel(nullptr, "LLVM handler local publication");
         }
+        if (!needsPublishForHandlers(key)) {
+            continue;
+        }
         LocalCacheSlot& slot = local_allocas.find(key)->second;
         if (ir_only_locals_set && ir_only_locals_set->count(key)) {
             continue;
@@ -7076,6 +7084,20 @@ std::vector<const void*> QoreIRToLLVM::releaseLocalReloadStorage(llvm::Module& m
         }
     }
     return released;
+}
+
+bool QoreIRToLLVM::needsPublishForHandlers(const void* key) const {
+    if (!handler_locals_known || !parse_ref_locals_known) {
+        return true;
+    }
+    if (current_ir_func && current_ir_func->reflective_frame) {
+        return true;
+    }
+    const LocalVar* local = reinterpret_cast<const LocalVar*>(key);
+    if (local && local->isTopLevel()) {
+        return true;
+    }
+    return handler_locals.count(key) || parse_ref_locals.count(key);
 }
 
 bool QoreIRToLLVM::releasesReloadStorageForHandlers(const void* key) const {
@@ -23984,6 +24006,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     // publishLocalsForHandlers())
     handler_locals.clear();
     handler_locals_known = has_on_block_exit_handlers && func.collectHandlerLocals(handler_locals);
+    parse_ref_locals.clear();
+    parse_ref_locals_known = true;
     // the locals that the handlers can write: those that they only read keep their reload storage (qore#6314)
     handler_written_locals.clear();
     handler_written_locals_known = handler_locals_known
@@ -24562,6 +24586,36 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                         && static_cast<const QoreIRInvokeInstruction*>(inst_ptr.get())
                             ->invoke_opcode == QoreIROpcode::CreateParseRef)) {
                 owner_has_parse_reference = true;
+                const ParseReferenceNode* prn = nullptr;
+                if (inst_ptr->opcode == QoreIROpcode::CreateParseRef) {
+                    prn = static_cast<const QoreIRCreateParseRefInstruction*>(inst_ptr.get())->node;
+                } else {
+                    prn = dynamic_cast<const ParseReferenceNode*>(
+                        static_cast<const QoreIRInvokeInstruction*>(inst_ptr.get())->expr.getInternalNode());
+                }
+                if (!prn) {
+                    parse_ref_locals_known = false;
+                } else {
+                    const QoreValue& lv_expr = prn->getLVExp();
+                    const VarRefNode* base = extractLValueBaseVarRef(lv_expr);
+                    if (base) {
+                        if (base->getType() == VT_LOCAL || base->getType() == VT_LOCAL_TS) {
+                            parse_ref_locals.insert(reinterpret_cast<const void*>(base->ref.id));
+                        }
+                    } else if (lv_expr.getType() != NT_SELF_VARREF) {
+                        // A non-local, non-self complex expression (e.g. dynamic or unrecognized base):
+                        // fall back conservatively to publishing all locals.
+                        parse_ref_locals_known = false;
+                    }
+                }
+            } else if (inst_ptr->opcode == QoreIROpcode::RefForeachInit
+                    || inst_ptr->opcode == QoreIROpcode::Find
+                    || (inst_ptr->opcode == QoreIROpcode::Invoke
+                        && (static_cast<const QoreIRInvokeInstruction*>(inst_ptr.get())
+                                ->invoke_opcode == QoreIROpcode::RefForeachInit
+                            || static_cast<const QoreIRInvokeInstruction*>(inst_ptr.get())
+                                ->invoke_opcode == QoreIROpcode::Find))) {
+                parse_ref_locals_known = false;
             }
             if (inst_ptr->opcode == QoreIROpcode::NewHashDeclFromHash
                     && inst_ptr->operands.size() == 1) {
