@@ -47,6 +47,12 @@ Y sub obj() { return new Y(); }";
         #! makes the union of the classes of two objects (of other Programs)
         const SrcObjU = "list<auto> sub mk<A, B>(A a, B b) { list<union<A, B>> u = (); return u; }";
 
+        #! a class, hashdecl and enum kept until library cleanup via derived types (qore#9622)
+        const SrcTriple = "class C { public { int c = 1; } }
+hashdecl HD { int h = 2; }
+enum E { A = 1 }
+list<auto> sub mk() { list<C> a = (); list<hash<HD>> b = (); list<E> c = (); return (a, b, c); }";
+
         #! the timeout of a wait for a hold; reached only if the test fails
         const WaitTimeout = 120000;
 
@@ -76,6 +82,8 @@ Y sub obj() { return new Y(); }";
         addTestCase("overlapping retirements: a type made immortal", \overlapImmortal());
         addTestCase("a retirement in a thread outside Qore code", \retirementWithoutEpoch());
         addTestCase("a free of retired declarations whose epoch changes", \freeCandidateEpoch());
+        addTestCase("a concurrent free erases and frees candidates while another free is held",
+            \concurrentFreeCandidateFreed());
         addTestCase("a free of a group whose declaration's epoch changes", \freeGroupEpoch());
         addTestCase("the hand-off of a type made immortal", \immortalHandOff());
         addTestCase("the hand-off of a type made immortal to a retirement that took its record",
@@ -213,6 +221,141 @@ Y sub obj() { return new Y(); }";
         tids = ();
 
         checkFreed(s, freed);
+    }
+
+    #! a concurrent qore_type_retirement_free() erases and frees candidates while another thread holds at
+    #! QTRH_FREE_CANDIDATES (qore#9622): the resuming thread must check membership before reading any candidate field,
+    #! and must not free a newly retired declaration at a reused address whose retire epoch is newer
+    concurrentFreeCandidateFreed() {
+        # 1) Direct concurrent free: thread A holds after collecting candidates; thread B frees all of them;
+        #    thread A resumes and must skip every freed candidate without reading freed memory (valgrind UAF before fix)
+        {
+            flush();
+            Program p(Opts);
+            call_function("dbg_program_set_deletable_decls", p, False);
+            p.parse(SrcTriple, "triple-1");
+            list<auto> kept = p.callFunction("mk");
+            int freed = freedCount();
+            delete p;
+            assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+                "class, hashdecl and enum are pending retirement");
+
+            list<int> tids;
+            on_exit releaseAll(tids);
+            Queue go();
+            Queue res();
+            tids += background sub () {
+                try {
+                    go.get();
+                    res.push({"freed": call_function("dbg_type_retirement_free")});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"err": ex.err, "desc": ex.desc});
+                }
+            }();
+            assertTrue(arm(P_FREE_CANDIDATES, tids[0]));
+            go.push(1);
+            assertTrue(wait(P_FREE_CANDIDATES), "thread A is held after reading candidates");
+
+            # thread B (main thread) frees the candidates while thread A is held (both threads are quiescent)
+            int b_freed = call_function("dbg_type_retirement_free");
+            assertGe(3, b_freed, "thread B freed the retired class, hashdecl and enum");
+            assertGe(freed + 3, freedCount(), "freed count advanced while thread A was held");
+            assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations",
+                "all retired candidates were erased before thread A resumed");
+
+            assertTrue(release(P_FREE_CANDIDATES, WaitTimeout), "thread A free returned");
+            thread_join(tids[0]);
+            tids = ();
+            hash<auto> a_res = res.get();
+            assertFalse(exists a_res.err, "thread A threw no exception: " + sprintf("%y", a_res));
+            assertEq(0, a_res.freed, "thread A freed nothing after concurrent free");
+            assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept));
+        }
+
+        # 2) Concurrent free followed by re-retirement: after thread B frees batch 1, a live Qore thread holds
+        #    min_epoch at batch 1's epoch while batch 2 is retired (newer epoch, possibly reusing freed addresses);
+        #    when thread A resumes, min_epoch >= c.second so it reaches the membership and epoch checks and must
+        #    neither read freed memory nor free batch 2
+        {
+            flush();
+            Program p1(Opts);
+            call_function("dbg_program_set_deletable_decls", p1, False);
+            p1.parse(SrcTriple, "triple-2a");
+            list<auto> kept1 = p1.callFunction("mk");
+            int freed = freedCount();
+            delete p1;
+            assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+                "batch 1 is pending retirement");
+
+            Mutex m();
+            m.lock();
+            bool locked = True;
+            list<int> tids;
+            on_exit {
+                if (locked) {
+                    m.unlock();
+                }
+                releaseAll(tids);
+            }
+            Queue go();
+            Queue res();
+            tids += background sub () {
+                try {
+                    go.get();
+                    res.push({"freed": call_function("dbg_type_retirement_free")});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"err": ex.err, "desc": ex.desc});
+                }
+            }();
+            assertTrue(arm(P_FREE_CANDIDATES, tids[0]));
+            go.push(1);
+            assertTrue(wait(P_FREE_CANDIDATES), "thread A is held with batch 1 candidates");
+
+            # free batch 1 while thread A is held
+            assertGe(3, call_function("dbg_type_retirement_free"), "thread B freed batch 1");
+            assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations",
+                "batch 1 erased while thread A is held");
+
+            # start a Qore thread after batch 1's retirement (so its epoch >= batch 1) and before batch 2's retirement
+            Queue started();
+            tids += background sub () {
+                started.push(1);
+                m.lock();
+                m.unlock();
+            }();
+            started.get();
+
+            # allocate and retire batch 2 (monotonic newer epoch, non-empty retired_type_owners)
+            Program p2(Opts);
+            call_function("dbg_program_set_deletable_decls", p2, False);
+            p2.parse(SrcTriple, "triple-2b");
+            list<auto> kept2 = p2.callFunction("mk");
+            delete p2;
+            assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+                "batch 2 is pending retirement");
+
+            int freed_before_resume = freedCount();
+            assertTrue(release(P_FREE_CANDIDATES, WaitTimeout), "thread A resumed and returned");
+            thread_join(tids[0]);
+            hash<auto> a_res = res.get();
+            assertFalse(exists a_res.err, "thread A threw no exception: " + sprintf("%y", a_res));
+            assertEq(0, a_res.freed, "thread A freed nothing from batch 2");
+            assertEq(freed_before_resume, freedCount(), "batch 2 was not freed by thread A");
+            assertEq(kept_decls + 3, call_function("dbg_type_retirement_info")."pending declarations",
+                "batch 2 remains pending while blocker thread holds older epoch");
+
+            m.unlock();
+            locked = False;
+            thread_join(tids[1]);
+            tids = ();
+
+            call_function("dbg_type_retirement_free");
+            assertGe(freed + 6, freedCount(), "both batches freed");
+            assertEq(kept_decls, call_function("dbg_type_retirement_info")."pending declarations",
+                "no pending declarations left");
+            assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept1));
+            assertEq(("list<object<C>>", "list<hash<HD>>", "list<enum<E>>"), (map $1.fullType(), kept2));
+        }
     }
 
     #! a group whose snapshot was taken before its declaration's epoch was taken again is not freed
