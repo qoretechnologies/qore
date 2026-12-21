@@ -73,9 +73,11 @@ list<auto> sub start_blocked(int n, Queue gate) {
         addTestCase("a restricted Program cannot exceed its limit with a pool", \testRestricted());
         addTestCase("idle workers beyond the limit are not started", \testMinIdle());
         addTestCase("the workers stop counting when the pool stops", \testRelease());
-        addTestCase("a pool created without a sandbox is not limited", \testUnsandboxedCreator());
+        addTestCase("a pool created without a sandbox counts the workers of a sandboxed submitter",
+            \testUnsandboxedCreator());
         addTestCase("a sandbox without a limit counts but does not limit the workers", \testNoLimit());
-        addTestCase("the pool keeps the sandbox of its creation", \testManagerReplaced());
+        addTestCase("the pool's own thread keeps the sandbox of its creation; the worker counts against the sandbox of the submitter",
+            \testManagerReplaced());
         addTestCase("the pool's own thread counts", \testPoolThread());
         addTestCase("workers that leave the pool after each task release their slots", \testWorkerLeaves());
         addTestCase("stopping a pool whose tasks wait for a slot", \testStopWaiting());
@@ -86,6 +88,12 @@ list<auto> sub start_blocked(int n, Queue gate) {
             \testNestedSubmit());
         addTestCase("raising the thread limit wakes a waiting pool", \testLimitRaised());
         addTestCase("a slot that another pool releases wakes a waiting pool", \testOtherPoolWakes());
+        addTestCase("a pool that a sandbox created first runs the tasks of code that no sandbox governs",
+            \testSharedPoolFirstTouch());
+        addTestCase("the workers that another sandbox's tasks start count against that sandbox",
+            \testWorkersChargedToSubmitter());
+        addTestCase("a sandboxed submitter at its limit is refused by a pool that no sandbox created",
+            \testSubmitterAtLimit());
         set_return_value(main());
     }
 
@@ -298,9 +306,10 @@ list<auto> sub start_blocked(int n, Queue gate) {
     }
 
     testUnsandboxedCreator() {
-        # the pool is created by a Program without a sandbox (like a module Program) and used for sandboxed code
+        # the pool is created by a Program without a sandbox (like a module Program) and used for sandboxed code: the
+        # workers that start for the sandboxed code's tasks count against its sandbox
         SandboxManager sm();
-        sm.setMaxThreads(1);
+        sm.setMaxThreads(2);
         Program creator = getPoolProgram();
         Program p = getPoolProgram(sm);
         Program probe = getProbe(sm);
@@ -312,8 +321,19 @@ list<auto> sub start_blocked(int n, Queue gate) {
             tp.stopWait();
         }
         assertEq((True, True, True), p.callFunction("submit", tp, 3, started, gate));
-        waitStarted(started, 3);
-        assertEq(1, freeSlots(probe, 1), "the workers of a pool created without a sandbox do not count");
+        # two workers start, the third task waits for one of them
+        waitStarted(started, 2);
+        assertEq(0, freeSlots(probe, 1), "the workers started for the sandboxed code's tasks hold its slots");
+        release(gate, 1);
+        waitStarted(started, 1);
+        # code that no sandbox governs is not limited by the pool
+        Queue q();
+        for (int i = 0; i < 3; ++i) {
+            tp.submit(sub () {
+                q.push(True);
+            });
+        }
+        waitStarted(q, 3);
     }
 
     testNoLimit() {
@@ -332,7 +352,7 @@ list<auto> sub start_blocked(int n, Queue gate) {
     }
 
     testManagerReplaced() {
-        # the pool's own thread and one worker
+        # the pool's own thread against the first sandbox, one worker against the second
         SandboxManager sm1();
         sm1.setMaxThreads(2);
         SandboxManager sm2();
@@ -350,11 +370,12 @@ list<auto> sub start_blocked(int n, Queue gate) {
             tp.stopWait();
         }
         assertEq((True, True, True), p.callFunction("submit", tp, 3, started, gate));
-        waitStarted(started, 1);
-        assertEq(0, freeSlots(probe1, 1), "the worker holds the slot of the sandbox of the pool's creation");
-        assertEq(5, freeSlots(probe2, 6), "the worker does not count against the Program's new sandbox");
+        # the three tasks run on three workers of the second sandbox
+        waitStarted(started, 3);
+        assertEq(1, freeSlots(probe1, 2), "only the pool's own thread holds a slot of the sandbox of its creation");
+        assertEq(2, freeSlots(probe2, 6), "the worker counts against the Program's new sandbox, which governs the "
+            "code that submitted its task");
         release(gate, 3);
-        waitStarted(started, 2);
     }
 
     testPoolThread() {
@@ -616,5 +637,91 @@ sub run(ThreadPool tp, Queue started, Queue result) {
             b.stopWait();
             assertEq(4, freeSlots(probe, 5), how + ": the slots are free after the pools stopped");
         }
+    }
+    #! the lazily created shared pool of a module: the sandbox that first touches it is charged for its own thread only
+    testSharedPoolFirstTouch() {
+        # the sandbox has one slot, which the pool's own thread takes
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p = getPoolProgram(sm);
+        Program probe = getProbe(sm);
+        ThreadPool tp = p.callFunction("make_pool", 4);
+        on_exit {
+            tp.stopWait();
+        }
+        assertEq(0, freeSlots(probe, 2), "the pool's own thread holds the only slot");
+        # code that no sandbox governs submits a task: the worker is not charged to the sandbox that created the pool
+        Queue q();
+        Queue gate();
+        tp.submit(sub () {
+            q.push(True);
+            gate.get(60s);
+        });
+        assertTrue(q.get(60s), "the task of the host ran");
+        assertEq(0, freeSlots(probe, 2), "the worker of the host's task holds no slot of the sandbox");
+        gate.push(True);
+        tp.stopWait();
+        assertEq(1, freeSlots(probe, 2), "the pool's own thread released its slot");
+    }
+
+    #! each sandbox that submits pays for the workers that its tasks start
+    testWorkersChargedToSubmitter() {
+        # the creator's sandbox has the pool's own thread and nothing else
+        SandboxManager sm_a();
+        sm_a.setMaxThreads(1);
+        Program creator = getPoolProgram(sm_a);
+        Program probe_a = getProbe(sm_a);
+        # the submitter's sandbox allows two workers
+        SandboxManager sm_b();
+        sm_b.setMaxThreads(2);
+        Program submitter = getPoolProgram(sm_b);
+        Program probe_b = getProbe(sm_b);
+        ThreadPool tp = creator.callFunction("make_pool", 10);
+        Queue started();
+        Queue gate();
+        on_exit {
+            release(gate, 10);
+            tp.stopWait();
+        }
+        # three tasks: two workers start, the third waits for one of them
+        assertEq((map True, xrange(3)), submitter.callFunction("submit", tp, 3, started, gate));
+        waitStarted(started, 2);
+        assertEq(0, freeSlots(probe_b, 3), "the workers of the submitter hold both of its slots");
+        assertEq(0, freeSlots(probe_a, 2), "the creator holds the pool's own thread only");
+        release(gate, 3);
+        waitStarted(started, 1);
+        tp.stopWait();
+        assertEq(2, freeSlots(probe_b, 3), "the slots of the submitter are free after the pool stopped");
+        assertEq(1, freeSlots(probe_a, 2), "the slot of the creator is free after the pool stopped");
+    }
+
+    #! a pool that no sandbox created refuses the first task of a submitter whose sandbox has no free slot
+    testSubmitterAtLimit() {
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program submitter = getPoolProgram(sm);
+        Program probe = getProbe(sm);
+        ThreadPool tp(4);
+        Queue started();
+        Queue gate();
+        Queue probe_gate();
+        list<auto> probe_threads;
+        on_exit {
+            release(gate, 4);
+            release(probe_gate, 1);
+            joinAll(probe_threads);
+            tp.stopWait();
+        }
+        # the only slot is held by a thread of the sandbox
+        probe_threads = probe.callFunction("start_blocked", 1, probe_gate);
+        assertEq(Type::Int, probe_threads[0].type(), "the probe holds the only slot");
+        assertEq((refused(1),), submitter.callFunction("submit", tp, 1, started, gate),
+            "the submitter is refused in its own code");
+        # code that no sandbox governs is not
+        Queue q();
+        tp.submit(sub () {
+            q.push(True);
+        });
+        assertTrue(q.get(60s), "the task of the host ran");
     }
 }

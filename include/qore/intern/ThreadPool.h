@@ -74,12 +74,25 @@ public:
         (ThreadPool::setTaskErrorCallback())
     */
     DLLLOCAL ThreadTask(ResolvedCallReferenceNode* c, ResolvedCallReferenceNode* cc, bool count_module_cleanup = false,
-            QoreValue cd = QoreValue())
-            : code(c), cancelCode(cc), cancel_data(cd), count_module_cleanup(count_module_cleanup),
+            QoreValue cd = QoreValue(), QoreSandboxManager* n_charge_sbx = nullptr)
+            : code(c), cancelCode(cc), cancel_data(cd), charge_sbx(n_charge_sbx),
+            count_module_cleanup(count_module_cleanup),
             module_cleanup_work(count_module_cleanup && sandbox_context.module_cleanup_delegate) {
+        if (charge_sbx) {
+            charge_sbx->ref();
+        }
+    }
+
+    //! The sandbox manager of the code that submitted the task, or nullptr; the worker that starts for this task
+    //! counts against its thread limit (qore#9437)
+    DLLLOCAL QoreSandboxManager* sandboxManager() const {
+        return charge_sbx;
     }
 
     DLLLOCAL ~ThreadTask() {
+        if (charge_sbx) {
+            charge_sbx->deref(nullptr);
+        }
         assert(!code);
         assert(!cancelCode);
         assert(!cancel_data);
@@ -216,6 +229,10 @@ protected:
     //! The data that the pool's task cancel callback gets with the task, if it cancels the task, and its task error
     //! callback, if the task raises an exception
     QoreValue cancel_data;
+    //! The sandbox manager of the code that called ThreadPool::submit() (not the provenance of the pool object, which
+    //! the task's own context includes), with a reference of its own, or nullptr: the worker that starts for the task
+    //! counts against its thread limit (qore#9437)
+    QoreSandboxManager* charge_sbx;
     //! The sandbox of the submitting thread, and whether the task is part of the module cleanup
     const QoreSandboxContext sandbox_context;
     //! The run-time parse options of the submitting code (qore#6208)
@@ -265,6 +282,10 @@ public:
       }
    }
 
+   DLLLOCAL ThreadTask* get() const {
+      return task;
+   }
+
    DLLLOCAL ThreadTask* release() {
       ThreadTask* rv = task;
       task = 0;
@@ -289,18 +310,44 @@ protected:
     //! True once the task running on this worker took it out of the pool (ThreadPool::detachCurrentThread());
     //! read and written with the pool's lock held
     bool detached = false;
+    //! The sandbox manager whose thread slot this worker holds, with a reference of its own, or nullptr (qore#9437)
+    /** The worker releases the slot itself when its thread ends, so that it is released whatever way the worker
+        leaves the pool, and before the pool counts the worker as stopped.
+    */
+    QoreSandboxManager* slot_sbx = nullptr;
 
     DLLLOCAL void finalize(ExceptionSink* xsink);
+
+    //! Releases the thread slot of the worker and wakes the pools waiting for one; no pool lock may be held
+    DLLLOCAL void releaseSlot() {
+        if (slot_sbx) {
+            QoreSandboxManager* sm = slot_sbx;
+            slot_sbx = nullptr;
+            qore_sandbox_manager_ops(sm).releaseThreadSlot();
+            sm->deref(nullptr);
+        }
+    }
 
 public:
     //! The worker whose task runs in the current thread, or nullptr
     DLLLOCAL static thread_local constinit ThreadPoolThread* current;
 
-    DLLLOCAL ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink);
+    //! Starts the worker thread
+    /** @param charge_sbx the sandbox manager whose OS thread limit the thread counts against until it is joined, or
+        nullptr (the manager of the task that the worker starts for, or of the pool's creator for an idle worker)
+    */
+    DLLLOCAL ThreadPoolThread(ThreadPool& n_tp, QoreSandboxManager* charge_sbx, ExceptionSink* xsink);
 
     DLLLOCAL ~ThreadPoolThread() {
         delete stopCond;
         assert(!task);
+        assert(!slot_sbx);
+    }
+
+    //! Takes over the thread slot that the pool took for the worker, with the reference of  sm
+    DLLLOCAL void setSlot(QoreSandboxManager* sm) {
+        assert(!slot_sbx);
+        slot_sbx = sm;
     }
 
     DLLLOCAL void setPos(tplist_t::iterator p) {
@@ -644,19 +691,25 @@ protected:
         detach = false;        // detach flag
 
     //! The sandbox manager of the Program that created the pool, or nullptr if it has none
-    /** Each worker of the pool holds a thread slot of this manager while it is in the pool (in \a fh or \a ah) or
-        detached from it (in \a dh, until it ends), and the pool's own thread holds one until the pool has stopped, so
-        the pool's threads count against the thread limit of the sandbox of the Program that created the pool.  Slots
-        are acquired and released only with \a m held (or in the constructor), so the number of slots held is always
-        the number of workers plus \a reserved plus one for the pool's own thread.
+    /** The pool's own thread holds a thread slot of this manager until the pool has stopped, and so does each idle
+        worker that the pool starts for its \a minidle (addIdleWorker()), so the threads that the creator asks for
+        count against the thread limit of its sandbox.  A worker that the pool starts for a queued task holds a slot of
+        the sandbox manager of the code that submitted that task instead (ThreadTask::sandboxManager()), as the pool
+        is shared by every submitter: a pool that the code of one sandbox happened to create first is not charged for
+        the workers of the code that uses it later, whose own sandbox limits it (qore#9437).  Each worker releases its
+        slot when its thread ends (ThreadPoolThread::releaseSlot()).
     */
     QoreSandboxManager* sbx;
 
-    //! Slots that submit() reserved for a worker that the pool has not started yet
-    /** submit() reserves a slot when the pool has no worker, so that a task is never queued in a pool that has no
-        worker and cannot start one; a task queued in a pool with workers waits for one of them when no slot is free.
+    //! Slots that submit() reserved for a worker that the pool has not started yet (at most one)
+    /** submit() reserves a slot of the submitter's sandbox manager (\a reserved_sbx) when the pool has no worker, so
+        that a task is never queued in a pool that has no worker and cannot start one; a task queued in a pool with
+        workers waits for one of them when no slot is free.  The first worker that the pool starts takes the slot over.
     */
     int reserved = 0;
+
+    //! The sandbox manager whose slot \a reserved holds, with a reference of its own, or nullptr
+    QoreSandboxManager* reserved_sbx = nullptr;
 
     //! True if this pool released a slot with \a m held and has not yet notified the pools waiting for a slot
     /** A slot released with the pool's lock held is released quietly, and the waiting pools are notified once the
@@ -665,7 +718,14 @@ protected:
     */
     bool notify_pending = false;
 
-    //! Set by notifySlotReleased() with \a m held when a slot of \a sbx was released for this waiting pool
+    //! The sandbox manager whose slot this pool released with \a m held (with a reference of its own), or nullptr
+    //! (see \a notify_pending)
+    QoreSandboxManager* pending_sbx = nullptr;
+
+    //! True if slots of more than one manager were released with \a m held: every waiting pool is notified
+    bool pending_all = false;
+
+    //! Set by notifySlotReleased() with \a m held when a slot of the manager that this pool waits for was released
     bool slot_notified = false;
 
     //! Registers this pool as waiting for a slot of \a sbx while it exists; must be created with \a m held
@@ -678,75 +738,122 @@ protected:
         }
 
         DLLLOCAL ~SlotWaitRegistration() {
-            if (registered) {
-                ThreadPool::unregisterSlotWaiter(&tp);
+            if (sm) {
+                ThreadPool::unregisterSlotWaiter(&tp, sm);
             }
         }
 
-        //! Registers the pool if it is not registered yet
-        DLLLOCAL void set() {
-            if (!registered) {
-                ThreadPool::registerSlotWaiter(&tp);
-                registered = true;
+        //! Registers the pool as waiting for a slot of \a n_sm if it is not registered yet
+        DLLLOCAL void set(QoreSandboxManager* n_sm) {
+            assert(n_sm);
+            if (!sm) {
+                ThreadPool::registerSlotWaiter(&tp, n_sm);
+                sm = n_sm;
             }
         }
 
     private:
         ThreadPool& tp;
-        bool registered = false;
+        //! The manager that the pool is registered for; the task that the pool waits for holds its reference
+        QoreSandboxManager* sm = nullptr;
     };
 
-    //! Registers a pool waiting for a slot of its sandbox manager; called with the pool's lock held
-    DLLLOCAL static void registerSlotWaiter(ThreadPool* tp);
+    //! Wakes every pool that waits for a slot of any sandbox manager, except \a except; no pool lock may be held
+    DLLLOCAL static void notifyAllSlotWaiters(const AbstractPrivateData* except);
 
-    //! Removes the registration of a pool waiting for a slot; called with the pool's lock held
-    DLLLOCAL static void unregisterSlotWaiter(ThreadPool* tp);
+    //! Registers a pool waiting for a slot of the sandbox manager \a sm; called with the pool's lock held
+    DLLLOCAL static void registerSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm);
+
+    //! Removes the registration of a pool waiting for a slot of \a sm; called with the pool's lock held
+    DLLLOCAL static void unregisterSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm);
+
+    //! Notes that a slot of \a sm was released with \a m held, to notify the waiting pools without the lock
+    DLLLOCAL void markSlotReleasedUnlocked(QoreSandboxManager* sm) {
+        notify_pending = true;
+        if (pending_all) {
+            return;
+        }
+        if (!pending_sbx) {
+            sm->ref();
+            pending_sbx = sm;
+        } else if (pending_sbx != sm) {
+            // more than one manager: every waiting pool is woken, which only costs the spurious wake-up of the pools
+            // waiting for another manager; no reference is needed for that
+            pending_all = true;
+        }
+    }
 
     //! Notifies the waiting pools if this pool released a slot with its lock held; releases and reacquires the lock
     DLLLOCAL void flushSlotNotification(SafeLocker& sl) {
         if (notify_pending) {
             notify_pending = false;
+            QoreSandboxManager* sm = pending_sbx;
+            pending_sbx = nullptr;
+            bool all = pending_all;
+            pending_all = false;
             sl.unlock();
             // this pool released the slot itself: it does not need to be woken for it
-            qore_sandbox_manager_ops(sbx).notifyThreadSlotReleased(this);
+            if (all) {
+                ThreadPool::notifyAllSlotWaiters(this);
+            }
+            if (sm) {
+                if (!all) {
+                    qore_sandbox_manager_ops(sm).notifyThreadSlotReleased(this);
+                }
+                sm->deref(nullptr);
+            }
             sl.lock();
         }
     }
 
-    //! Takes a slot for a new worker; must be called with \a m held
-    /** @return true if the worker can be started: the pool is not governed by a sandbox, a reserved slot was used, or
-        a slot was acquired; false if the sandbox thread limit is reached
+    //! Takes a slot for a new worker that starts for a task of the sandbox manager \a sm; \a m must be held
+    /** @param sm the manager of the task that the worker starts for, or of the pool's creator for an idle worker, or
+        nullptr
+        @param charged set to the manager that holds the slot, with a reference for the worker to take over (see
+        ThreadPoolThread::setSlot()), or nullptr if the worker holds none
+
+        @return true if the worker can be started: the code is not governed by a sandbox, the reserved slot was used,
+        or a slot was acquired; false if the sandbox thread limit is reached
     */
-    DLLLOCAL bool acquireWorkerSlotUnlocked() {
-        if (!sbx) {
+    DLLLOCAL bool acquireWorkerSlotUnlocked(QoreSandboxManager* sm, QoreSandboxManager*& charged) {
+        charged = nullptr;
+        if (reserved) {
+            // the slot that submit() took, of the submitter's sandbox
+            --reserved;
+            charged = reserved_sbx;
+            reserved_sbx = nullptr;
             return true;
         }
-        if (reserved) {
-            --reserved;
+        if (!sm) {
             return true;
         }
         // the limit is a capacity of the pool here, like max: a failure is not an error of any caller
         ExceptionSink slot_xsink;
         bool released = false;
-        int rc = qore_sandbox_manager_ops(sbx).acquireThreadSlotQuiet(&slot_xsink, released);
+        int rc = qore_sandbox_manager_ops(sm).acquireThreadSlotQuiet(&slot_xsink, released);
         if (released) {
-            notify_pending = true;
+            markSlotReleasedUnlocked(sm);
         }
         if (rc) {
             slot_xsink.clear();
             return false;
         }
+        sm->ref();
+        charged = sm;
         return true;
     }
 
-    //! Releases the slot of a worker that leaves the pool, or of one that could not be started; \a m must be held
+    //! Releases the slot that acquireWorkerSlotUnlocked() took for a worker that could not be started, and the
+    //! reference to \a charged; \a m must be held
     /** The slot is released quietly: the pools waiting for a slot are notified after \a m has been released (see
         \a notify_pending).
     */
-    DLLLOCAL void releaseWorkerSlotUnlocked() {
-        if (sbx) {
-            qore_sandbox_manager_ops(sbx).releaseThreadSlotQuiet();
-            notify_pending = true;
+    DLLLOCAL void releaseWorkerSlotUnlocked(QoreSandboxManager* charged) {
+        if (charged) {
+            qore_sandbox_manager_ops(charged).releaseThreadSlotQuiet();
+            markSlotReleasedUnlocked(charged);
+            // the manager of a manager that is never the last reference here: its destructor takes only leaf locks
+            charged->deref(nullptr);
         }
     }
 
@@ -765,12 +872,14 @@ protected:
     */
     DLLLOCAL int addIdleWorker(ExceptionSink* xsink) {
         assert(xsink);
-        if (!acquireWorkerSlotUnlocked()) {
+        // an idle worker counts against the sandbox of the pool's creator, who asked for it
+        QoreSandboxManager* charged;
+        if (!acquireWorkerSlotUnlocked(sbx, charged)) {
             return 1;
         }
-        std::unique_ptr<ThreadPoolThread> tpth(new ThreadPoolThread(*this, xsink));
+        std::unique_ptr<ThreadPoolThread> tpth(new ThreadPoolThread(*this, charged, xsink));
         if (!tpth->valid()) {
-            releaseWorkerSlotUnlocked();
+            releaseWorkerSlotUnlocked(charged);
             // the OS threads of the sandbox are at its limit: like the thread limit, no exception (qore#9437)
             if (tpth->osLimited()) {
                 return 1;
@@ -778,6 +887,8 @@ protected:
             assert(*xsink);
             return -1;
         }
+        // the worker holds the slot until its thread ends
+        tpth->setSlot(charged);
 
         ThreadPoolThread* tpt = tpth.release();
         fh.push_back(tpt);
@@ -793,6 +904,13 @@ protected:
     //! Returns a worker for the next task; \a sl must hold \a m, which is released while waiting
     DLLLOCAL ThreadPoolThread* getThreadUnlocked(SafeLocker& sl, ExceptionSink* xsink) {
         assert(xsink);
+        assert(!q.empty());
+        // the worker that starts for the task at the front of the queue counts against the sandbox of the code that
+        // submitted that task, not against the one of the pool's creator (qore#9437); the task holds a reference to
+        // the manager while it is queued
+        QoreSandboxManager* task_sbx = q.front()->sandboxManager();
+        // the manager that holds the slot of the new worker, with a reference for the worker
+        QoreSandboxManager* charged = nullptr;
         // true if a slot was taken for a new worker
         bool new_worker = false;
         // the new worker, started in the loop below
@@ -805,17 +923,18 @@ protected:
             if (try_slot && (!max || (int)ah.size() < max)) {
                 // register before trying, so that a slot released after a failed attempt wakes this pool
                 // (also with a reserved slot: the OS thread count can be at the limit, qore#9437)
-                if (sbx) {
-                    slot_wait.set();
+                if (task_sbx) {
+                    slot_wait.set(task_sbx);
                 }
-                if (acquireWorkerSlotUnlocked()) {
-                    std::unique_ptr<ThreadPoolThread> tpt_pt(new ThreadPoolThread(*this, xsink));
+                if (acquireWorkerSlotUnlocked(task_sbx, charged)) {
+                    std::unique_ptr<ThreadPoolThread> tpt_pt(new ThreadPoolThread(*this, charged, xsink));
                     if (tpt_pt->valid()) {
                         new_tpt = std::move(tpt_pt);
                         new_worker = true;
                         break;
                     }
-                    releaseWorkerSlotUnlocked();
+                    releaseWorkerSlotUnlocked(charged);
+                    charged = nullptr;
                     if (!tpt_pt->osLimited()) {
                         assert(*xsink);
                         return nullptr;
@@ -843,11 +962,9 @@ protected:
         }
 
         if (stopflag) {
-            if (new_worker) {
-                releaseWorkerSlotUnlocked();
-            }
             // the lock was held from the start of the worker to this check, so the pool cannot have been stopped
             // meanwhile (stopflag is checked by the loop)
+            assert(!new_worker);
             assert(!new_tpt);
             return nullptr;
         }
@@ -860,6 +977,8 @@ protected:
             fh.pop_front();
         } else {
             tpt = new_tpt.release();
+            // the worker holds the slot until its thread ends
+            tpt->setSlot(charged);
             // a later failure is reported again
             start_failure_reported = false;
         }
@@ -896,6 +1015,8 @@ public:
         assert(fh.empty());
         assert(dh.empty());
         assert(!reserved);
+        assert(!reserved_sbx);
+        assert(!pending_sbx);
         // the manager thread released them, or they were never set (setTaskCancelCallback() and
         // setTaskErrorCallback() fail once the pool stopped)
         assert(!task_cancel_cb);
@@ -1082,34 +1203,58 @@ public:
     }
 
     //! Submits a task; see ThreadTask::ThreadTask() for \a count_module_cleanup and \a cd
+    /** @param charge_sbx the sandbox manager of the code that submits the task, which the worker that starts for the
+        task counts against, or nullptr if no sandbox governs the code
+    */
     DLLLOCAL int submit(ResolvedCallReferenceNode* c, ResolvedCallReferenceNode* cc, ExceptionSink* xsink,
-            bool count_module_cleanup = false, QoreValue cd = QoreValue()) {
+            bool count_module_cleanup = false, QoreValue cd = QoreValue(), QoreSandboxManager* charge_sbx = nullptr) {
         // optimistically create the task object outside the lock
-        ThreadTaskHolder task(new ThreadTask(c, cc, count_module_cleanup, cd), xsink);
+        ThreadTaskHolder task(new ThreadTask(c, cc, count_module_cleanup, cd, charge_sbx), xsink);
 
+        // the sandbox that governs the submitting code, referenced here as the task can run and end, and release its own
+        // reference, as soon as it is queued
+        struct SubmitterSandbox {
+            QoreSandboxManager* sm;
+
+            SubmitterSandbox(QoreSandboxManager* sm) : sm(sm) {
+                if (sm) {
+                    sm->ref();
+                }
+            }
+
+            ~SubmitterSandbox() {
+                if (sm) {
+                    sm->deref(nullptr);
+                }
+            }
+        } submitter(task.get()->sandboxManager());
         // true if slots of a composition were taken and released again with the lock held
         bool released = false;
-        int rc = submitUnlocked(task, released, xsink);
+        int rc = submitUnlocked(task, submitter.sm, released, xsink);
         if (released) {
-            qore_sandbox_manager_ops(sbx).notifyThreadSlotReleased();
+            qore_sandbox_manager_ops(submitter.sm).notifyThreadSlotReleased();
         }
         return rc;
     }
 
     //! Queues the task for submit(); takes \a m
-    DLLLOCAL int submitUnlocked(ThreadTaskHolder& task, bool& released, ExceptionSink* xsink) {
+    DLLLOCAL int submitUnlocked(ThreadTaskHolder& task, QoreSandboxManager* task_sbx, bool& released,
+            ExceptionSink* xsink) {
         AutoLocker al(m);
         if (checkStopUnlocked("submit", xsink)) {
             return -1;
         }
 
-        // a pool governed by a sandbox that has no worker reserves the slot of its first worker here, so that the
-        // sandbox thread limit raises THREAD-CREATION-FAILURE in the submitting code instead of leaving the task in a
-        // pool that cannot start a worker
-        if (sbx && !reserved && fh.empty() && ah.empty()) {
-            if (qore_sandbox_manager_ops(sbx).acquireThreadSlotQuiet(xsink, released)) {
+        // a pool that has no worker reserves the slot of its first worker here when the submitting code is governed by
+        // a sandbox, so that the sandbox thread limit raises THREAD-CREATION-FAILURE in the submitting code instead of
+        // leaving the task in a pool that cannot start a worker; the code that the sandbox does not govern is never
+        // refused, whatever sandbox the creator of the pool was governed by (qore#9437)
+        if (task_sbx && !reserved && fh.empty() && ah.empty()) {
+            if (qore_sandbox_manager_ops(task_sbx).acquireThreadSlotQuiet(xsink, released)) {
                 return -1;
             }
+            task_sbx->ref();
+            reserved_sbx = task_sbx;
             ++reserved;
         }
 
@@ -1142,7 +1287,7 @@ public:
 
             tplist_t::iterator i = tpt->getPos();
             if (tpt->isDetached()) {
-                // a worker that its task took out of the pool ends after the task, and releases its slot below
+                // a worker that its task took out of the pool ends after the task, and releases its slot then
                 dh.erase(i);
             } else {
                 ah.erase(i);
@@ -1156,16 +1301,9 @@ public:
                     cond.signal();
                 return 0;
             }
-            // the thread leaves the pool and ends; its slot is released quietly, and the waiting pools are notified
-            // below, without the lock
-            if (sbx) {
-                qore_sandbox_manager_ops(sbx).releaseThreadSlotQuiet();
-            }
         }
-
-        if (sbx) {
-            qore_sandbox_manager_ops(sbx).notifyThreadSlotReleased();
-        }
+        // the thread leaves the pool and ends: it releases its slot, and wakes the pools waiting for one, when it ends
+        // (ThreadPoolThread::releaseSlot()), without any lock
         return -1;
     }
 

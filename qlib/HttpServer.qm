@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.16";
+    version = "1.17";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,12 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+    @section http1_17 HttpServer 1.17
+    - the default number of idle connection threads (@ref HttpServer::HttpServerOptionInfo::idle_threads
+      "idle_threads" 0) is twice the number of CPUs available to the calling thread (its CPU affinity mask, at most
+      a container's cgroup CPU limit) where these can be read, instead of twice the number of CPUs of the host
+      (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
+
     @section http1_16 HttpServer 1.16
     - the logger that an @ref HttpServer::HttpServer "HttpServer" sets on the process-wide async I/O controller is
       checked and marked as registered, so that sandboxed code cannot change it unchecked; one that trusted sandboxed
@@ -628,10 +634,6 @@ log("started listener on %s", lh.desc);
       full path; a handler's \c after_send is called with @ref False when the server replaces its response with an
       error response of its own (a stopping server's 503, a protocol upgrade or an informational status that is not
       possible) (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
-    - the default number of idle connection threads (@ref HttpServer::HttpServerOptionInfo::idle_threads
-      "idle_threads" 0) is twice the number of CPUs available to the calling thread (its CPU affinity mask, at most
-      a container's cgroup CPU limit) where these can be read, instead of twice the number of CPUs of the host
-      (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
     - the module requires %Qore 3.0, which it already needed
 
     @section http1_9 HttpServer 1.9

@@ -3402,16 +3402,16 @@ static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_wait
 */
 static std::atomic<int> slot_waiter_count{0};
 
-void ThreadPool::registerSlotWaiter(ThreadPool* tp) {
-    assert(tp->sbx);
+void ThreadPool::registerSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
+    assert(sm);
     std::lock_guard<std::mutex> lck(slot_waiters_lock);
-    slot_waiters.emplace(tp->sbx, tp);
+    slot_waiters.emplace(sm, tp);
     slot_waiter_count.fetch_add(1, std::memory_order_seq_cst);
 }
 
-void ThreadPool::unregisterSlotWaiter(ThreadPool* tp) {
+void ThreadPool::unregisterSlotWaiter(ThreadPool* tp, QoreSandboxManager* sm) {
     std::lock_guard<std::mutex> lck(slot_waiters_lock);
-    auto range = slot_waiters.equal_range(tp->sbx);
+    auto range = slot_waiters.equal_range(sm);
     for (auto i = range.first; i != range.second; ++i) {
         if (i->second == tp) {
             slot_waiters.erase(i);
@@ -3435,6 +3435,37 @@ void ThreadPool::notifySlotReleased(QoreSandboxManager* sm, const AbstractPrivat
             // a pool being destroyed (no references left) cannot use a slot; never revive it
             if (static_cast<const AbstractPrivateData*>(i->second) != except && i->second->optRef()) {
                 pools.push_back(i->second);
+            }
+        }
+    }
+    ExceptionSink xsink;
+    for (ThreadPool* tp : pools) {
+        {
+            AutoLocker al(tp->m);
+            tp->slot_notified = true;
+            tp->cond.signal();
+        }
+        tp->deref(&xsink);
+    }
+}
+
+void ThreadPool::notifyAllSlotWaiters(const AbstractPrivateData* except) {
+    if (!slot_waiter_count.load(std::memory_order_seq_cst)) {
+        return;
+    }
+    // the waiting pools, referenced so that they stay valid after the registry lock is released; a pool that waits
+    // for several managers is woken once
+    std::vector<ThreadPool*> pools;
+    {
+        std::lock_guard<std::mutex> lck(slot_waiters_lock);
+        for (auto& i : slot_waiters) {
+            if (static_cast<const AbstractPrivateData*>(i.second) == except
+                || std::find(pools.begin(), pools.end(), i.second) != pools.end()) {
+                continue;
+            }
+            // a pool being destroyed (no references left) cannot use a slot; never revive it
+            if (i.second->optRef()) {
+                pools.push_back(i.second);
             }
         }
     }

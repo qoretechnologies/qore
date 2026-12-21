@@ -3474,6 +3474,9 @@
     - @ref swaggerintro "Swagger" 2.12 accepts arrays of numbers, booleans, dates and nested arrays and applies
       scalar format checks to their items, rejecting invalid strings that earlier versions accepted
       (see @ref swagger_2_12)
+    - @ref httpserverintro "HttpServer" 1.17 defaults @ref HttpServer::HttpServerOptionInfo::idle_threads
+      "idle_threads" to twice the CPUs available to the calling thread instead of twice those of the host
+      (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
     - @ref utilintro "Util" 3.7 and @ref swaggerintro "Swagger" 2.9 expand unset environment variables in
       file paths to empty strings (<a href="https://github.com/qoretechnologies/qore/issues/9160">issue 9160</a>)
     - @ref csvutilintro "CsvUtil" 1.15 preserves a second U+FEFF after the leading UTF-8 byte order mark
@@ -3950,8 +3953,8 @@
         9539</a>)
       - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered
         (see @ref http1_16; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and
-        @ref http1_7 for all changes
+      - see @ref http1_17, @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11,
+        @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
