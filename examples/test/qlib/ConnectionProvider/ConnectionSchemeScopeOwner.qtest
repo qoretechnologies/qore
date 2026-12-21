@@ -324,6 +324,9 @@ try {
 
     #! ConnectionSchemeCache::initScopeOwner() asks only once: as %DataProvider keeps no refusal, an initialization
     #! that was refused (that restricted code ran) leaves the module without a token for good (qore#9062)
+    #! The test makes the state that such an initialization leaves (no token and no entry) by reflection; an earlier
+    #! %DataProvider, which kept a refusal as an entry, gave a later call nothing either, so a failure of this test
+    #! with it does not show that a refused initialization could get a token there
     private askOnceTest() {
         Reflection::StaticMember owner = Reflection::Class::forName("ConnectionProvider::ConnectionSchemeCache")
             .getStaticMember("scope_token");

@@ -93,10 +93,11 @@ public class ImplicitModuleTransaction {
     */
     destructor() {
         if (active_exception()) {
-            # no scope is open when the object is destroyed: a scope is stored only once it is opened in full (see
-            # openScopeImpl()), each Priv::RegistrationScope holds a reference to the object and ends its scope in its
-            # own destructor before it releases the reference, and both holders keep the scope in a local variable of
-            # the call that runs an initialization; the clamp is defence in depth for that invariant (qore#9062)
+            # no scope is open when the object is destroyed: each Priv::RegistrationScope holds a strong reference to
+            # the object and ends its scope in its own destructor before it releases the reference, so the object is
+            # destroyed only after every scope has ended, whoever holds the scope (also code that read the token by
+            # reflection), and a scope is stored only once it is opened in full (see openScopeImpl()); the clamp is
+            # defence in depth for that invariant (qore#9062)
             int end = bases ? bases[0] : rollback_list.size();
             if (end) {
                 map $1(), rollback_list[0..end - 1];
@@ -167,8 +168,9 @@ public class ImplicitModuleTransaction {
     }
 
     #! Internal helper of the scopes of keepRegistrations(): opens a scope at the current savepoint
-    /** Both entries of the scope are made before either is stored, so that an exception (a sandbox's memory limit, for
-        example) leaves no half-opened scope (qore#9062)
+    /** Both lists of the scope are made before either is stored, and no check point (where a sandbox's limits are
+        raised; an allocation itself never raises them) lies between the two stores, so no half-opened scope is ever
+        stored (qore#9062)
     */
     int openScopeImpl() {
         int base = rollback_list.size();

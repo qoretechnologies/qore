@@ -719,10 +719,11 @@ it in an earlier version; the relay cannot give the token.
 `registerScopeOwner()` gives each Program a token at most once and refuses a restricted immediate caller; it keeps no
 refusal, so restricted code, which can create Programs without bound, adds no entry to its process-wide table.  The
 module asks only once, in `initScopeOwner()`, which its initialization calls before any other code can call the module's
-code, and keeps the answer even when it is a refusal (the initialization runs before the module is registered, so
-`registerScopeOwner()` cannot tell then that its caller is the module's code), so a relay of either through the module's
-code gets nothing (a relay is a call reference that restricted code created, which makes the call restricted, and
-`initScopeOwner()` does not ask again); the token that other trusted code is given for
+code, and keeps the answer even when it is a refusal (`scope_token_asked`): as `registerScopeOwner()` keeps no refusal,
+this flag is what makes a refused initialization final, which is defence in depth, as the initialization of the module
+in the module path is not restricted whoever loads it (sandboxed and restricted loads, threads and closures included); a
+relay of either through the module's code gets nothing (a relay is a call reference that restricted code created, which
+makes the call restricted, and `initScopeOwner()` does not ask again); the token that other trusted code is given for
 its own Program opens no scope, as that Program has no code of a module named `ConnectionProvider`; and a module named
 `ConnectionProvider` that restricted code loads (a sandbox that may read a directory can load one by its path when no
 module of that name is in the module path) is given none, as its initialization is restricted.  The other checks of the
