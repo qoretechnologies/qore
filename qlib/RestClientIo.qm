@@ -252,6 +252,10 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_6 Version 1.6
+    - @ref RestClientIo::RestClientSyncSseStream::close() "RestClientSyncSseStream::close()" closes the stream's
+      client with the closure taken when the stream was opened, or else if the calling code may close it, and leaves a
+      client that the calling code was lent open, so that code that was lent a synchronous client closes the streams
+      that it opened with it (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>)
     - code that was lent a synchronous client opens its server-sent event stream
       (@ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream", the streams of the AI clients): when the
       lent client has no URL path mask,
@@ -10617,17 +10621,17 @@ public class RestClientSyncSseStream {
         if (to) {
             timeout_ms = to;
         }
-        # the stream is closed if it cannot be opened
-        on_error rest.close();
-        # the closure that closes the client is taken now, for the code that opens the stream: the destructor can run
-        # as the code of another Program, which close() would refuse (qore#9608)
-        try {
-            rest_closer = rest.getCloser();
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err != "PERMISSION-DENIED") {
-                rethrow;
+        # the stream is closed if it cannot be opened, as by close(): a client that the code that opens the stream may
+        # not close is left open and closed when it is released (qore#9612)
+        on_error {
+            *code<nothing()> closer = rest_closer ?? getClientCloser();
+            if (closer) {
+                closer();
             }
         }
+        # the closure that closes the client is taken now, for the code that opens the stream: the destructor can run
+        # as the code of another Program, which close() would refuse (qore#9608)
+        rest_closer = getClientCloser();
         # the client of the stream masks as the synchronous client does, before it sends a request, also if it was
         # not created with the url_path_mask_source option (qore#8810)
         if (!rest.hasUrlPathMask()) {
@@ -10751,9 +10755,14 @@ public class RestClientSyncSseStream {
     }
 
     #! Closes the stream and its connection
-    /** The client of the stream is closed with the caller check of @ref RestClientIo::close(); when the destructor
-        calls this method, the client is closed with the closure taken when the stream was opened instead (see the
-        destructor)
+    /** The client of the stream is closed with the closure taken when the stream was opened, or else if the calling
+        code may close it (see @ref RestClientIo::getCloser()).  A client that neither the code that opened the stream
+        nor the calling code may close is left open, as by the destructor: a client that the code was lent, or the
+        client of a stream that a method of a client that the code was lent opened for it, whose connection manager is
+        the lender's (such as \c AnthropicRestClient::openMessagesStream() for code restricted from the \c NETWORK
+        functional domain); its manager is closed when the client is released (qoretechnologies/qore#9612).  When the
+        destructor calls this method, the client is closed only with the closure taken when the stream was opened (see
+        the destructor)
     */
     close() {
         if (!closed) {
@@ -10762,14 +10771,31 @@ public class RestClientSyncSseStream {
                 releaseIntern();
                 return;
             }
-            # the client is closed also if cancelling the reader raises an error; if closing it fails, such as for code
-            # that may not close it, the destructor still closes it with the closure (qore#9608)
+            # the client is closed also if cancelling the reader raises an error; a client that neither the code that
+            # opened the stream nor the calling code may close is left to the destructor (qore#9608, qore#9612)
             on_exit {
-                rest.close();
-                shut = True;
+                *code<nothing()> closer = rest_closer ?? getClientCloser();
+                if (closer) {
+                    closer();
+                    shut = True;
+                }
             }
             if (reader) {
                 reader.cancel();
+            }
+        }
+    }
+
+    #! Returns the closure that closes the client of the stream, or nothing if the calling code may not close it
+    /** @return the closure from @ref RestClientIo::getCloser(), or nothing if it refuses the calling code
+        (qoretechnologies/qore#9608, qoretechnologies/qore#9612)
+    */
+    private:internal *code<nothing()> getClientCloser() {
+        try {
+            return rest.getCloser();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
             }
         }
     }

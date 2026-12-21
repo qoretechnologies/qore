@@ -35,15 +35,15 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.12
-%requires(reexport) RestClientIo
+%requires(reexport) RestClient >= 2.15
+%requires(reexport) RestClientIo >= 1.6
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires OpenAiRestClient
 %requires QoreLlmTypes
 
 module GrokRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling xAI Grok REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -141,6 +141,13 @@ stream.close();
 
     @section GrokRestClientRelnotes Release Notes
 
+    @subsection GrokRestClientv1_3 GrokRestClient v1.3
+    - code that was lent a client opens its event streams (@ref GrokRestClient::GrokRestClient::openResponsesStream()
+      "openResponsesStream()") also if it is restricted from the \c NETWORK functional domain: the stream's client
+      takes the proof of the client's creator and is bound to the client's origin, proxy and CA certificate locations;
+      requires RestClient 2.15 and RestClientIo 1.6
+      (<a href="https://github.com/qoretechnologies/qore/issues/9612">issue 9612</a>)
+
     @subsection GrokRestClientv1_2 GrokRestClient v1.2
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
@@ -236,6 +243,9 @@ GrokRestClient rest(opts);
 
     #! Opens a Server-Sent Events stream for responses
     GrokResponseSseStream openResponsesStream(hash<auto> req, *hash<auto> hdr, *timeout to) {
+        # the stream's client takes the proof of this client's creator, so that code that was lent this client opens
+        # its streams (qore#9612)
+        *HttpClientIo::HttpClientCreatorProofGrant grant = grantCreatorProof();
         return new GrokResponseSseStream(self, "responses", req, hdr, to);
     }
 }
