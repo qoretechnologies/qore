@@ -4793,6 +4793,9 @@
       media types of the operation's responses in the \c Accept header instead of their default one, whose YAML
       preference made a server answer in a type that the response validation rejected
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+    - sandboxed code opens the event streams of lent clients, the host releases streams, sessions and clients that a
+      sandbox created, and the copy of a library object that acts in its destructor closes nothing of the original
+      (see @ref sandbox_lending_policy; <a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator
       (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)

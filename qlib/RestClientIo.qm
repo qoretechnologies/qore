@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.14
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo >= 1.3
+%requires(reexport) HttpClientIo >= 1.8
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.9
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,6 +251,38 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_6 Version 1.6
+    - code that was lent a synchronous client opens its server-sent event stream
+      (@ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream", the streams of the AI clients): when the
+      lent client has no URL path mask,
+      @ref RestClientIo::RestClientIo::inheritUrlPathMaskFrom() "inheritUrlPathMaskFrom()", which changes nothing then,
+      makes no caller check, where the stream was refused with \c SANDBOX-OBJECT-ACCESS-ERROR; giving a mask to a
+      client that the caller's sandbox did not create is still refused
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the destructors of @ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream" and
+      @ref RestClientIo::RestPersistentSession "RestPersistentSession", and the release of the last client of a
+      connection manager that a client created, close the client, the session or the manager whoever's code releases
+      the object, with a closure taken when the object was created; the host that released such an object that a
+      sandbox created got \c PERMISSION-DENIED, or the manager stayed open; a stream does not close a client that the
+      code that opened it was lent; added @ref RestClientIo::RestClientIo::getCloser() "getCloser()"; requires
+      HttpClientIo 1.8 (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the destructor of a copy of a @ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream" or a
+      @ref RestClientIo::RestPersistentSession "RestPersistentSession" (also of a subclass, such as the streams of the
+      AI clients) does nothing: a copy that code that was lent a stream or a session made and released closed the
+      client of the stream, cancelled its reader or ended the session of the object's owner, and a copy that the host
+      made did the same to its own object; code that a sandbox restricts can no longer copy them (\c COPY-ERROR; also
+      the code of a method of an object that such code created, so that the host cannot copy such an object), and
+      other code copies them as before (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the destructor of @ref RestClientIo::RestClientSyncSseStream "RestClientSyncSseStream" calls close(), so that
+      the close() of a subclass runs when the stream is released, and the client is then closed with the closure
+      taken when the stream was opened, also if the close() of a subclass does not close it; a close() that did not
+      close the client, such as one that code that was lent the stream called, no longer keeps the release of the
+      stream from closing it (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the \c mgr_owner member and \c setConnectionManagerOwner() method of
+      @ref RestClientIo::RestClientIo "RestClientIo" are no longer visible to subclasses: releasing the owner of the
+      connection manager that a client created closes the manager with the closure that the owner took
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+
     @subsection restclientio_v1_5 Version 1.5
     - the \c OAUTH2-ERROR exception of a failed token request has the echoed client credentials and secrets of the
       form of the request (the client secret, refresh token, password, authorization code or client assertion)
@@ -364,14 +396,66 @@ public namespace RestClientIo {
             HttpClientIo::HttpClientConnectionManager mgr;
         }
 
-        constructor(HttpClientIo::HttpClientConnectionManager mgr) {
-            self.mgr = mgr;
+        private:internal {
+            #! The closure that closes the manager, taken when the owner was created (qore#9608)
+            *code<nothing()> closer;
+
+            #! The identity of the object that the constructor created (qore#9608)
+            /** The destructor closes the manager only for this object: a copy has the members of the original, also
+                this one, but another identity, so the destructor of a copy, also of one that failed, closes nothing
+            */
+            *string holder_id;
         }
 
-        #! Closes the manager without allowing cleanup errors to escape
-        destructor() {
+        #! Creates the owner of a manager that the code that calls it created, with the proof that it was created with
+        /** The closure that closes the manager is taken now, while the caller check of the manager is made for the
+            code that created it (qore#9608): the last client of the manager can be released by the code of another
+            %Program, such as the host that releases a client that a sandbox created, whose code would be refused by
+            @ref HttpClientIo::HttpClientConnectionManager::closeAll() "closeAll()"
+
+            @param mgr the manager
+            @param proof the proof that the manager was created with, if any
+        */
+        constructor(HttpClientIo::HttpClientConnectionManager mgr, *HttpClientIo::HttpClientCreatorProof proof) {
+            holder_id = get_object_unique_hash(self);
+            self.mgr = mgr;
             try {
-                mgr.closeAll();
+                closer = mgr.getCloser(proof);
+            } catch (hash<ExceptionInfo> ex) {
+                # code that does not own the manager that it created (its Program cannot be identified): the manager is
+                # closed by its destructor, which needs no caller check
+                if (ex.err != "PERMISSION-DENIED") {
+                    rethrow;
+                }
+            }
+        }
+
+        #! Code that a sandbox restricts cannot copy an owner
+        /** Other code copies it as before: the destructor of a copy, which also runs for a copy that failed, does not
+            close the original's manager, as it is not the object that took the closure (qore#9608)
+
+            @throw COPY-ERROR the running code is restricted by a sandbox (see
+            @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of
+            an object that such code created, so that the host cannot copy such an object either
+        */
+        copy() {
+            if (SandboxManager::isRestricted()) {
+                throw "COPY-ERROR", "a RestClientIoConnectionManagerOwner cannot be copied in code that a sandbox "
+                    "restricts";
+            }
+        }
+
+        #! Closes the manager without allowing cleanup errors to escape; the destructor of a copy does nothing
+        destructor() {
+            if (get_object_unique_hash(self) != holder_id) {
+                return;
+            }
+            try {
+                if (closer) {
+                    closer();
+                } else {
+                    mgr.closeAll();
+                }
             } catch () {
                 # Destructors must not propagate cleanup exceptions.
             }
@@ -958,6 +1042,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 it, the host that the creator proof is of; see setUpdateOptionsCode()
             */
             transient *int owner_pgm_id;
+
+            #! Shared lifetime owner for an internally created connection manager
+            /** This reference is copied to every @ref copyWithUrl() sibling so destruction of
+                the originating client cannot shut down a manager that another client still uses.
+                It is absent when @ref mgr was supplied explicitly by the caller.  Not visible to subclasses: the owner
+                holds the closure that closes the manager (qore#9608)
+            */
+            *RestClientIoConnectionManagerOwner mgr_owner;
         }
 
         private:internal {
@@ -996,13 +1088,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! True if this instance owns the connection manager (should close on close())
             bool owns_mgr = True;
-
-            #! Shared lifetime owner for an internally created connection manager
-            /** This reference is copied to every @ref copyWithUrl() sibling so destruction of
-                the originating client cannot shut down a manager that another client still uses.
-                It is absent when @ref mgr was supplied explicitly by the caller.
-            */
-            *RestClientIoConnectionManagerOwner mgr_owner;
 
             #! The maximum number of redirects of the requests of this client, if not that of its connection manager
             /** 0 for the client of a non-blocking OAuth2 token request (see @ref startOAuth2PollRefreshToken()), which
@@ -1944,7 +2029,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 mgr = creator_proof
                     ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
                     : new HttpClientIo::HttpClientConnectionManager(mgr_opts);
-                mgr_owner = new RestClientIoConnectionManagerOwner(mgr);
+                mgr_owner = new RestClientIoConnectionManagerOwner(mgr, creator_proof);
                 cookie_jar = mgr.getCookieJar(creator_proof);
             }
 
@@ -2279,7 +2364,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # (qore#9124)
                 hash<auto> tls_opts = RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, new_url);
                 other_mgr = mgr.copyForOtherOrigin(tls_opts);
-                other_mgr_owner = new RestClientIoConnectionManagerOwner(other_mgr);
+                other_mgr_owner = new RestClientIoConnectionManagerOwner(other_mgr, creator_proof);
                 opts -= RestClient::ServiceTlsOptions;
                 opts -= ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
                     "ssl_key_der", "ssl_key_password");
@@ -2541,10 +2626,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Shares the internally created manager's lifetime owner with a copied client
-        /** @param mgr_owner the originating client's shared manager lifetime owner, or
+        /** Not visible to subclasses: releasing the last reference to the owner closes the manager with the closure
+            that the owner took (qore#9608)
+
+            @param mgr_owner the originating client's shared manager lifetime owner, or
             @ref nothing when the manager was supplied explicitly by the caller
         */
-        private setConnectionManagerOwner(*RestClientIoConnectionManagerOwner mgr_owner) {
+        private:internal setConnectionManagerOwner(*RestClientIoConnectionManagerOwner mgr_owner) {
             self.mgr_owner = mgr_owner;
         }
 
@@ -4695,7 +4783,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                             "for the token endpoint: %s: the token request is not made to an unverified server",
                             ex.desc);
                     }
-                    token_mgr_owner = new RestClientIoConnectionManagerOwner(token_mgr);
+                    token_mgr_owner = new RestClientIoConnectionManagerOwner(token_mgr, creator_proof);
                 } else {
                     token_mgr = mgr;
                 }
@@ -5340,10 +5428,15 @@ rest.addSensitiveHeaders("Qorus-Token");
             to other clients; so code that was lent the client that the client is derived from creates it with the
             mask, also when the manager is that client's creator's.
 
+            When @a source has no URL path mask (or is this client), nothing changes, so no caller check is made:
+            code that was lent a client without a mask, such as sandboxed code that opens the
+            @ref RestClientSyncSseStream "stream" of a lent client, whose client of the stream is created for it by
+            library code, may call it on a client that its sandbox did not create (qoretechnologies/qore#9608).
+
             @param source the client that this client was derived from
 
-            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to change the
-            mask of a client that its sandbox did not create
+            @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to give a mask
+            to a client that its sandbox did not create
             @throw PERMISSION-DENIED code that a sandbox restricts tried to register the mask with a connection manager
             that it does not own and that is not the manager of a @ref RestClientIo source; the mask is not changed
             then
@@ -5351,9 +5444,29 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         final inheritUrlPathMaskFrom(object source) {
+            # nothing is changed when there is no mask to inherit: no caller check, so that code that was lent the
+            # client that a client is derived from can derive one from it (qoretechnologies/qore#9608); a mask that
+            # the source gets after this test is not inherited, as if it were set after the call
+            if (source == self || !RestClientIo::sourceHasUrlPathMaskIntern(source)) {
+                return;
+            }
             # the mask sees every diagnostic text of the client: only the owner sets it
             SandboxManager::checkObjectOwnedByCaller(self, "change the URL path mask of");
             inheritUrlPathMaskIntern(source);
+        }
+
+        #! Returns @ref True if a client that another client is derived from has a URL path mask to inherit
+        /** @param source the client that the client is derived from: a RestClientIo or a RestClient client has one if
+            its hasUrlPathMask() says so; another object has none (see getSourceMaskIntern())
+        */
+        private:internal static bool sourceHasUrlPathMaskIntern(object source) {
+            if (source instanceof RestClientIo) {
+                return cast<RestClientIo>(source).hasUrlPathMask();
+            }
+            if (source instanceof RestClient::RestClient) {
+                return cast<RestClient::RestClient>(source).hasUrlPathMask();
+            }
+            return False;
         }
 
         #! Gives this client the URL path mask of another client, without the caller check of the client
@@ -6369,6 +6482,38 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (owns_mgr) {
                 mgr.closeAll();
             }
+        }
+
+        #! Returns a closure that closes the client as close() does, for code that may close it now
+        /** Code that takes over the client and closes it when it is destroyed (such as
+            @ref RestClientSyncSseStream and the \c ServerSentEventClientIo class of the \c ServerSentEventClient
+            module) takes the closure when it takes the client, and calls it in its destructor instead of close():
+            the caller is checked when the closure is returned, as close() checks it, and not when the closure is
+            called.  A destructor runs as the code that releases the object, which can be the code of another
+            %Program than the code that created it: when the host releases an object that a sandbox created, the code
+            has the restrictions of the sandbox and does not own the connection manager of the client, so close()
+            would be refused (qoretechnologies/qore#9608).
+
+            The closure closes the connection manager that the client created, if any, as close() does, and can be
+            called any number of times; with a shared connection manager it does nothing.  It is given only to code
+            that may close the client when it asks for it, so it gives that code no right that it does not have: code
+            that was lent the client by code of another %Program is refused, as by close(), and so is code whose own
+            client was created by a connection of another %Program, as the connection manager of such a client is that
+            %Program's (see @ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"); that manager is closed
+            when the client is released.
+
+            @return a closure that closes the client as close() does, without a caller check
+
+            @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the connection manager
+            of the client
+
+            @since RestClientIo 1.6
+        */
+        code<nothing()> getCloser() {
+            if (!owns_mgr) {
+                return sub () {};
+            }
+            return mgr.getCloser();
         }
 
         #! Internal: logging helper
@@ -10262,21 +10407,64 @@ public class RestPersistentSession {
         bool errored = False;
     }
 
+    private:internal {
+        #! the closure that ends the session: it clears the pin and releases the connection (qore#9608)
+        /** Taken when the session is opened, by the code that pins the connection; the destructor ends the session
+            with it whoever's code releases the session
+        */
+        code<nothing(*bool)> closer;
+
+        #! the identity of the object that took the closure (qore#9608)
+        /** The destructor ends the session only for this object: a copy has the members of the original, also this
+            one, but another identity, whichever class's \c copy() method fails, so the destructor of a copy, also of
+            one that failed, never ends the original's session
+        */
+        *string holder_id;
+    }
+
     #! creates the session; use @ref RestClientIo::startPersistentSession() rather than constructing directly
     constructor(HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientConnection conn) {
+        holder_id = get_object_unique_hash(self);
         self.mgr = mgr;
         self.conn = conn;
         # pin the leased connection for the whole session so every request to its host:port rides it,
         # regardless of which thread issues the request (the async request paths do not all run the
         # pool scan on the caller's thread)
         mgr.pinConnection(conn);
+        # the closure that ends the session, for the destructor, which can run as the code of another Program, such
+        # as the host that releases a session that a sandbox opened, which the manager's checks would refuse
+        # (qore#9608)
+        on_error mgr.unpinConnection();
+        closer = mgr.getSessionCloser(conn);
+    }
+
+    #! Code that a sandbox restricts cannot copy a session
+    /** A copy shares the original's connection and could outlive the original; code that a sandbox does not restrict
+        copies a session as before.  The destructor of a copy, which also runs for a copy that failed, does not end the
+        original's session, as it is not the object that took the closure (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
     }
 
     #! defensively closes the session (as an error) if it was not closed explicitly
+    /** The session is ended with the closure taken when it was opened, whoever's code releases it: also the host that
+        releases a session that a sandbox opened; the destructor of a copy does nothing (qoretechnologies/qore#9608)
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (open) {
             errored = True;
-            closeIntern();
+            open = False;
+            closer(True);
         }
     }
 
@@ -10378,9 +10566,38 @@ public class RestClientSyncSseStream {
         const SseMimeType = "text/event-stream";
     }
 
+    private:internal {
+        #! The closure that closes the asynchronous client, taken when the stream is opened (qore#9608)
+        /** Used by the destructor only; not set if the code that opened the stream may not close the client (a client
+            that it was lent), which the destructor then leaves open
+        */
+        *code<nothing()> rest_closer;
+
+        #! The identity of the object that took the closure (qore#9608)
+        /** The destructor closes the client and cancels the reader only for this object: a copy has the members of the
+            original, also this one, but another identity, whichever class's \c copy() method fails, so the
+            destructor of a copy, also of one that failed, never closes the original's client or cancels its reader
+        */
+        *string holder_id;
+
+        #! True while the destructor of the object that took the closure closes the stream (qore#9608)
+        /** close(), which the destructor calls, as a subclass may override it, then closes the client with the closure
+            instead of @ref RestClientIo::close() and its caller check
+        */
+        bool releasing;
+
+        #! True once this class's close() or the destructor closed the client of the stream (qore#9608)
+        /** Not visible to subclasses, unlike \c closed: the destructor closes the client unless this class closed it
+        */
+        bool shut;
+    }
+
     #! Opens the stream
     /** @param sync_rest the synchronous client whose default headers and connection path are used
-        @param rest the asynchronous client created with the options of \a sync_rest; it is closed with the stream
+        @param rest the asynchronous client created with the options of \a sync_rest; it is closed with the stream:
+        close() closes it with the caller check of @ref RestClientIo::close(), and the destructor closes it whoever's
+        code releases the stream if the code that opens the stream may close it (see @ref RestClientIo::getCloser()),
+        and leaves open a client that that code may not close (one that it was lent)
         @param method the HTTP method
         @param path the request path, relative to the connection path
         @param body an optional request body; a string is sent as-is, and any other value is serialized as JSON
@@ -10395,12 +10612,22 @@ public class RestClientSyncSseStream {
     */
     constructor(RestClient::RestClient sync_rest, RestClientIo rest, string method, string path, *auto body,
             *hash<auto> hdr, *timeout to) {
+        holder_id = get_object_unique_hash(self);
         self.rest = rest;
         if (to) {
             timeout_ms = to;
         }
         # the stream is closed if it cannot be opened
         on_error rest.close();
+        # the closure that closes the client is taken now, for the code that opens the stream: the destructor can run
+        # as the code of another Program, which close() would refuse (qore#9608)
+        try {
+            rest_closer = rest.getCloser();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "PERMISSION-DENIED") {
+                rethrow;
+            }
+        }
         # the client of the stream masks as the synchronous client does, before it sends a request, also if it was
         # not created with the url_path_mask_source option (qore#8810)
         if (!rest.hasUrlPathMask()) {
@@ -10441,8 +10668,42 @@ public class RestClientSyncSseStream {
         }
     }
 
+    #! Code that a sandbox restricts cannot copy a stream
+    /** A copy shares the original's client and reader and could outlive the original; code that a sandbox does not
+        restrict copies a stream as before.  The destructor of a copy, which also runs for a copy that failed, neither
+        closes the original's client nor cancels its reader, as it is not the object that took the closure
+        (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+        # a copy made while the original is released is not released with it
+        releasing = False;
+    }
+
     #! Closes the stream
+    /** The destructor calls close(), so that the close() of a subclass runs when the stream is released; the client
+        of the stream is then closed with the closure taken when the stream was opened, so that the stream can be
+        released by the code of another %Program, such as the host that releases a stream that a sandbox opened
+        (qoretechnologies/qore#9608); a client that the code that opened the stream was lent is not closed.  The
+        client is closed in the same way if a close() of a subclass does not call the close() of this class.  An
+        exception that a close() of a subclass raises is raised by the release of the stream, after the client is
+        closed.  The destructor of a copy does nothing
+    */
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
+        releasing = True;
+        # a close() of a subclass that does not call this class's close() does not leave the client open
+        on_exit if (!shut) {
+            releaseIntern();
+        }
         close();
     }
 
@@ -10476,14 +10737,40 @@ public class RestClientSyncSseStream {
         return closed || reader.isDone();
     }
 
+    #! Closes the stream with the closure taken when it was opened; called by the destructor only (qore#9608)
+    private:internal releaseIntern() {
+        closed = True;
+        shut = True;
+        # the client is closed also if cancelling the reader raises an error
+        on_exit if (rest_closer) {
+            rest_closer();
+        }
+        if (reader) {
+            reader.cancel();
+        }
+    }
+
     #! Closes the stream and its connection
+    /** The client of the stream is closed with the caller check of @ref RestClientIo::close(); when the destructor
+        calls this method, the client is closed with the closure taken when the stream was opened instead (see the
+        destructor)
+    */
     close() {
         if (!closed) {
             closed = True;
+            if (releasing) {
+                releaseIntern();
+                return;
+            }
+            # the client is closed also if cancelling the reader raises an error; if closing it fails, such as for code
+            # that may not close it, the destructor still closes it with the closure (qore#9608)
+            on_exit {
+                rest.close();
+                shut = True;
+            }
             if (reader) {
                 reader.cancel();
             }
-            rest.close();
         }
     }
 }

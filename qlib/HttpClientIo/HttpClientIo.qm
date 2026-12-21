@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.7";
+    version = "1.8";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,19 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_8 Version 1.8
+    - added @ref HttpClientIo::HttpClientConnectionManager::getCloser() "HttpClientConnectionManager::getCloser()" and
+      @ref HttpClientIo::HttpClientConnectionManager::getSessionCloser() "getSessionCloser()": closures that close the
+      manager or end the persistent session of a leased connection, for the code that may do so when it takes them, so
+      that the destructor of the object that took them works whoever's code releases it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
+    - the destructor of a copy of a @ref HttpClientIo::HttpClientResponseStream "HttpClientResponseStream" does
+      nothing: the release of a copy that code that was lent a stream made cancelled the stream of its owner, and a
+      copy that the host made did the same to its own stream; code that a sandbox restricts can no longer copy a
+      stream (\c COPY-ERROR; also the code of a method of an object that such code created, so that the host cannot
+      copy such an object), and other code copies it as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9608">issue 9608</a>)
 
     @subsection httpclientio_v1_7 Version 1.7
     - @ref HttpClientIo::http_client_ca_data_has_private_key() "http_client_ca_data_has_private_key()" takes an

@@ -295,6 +295,16 @@ public class ServerSentEventClient inherits Logger::LoggerWrapper, ConnectionPro
         const SSEEDC_BREAK = 2;
     }
 
+    private:internal {
+        #! The identity of the object that the constructor created (qore#9608)
+        /** The destructor stops the event thread and disconnects the client only for this object: a copy has the
+            members of the original, also this one, but another identity, whichever class's \c copy() method fails, so
+            the destructor of a copy, also of one that failed, never disconnects the original or waits for its event
+            thread
+        */
+        *string holder_id;
+    }
+
     #! Creates the ServerSentEvent client object from the arguments
     /** @par Example:
         @code{.py}
@@ -341,6 +351,7 @@ ServerSentEventClient sse(\event(), {
             <a href="https://github.com/qoretechnologies/qore/issues/6943">issue 6943</a>)
     */
     constructor(hash<auto> opts) [dom=NETWORK] {
+        holder_id = get_object_unique_hash(self);
         constructorInit(opts);
     }
 
@@ -414,8 +425,27 @@ ServerSentEventClient sse(\event(), {
     #! @endcond
 %endif
 
-    #! disconnects the connection and stops the event thread if connected
+    #! Code that a sandbox restricts cannot copy a client
+    /** A copy shares the connection, the event thread state and the locks of the original and could outlive the
+        original; code that a sandbox does not restrict copies a client as before.  The destructor of a copy, which
+        also runs for a copy that failed, does nothing (qoretechnologies/qore#9608)
+
+        @throw COPY-ERROR the running code is restricted by a sandbox (see
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), as is any code in a method of an
+        object that such code created, so that the host cannot copy such an object either
+    */
+    copy() {
+        if (SandboxManager::isRestricted()) {
+            throw "COPY-ERROR", sprintf("a %s cannot be copied in code that a sandbox restricts", self.className());
+        }
+    }
+
+    #! disconnects the connection and stops the event thread if connected; the destructor of a copy does nothing
+    #! (qore#9608)
     destructor() {
+        if (get_object_unique_hash(self) != holder_id) {
+            return;
+        }
         if (reconnect) {
             reconnect = False;
         }

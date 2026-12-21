@@ -1,0 +1,554 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+%requires OpenAiRestClient
+%requires AnthropicRestClient
+%requires GeminiRestClient
+%requires GrokRestClient
+%requires PerplexityRestClient
+
+%exec-class SseStreamSandboxBoundaryTest
+
+# synchronous server-sent event streams across the boundary between the host and sandboxed code (qore#9608):
+# - code that was lent a client opens its stream, whose client library code creates for it, also when the lent client
+#   has no URL path mask, and still cannot give a client that it was lent a mask
+# - the host releases a stream or a client that sandboxed code created, and the connection manager of its client is
+#   closed; a stream never closes a client that the code that opened it was lent, and a borrower cannot take the
+#   closure that closes a lent client
+# - the destructor of a stream calls close(), also the close() of a subclass, whoever's code releases the stream, and
+#   the client of the stream is closed also if the close() of a subclass does not call the close() of the class, also
+#   if it marks the stream closed
+
+#! answers every request with one event
+class EventHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+            "body": "data: one\n\n",
+        };
+    }
+}
+
+#! a stream of the host's whose close() records its calls, and then calls the close() of the class ("base"), does
+#! nothing more ("none"), or only marks the stream closed ("flag")
+class HostRecordingStream inherits RestClientIo::RestClientSyncSseStream {
+    private {
+        Queue calls;
+        string mode;
+    }
+
+    constructor(RestClient::RestClient sync_rest, RestClientIo::RestClientIo rest, Queue calls, string mode)
+            : RestClientIo::RestClientSyncSseStream(sync_rest, rest, "GET", "/events") {
+        self.calls = calls;
+        self.mode = mode;
+    }
+
+    close() {
+        calls.push("close");
+        if (mode == "base") {
+            RestClientIo::RestClientSyncSseStream::close();
+        } else if (mode == "flag") {
+            closed = True;
+        }
+    }
+}
+
+#! answers every request with 404
+class NotFoundHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 404, "body": "not found"};
+    }
+}
+
+#! the code of the borrowers
+const BorrowerCode = "%modern
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientIo
+
+# opens the stream of a lent synchronous AI client and returns the data of its first event
+string sub openLent(object c, string kind) {
+    object s;
+    switch (kind) {
+        case 'openai': s = c.openResponsesStream({'model': 'm'}); break;
+        case 'anthropic': s = c.openMessagesStream({'model': 'm'}); break;
+        case 'gemini': s = c.openStreamingConnection('m1', {}); break;
+        case 'grok': s = c.openResponsesStream({'model': 'm'}); break;
+        case 'perplexity': s = c.openChatStream({'model': 'm'}); break;
+    }
+    hash<auto> ev = s.readEvent();
+    s.close();
+    return ev.data;
+}
+
+# opens the stream of a lent synchronous AI client and returns it unread, to the host
+object sub openLentStream(object c) {
+    return c.openMessagesStream({'model': 'm'});
+}
+
+# a stream whose close() records its calls in a queue of the host's, and then calls the close() of the class ('base')
+# or does nothing more ('none'); a class of sandboxed code cannot use the private members of the class, such as
+# 'closed'
+
+class RecordingStream inherits RestClientIo::RestClientSyncSseStream {
+    private {
+        Queue calls;
+        string mode;
+    }
+
+    constructor(RestClient::RestClient sync_rest, RestClientIo::RestClientIo rest, Queue calls, string mode)
+            : RestClientIo::RestClientSyncSseStream(sync_rest, rest, 'GET', '/events') {
+        self.calls = calls;
+        self.mode = mode;
+    }
+
+    close() {
+        calls.push('close');
+        if (mode == 'base') {
+            RestClientIo::RestClientSyncSseStream::close();
+        }
+    }
+}
+
+# opens a recording stream on clients of its own and returns it with its client and the client's connection manager
+hash<auto> sub openRecording(string url, Queue calls, string mode) {
+    RestClient::RestClient sync_rest({'url': url}, True);
+    RestClientIo::RestClientIo rest({'url': url});
+    RecordingStream s(sync_rest, rest, calls, mode);
+    return {'stream': s, 'client': rest, 'mgr': rest.getConnectionManager()};
+}
+
+# opens a stream on clients of its own and returns it with the connection manager of its client
+hash<auto> sub openOwn(string url) {
+    RestClient::RestClient sync_rest({'url': url}, True);
+    RestClientIo::RestClientIo rest({'url': url});
+    RestClientIo::RestClientSyncSseStream s(sync_rest, rest, 'GET', '/events');
+    return {'stream': s, 'mgr': rest.getConnectionManager()};
+}
+
+# creates a client and returns it with its connection manager
+hash<auto> sub createClient(string url) {
+    RestClientIo::RestClientIo rest({'url': url});
+    return {'client': rest, 'mgr': rest.getConnectionManager()};
+}
+
+# opens a stream with a client of its own and a lent asynchronous client, reads it and releases it
+string sub openWithLent(string url, object lent) {
+    RestClient::RestClient sync_rest({'url': url}, True);
+    string data;
+    {
+        RestClientIo::RestClientSyncSseStream s(sync_rest, lent, 'GET', '/events');
+        data = s.readEvent().data;
+    }
+    return data;
+}
+
+# opens a stream with a lent asynchronous client on a path that the server does not have; returns the error
+string sub openMissingWithLent(string url, object lent) {
+    RestClient::RestClient sync_rest({'url': url}, True);
+    try {
+        RestClientIo::RestClientSyncSseStream s(sync_rest, lent, 'GET', '/missing');
+        return 'opened';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# opens a persistent session on a client of its own and returns it with the connection manager of its client
+hash<auto> sub openSession(string url) {
+    RestClientIo::RestClientIo rest({'url': url});
+    return {'session': rest.startPersistentSession(), 'mgr': rest.getConnectionManager(), 'client': rest};
+}
+
+# gives a lent client the URL path mask of a client of the borrower, if it has one
+nothing sub inheritMask(object lent, object source) {
+    lent.inheritUrlPathMaskFrom(source);
+}
+
+# returns a client of the borrower, with a URL path mask if asked for
+object sub ownClient(string url, bool sync, bool masked) {
+    object rv = sync ? new RestClient::RestClient({'url': url}, True) : new RestClientIo::RestClientIo({'url': url});
+    if (masked) {
+        rv.setUrlPathMask(string sub (string path) { return path; });
+    }
+    return rv;
+}
+
+# closes a lent stream; returns 'closed' or the error
+string sub closeLent(object s) {
+    try {
+        s.close();
+        return 'closed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# takes the closure that closes a lent client
+nothing sub takeCloser(object lent) {
+    lent.getCloser();
+}
+
+# takes the closure that closes the connection manager of a lent client
+nothing sub takeManagerCloser(object lent) {
+    lent.getConnectionManager().getCloser();
+}
+
+# takes the closure that ends the session of a leased connection of a lent connection manager
+nothing sub takeSessionCloser(object mgr, object conn) {
+    mgr.getSessionCloser(conn);
+}
+";
+
+#! the code of a borrower restricted from NETWORK
+const NoNetworkBorrowerCode = "%modern
+# creates a client with a lent connection, releases it and returns its connection manager
+object sub releaseConnectionClient(object conn) {
+    object c = conn.getAsync(False);
+    return c.getConnectionManager();
+}
+";
+
+public class SseStreamSandboxBoundaryTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : QUnit::Test("SseStreamSandboxBoundary", "1.0", \ARGV) {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("missing", "missing", NOTHING, new NotFoundHandler());
+        server.setDefaultHandler("events", new EventHandler());
+        url = sprintf("http://127.0.0.1:%d", port);
+
+        addTestCase("a borrower opens the stream of a lent client", \lentStreamTest());
+        addTestCase("a borrower cannot give a lent client a URL path mask", \lentMaskTest());
+        addTestCase("the host releases a stream that sandboxed code opened", \releaseStreamTest());
+        addTestCase("the host releases a client that sandboxed code created", \releaseClientTest());
+        addTestCase("a stream does not close a client that its opener was lent", \lentAsyncClientTest());
+        addTestCase("a borrower cannot take the closure that closes a lent client", \closerTest());
+        addTestCase("the host releases a persistent session that sandboxed code opened", \releaseSessionTest());
+        addTestCase("a borrower releases a client that a lent connection created", \lentConnectionClientTest());
+        addTestCase("the destructor of a stream calls the close() of a subclass", \subclassCloseTest());
+        addTestCase("the host releases a stream whose borrower tried to close it", \borrowerCloseTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! returns the borrowers: label -> Program
+    private hash<string, Program> getBorrowers() {
+        return {
+            "sandboxed": getBorrower(sub (SandboxManager sm) {
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "sse-boundary-sandboxed"),
+            "tenant": getBorrower(sub (SandboxManager sm) {
+                sm.setUncontrolledApiPolicy(True);
+                sm.setIsolationDomain("sse-boundary-tenant");
+                sm.setNetworkDefaultPolicy(False);
+                sm.addNetworkAllowedIPRange("127.0.0.1/32");
+            }, "sse-boundary-tenant"),
+        };
+    }
+
+    #! returns a borrower with the given sandbox settings
+    private Program getBorrower(code setup, string label) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        setup(sm);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, label);
+        return p;
+    }
+
+    #! returns the synchronous AI clients of the host: kind -> client
+    private hash<string, RestClient::RestClient> getClients() {
+        hash<auto> opts = {"url": url};
+        return {
+            "openai": new OpenAiRestClient(opts + {"token": "x"}),
+            "anthropic": new AnthropicRestClient(opts + {"apikey": "x"}),
+            "gemini": new GeminiRestClient(opts + {"apikey": "x"}),
+            "grok": new GrokRestClient(opts + {"token": "x"}),
+            "perplexity": new PerplexityRestClient(opts + {"token": "x"}),
+        };
+    }
+
+    #! returns True if the connection manager has been closed: a request is refused with HTTPCLIENT-SHUTDOWN
+    private bool isClosed(HttpClientIo::HttpClientConnectionManager mgr) {
+        try {
+            hash<auto> resp = mgr.request(url, "GET", "/events");
+            assertEq(200, resp.status_code, "an open manager makes the request");
+            return False;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-SHUTDOWN") {
+                return True;
+            }
+            rethrow;
+        }
+    }
+
+    lentStreamTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            foreach bool masked in ((False, True)) {
+                foreach hash<auto> i in (getClients().pairIterator()) {
+                    string label = sprintf("%s, %s, %s", b.key, i.key, masked ? "masked" : "no mask");
+                    RestClient::RestClient client = i.value;
+                    if (masked) {
+                        client.setUrlPathMask(string sub (string path) { return path; });
+                    }
+                    # the stream's client is created for the borrower in a method of the lent client: without a mask
+                    # to inherit, no caller check is made (qore#9608)
+                    assertEq("one", b.value.callFunction("openLent", client, i.key), label + ": the borrower reads "
+                        "the stream");
+                    assertEq(masked, client.hasUrlPathMask(), label + ": the lent client's mask is unchanged");
+                }
+            }
+        }
+    }
+
+    lentMaskTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            foreach bool sync in ((False, True)) {
+                string label = sprintf("%s, %s source", b.key, sync ? "RestClient" : "RestClientIo");
+                RestClientIo::RestClientIo lent({"url": url});
+                # a source without a mask changes nothing, so the borrower may call it
+                object plain = b.value.callFunction("ownClient", url, sync, False);
+                b.value.callFunction("inheritMask", lent, plain);
+                assertFalse(lent.hasUrlPathMask(), label + ": no mask from a source without one");
+                # a source with a mask would change the lent client: refused
+                object masked = b.value.callFunction("ownClient", url, sync, True);
+                assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", "change the URL path mask",
+                    \b.value.callFunction(), ("inheritMask", lent, masked), label + ": a mask is refused");
+                assertFalse(lent.hasUrlPathMask(), label + ": the lent client has no mask");
+                # the client itself is no source
+                b.value.callFunction("inheritMask", lent, lent);
+                assertFalse(lent.hasUrlPathMask(), label + ": the client itself gives no mask");
+            }
+            # a lent client with a mask is no source for itself either: nothing changes
+            RestClientIo::RestClientIo masked_lent({"url": url});
+            masked_lent.setUrlPathMask(string sub (string path) { return path; });
+            b.value.callFunction("inheritMask", masked_lent, masked_lent);
+            assertTrue(masked_lent.hasUrlPathMask(), b.key + ": a masked lent client keeps its mask");
+            # the host's own client gets the mask of the host's source
+            RestClientIo::RestClientIo host({"url": url});
+            RestClientIo::RestClientIo source({"url": url});
+            source.setUrlPathMask(string sub (string path) { return path; });
+            host.inheritUrlPathMaskFrom(source);
+            assertTrue(host.hasUrlPathMask(), b.key + ": the host's client inherits the mask");
+        }
+    }
+
+    releaseStreamTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            # a stream on clients of the borrower's own: releasing it closes its client's connection manager
+            {
+                hash<auto> h = b.value.callFunction("openOwn", url);
+                HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+                assertEq("one", h.stream.readEvent().data, b.key + ": the host reads the stream");
+                # the host releases the stream, whose destructor closes its client (qore#9608)
+                remove h;
+                assertTrue(isClosed(mgr), b.key + ": the stream's client is closed when the host releases it");
+            }
+            # the stream of a lent client, which the borrower gives back to the host
+            AnthropicRestClient lent({"url": url, "apikey": "x"});
+            object s = b.value.callFunction("openLentStream", lent);
+            assertEq("one", s.readEvent().data, b.key + ": the host reads the borrower's stream of a lent client");
+            remove s;
+            # the lent client is open
+            assertEq("one", b.value.callFunction("openLent", lent, "anthropic"), b.key + ": the lent client works");
+        }
+    }
+
+    borrowerCloseTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            # a stream of the host's, on clients of the host's, lent to the borrower, which closes it
+            RestClient::RestClient sync_rest({"url": url}, True);
+            RestClientIo::RestClientIo rest({"url": url});
+            HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+            RestClientIo::RestClientSyncSseStream s(sync_rest, rest, "GET", "/events");
+            string err = b.value.callFunction("closeLent", s);
+            # the borrower may not close the host's client, or closes it with the closure of the stream's opener
+            assertTrue(err == "PERMISSION-DENIED" || err == "closed", b.key + ": the borrower's close() (" + err + ")");
+            # the test keeps the client: only the stream closes it
+            remove s;
+            assertTrue(isClosed(mgr), b.key + ": the host's release of the stream closes its client");
+        }
+    }
+
+    subclassCloseTest() {
+        # the borrowers' streams, released by the host, and the host's own streams; the test keeps the client of each
+        # stream, so that only the stream closes it
+        hash<string, *Program> callers = getBorrowers() + {"host": NOTHING};
+        foreach hash<auto> b in (callers.pairIterator()) {
+            # only a class of trusted code can mark the stream closed itself
+            foreach string mode in (b.value ? ("base", "none") : ("base", "none", "flag")) {
+                string label = sprintf("%s, close() mode %s", b.key, mode);
+                Queue calls();
+                hash<auto> h = b.value
+                    ? b.value.callFunction("openRecording", url, calls, mode)
+                    : openRecording(calls, mode);
+                object client = h.client;
+                HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+                assertEq("one", h.stream.readEvent().data, label + ": the host reads the stream");
+                assertFalse(isClosed(mgr), label + ": the client of the stream is open");
+                remove h;
+                assertEq(1, calls.size(), label + ": the destructor calls the close() of the subclass once");
+                assertEq("close", calls.get(0), label + ": the close() of the subclass is called");
+                assertTrue(isClosed(mgr), label + ": the client of the stream is closed when the host releases it");
+                assertTrue(exists client, label + ": the test still holds the client");
+            }
+        }
+        # an explicit close() of the subclass's that calls the close() of the class closes the stream; the destructor
+        # calls close() again, as before qore#9608, which then closes nothing
+        Queue calls();
+        hash<auto> h = openRecording(calls, "base");
+        HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+        h.stream.close();
+        assertTrue(isClosed(mgr), "an explicit close() closes the client of the stream");
+        remove h;
+        assertEq(2, calls.size(), "the destructor of a closed stream calls the close() of the subclass");
+    }
+
+    #! opens a recording stream of the host's (see RecordingStream in the borrower code)
+    private hash<auto> openRecording(Queue calls, string mode) {
+        RestClient::RestClient sync_rest({"url": url}, True);
+        RestClientIo::RestClientIo rest({"url": url});
+        HostRecordingStream s(sync_rest, rest, calls, mode);
+        return {"stream": s, "client": rest, "mgr": rest.getConnectionManager()};
+    }
+
+    releaseClientTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            hash<auto> h = b.value.callFunction("createClient", url);
+            HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+            assertFalse(isClosed(mgr), b.key + ": the borrower's client's manager is open");
+            # the host releases the last client of the manager, whose owner closes it (qore#9608)
+            remove h;
+            assertTrue(isClosed(mgr), b.key + ": the manager is closed when the host releases the client");
+        }
+        # the host's own client
+        RestClientIo::RestClientIo rest({"url": url});
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        remove rest;
+        assertTrue(isClosed(mgr), "the manager of the host's client is closed when it is released");
+    }
+
+    lentAsyncClientTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            RestClientIo::RestClientIo lent({"url": url});
+            HttpClientIo::HttpClientConnectionManager mgr = lent.getConnectionManager();
+            # the borrower releases the stream, whose destructor raises no error
+            assertEq("one", b.value.callFunction("openWithLent", url, lent), b.key + ": the borrower reads the stream");
+            if (b.key == "sandboxed") {
+                # a borrower that may not close the lent client: the stream's destructor leaves it open
+                assertFalse(isClosed(mgr), b.key + ": the lent client is not closed by the stream");
+            } else {
+                # a tenant that the sandbox allows uncontrolled APIs is not restricted: it may close the client itself,
+                # as with close(), so the stream that it opened closes it
+                assertTrue(isClosed(mgr), b.key + ": the stream closes a client that its opener may close");
+            }
+            # a stream that cannot be opened raises the error of the open: a lent client that the borrower may not
+            # close is left open, and no refusal of a close replaces the error
+            lent = new RestClientIo::RestClientIo({"url": url});
+            mgr = lent.getConnectionManager();
+            assertEq("HTTP-CLIENT-RECEIVE-ERROR", b.value.callFunction("openMissingWithLent", url, lent), b.key
+                + ": the borrower gets the error of the open");
+            assertEq(b.key != "sandboxed", isClosed(mgr), b.key + ": the lent client is closed only if the borrower "
+                "may close it");
+        }
+    }
+
+    #! returns True if the connection manager refuses a request with HTTPCLIENT-SHUTDOWN, False for any other result
+    private bool isShutDown(HttpClientIo::HttpClientConnectionManager mgr) {
+        try {
+            mgr.request(url, "GET", "/events");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "HTTPCLIENT-SHUTDOWN";
+        }
+        return False;
+    }
+
+    lentConnectionClientTest() {
+        # a sandboxed borrower restricted from NETWORK: the connection's client and its manager are the host's
+        # (created with the connection's creator proof), and the borrower may not close them with close()
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_NETWORK);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse(NoNetworkBorrowerCode, "sse-boundary-nonet");
+        RestClient::RestConnection conn("lent", "", "rest" + url.substr(4));
+        HttpClientIo::HttpClientConnectionManager mgr = p.callFunction("releaseConnectionClient", conn);
+        # the owner of the manager took the closure with the proof that the manager was created with (qore#9608)
+        assertTrue(isShutDown(mgr), "the manager is closed when the borrower releases the client");
+        # the host's own client of the connection
+        RestClientIo::RestClientIo c = conn.getAsync(False);
+        mgr = c.getConnectionManager();
+        assertFalse(isShutDown(mgr), "the host's client's manager is open");
+        remove c;
+        assertTrue(isShutDown(mgr), "the manager is closed when the host releases its client");
+    }
+
+    releaseSessionTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            hash<auto> h = b.value.callFunction("openSession", url);
+            HttpClientIo::HttpClientConnectionManager mgr = h.mgr;
+            assertEq(1, mgr.getStats().total_connections, b.key + ": the session leases a connection");
+            # the host releases the session, whose destructor discards its connection (qore#9608)
+            remove h.session;
+            assertEq(0, mgr.getStats().total_connections, b.key + ": the connection is discarded");
+
+            assertEq(200, mgr.request(url, "GET", "/events").status_code, b.key + ": the manager works");
+            assertEq(1, mgr.getStats().total_connections, b.key + ": on a new connection");
+        }
+    }
+
+    closerTest() {
+        foreach hash<auto> b in (getBorrowers().pairIterator()) {
+            RestClientIo::RestClientIo lent({"url": url});
+            HttpClientIo::HttpClientConnectionManager mgr = lent.getConnectionManager();
+            if (b.key == "sandboxed") {
+                assertThrows("PERMISSION-DENIED", "close the connections of", \b.value.callFunction(),
+                    ("takeCloser", lent), b.key + ": the borrower cannot take the closure of a lent client");
+                assertThrows("PERMISSION-DENIED", "close the connections of", \b.value.callFunction(),
+                    ("takeManagerCloser", lent), b.key + ": the borrower cannot take the closure of its manager");
+                HttpClientIo::HttpClientConnection conn = mgr.leaseConnection(url);
+                on_exit mgr.releaseConnection(conn, True);
+                assertThrows("PERMISSION-DENIED", "pinned connection", \b.value.callFunction(),
+                    ("takeSessionCloser", mgr, conn), b.key + ": the borrower cannot take the closure of a session");
+            } else {
+                # a tenant that the sandbox allows uncontrolled APIs is not restricted: it may close the client
+                b.value.callFunction("takeCloser", lent);
+            }
+            assertFalse(isClosed(mgr), b.key + ": the lent client is open");
+        }
+        # the host takes the closure of its own client, which closes it
+        RestClientIo::RestClientIo rest({"url": url});
+        HttpClientIo::HttpClientConnectionManager mgr = rest.getConnectionManager();
+        code<nothing()> closer = rest.getCloser();
+        assertFalse(isClosed(mgr), "the host's client is open until the closure is called");
+        closer();
+        assertTrue(isClosed(mgr), "the closure closes the host's client");
+        # a client with a shared manager does nothing, as close() does
+        HttpClientIo::HttpClientConnectionManager shared();
+        RestClientIo::RestClientIo user({"url": url}, shared);
+        user.getCloser()();
+        assertFalse(isClosed(shared), "the closure of a client with a shared manager does not close it");
+    }
+}
