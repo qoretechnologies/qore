@@ -4287,8 +4287,9 @@
         description objects and creates no object of a subclass that it declares (see @ref sqlutil_sandbox_sql_text
         and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0, @ref sqlutilv3_15_0,
-        @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_20_0, @ref sqlutilv3_19_0, @ref sqlutilv3_18_0, @ref sqlutilv3_17_0, @ref sqlutilv3_16_0,
+        @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for
+        all changes
 
     - @ref tablemapperintro "TableMapper" module
       - code whose sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
@@ -4838,6 +4839,10 @@
     - PostgreSQL tables no longer list the indexes backing primary keys and unique constraints as separate indexes
       when the indexes load first (see @ref pgsqlsqlutilbasev1_23 "PgsqlSqlUtilBase v1.23",
       <a href="https://github.com/qoretechnologies/qore/issues/9377">issue 9377</a>)
+    - aligning a PostgreSQL table whose description declares a unique index and a key that uses it with the same name
+      no longer creates the index again, whatever order the table's descriptions load in (see
+      @ref pgsqlsqlutilbasev1_24 "PgsqlSqlUtilBase v1.24",
+      <a href="https://github.com/qoretechnologies/qore/issues/9636">issue 9636</a>)
     - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
       (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or
       raises an exception, where its construction aborted a debug build and left a null pointer in a release build

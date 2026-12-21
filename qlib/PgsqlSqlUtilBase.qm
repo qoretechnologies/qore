@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.18
+%requires SqlUtil >= 3.20
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.23";
+    version = "1.24";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -313,6 +313,19 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_24 PgsqlSqlUtilBase v1.24
+    - aligning a table whose description declares a unique index and a primary key or unique constraint that uses it
+      with the same name (<tt>add constraint X unique using index X</tt>) no longer creates the index again, which
+      failed because the key's index has its name, in every order in which the table's descriptions load, also when the
+      alignment renames the key or its columns, and no other index equal to it is renamed to its name, nor taken as the
+      key's index when the table is read; a primary key that the table lacks is added with its declared index, also
+      where the table has an index of its name (which is aligned to the declared index first or, when the alignment
+      omits the indexes, must have the form of a key's index with the key's columns in their order); the covering
+      columns, \c NULLS \c NOT \c DISTINCT, storage parameters and tablespace of such a declared index are not compared
+      with those of the key's index; aligning a key whose columns or column order differ from those of the declared
+      index still fails, as in earlier versions; the module requires SqlUtil 3.20 or later
+      (<a href="https://github.com/qoretechnologies/qore/issues/9636">issue 9636</a>)
 
     @section pgsqlsqlutilbasev1_23 PgsqlSqlUtilBase v1.23
     - code that is lent a table now adds trigger functions to it instead of \c PERMISSION-DENIED unless it is restricted
@@ -9926,6 +9939,45 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
 
     private AbstractUniqueConstraint addUniqueConstraintImpl(string cname, hash ch, *hash opt) {
         return new PgsqlUniqueConstraint(cname, ch, True, opt.index_tablespace);
+    }
+
+    #! returns @ref Qore::True "True": PostgreSQL gives each primary key and unique constraint an index of its name, which is not one of the table's indexes (qore#9377)
+    /** @since PgsqlSqlUtilBase 1.24
+    */
+    private bool keysHaveUnlistedIndexesImpl() {
+        return True;
+    }
+
+    #! returns @ref Qore::True "True" if the declared index \a ix has the form of the index of a key
+    /** a primary key or unique constraint has a unique btree index of its name on its columns in their order, which
+        PostgreSQL does not list as an ordinary index of the table (qore#9377, qore#9636): an index that
+        <tt>ADD CONSTRAINT ... USING INDEX</tt> accepts for a unique constraint, with no predicate, operator classes
+        or sort options other than the default; covering columns, storage parameters, <tt>NULLS NOT DISTINCT</tt>
+        (which PostgreSQL refuses for a primary key) and the tablespace of the declared index are not compared with
+        the key's index
+
+        @since PgsqlSqlUtilBase 1.24
+    */
+    private bool indexIsKeyIndexImpl(AbstractIndex ix) {
+        if (!ix.unique || !(ix instanceof PgsqlIndex)) {
+            return False;
+        }
+        PgsqlIndex pix = cast<PgsqlIndex>(ix);
+        if ((pix.method && pix.method.lwr() != "btree") || pix.predicate || pix.opclass) {
+            return False;
+        }
+        # ascending order with NULLs last, the default
+        foreach string dir in (pix.order.iterator()) {
+            if (dir.lwr() != "asc") {
+                return False;
+            }
+        }
+        foreach string nulls in (pix.nulls.iterator()) {
+            if (nulls.lwr() != "last") {
+                return False;
+            }
+        }
+        return True;
     }
 
     private AbstractTrigger addTriggerImpl(string tname, string src, *hash opt) {

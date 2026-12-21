@@ -2247,6 +2247,14 @@ AbstractTable sub plain_fk_table(AbstractDatasource ds, string n) {
             Program pp = program(name, "host", sprintf(PlainIndexesSource, cls, cls, cls, cls, cls, cls));
             AbstractTable t = pp.callFunction("plain_constraints_table", ds, "t_uk");
             t.cache();
+            if (ds.getDriverName() == "pgsql") {
+                # PostgreSQL gives the key an index of its own, which is not one of the table's indexes, so the key
+                # does not take the other index as its index (qore#9636): the host records it, as for the foreign
+                # constraint below
+                AbstractIndex supp = t.getIndexes().getHash().ix_t_uk_supp;
+                assertNothing(supp.getSupportingConstraint(), "plain constraints: PostgreSQL's key has its own index");
+                supp.setSupportingConstraint(t.getConstraints().getHash().uk_t_uk);
+            }
             AbstractTable c;
             assertEq("ok", err(sub () { c = t.copy(); }), "plain constraints: copy()");
             int supported = 0;

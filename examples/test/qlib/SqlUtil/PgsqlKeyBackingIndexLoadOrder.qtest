@@ -38,6 +38,16 @@ class PgsqlKeyBackingIndexLoadOrderTest inherits QUnit::Test {
             \alignSqlInvarianceTest());
         addTestCase("copy() of key-only tables moves cleanly after every load order",
             \copyKeyOnlyTableTest());
+        addTestCase("a declared unique index named like its key is the key's index in every load order (#9636)",
+            \declaredKeyIndexTest());
+        addTestCase("an older table with a declared key index aligns to a newer description (#9636)",
+            \declaredKeyIndexUpgradeTest());
+        addTestCase("an index equal to a declared key index is not renamed to it (#9636)",
+            \declaredKeyIndexEqualIndexTest());
+        addTestCase("a renamed key or column keeps its declared key index, a changed key gets it (#9636)",
+            \declaredKeyIndexRenameTest());
+        addTestCase("a declared index that is not the index of its key is created (#9636)",
+            \declaredKeyIndexNegativeTest());
         set_return_value(main());
     }
 
@@ -417,6 +427,601 @@ class PgsqlKeyBackingIndexLoadOrderTest inherits QUnit::Test {
                 t.setDatasource(ds2);
                 assertTrue(c.usesDatasource(ds2), label + ": copy moved to ds2");
                 assertTrue(t.usesDatasource(ds2), label + ": original moved to ds2");
+            }
+        }
+    }
+
+    #! the descriptions that declare a unique index and the key that uses it with the same name and columns
+    /** created by SqlUtil as <tt>create unique index X</tt> and <tt>add constraint X ... using index X</tt>, so the
+        key's index has the declared index's name (qore#9636)
+    */
+    private hash<string, hash<auto>> getDeclaredKeyIndexTemplates() {
+        return {
+            # a unique constraint and its index, as in a schema that declares both (one column)
+            "t_ki_uk": {
+                "columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "name": {"native_type": "text"},
+                    "uuid": {"native_type": "text"},
+                },
+                "primary_key": {"name": "pk_ki_uk", "columns": ("id",)},
+                "indexes": {
+                    "sk_ki_uk_name": {"columns": ("name",), "unique": True},
+                    "sk_ki_uk_uuid": {"columns": ("uuid",), "unique": True},
+                },
+                "unique_constraints": {
+                    "sk_ki_uk_name": {"columns": ("name",)},
+                    "sk_ki_uk_uuid": {"columns": ("uuid",)},
+                },
+            },
+            # two columns, not in the order of the table's columns
+            "t_ki_uk2": {
+                "columns": {
+                    "a": {"native_type": "integer"},
+                    "b": {"native_type": "integer"},
+                },
+                "indexes": {
+                    "uk_ki_uk2": {"columns": ("b", "a"), "unique": True},
+                },
+                "unique_constraints": {
+                    "uk_ki_uk2": {"columns": ("b", "a")},
+                },
+            },
+            # a unique constraint whose index has covering columns and NULLS NOT DISTINCT, which USING INDEX accepts
+            "t_ki_inc": {
+                "columns": {
+                    "a": {"native_type": "integer"},
+                    "b": {"native_type": "integer"},
+                },
+                "indexes": {
+                    "uk_ki_inc": {"columns": ("a",), "unique": True, "include": ("b",), "nulls_not_distinct": True},
+                },
+                "unique_constraints": {
+                    "uk_ki_inc": {"columns": ("a",)},
+                },
+            },
+            # a primary key and its index
+            "t_ki_pk": {
+                "columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "val": {"native_type": "text"},
+                },
+                "primary_key": {"name": "pk_ki_pk", "columns": ("id",)},
+                "indexes": {
+                    "pk_ki_pk": {"columns": ("id",), "unique": True},
+                },
+            },
+        };
+    }
+
+    private dropDeclaredKeyIndexTables(Datasource ds) {
+        ds.rollback();
+        foreach string tbl in ("t_ki_uk", "t_ki_uk2", "t_ki_inc", "t_ki_pk", "t_ki_neg", "t_ki_ren") {
+            ds.execRaw("drop table if exists " + tbl);
+        }
+        ds.commit();
+    }
+
+    #! creates the table \a tbl as SqlUtil creates it from \a desc and returns the template
+    private PgsqlTable createFromTemplate(Datasource ds, string tbl, hash<auto> desc) {
+        PgsqlTable tpl(ds, tbl);
+        tpl.setupTable(desc);
+        map ds.execRaw($1), tpl.getCreateSql();
+        ds.commit();
+        return tpl;
+    }
+
+    #! returns the index SQL in \a sql
+    private list<auto> indexSql(list<auto> sql) {
+        return (select sql, $1 =~ /\bindex\b/i);
+    }
+
+    #! returns \a sql with the names of the tables given without the run's schema
+    private list<string> unqualified(list<auto> sql) {
+        return map regex_subst($1, "[A-Za-z0-9_]+\\.(t_ki_[a-z0-9]+)", "$1", RE_Global), sql;
+    }
+
+    declaredKeyIndexTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropDeclaredKeyIndexTables(ds);
+            ds.close();
+        }
+        dropDeclaredKeyIndexTables(ds);
+
+        foreach hash<auto> item in (getDeclaredKeyIndexTemplates().pairIterator()) {
+            string tbl = item.key;
+            PgsqlTable tpl = createFromTemplate(ds, tbl, item.value);
+            # the premise: the key owns an index of the declared index's name
+            foreach string ixname in (keys item.value.indexes) {
+                assertEq(1, ds.selectRow("select count(1) cnt from pg_catalog.pg_constraint c "
+                    "join pg_catalog.pg_class i on (i.oid = c.conindid) where c.conrelid = %v::regclass "
+                    "and c.contype in ('p', 'u') and c.conname = %v and i.relname = %v", tbl, ixname, ixname).cnt,
+                    sprintf("%s: key %s owns index %s", tbl, ixname, ixname));
+            }
+            foreach string order in (LoadOrders) {
+                string label = sprintf("%s after %s()", tbl, order);
+                AbstractTable cur = (new Table(ds, tbl)).getTable();
+                call_object_method(cur, order);
+                # the key's index is still not an ordinary index (#9377)
+                assertTrue(cur.getIndexes().empty(), label + ": the key's index is not an ordinary index");
+                hash<string, int> seen();
+                list<auto> sql = cur.getAlignSql(tpl, {"info_callback": sub (string str, int ac, string type,
+                        string name, *string table, *string new_name, *string info) {
+                    if (type == "index") {
+                        seen{name} = ac;
+                    }
+                }});
+                assertEq((), sql, label + ": cur.getAlignSql(tpl) emits no DDL");
+                foreach string ixname in (keys item.value.indexes) {
+                    assertEq(AbstractDatabase::AC_Unchanged, seen{ixname}, label + ": " + ixname + " unchanged");
+                }
+                assertEq((), tpl.getAlignSql(cur), label + ": tpl.getAlignSql(cur) emits no DDL");
+            }
+        }
+    }
+
+    declaredKeyIndexUpgradeTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropDeclaredKeyIndexTables(ds);
+            ds.close();
+        }
+        dropDeclaredKeyIndexTables(ds);
+
+        hash<auto> desc = getDeclaredKeyIndexTemplates().t_ki_uk;
+        # the older version of the table: without the uuid column, its index and its constraint
+        hash<auto> old_desc = desc;
+        remove old_desc.columns.uuid;
+        remove old_desc.indexes.sk_ki_uk_uuid;
+        remove old_desc.unique_constraints.sk_ki_uk_uuid;
+        createFromTemplate(ds, "t_ki_uk", old_desc);
+        PgsqlTable tpl(ds, "t_ki_uk");
+        tpl.setupTable(desc);
+
+        foreach string order in (LoadOrders) {
+            string label = sprintf("upgrade after %s()", order);
+            AbstractTable cur = (new Table(ds, "t_ki_uk")).getTable();
+            call_object_method(cur, order);
+            list<auto> sql = cur.getAlignSql(tpl);
+            list<string> usql = unqualified(sql);
+            # only the new column, its index and its constraint: the existing key index is not created again
+            assertEq(1, (select usql, $1 =~ /^alter table t_ki_uk add uuid /).size(),
+                label + ": the new column is added");
+            assertEq(("create unique index sk_ki_uk_uuid on t_ki_uk (uuid)",),
+                (select indexSql(usql), $1 =~ /^create/i), label + ": only the new index is created");
+            assertEq(0, (select usql, $1 =~ /sk_ki_uk_name/).size(), label + ": nothing for sk_ki_uk_name");
+            # the alignment runs on the database
+            ds.beginTransaction();
+            on_exit ds.rollback();
+            map ds.execRaw($1), sql;
+            AbstractTable after = (new Table(ds, "t_ki_uk")).getTable();
+            call_object_method(after, order);
+            assertEq((), after.getAlignSql(tpl), label + ": the aligned table needs no DDL");
+        }
+    }
+
+    declaredKeyIndexEqualIndexTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropDeclaredKeyIndexTables(ds);
+            ds.close();
+        }
+        hash<string, hash<auto>> templates = getDeclaredKeyIndexTemplates();
+        # an ordinary unique index on the columns of a key whose index the template declares
+        hash<string, hash<auto>> extra = {
+            "t_ki_uk": {"key": "sk_ki_uk_name", "index": "ix_ki_uk_extra", "columns": ("name",)},
+            "t_ki_pk": {"key": "pk_ki_pk", "index": "ix_ki_pk_extra", "columns": ("id",)},
+        };
+        foreach hash<auto> e in (extra.pairIterator()) {
+            string tbl = e.key;
+            string ixname = e.value.index;
+            string create_ix = sprintf("create unique index %s on %s (%s)", ixname, tbl, e.value.columns.join(", "));
+            # the template without the index, and one that declares it as well
+            hash<string, hash<auto>> descs = {
+                "not declared": templates{tbl},
+                "declared": templates{tbl} + {"indexes": templates{tbl}.indexes
+                    + {ixname: {"columns": e.value.columns, "unique": True}}},
+            };
+            foreach hash<auto> d in (descs.pairIterator()) {
+                foreach string order in (LoadOrders) {
+                    string label = sprintf("%s with %s (%s) after %s()", tbl, ixname, d.key, order);
+                    dropDeclaredKeyIndexTables(ds);
+                    PgsqlTable tpl = createFromTemplate(ds, tbl, templates{tbl});
+                    ds.execRaw(create_ix);
+                    ds.commit();
+                    tpl = new PgsqlTable(ds, tbl);
+                    tpl.setupTable(d.value);
+                    AbstractTable cur = (new Table(ds, tbl)).getTable();
+                    call_object_method(cur, order);
+                    # the independent index is an ordinary index that no key takes as its index; the key's index is not
+                    assertEq((ixname,), cur.getIndexes().keys(), label + ": only the independent index is listed");
+                    assertNothing(cur.getIndexes(){ixname}.getSupportingConstraint(),
+                        label + ": no key takes the independent index");
+                    list<string> sql = unqualified(cur.getAlignSql(tpl));
+                    assertEq(0, (select sql, $1 =~ /\brename\b/i).size(),
+                        sprintf("%s: no index is renamed (SQL: %y)", label, sql));
+                    assertEq(0, (select sql, $1 =~ /^create/i).size(),
+                        sprintf("%s: no index is created (SQL: %y)", label, sql));
+                    if (d.key == "declared") {
+                        assertEq((), sql, label + ": no DDL");
+                    } else {
+                        assertEq(1, (select sql, regex($1, "^drop index .*\\b" + ixname + "$")).size(),
+                            sprintf("%s: the independent index is dropped (SQL: %y)", label, sql));
+                    }
+                    # the alignment runs on the database: the key keeps its index, and the table is aligned
+                    map ds.execRaw($1), sql;
+                    ds.commit();
+                    assertEq(1, ds.selectRow("select count(1) cnt from pg_catalog.pg_constraint c "
+                        "join pg_catalog.pg_class i on (i.oid = c.conindid) where c.conrelid = %v::regclass "
+                        "and c.conname = %v and i.relname = %v", tbl, e.value.key, e.value.key).cnt,
+                        label + ": the key still owns its index");
+                    AbstractTable after = (new Table(ds, tbl)).getTable();
+                    call_object_method(after, order);
+                    assertEq((), after.getAlignSql(tpl), label + ": the aligned table needs no DDL");
+                }
+            }
+        }
+    }
+
+    declaredKeyIndexRenameTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropDeclaredKeyIndexTables(ds);
+            ds.close();
+        }
+        hash<auto> cols = {
+            "id": {"native_type": "integer", "notnull": True},
+            "a": {"native_type": "integer"},
+            "b": {"native_type": "integer"},
+        };
+        hash<string, hash<auto>> cases = {
+            # the alignment renames the key with constraint_map
+            "constraint_map": {
+                "setup": ("alter table t_ki_ren add constraint uk_ki_old unique (a, b)",),
+                "desc": {"columns": cols, "indexes": {"uk_ki_new": {"columns": ("a", "b"), "unique": True}},
+                    "unique_constraints": {"uk_ki_new": {"columns": ("a", "b")}}},
+                "opt": {"constraint_map": {"uk_ki_old": "uk_ki_new"}},
+                "key": "uk_ki_new",
+            },
+            # the alignment renames the key as it is equal to the template's
+            "automatic key rename": {
+                "setup": ("alter table t_ki_ren add constraint uk_ki_old unique (a, b)",),
+                "desc": {"columns": cols, "indexes": {"uk_ki_new": {"columns": ("a", "b"), "unique": True}},
+                    "unique_constraints": {"uk_ki_new": {"columns": ("a", "b")}}},
+                "key": "uk_ki_new",
+            },
+            # the same with another unique index equal to the key's, which the template does not have: it is dropped,
+            # not renamed to the key's name
+            "constraint_map with an equal index": {
+                "setup": ("alter table t_ki_ren add constraint uk_ki_old unique (a, b)",
+                    "create unique index ix_ki_ren_eq on t_ki_ren (a, b)"),
+                "desc": {"columns": cols, "indexes": {"uk_ki_new": {"columns": ("a", "b"), "unique": True}},
+                    "unique_constraints": {"uk_ki_new": {"columns": ("a", "b")}}},
+                "opt": {"constraint_map": {"uk_ki_old": "uk_ki_new"}},
+                "key": "uk_ki_new",
+                "drop": "ix_ki_ren_eq",
+            },
+            "automatic key rename with an equal index": {
+                "setup": ("alter table t_ki_ren add constraint uk_ki_old unique (a, b)",
+                    "create unique index ix_ki_ren_eq on t_ki_ren (a, b)"),
+                "desc": {"columns": cols, "indexes": {"uk_ki_new": {"columns": ("a", "b"), "unique": True}},
+                    "unique_constraints": {"uk_ki_new": {"columns": ("a", "b")}}},
+                "key": "uk_ki_new",
+                "drop": "ix_ki_ren_eq",
+            },
+            # the alignment renames a column of the key with column_map
+            "column_map": {
+                "setup": ("alter table t_ki_ren add constraint uk_ki_ab unique (a, b)",),
+                "desc": {"columns": cols - "b" + {"b2": {"native_type": "integer"}},
+                    "indexes": {"uk_ki_ab": {"columns": ("a", "b2"), "unique": True}},
+                    "unique_constraints": {"uk_ki_ab": {"columns": ("a", "b2")}}},
+                "opt": {"column_map": {"b": "b2"}},
+                "key": "uk_ki_ab",
+            },
+            # the table's primary key has the name that PostgreSQL gives it, and the template another
+            "primary key name": {
+                "setup": ("alter table t_ki_ren add primary key (id)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+            },
+            # the same with another unique index equal to the key's, which the template does not have: it is dropped
+            "primary key name with an equal index": {
+                "setup": ("alter table t_ki_ren add primary key (id)",
+                    "create unique index ix_ki_ren_eq on t_ki_ren (id)"),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+                "drop": "ix_ki_ren_eq",
+            },
+            # the same where the template's primary key declares no index: the other index is kept, as in earlier
+            # versions
+            "primary key without an index with an equal index": {
+                "setup": ("alter table t_ki_ren add primary key (id)",
+                    "create unique index ix_ki_ren_eq on t_ki_ren (id)"),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)}},
+                "key": "pk_ki_ren",
+                "keep": "ix_ki_ren_eq",
+            },
+            # a key renamed with constraint_map and then automatically to the template's key, with an equal index
+            "chained key rename with an equal index": {
+                "setup": ("alter table t_ki_ren add constraint uk_ki_a unique (a)",
+                    "create unique index ix_ki_ren_eq on t_ki_ren (a)"),
+                "desc": {"columns": cols, "indexes": {"uk_ki_new": {"columns": ("a",), "unique": True}},
+                    "unique_constraints": {"uk_ki_a": {"columns": ("b",)}, "uk_ki_new": {"columns": ("a",)}}},
+                "opt": {"constraint_map": {"uk_ki_a": "uk_ki_b"}},
+                "key": "uk_ki_new",
+                "drop": "ix_ki_ren_eq",
+            },
+            # an index equal to the declared key index where the table has no such key: it is renamed to the key's
+            # name and the key is added with it, as before qore#9377
+            "equal index for a key that the table lacks": {
+                "setup": ("create unique index ix_ki_ren_old on t_ki_ren (a, b)",),
+                "desc": {"columns": cols, "indexes": {"uk_ki_new": {"columns": ("a", "b"), "unique": True}},
+                    "unique_constraints": {"uk_ki_new": {"columns": ("a", "b")}}},
+                "key": "uk_ki_new",
+                "rename": "ix_ki_ren_old",
+            },
+            "equal index for a primary key that the table lacks": {
+                "setup": ("create unique index ix_ki_ren_old on t_ki_ren (id)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+                "rename": "ix_ki_ren_old",
+            },
+            # the table has the template's primary key's index but not the key: the key is added with it
+            "key index for a primary key that the table lacks": {
+                "setup": ("create unique index pk_ki_ren on t_ki_ren (id)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+                "keep": "pk_ki_ren",
+            },
+            # the same when the alignment omits the indexes: the table's index has the form of the key's index
+            "key index for a primary key that the table lacks with omitted indexes": {
+                "setup": ("create unique index pk_ki_ren on t_ki_ren (id)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "opt": {"omit": ("indexes",)},
+                "key": "pk_ki_ren",
+                "keep": "pk_ki_ren",
+            },
+            # the table has an index of the template's primary key's name on other columns: it is dropped and the
+            # declared index is created, and the key is added with it
+            "other index of the name of a primary key that the table lacks": {
+                "setup": ("create unique index pk_ki_ren on t_ki_ren (a)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+                "create": "create unique index pk_ki_ren on t_ki_ren (id)",
+            },
+            # the table's primary key has other columns and an index equal to the template's: the index is renamed
+            # to the template's key's name, and the key is added with it after the table's is dropped
+            "equal index for a primary key on other columns": {
+                "setup": ("alter table t_ki_ren add primary key (a)",
+                    "create unique index ix_ki_ren_old on t_ki_ren (id)"),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+                "rename": "ix_ki_ren_old",
+            },
+            # the template's primary key declares no index: the equal index becomes its index
+            "equal index for a primary key without an index that the table lacks": {
+                "setup": ("create unique index ix_ki_ren_old on t_ki_ren (id)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)}},
+                "key": "pk_ki_ren",
+                "keep": "ix_ki_ren_old",
+            },
+            # the table's primary key has other columns: the template's key is added with its index, so the index is
+            # created
+            "primary key on other columns": {
+                "setup": ("alter table t_ki_ren add primary key (a)",),
+                "desc": {"columns": cols, "primary_key": {"name": "pk_ki_ren", "columns": ("id",)},
+                    "indexes": {"pk_ki_ren": {"columns": ("id",), "unique": True}}},
+                "key": "pk_ki_ren",
+                "create": "create unique index pk_ki_ren on t_ki_ren (id)",
+            },
+        };
+        foreach hash<auto> c in (cases.pairIterator()) {
+            foreach string order in (LoadOrders) {
+                string label = sprintf("%s after %s()", c.key, order);
+                dropDeclaredKeyIndexTables(ds);
+                ds.execRaw("create table t_ki_ren (id integer not null, a integer, b integer)");
+                map ds.execRaw($1), c.value.setup;
+                ds.commit();
+                PgsqlTable tpl(ds, "t_ki_ren");
+                tpl.setupTable(c.value.desc);
+                AbstractTable cur = (new Table(ds, "t_ki_ren")).getTable();
+                call_object_method(cur, order);
+                list<string> sql = unqualified(cur.getAlignSql(tpl, c.value.opt));
+                assertEq(c.value.create ? (c.value.create,) : (), (select sql, $1 =~ /^create/i),
+                    sprintf("%s: the index created (SQL: %y)", label, sql));
+                if (c.value.drop) {
+                    assertEq(0, (select sql, regex($1, "^alter index .*\\b" + c.value.drop + " rename")).size(),
+                        sprintf("%s: the other index is not renamed (SQL: %y)", label, sql));
+                    assertEq(1, (select sql, regex($1, "^drop index .*\\b" + c.value.drop + "$")).size(),
+                        sprintf("%s: the other index is dropped (SQL: %y)", label, sql));
+                }
+                if (c.value.rename) {
+                    assertEq(1, (select sql, regex($1, "^alter index .*\\b" + c.value.rename + " rename to .*\\b"
+                        + c.value.key + "$")).size(),
+                        sprintf("%s: the other index is renamed to the key's name (SQL: %y)", label, sql));
+                }
+                foreach *string ix in ((c.value.rename, c.value.keep)) {
+                    if (ix) {
+                        assertEq(0, (select sql, regex($1, "^drop index .*\\b" + ix + "$")).size(),
+                            sprintf("%s: the index %s is not dropped (SQL: %y)", label, ix, sql));
+                    }
+                }
+                # the alignment runs on the database: the key has its index under the template's name
+                map ds.execRaw($1), sql;
+                ds.commit();
+                assertEq(1, ds.selectRow("select count(1) cnt from pg_catalog.pg_constraint c "
+                    "join pg_catalog.pg_class i on (i.oid = c.conindid) where c.conrelid = 't_ki_ren'::regclass "
+                    "and c.conname = %v and i.relname = %v", c.value.key, c.value.key).cnt,
+                    sprintf("%s: the key %s has its index (SQL: %y)", label, c.value.key, sql));
+                AbstractTable after = (new Table(ds, "t_ki_ren")).getTable();
+                call_object_method(after, order);
+                assertEq((), after.getAlignSql(tpl), label + ": the aligned table needs no DDL");
+            }
+        }
+
+        # a primary key that the table lacks whose declared index has its columns in another order is not added with
+        # the table's index of its name, which would give it that order (the alignment fails, as before: out of
+        # scope); the SQL is not applied
+        foreach string order in (LoadOrders) {
+            string label = sprintf("primary key with an index in another column order after %s()", order);
+            dropDeclaredKeyIndexTables(ds);
+            ds.execRaw("create table t_ki_ren (id integer not null, a integer not null, b integer)");
+            ds.execRaw("create unique index pk_ki_ren on t_ki_ren (a, id)");
+            ds.commit();
+            PgsqlTable tpl(ds, "t_ki_ren");
+            tpl.setupTable({"columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "a": {"native_type": "integer", "notnull": True},
+                "b": {"native_type": "integer"},
+            }, "primary_key": {"name": "pk_ki_ren", "columns": ("id", "a")},
+                "indexes": {"pk_ki_ren": {"columns": ("a", "id"), "unique": True}}});
+            AbstractTable cur = (new Table(ds, "t_ki_ren")).getTable();
+            call_object_method(cur, order);
+            list<string> sql = unqualified(cur.getAlignSql(tpl));
+            assertEq(0, (select sql, $1 =~ /using index/i).size(), sprintf("%s: no key uses an index (SQL: %y)",
+                label, sql));
+        }
+
+        # the alignment omits the indexes, and the table's index of the name of the primary key that it lacks does
+        # not have the form of the key's index: the key is not added with it (the alignment fails, as before); the
+        # SQL is not applied
+        hash<string, string> live_indexes = {
+            "partial": "create unique index pk_ki_ren on t_ki_ren (id, a) where id > 0",
+            "not unique": "create index pk_ki_ren on t_ki_ren (id, a)",
+            "other column order": "create unique index pk_ki_ren on t_ki_ren (a, id)",
+        };
+        foreach hash<auto> c in (live_indexes.pairIterator()) {
+            foreach string order in (LoadOrders) {
+                string label = sprintf("primary key with a %s index of its name and omitted indexes after %s()",
+                    c.key, order);
+                dropDeclaredKeyIndexTables(ds);
+                ds.execRaw("create table t_ki_ren (id integer not null, a integer not null, b integer)");
+                ds.execRaw(c.value);
+                ds.commit();
+                PgsqlTable tpl(ds, "t_ki_ren");
+                tpl.setupTable({"columns": {
+                    "id": {"native_type": "integer", "notnull": True},
+                    "a": {"native_type": "integer", "notnull": True},
+                    "b": {"native_type": "integer"},
+                }, "primary_key": {"name": "pk_ki_ren", "columns": ("id", "a")},
+                    "indexes": {"pk_ki_ren": {"columns": ("id", "a"), "unique": True}}});
+                AbstractTable cur = (new Table(ds, "t_ki_ren")).getTable();
+                call_object_method(cur, order);
+                list<string> sql = unqualified(cur.getAlignSql(tpl, {"omit": ("indexes",)}));
+                assertEq(0, (select sql, $1 =~ /using index/i).size(), sprintf("%s: no key uses an index (SQL: %y)",
+                    label, sql));
+            }
+        }
+    }
+
+    declaredKeyIndexNegativeTest() {
+        Datasource ds = datasource();
+        on_exit {
+            dropDeclaredKeyIndexTables(ds);
+            ds.close();
+        }
+        dropDeclaredKeyIndexTables(ds);
+
+        # the table: unique constraints uk_ki_neg on (a) and uk_ki_b on (b), each with its own index of its name (on
+        # PostgreSQL, a key and its index always have the same name: renaming either renames the other)
+        ds.execRaw("create table t_ki_neg (a integer, b integer, c integer)");
+        ds.execRaw("alter table t_ki_neg add constraint uk_ki_neg unique (a)");
+        ds.execRaw("alter table t_ki_neg add constraint uk_ki_b unique (b)");
+        ds.execRaw("alter table t_ki_neg add constraint uk_ki_bc unique (b, c)");
+        ds.commit();
+        hash<auto> cols = {
+            "a": {"native_type": "integer"},
+            "b": {"native_type": "integer"},
+            "c": {"native_type": "integer"},
+        };
+        hash<auto> ucs = {
+            "uk_ki_neg": {"columns": ("a",)},
+            "uk_ki_b": {"columns": ("b",)},
+            "uk_ki_bc": {"columns": ("b", "c")},
+        };
+        hash<string, hash<auto>> cases = {
+            # a declared index with another name than the key
+            "another name": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"ix_ki_other": {"columns": ("a",), "unique": True}}},
+                "create": "create unique index ix_ki_other on t_ki_neg (a)",
+                "applies": True,
+            },
+            # a declared index with other columns than the key
+            "other columns": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"uk_ki_neg": {"columns": ("a", "c"), "unique": True}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a, c)",
+            },
+            # a declared index with the key's columns in another order than the key's index
+            "other column order": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"uk_ki_bc": {"columns": ("c", "b"), "unique": True}}},
+                "create": "create unique index uk_ki_bc on t_ki_neg (c, b)",
+            },
+            # a declared index whose key the template does not have
+            "no key in the template": {
+                "desc": {"columns": cols, "unique_constraints": ucs - "uk_ki_neg",
+                    "indexes": {"uk_ki_neg": {"columns": ("a",), "unique": True}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a)",
+                "applies": True,
+            },
+            # a declared unique index of the key's name and columns that is partial: not the key's index
+            "partial": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"uk_ki_neg": {"columns": ("a",), "unique": True, "where": "a > 0"}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a) where a > 0",
+            },
+            # a declared index in descending order
+            "descending": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"uk_ki_neg": {"columns": ("a",), "unique": True, "order": {"a": "desc"}}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a desc)",
+            },
+            # a declared index with NULLs first
+            "nulls first": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"uk_ki_neg": {"columns": ("a",), "unique": True, "nulls": {"a": "first"}}}},
+                "create": "create unique index uk_ki_neg on t_ki_neg (a nulls first)",
+            },
+            # a declared index that is not unique
+            "not unique": {
+                "desc": {"columns": cols, "unique_constraints": ucs,
+                    "indexes": {"uk_ki_neg": {"columns": ("a",)}}},
+                "create": "create index uk_ki_neg on t_ki_neg (a)",
+            },
+        };
+        # the other cases declare an index of the name of a key that the table and the template keep, which is not
+        # the key's index: PostgreSQL cannot have both, so their SQL cannot be applied; the alignment does not take
+        # the key's index for the declared one
+        foreach hash<auto> c in (cases.pairIterator()) {
+            PgsqlTable tpl(ds, "t_ki_neg");
+            tpl.setupTable(c.value.desc);
+            foreach string order in (LoadOrders) {
+                string label = sprintf("%s after %s()", c.key, order);
+                AbstractTable cur = (new Table(ds, "t_ki_neg")).getTable();
+                call_object_method(cur, order);
+                assertTrue(cur.getIndexes().empty(), label + ": no key index is an ordinary index");
+                list<string> sql = unqualified(cur.getAlignSql(tpl));
+                assertEq(1, (select sql, $1 == c.value.create).size(), sprintf("%s: the declared index is created "
+                    "(SQL: %y)", label, sql));
+                if (c.value.applies) {
+                    # the alignment runs on the database (rolled back) and leaves nothing to align
+                    ds.beginTransaction();
+                    on_exit ds.rollback();
+                    map ds.execRaw($1), sql;
+                    AbstractTable after = (new Table(ds, "t_ki_neg")).getTable();
+                    call_object_method(after, order);
+                    assertEq((), after.getAlignSql(tpl), label + ": the aligned table needs no DDL");
+                }
             }
         }
     }
