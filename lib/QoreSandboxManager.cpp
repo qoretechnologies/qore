@@ -5749,6 +5749,15 @@ static bool qore_provenance_names_sandbox(const QoreSandboxContext& ctx) {
         || ctx.origin_sandboxed || ctx.capturer_sandboxed || !ctx.program_ids.empty();
 }
 
+//! true if \a ctx, the provenance of an object or a call reference, records only the restrictions of the code that
+//! created it: no sandbox, no restricted creator, only origin restrictions or the restrictions for the creation of
+//! Programs that the creating thread carried (qore#8245: code with restricting parse options and no sandbox); the
+//! rule of a publication of host code (ruling (b) of qore#6948) refuses such a creator
+static bool qore_provenance_records_restrictions_only(const QoreSandboxContext& ctx) {
+    return !qore_provenance_names_sandbox(ctx) && !ctx.restricted
+        && (ctx.origin_restrictions || ctx.program_creation.carries());
+}
+
 //! the longest chain of references (a variable that holds a reference to a variable that holds one ...) that the
 //! walks follow from a reference that the value holds (qore#9043)
 constexpr size_t QoreRegisteredGraphMarkerMaxReferenceChain = 256;
