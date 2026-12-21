@@ -1453,7 +1453,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             throw "DPQL-PARSE-ERROR", "Invalid regex pattern";
         }
 
-        string regex_pattern = substr(pattern, 1, last_slash - 1);
+        string regex_pattern = unescapeRegexPattern(substr(pattern, 1, last_slash - 1));
         string flags = substr(pattern, last_slash + 1);
 
         # A text literal and the pattern would infer list<string>, excluding the list of options.
@@ -1486,6 +1486,37 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
             "exp": op_name,
             "args": args,
         };
+    }
+
+    #! Unescapes DPQL delimiter-escaped forward slashes (`\/` -> `/`) in a scanned regex pattern
+    /** All other backslash escape sequences (such as `\\`, `\d`, `\.`) are kept intact so the AST stores the
+        plain regex pattern expected by PCRE and SQL backends and round-trips through @ref DpqlSerializer.
+    */
+    private string unescapeRegexPattern(string content) {
+        if (index(content, "\\/") < 0) {
+            return content;
+        }
+        string result = "";
+        bool escaped = False;
+        # Iterate by character so multibyte characters after a backslash are kept intact.
+        foreach string ch in (content.iterator()) {
+            if (escaped) {
+                if (ch == "/") {
+                    result += "/";
+                } else {
+                    result += "\\" + ch;
+                }
+                escaped = False;
+            } else if (ch == "\\") {
+                escaped = True;
+            } else {
+                result += ch;
+            }
+        }
+        if (escaped) {
+            result += "\\";
+        }
+        return result;
     }
 
     #! Parses a value (field ref, literal, function call, or grouped expression)
