@@ -1,0 +1,516 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementScanWitnessTest
+
+#! Tests O(1) epoch-witness caching and active-thread scanning during type retirement (qore#9410)
+public class TypeRetirementScanWitnessTest inherits QUnit::Test {
+    public {
+        const CycleSrc =
+            "hashdecl Node { *hash<Child> child; string name = \"node\"; }\n"
+            "hashdecl Child inherits Node { int x = 1; }\n"
+            "auto sub make() { return cast<hash<Node>>({\"child\": cast<hash<Child>>({\"x\": 2})}); }\n";
+
+        const NonCycleMortalDerivedSrc =
+            "class Foo {}\n"
+            "list<auto> sub make() { list<Foo> l = (); return l; }\n";
+    }
+
+    constructor() : QUnit::Test("TypeRetirementScanWitnessTest", "1.0", \ARGV) {
+        addTestCase("cyclic declarations blocked by older epoch avoid repeated full scans", \cyclicBlockedTest());
+        addTestCase("non-cyclic mortal derived groups blocked by older epoch avoid repeated full scans",
+            \nonCyclicMortalDerivedTest());
+        addTestCase("non-cyclic retired declarations blocked by older epoch avoid repeated full scans",
+            \nonCyclicCandidatesTest());
+        addTestCase("two blocking threads hand off witness safely before collection", \twoBlockersHandoffTest());
+        addTestCase("thread exit and TID reuse do not pin retired declarations", \threadExitAndReuseTest());
+        addTestCase("live derived value still blocks collection after blocking thread releases", \liveDerivedValueTest());
+        addTestCase("concurrent retire, wait, and block/unblock stress", \concurrentStressTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> retirementInfo() {
+        return call_function("dbg_type_retirement_info");
+    }
+
+    private int drainRetirement() {
+        int total = 0;
+        for (int i = 0; i < 4; ++i) {
+            total += call_function("dbg_type_retirement_free");
+        }
+        return total;
+    }
+
+    private waitQuiescent(int count) {
+        Queue q();
+        for (int i = 0; i < count; ++i) {
+            try {
+                q.get(1);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
+    private waitForThreadBlocked(Counter ready) {
+        ready.waitForZero();
+        Queue settle();
+        try {
+            settle.get(25);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    cyclicBlockedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        Counter ready(1);
+        int bg_tid = 0;
+        on_exit {
+            if (locked) {
+                m.unlock();
+                locked = False;
+            }
+            if (bg_tid) {
+                thread_join(bg_tid);
+            }
+        }
+        bg_tid = background sub () {
+            ready.dec();
+            m.lock();
+            m.unlock();
+        }();
+        waitForThreadBlocked(ready);
+
+        int n = 20;
+        for (int i = 0; i < n; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + CycleSrc, sprintf("cyc-%d", i));
+            p.callFunction("make");
+        }
+
+        waitQuiescent(2);
+        hash<auto> before = retirementInfo();
+        assertGe(n * 2, before."pending declarations");
+
+        int waits = 120;
+        waitQuiescent(waits);
+        hash<auto> after = retirementInfo();
+
+        int full_scans = after."full thread scans" - before."full thread scans";
+        int witness_hits = after."witness cache hits" - before."witness cache hits";
+        assertLt(10, full_scans, sprintf("expected < 10 full scans across %d waits, got %d", waits, full_scans));
+        assertGe(waits - 5, witness_hits, sprintf("expected >= %d witness hits, got %d", waits - 5, witness_hits));
+
+        m.unlock();
+        locked = False;
+        thread_join(bg_tid);
+        bg_tid = 0;
+        drainRetirement();
+        hash<auto> final_info = retirementInfo();
+        assertGe(before."freed declarations" + n * 2, final_info."freed declarations");
+    }
+
+    nonCyclicMortalDerivedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        Counter ready(1);
+        int bg_tid = 0;
+        on_exit {
+            if (locked) {
+                m.unlock();
+                locked = False;
+            }
+            if (bg_tid) {
+                thread_join(bg_tid);
+            }
+        }
+        bg_tid = background sub () {
+            ready.dec();
+            m.lock();
+            m.unlock();
+        }();
+        waitForThreadBlocked(ready);
+
+        int n = 20;
+        for (int i = 0; i < n; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + NonCycleMortalDerivedSrc, sprintf("ncm-%d", i));
+            p.callFunction("make");
+        }
+
+        waitQuiescent(2);
+        hash<auto> before = retirementInfo();
+        assertGe(n, before."pending declarations");
+
+        int waits = 120;
+        waitQuiescent(waits);
+        hash<auto> after = retirementInfo();
+
+        int full_scans = after."full thread scans" - before."full thread scans";
+        int witness_hits = after."witness cache hits" - before."witness cache hits";
+        assertLt(10, full_scans, sprintf("expected < 10 full scans across %d waits, got %d", waits, full_scans));
+        assertGe(waits - 5, witness_hits, sprintf("expected >= %d witness hits, got %d", waits - 5, witness_hits));
+
+        m.unlock();
+        locked = False;
+        thread_join(bg_tid);
+        bg_tid = 0;
+        drainRetirement();
+        hash<auto> final_info = retirementInfo();
+        assertGe(before."freed declarations" + n, final_info."freed declarations");
+    }
+
+    nonCyclicCandidatesTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        Counter ready(1);
+        int bg_tid = 0;
+        on_exit {
+            if (locked) {
+                m.unlock();
+                locked = False;
+            }
+            if (bg_tid) {
+                thread_join(bg_tid);
+            }
+        }
+        bg_tid = background sub () {
+            ready.dec();
+            m.lock();
+            m.unlock();
+        }();
+        waitForThreadBlocked(ready);
+
+        int n = 15;
+        list<auto> kept_vals = ();
+        for (int i = 0; i < n; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + NonCycleMortalDerivedSrc, sprintf("ncc-%d", i));
+            auto v = p.callFunction("make");
+            call_function("dbg_make_type_immortal", v);
+            push kept_vals, v;
+        }
+
+        waitQuiescent(2);
+        hash<auto> before = retirementInfo();
+        assertGe(n, before."pending declarations");
+
+        int waits = 120;
+        waitQuiescent(waits);
+        hash<auto> after = retirementInfo();
+
+        int full_scans = after."full thread scans" - before."full thread scans";
+        int witness_hits = after."witness cache hits" - before."witness cache hits";
+        assertLt(10, full_scans, sprintf("expected < 10 full scans across %d waits, got %d", waits, full_scans));
+        assertGe(waits - 5, witness_hits, sprintf("expected >= %d witness hits, got %d", waits - 5, witness_hits));
+
+        m.unlock();
+        locked = False;
+        thread_join(bg_tid);
+        bg_tid = 0;
+        drainRetirement();
+        hash<auto> final_info = retirementInfo();
+        assertGe(before."freed declarations" + n, final_info."freed declarations");
+    }
+
+    twoBlockersHandoffTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+
+        Mutex m1();
+        Mutex m2();
+        m1.lock();
+        m2.lock();
+        bool locked1 = True;
+        bool locked2 = True;
+        Counter ready(2);
+        int bg1 = 0;
+        int bg2 = 0;
+        on_exit {
+            if (locked1) {
+                m1.unlock();
+                locked1 = False;
+            }
+            if (locked2) {
+                m2.unlock();
+                locked2 = False;
+            }
+            if (bg1) {
+                thread_join(bg1);
+            }
+            if (bg2) {
+                thread_join(bg2);
+            }
+        }
+        bg1 = background sub () {
+            ready.dec();
+            m1.lock();
+            m1.unlock();
+        }();
+        bg2 = background sub () {
+            ready.dec();
+            m2.lock();
+            m2.unlock();
+        }();
+        waitForThreadBlocked(ready);
+
+        for (int i = 0; i < 6; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + CycleSrc, sprintf("two-%d", i));
+            p.callFunction("make");
+        }
+
+        waitQuiescent(2);
+        hash<auto> info0 = retirementInfo();
+        assertGe(12, info0."pending declarations");
+
+        # Release first blocker: second blocker must still prevent premature collection
+        m1.unlock();
+        locked1 = False;
+        thread_join(bg1);
+        bg1 = 0;
+        waitQuiescent(30);
+        hash<auto> info1 = retirementInfo();
+        assertGe(12, info1."pending declarations");
+
+        # Re-check witness hits while second blocker still holds
+        waitQuiescent(40);
+        hash<auto> info2 = retirementInfo();
+        int full_scans = info2."full thread scans" - info1."full thread scans";
+        assertLt(8, full_scans, sprintf("expected witness handoff to second blocker, got %d full scans", full_scans));
+
+        # Release second blocker: all 6 pairs must now be collected
+        m2.unlock();
+        locked2 = False;
+        thread_join(bg2);
+        bg2 = 0;
+        drainRetirement();
+        hash<auto> info3 = retirementInfo();
+        assertGe(info0."freed declarations" + 12, info3."freed declarations");
+    }
+
+    threadExitAndReuseTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+
+        Mutex m1();
+        m1.lock();
+        bool locked1 = True;
+        Counter ready1(1);
+        int bg1 = 0;
+        on_exit {
+            if (locked1) {
+                m1.unlock();
+                locked1 = False;
+            }
+            if (bg1) {
+                thread_join(bg1);
+            }
+        }
+        bg1 = background sub () {
+            ready1.dec();
+            m1.lock();
+            m1.unlock();
+        }();
+        waitForThreadBlocked(ready1);
+
+        list<auto> kept = ();
+        for (int i = 0; i < 6; ++i) {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + NonCycleMortalDerivedSrc, sprintf("reuse-%d", i));
+            auto v = p.callFunction("make");
+            call_function("dbg_make_type_immortal", v);
+            push kept, v;
+        }
+
+        waitQuiescent(5);
+        hash<auto> info_blocked = retirementInfo();
+        assertGe(6, info_blocked."pending declarations");
+
+        # Let the first thread exit completely
+        m1.unlock();
+        locked1 = False;
+        thread_join(bg1);
+        bg1 = 0;
+
+        # Spawn a new thread (may reuse the exited TID) with a newer epoch and block it
+        Mutex m2();
+        m2.lock();
+        bool locked2 = True;
+        Counter ready2(1);
+        int bg2 = 0;
+        on_exit {
+            if (locked2) {
+                m2.unlock();
+                locked2 = False;
+            }
+            if (bg2) {
+                thread_join(bg2);
+            }
+        }
+        bg2 = background sub () {
+            ready2.dec();
+            m2.lock();
+            m2.unlock();
+        }();
+        waitForThreadBlocked(ready2);
+
+        # Even though the new thread is blocked, its epoch is newer than the retired declarations
+        drainRetirement();
+        hash<auto> info_after = retirementInfo();
+        assertGe(info_blocked."freed declarations" + 6, info_after."freed declarations");
+
+        m2.unlock();
+        locked2 = False;
+        thread_join(bg2);
+        bg2 = 0;
+    }
+
+    liveDerivedValueTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+
+        Mutex m();
+        m.lock();
+        bool locked = True;
+        Counter ready(1);
+        int bg_tid = 0;
+        on_exit {
+            if (locked) {
+                m.unlock();
+                locked = False;
+            }
+            if (bg_tid) {
+                thread_join(bg_tid);
+            }
+        }
+        bg_tid = background sub () {
+            ready.dec();
+            m.lock();
+            m.unlock();
+        }();
+        waitForThreadBlocked(ready);
+
+        auto live_val;
+        {
+            Program p(PO_NEW_STYLE);
+            p.parse("%modern\n" + NonCycleMortalDerivedSrc, "live-derived");
+            live_val = p.callFunction("make");
+        }
+
+        waitQuiescent(10);
+        hash<auto> info0 = retirementInfo();
+        assertGe(1, info0."pending declarations");
+
+        # Release blocking thread while live_val is still held: Foo must stay pending
+        m.unlock();
+        locked = False;
+        thread_join(bg_tid);
+        bg_tid = 0;
+        drainRetirement();
+        hash<auto> info1 = retirementInfo();
+        assertGe(1, info1."pending declarations");
+        assertEq(NT_LIST, live_val.typeCode());
+
+        # Drop live_val: Foo and its mortal derived type must now be collected
+        delete live_val;
+        drainRetirement();
+        hash<auto> info2 = retirementInfo();
+        assertGe(info1."freed declarations" + 1, info2."freed declarations");
+    }
+
+    concurrentStressTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore");
+        }
+        drainRetirement();
+        hash<auto> before = retirementInfo();
+
+        int workers = 4;
+        list<int> wtids = ();
+        for (int w = 0; w < workers; ++w) {
+            int wid = w;
+            push wtids, background sub () {
+                for (int i = 0; i < 6; ++i) {
+                    Mutex m();
+                    m.lock();
+                    bool locked = True;
+                    Counter r(1);
+                    int bgt = 0;
+                    on_exit {
+                        if (locked) {
+                            m.unlock();
+                            locked = False;
+                        }
+                        if (bgt) {
+                            thread_join(bgt);
+                        }
+                    }
+                    bgt = background sub () {
+                        r.dec();
+                        m.lock();
+                        m.unlock();
+                    }();
+                    r.waitForZero();
+
+                    Program p(PO_NEW_STYLE);
+                    p.parse("%modern\n" + ((i % 2 == 0) ? CycleSrc : NonCycleMortalDerivedSrc),
+                        sprintf("stress-%d-%d", wid, i));
+                    p.callFunction("make");
+
+                    Queue q();
+                    for (int j = 0; j < 4; ++j) {
+                        try {
+                            q.get(1);
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    }
+
+                    m.unlock();
+                    locked = False;
+                    thread_join(bgt);
+                    bgt = 0;
+                }
+            }();
+        }
+        foreach int t in (wtids) {
+            thread_join(t);
+        }
+        drainRetirement();
+        hash<auto> after = retirementInfo();
+        # 4 workers * (3 cycles * 2 decls + 3 non-cyclic * 1 decl) = 36 declarations
+        assertGe(before."freed declarations" + 36, after."freed declarations");
+    }
+}

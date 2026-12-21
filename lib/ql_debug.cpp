@@ -1451,6 +1451,8 @@ static QoreValue f_dbg_type_retirement_info(const QoreListNode* params, RuntimeC
     h->setKeyValue("retirement scans", static_cast<int64>(info.retirement_scans), xsink);
 #ifdef DEBUG
     h->setKeyValue("reads after free", static_cast<int64>(qore_dbg_derived_reads_after_free()), xsink);
+    h->setKeyValue("full thread scans", static_cast<int64>(info.full_thread_scans), xsink);
+    h->setKeyValue("witness cache hits", static_cast<int64>(info.witness_cache_hits), xsink);
 #endif
     return h.release();
 }
