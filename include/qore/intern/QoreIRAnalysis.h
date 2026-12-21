@@ -23,6 +23,11 @@
 using QoreIRValueVisitor = std::function<void(QoreIRValue)>;
 using QoreIRBlockVisitor = std::function<void(QoreIRBasicBlock*)>;
 
+class VarRefNode;
+
+//! Extracts the base VarRefNode from an lvalue expression (plain varref, member, index, etc.), or nullptr
+DLLLOCAL const VarRefNode* extractLValueBaseVarRef(const QoreValue& lvalue);
+
 //! Visit every SSA operand exactly once, including dedicated instruction fields.
 //! @param inst instruction whose operands are visited
 //! @param visitor callback invoked once per operand

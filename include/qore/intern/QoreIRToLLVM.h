@@ -3625,6 +3625,9 @@ private:
     //! true if the reload storage of the local is released for handlers run out of line (see handler_locals)
     bool releasesReloadStorageForHandlers(const void* key) const;
 
+    //! true if the local must be published to the runtime stack before on_block_exit handlers run (qore#7936)
+    bool needsPublishForHandlers(const void* key) const;
+
     //! the locals that the function's handlers reference (QoreIRFunction::collectHandlerLocals()), whose reload
     //! storage is released for handlers run out of line; when handler_locals_known is false, every local's
     std::unordered_set<const void*> handler_locals;

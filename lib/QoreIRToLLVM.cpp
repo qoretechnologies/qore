@@ -6208,6 +6208,9 @@ bool QoreIRToLLVM::publishLocalsViaTable(llvm::Module& module) {
     // the locals that the inline code publishes, in the same order and by the same rules
     std::vector<const void*> keys;
     for (const void* key : getLocalsInReverseDeclarationOrder(local_allocas)) {
+        if (!needsPublishForHandlers(key)) {
+            continue;
+        }
         if (ir_only_locals_set && ir_only_locals_set->count(key)) {
             continue;
         }
@@ -6945,6 +6948,9 @@ void QoreIRToLLVM::syncLocalsToRuntimeForHandlers(llvm::Module& module) {
         if (!(++count % 100)) {
             (void)qore_check_cancel(nullptr, "LLVM handler local publication");
         }
+        if (!needsPublishForHandlers(key)) {
+            continue;
+        }
         LocalCacheSlot& slot = local_allocas.find(key)->second;
         if (ir_only_locals_set && ir_only_locals_set->count(key)) {
             continue;
@@ -7076,6 +7082,20 @@ std::vector<const void*> QoreIRToLLVM::releaseLocalReloadStorage(llvm::Module& m
         }
     }
     return released;
+}
+
+bool QoreIRToLLVM::needsPublishForHandlers(const void* key) const {
+    if (!handler_locals_known) {
+        return true;
+    }
+    if (current_ir_func && current_ir_func->reflective_frame) {
+        return true;
+    }
+    // Locals whose address is taken via \x (CreateParseRef), RefForeachInit or Find already have closureUse() set by
+    // the parser and live directly on the runtime stack (skipped by publishLocalsViaTable() and
+    // syncLocalsToRuntimeForHandlers()).  Top-level locals are excluded from ir_only_locals_set and native scalar
+    // caches, so every StoreLocal to a top-level local already writes through to the runtime stack.
+    return handler_locals.count(key) != 0;
 }
 
 bool QoreIRToLLVM::releasesReloadStorageForHandlers(const void* key) const {

@@ -1,0 +1,539 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - selective on_exit local publication in JIT and AOT LLVM codegen
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class OnExitSelectivePublishTest
+
+#! Tests selective publication of local variables for on_exit / on_success / on_error handlers
+/** Before running on_block_exit handlers, LLVM-compiled code (JIT and AOT) only needs to publish locals that a
+    handler can actually observe or mutate:
+    - locals referenced by a handler of the function (handler_locals), and
+    - all locals when the function has reflective_frame or unknown handler_locals.
+
+    Locals whose address is taken via a parse reference (\x) or RefForeachInit are already marked closureUse() by the
+    parser and live directly on the runtime stack; top-level locals are excluded from IR-only and native-scalar
+    caches so every store writes through to the runtime stack.  Locals that no handler can reach are skipped by
+    publishLocalsViaTable() and syncLocalsToRuntimeForHandlers(), and a handler that references no publishable locals
+    emits no qore_rt_obe_publish / qore_rt_sync_local call at all.
+*/
+class OnExitSelectivePublishTest inherits QUnit::Test {
+    public {
+        const ModuleSource = "%modern
+module SelectivePublishChecks {
+    version = \"1.0\";
+    desc = \"selective on_exit local publication checks\";
+    author = \"Qore Technologies, s.r.o.\";
+    url = \"https://qore.org\";
+    license = \"MIT\";
+}
+
+public namespace SelectivePublishChecks {
+class Log {
+    public {
+        static list<string> l = ();
+        static int counter = 0;
+    }
+}
+
+sub log(string fmt, ...) {
+    Log::l += vsprintf(fmt, argv);
+}
+
+sub bump_counter() {
+    ++Log::counter;
+}
+
+sub mutate_int_ref(reference<int> r, int delta) {
+    r += delta;
+}
+
+sub mutate_hash_ref(reference<hash<auto>> r, int delta) {
+    r.v += delta;
+}
+
+#! 25 non-IR-only locals + on_exit touching 0 locals (triggers obe_table_mode)
+int sub many_locals_zero_handler(int x) {
+    hash<auto> h0 = {\"k\": x}; hash<auto> h1 = {\"k\": 1}; hash<auto> h2 = {\"k\": 2};
+    hash<auto> h3 = {\"k\": 3}; hash<auto> h4 = {\"k\": 4}; hash<auto> h5 = {\"k\": 5};
+    hash<auto> h6 = {\"k\": 6}; hash<auto> h7 = {\"k\": 7}; hash<auto> h8 = {\"k\": 8};
+    hash<auto> h9 = {\"k\": 9}; hash<auto> h10 = {\"k\": 10}; hash<auto> h11 = {\"k\": 11};
+    hash<auto> h12 = {\"k\": 12}; hash<auto> h13 = {\"k\": 13}; hash<auto> h14 = {\"k\": 14};
+    hash<auto> h15 = {\"k\": 15}; hash<auto> h16 = {\"k\": 16}; hash<auto> h17 = {\"k\": 17};
+    hash<auto> h18 = {\"k\": 18}; hash<auto> h19 = {\"k\": 19}; hash<auto> h20 = {\"k\": 20};
+    hash<auto> h21 = {\"k\": 21}; hash<auto> h22 = {\"k\": 22}; hash<auto> h23 = {\"k\": 23};
+    hash<auto> h24 = {\"k\": 24};
+    h0.a = 1; h1.a = 1; h2.a = 1; h3.a = 1; h4.a = 1;
+    h5.a = 1; h6.a = 1; h7.a = 1; h8.a = 1; h9.a = 1;
+    h10.a = 1; h11.a = 1; h12.a = 1; h13.a = 1; h14.a = 1;
+    h15.a = 1; h16.a = 1; h17.a = 1; h18.a = 1; h19.a = 1;
+    h20.a = 1; h21.a = 1; h22.a = 1; h23.a = 1; h24.a = 1;
+    int sum = 0;
+    {
+        on_exit bump_counter();
+        h0.k += 10;
+        h24.k += 100;
+    }
+    on_exit bump_counter();
+    sum = h0.k + h1.k + h2.k + h3.k + h4.k + h5.k + h6.k + h7.k + h8.k + h9.k
+        + h10.k + h11.k + h12.k + h13.k + h14.k + h15.k + h16.k + h17.k + h18.k + h19.k
+        + h20.k + h21.k + h22.k + h23.k + h24.k;
+    return sum;
+}
+
+#! 25 non-IR-only locals + on_exit reading and mutating 1 local
+int sub many_locals_one_handler(int x) {
+    hash<auto> h0 = {\"k\": x}; hash<auto> h1 = {\"k\": 1}; hash<auto> h2 = {\"k\": 2};
+    hash<auto> h3 = {\"k\": 3}; hash<auto> h4 = {\"k\": 4}; hash<auto> h5 = {\"k\": 5};
+    hash<auto> h6 = {\"k\": 6}; hash<auto> h7 = {\"k\": 7}; hash<auto> h8 = {\"k\": 8};
+    hash<auto> h9 = {\"k\": 9}; hash<auto> h10 = {\"k\": 10}; hash<auto> h11 = {\"k\": 11};
+    hash<auto> h12 = {\"k\": 12}; hash<auto> h13 = {\"k\": 13}; hash<auto> h14 = {\"k\": 14};
+    hash<auto> h15 = {\"k\": 15}; hash<auto> h16 = {\"k\": 16}; hash<auto> h17 = {\"k\": 17};
+    hash<auto> h18 = {\"k\": 18}; hash<auto> h19 = {\"k\": 19}; hash<auto> h20 = {\"k\": 20};
+    hash<auto> h21 = {\"k\": 21}; hash<auto> h22 = {\"k\": 22}; hash<auto> h23 = {\"k\": 23};
+    hash<auto> h24 = {\"k\": 24};
+    h0.a = 1; h1.a = 1; h2.a = 1; h3.a = 1; h4.a = 1;
+    h5.a = 1; h6.a = 1; h7.a = 1; h8.a = 1; h9.a = 1;
+    h10.a = 1; h11.a = 1; h12.a = 1; h13.a = 1; h14.a = 1;
+    h15.a = 1; h16.a = 1; h17.a = 1; h18.a = 1; h19.a = 1;
+    h20.a = 1; h21.a = 1; h22.a = 1; h23.a = 1; h24.a = 1;
+    int ni = 7;
+    float nf = 2.5;
+    bool nb = True;
+    {
+        on_exit {
+            log(\"inner_h0=%d\", h0.k);
+            h0.k += 50;
+        }
+        h0.k += 5;
+        h12.k += 10;
+    }
+    on_exit log(\"outer_h0=%d\", h0.k);
+    int total = h0.k + h1.k + h12.k + h24.k + ni + int(nf * 2) + (nb ? 1 : 0);
+    return total;
+}
+
+#! on_success and on_error with unreferenced + referenced locals
+string sub success_and_error(bool fail) {
+    hash<auto> kept = {\"v\": 10};
+    hash<auto> watched = {\"v\": 1};
+    kept.a = 1;
+    watched.a = 1;
+    string outcome = \"\";
+    try {
+        {
+            on_success {
+                watched.v += 100;
+                outcome += sprintf(\"ok:%d\", watched.v);
+            }
+            on_error {
+                watched.v += 200;
+                outcome += sprintf(\"err:%d\", watched.v);
+            }
+            on_exit {
+                outcome += sprintf(\";exit:%d\", watched.v);
+            }
+            watched.v = 7;
+            kept.v = 33;
+            if (fail) {
+                throw \"BOOM\", \"boom\";
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        outcome += sprintf(\";caught:%s:%d:%d\", ex.err, watched.v, kept.v);
+    }
+    return sprintf(\"%s;kept=%d;watched=%d\", outcome, kept.v, watched.v);
+}
+
+#! Parse reference \\x to a local NOT directly named in on_exit
+string sub parse_ref_indirect() {
+    hash<auto> unref0 = {\"k\": 1};
+    hash<auto> unref1 = {\"k\": 2};
+    unref0.a = 1;
+    unref1.a = 1;
+    int target = 10;
+    reference<int> r = \\target;
+    hash<auto> htarget = {\"v\": 1};
+    htarget.a = 1;
+    reference<hash<auto>> rh = \\htarget;
+    {
+        on_exit {
+            mutate_int_ref(\\r, 5);
+            mutate_hash_ref(\\rh, 7);
+        }
+        target = 42;
+        htarget.v = 20;
+    }
+    return sprintf(\"target=%d;htarget=%d;unref=%d\", target, htarget.v, unref0.k + unref1.k);
+}
+
+#! foreach by reference (RefForeachInit) with on_exit
+list<int> sub ref_foreach_with_exit() {
+    list<int> vals = (1, 2, 3);
+    hash<auto> unref = {\"k\": 9};
+    unref.a = 1;
+    foreach int el in (\\vals) {
+        on_exit {
+            el *= 2;
+        }
+        el += 10;
+    }
+    return vals + (unref.k,);
+}
+
+#! Parse reference \\x to a local NOT directly named in on_exit, with dirty store right before on_exit
+string sub parse_ref_dirty_before_exit() {
+    int target = 10;
+    reference<int> r = \\target;
+    hash<auto> htarget = {\"v\": 1};
+    htarget.a = 1;
+    reference<hash<auto>> rh = \\htarget;
+    int seen_i = 0;
+    int seen_h = 0;
+    {
+        on_exit {
+            seen_i = r;
+            seen_h = rh.v;
+        }
+        target = 42;
+        htarget = {\"v\": 99};
+    }
+    return sprintf(\"dirty:%d:%d\", seen_i, seen_h);
+}
+
+#! Closure capturing a local used inside on_exit
+int sub closure_in_exit() {
+    hash<auto> unref = {\"k\": 5};
+    unref.a = 1;
+    int captured = 1;
+    code fn = sub () {
+        captured += 100;
+    };
+    {
+        on_exit fn();
+        captured = 5;
+    }
+    return captured + unref.k;
+}
+
+public string sub run_all() {
+    Log::l = ();
+    Log::counter = 0;
+    int z = many_locals_zero_handler(3);
+    int o = many_locals_one_handler(4);
+    string ok = success_and_error(False);
+    string err = success_and_error(True);
+    string pref = parse_ref_indirect();
+    string pdirty = parse_ref_dirty_before_exit();
+    list<int> rfe = ref_foreach_with_exit();
+    int cls = closure_in_exit();
+    return sprintf(\"z=%d;cnt=%d;o=%d;log=%s;ok=%s;err=%s;pref=%s;pdirty=%s;rfe=%y;cls=%d\",
+        z, Log::counter, o, Log::l.join(\",\"), ok, err, pref, pdirty, rfe, cls);
+}
+}
+";
+
+        const Worker = "%modern
+%requires SelectivePublishChecks
+
+# Top-level locals with direct and indirect (helper-function) top-level on_exit
+int top_val = 10;
+int top_indirect = 10;
+sub read_top_indirect() {
+    printf(\"TOP_INDIRECT=%d\\n\", top_indirect);
+}
+on_exit printf(\"TOP=%d\\n\", top_val);
+on_exit read_top_indirect();
+
+for (int r = 0; r < 3; ++r) {
+    printf(\"%s\\n\", SelectivePublishChecks::run_all());
+}
+top_val = 99;
+top_indirect = 77;
+";
+
+        const WorkerLoop = "
+int top_val = 10;
+int top_indirect = 10;
+sub read_top_indirect() {
+    printf(\"TOP_INDIRECT=%d\\n\", top_indirect);
+}
+on_exit printf(\"TOP=%d\\n\", top_val);
+on_exit read_top_indirect();
+
+for (int r = 0; r < 3; ++r) {
+    printf(\"%s\\n\", run_all());
+}
+top_val = 99;
+top_indirect = 77;
+";
+
+        const ExpectedLine = "z=413;cnt=2;o=119;log=inner_h0=9,outer_h0=59;ok=;exit:7ok:107;kept=33;watched=107;"
+            + "err=;exit:7err:207;caught:BOOM:207:33;kept=33;watched=207;pref=target=47;htarget=27;unref=3;"
+            + "pdirty=dirty:42:99;rfe=[22, 24, 26, 9];cls=110";
+
+        const IRCheckScript = "%modern
+int sub touch(auto v) { return v.size(); }
+sub mutate_int_ref(reference<int> r) { r += 1; }
+
+int sub fn_table_zero(int x) {
+    hash<auto> h0 = {\"k\": x}; hash<auto> h1 = {\"k\": 1}; hash<auto> h2 = {\"k\": 2};
+    hash<auto> h3 = {\"k\": 3}; hash<auto> h4 = {\"k\": 4}; hash<auto> h5 = {\"k\": 5};
+    hash<auto> h6 = {\"k\": 6}; hash<auto> h7 = {\"k\": 7}; hash<auto> h8 = {\"k\": 8};
+    hash<auto> h9 = {\"k\": 9}; hash<auto> h10 = {\"k\": 10}; hash<auto> h11 = {\"k\": 11};
+    hash<auto> h12 = {\"k\": 12}; hash<auto> h13 = {\"k\": 13}; hash<auto> h14 = {\"k\": 14};
+    hash<auto> h15 = {\"k\": 15}; hash<auto> h16 = {\"k\": 16}; hash<auto> h17 = {\"k\": 17};
+    hash<auto> h18 = {\"k\": 18}; hash<auto> h19 = {\"k\": 19}; hash<auto> h20 = {\"k\": 20};
+    h0.a = 1; h1.a = 1; h2.a = 1; h3.a = 1; h4.a = 1;
+    h5.a = 1; h6.a = 1; h7.a = 1; h8.a = 1; h9.a = 1;
+    h10.a = 1; h11.a = 1; h12.a = 1; h13.a = 1; h14.a = 1;
+    h15.a = 1; h16.a = 1; h17.a = 1; h18.a = 1; h19.a = 1; h20.a = 1;
+    on_exit touch(\"done0\");
+    { on_exit touch(\"done1\"); }
+    { on_exit touch(\"done2\"); }
+    { on_exit touch(\"done3\"); }
+    return h0.k + h1.k + h2.k + h3.k + h4.k + h5.k + h6.k + h7.k + h8.k + h9.k
+        + h10.k + h11.k + h12.k + h13.k + h14.k + h15.k + h16.k + h17.k + h18.k + h19.k + h20.k;
+}
+
+int sub fn_table_one(int x) {
+    hash<auto> h0 = {\"k\": x}; hash<auto> h1 = {\"k\": 1}; hash<auto> h2 = {\"k\": 2};
+    hash<auto> h3 = {\"k\": 3}; hash<auto> h4 = {\"k\": 4}; hash<auto> h5 = {\"k\": 5};
+    hash<auto> h6 = {\"k\": 6}; hash<auto> h7 = {\"k\": 7}; hash<auto> h8 = {\"k\": 8};
+    hash<auto> h9 = {\"k\": 9}; hash<auto> h10 = {\"k\": 10}; hash<auto> h11 = {\"k\": 11};
+    hash<auto> h12 = {\"k\": 12}; hash<auto> h13 = {\"k\": 13}; hash<auto> h14 = {\"k\": 14};
+    hash<auto> h15 = {\"k\": 15}; hash<auto> h16 = {\"k\": 16}; hash<auto> h17 = {\"k\": 17};
+    hash<auto> h18 = {\"k\": 18}; hash<auto> h19 = {\"k\": 19}; hash<auto> h20 = {\"k\": 20};
+    h0.a = 1; h1.a = 1; h2.a = 1; h3.a = 1; h4.a = 1;
+    h5.a = 1; h6.a = 1; h7.a = 1; h8.a = 1; h9.a = 1;
+    h10.a = 1; h11.a = 1; h12.a = 1; h13.a = 1; h14.a = 1;
+    h15.a = 1; h16.a = 1; h17.a = 1; h18.a = 1; h19.a = 1; h20.a = 1;
+    on_exit touch(h0.k > 0 ? h0 : \"neg\");
+    { on_exit touch(h0); }
+    { on_exit touch(h0); }
+    { on_exit touch(h0); }
+    return h0.k + h1.k + h2.k + h3.k + h4.k + h5.k + h6.k + h7.k + h8.k + h9.k
+        + h10.k + h11.k + h12.k + h13.k + h14.k + h15.k + h16.k + h17.k + h18.k + h19.k + h20.k;
+}
+
+int sub fn_table_ref(int x) {
+    hash<auto> h0 = {\"k\": x}; hash<auto> h1 = {\"k\": 1}; hash<auto> h2 = {\"k\": 2};
+    hash<auto> h3 = {\"k\": 3}; hash<auto> h4 = {\"k\": 4}; hash<auto> h5 = {\"k\": 5};
+    hash<auto> h6 = {\"k\": 6}; hash<auto> h7 = {\"k\": 7}; hash<auto> h8 = {\"k\": 8};
+    hash<auto> h9 = {\"k\": 9}; hash<auto> h10 = {\"k\": 10}; hash<auto> h11 = {\"k\": 11};
+    hash<auto> h12 = {\"k\": 12}; hash<auto> h13 = {\"k\": 13}; hash<auto> h14 = {\"k\": 14};
+    hash<auto> h15 = {\"k\": 15}; hash<auto> h16 = {\"k\": 16}; hash<auto> h17 = {\"k\": 17};
+    hash<auto> h18 = {\"k\": 18}; hash<auto> h19 = {\"k\": 19}; hash<auto> h20 = {\"k\": 20};
+    h0.a = 1; h1.a = 1; h2.a = 1; h3.a = 1; h4.a = 1;
+    h5.a = 1; h6.a = 1; h7.a = 1; h8.a = 1; h9.a = 1;
+    h10.a = 1; h11.a = 1; h12.a = 1; h13.a = 1; h14.a = 1;
+    h15.a = 1; h16.a = 1; h17.a = 1; h18.a = 1; h19.a = 1; h20.a = 1;
+    reference<int> r = \\h0.k;
+    {
+        on_exit mutate_int_ref(\\r);
+        h0.k += 10;
+    }
+    return h0.k + h1.k + h2.k + h3.k + h4.k + h5.k + h6.k + h7.k + h8.k + h9.k
+        + h10.k + h11.k + h12.k + h13.k + h14.k + h15.k + h16.k + h17.k + h18.k + h19.k + h20.k;
+}
+
+int sub fn_table_ref_foreach(int x) {
+    list<int> vals = (x, 2);
+    hash<auto> h0 = {\"k\": 1}; hash<auto> h1 = {\"k\": 2}; hash<auto> h2 = {\"k\": 3};
+    h0.a = 1; h1.a = 1; h2.a = 1;
+    foreach int el in (\\vals) {
+        on_exit touch(\"done\");
+        el += 1;
+    }
+    return vals[0] + vals[1] + h0.k + h1.k + h2.k;
+}
+
+printf(\"%d %d %d %d\\n\", fn_table_zero(1), fn_table_one(2), fn_table_ref(3), fn_table_ref_foreach(4));
+";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("OnExitSelectivePublish", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("AOT executables", \testExecutables());
+        addTestCase("compiled module", \testCompiledModule());
+        addTestCase("selective publish LLVM IR", \testSelectivePublishIR());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        TmpDir tmp("qore-obe-selective-src-");
+        writeSources(tmp.path);
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b "
+                "--enable-debug --exec-mode=%s %s", libqore_dir, tmp.path, qore_bin, mode,
+                tmp.path + DirSep + "worker.q")));
+        }
+    }
+
+    testExecutables() {
+        TmpDir tmp("qore-obe-selective-exe-");
+        string script = tmp.path + DirSep + "case.q";
+        writeFile(script, scriptSource());
+        foreach int opt in ((0, 3)) {
+            string exe = tmp.path + DirSep + "case-O" + string(opt);
+            string out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -O%d --strip-source "
+                "-o %s %s", libqore_dir, libqore_dir, TestInterpreter::require_qcc_compiler(), opt, exe, script));
+            assertTrue(is_file(exe), sprintf("AOT compile -O%d: %s", opt, out));
+            checkOutput(sprintf("AOT -O%d", opt), ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b "
+                "--enable-debug", libqore_dir, exe)));
+        }
+    }
+
+    testCompiledModule() {
+        TmpDir tmp("qore-obe-selective-mod-");
+        writeSources(tmp.path);
+        string mod_dir = tmp.path + DirSep + "modules";
+        mkdir(mod_dir);
+        string qmod = mod_dir + DirSep + "SelectivePublishChecks.qmod";
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b --compile-module --strip-source "
+            "--output %s %s 2>&1", libqore_dir, libqore_dir, qore_bin, qmod,
+            tmp.path + DirSep + "SelectivePublishChecks.qm"));
+        assertTrue(is_file(qmod), "compiled the module: " + out);
+        checkOutput("aot module", ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s QORE_MODULE_DIR=%s %s -b "
+            "--enable-debug %s", libqore_dir, mod_dir, qore_bin, tmp.path + DirSep + "worker.q")));
+    }
+
+    testSelectivePublishIR() {
+        TmpDir tmp("qore-obe-selective-ir-");
+        string script = tmp.path + DirSep + "ir_check.q";
+        string exe = tmp.path + DirSep + "ir_check";
+        string ir_file = tmp.path + DirSep + "dump.ll";
+        writeFile(script, IRCheckScript);
+
+        hash<auto> res = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s "
+            "QORE_DUMP_LLVM_IR=1 %s -O0 -o %s %s 2>%s", libqore_dir, libqore_dir,
+            TestInterpreter::require_qcc_compiler(), exe, script, ir_file));
+        assertEq(0, res.rc, "qcc -O0 succeeded: " + res.stdout);
+        assertTrue(is_file(exe), "executable produced");
+        assertTrue(is_file(ir_file), "LLVM IR dumped");
+
+        # Verify the compiled executable runs and produces the expected result
+        string run_out = ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug",
+            libqore_dir, exe));
+        assertEq("211 212 224 14", trim(run_out), "ir_check runtime output");
+
+        # Parse per-function publish calls from the dumped LLVM IR
+        string ir_text = ReadOnlyFile::readTextFile(ir_file);
+        hash<string, hash<auto>> stats = parsePublishStats(ir_text);
+
+        assertTrue(exists stats.fn_table_zero, "found fn_table_zero in LLVM IR");
+        assertTrue(exists stats.fn_table_one, "found fn_table_one in LLVM IR");
+        assertTrue(exists stats.fn_table_ref, "found fn_table_ref in LLVM IR");
+        assertTrue(exists stats.fn_table_ref_foreach, "found fn_table_ref_foreach in LLVM IR");
+
+        # fn_table_zero: 0 locals referenced by on_exit -> NO publish calls at all
+        assertEq(0, stats.fn_table_zero.sync_calls, "fn_table_zero emits 0 qore_rt_sync_local_aot calls");
+        assertEq(0, stats.fn_table_zero.obe_publish_calls, "fn_table_zero emits 0 qore_rt_obe_publish calls");
+
+        # fn_table_one: 1 local (h0) referenced by on_exit -> publishes 1 local per site, not all 21
+        int one_total = stats.fn_table_one.sync_calls + stats.fn_table_one.obe_publish_max_count;
+        assertGt(0, one_total, "fn_table_one publishes h0");
+        assertLe(4, stats.fn_table_one.sync_calls, "fn_table_one does not publish all 21 locals inline");
+        assertLe(1, stats.fn_table_one.obe_publish_max_count, "fn_table_one table publish count <= 1");
+
+        # fn_table_ref: h0 is closureUse() (lives on runtime stack) and r is a reference; none of h1..h20 is published
+        assertEq(0, stats.fn_table_ref.sync_calls, "fn_table_ref emits 0 qore_rt_sync_local_aot calls");
+        assertEq(0, stats.fn_table_ref.obe_publish_calls, "fn_table_ref emits 0 qore_rt_obe_publish calls");
+
+        # fn_table_ref_foreach: vals is closureUse() and on_exit touches 0 locals -> no publish calls needed
+        assertEq(0, stats.fn_table_ref_foreach.sync_calls, "fn_table_ref_foreach emits 0 qore_rt_sync_local_aot calls");
+        assertEq(0, stats.fn_table_ref_foreach.obe_publish_calls,
+            "fn_table_ref_foreach emits 0 qore_rt_obe_publish calls");
+    }
+
+    private hash<string, hash<auto>> parsePublishStats(string ir_text) {
+        hash<string, hash<auto>> stats = {};
+        *string cur;
+        foreach string line in (ir_text.split("\n")) {
+            if (line =~ /^define .*@(fn_table_(?:zero|one|ref_foreach|ref))_/) {
+                list<*string> m = (line =~ x/@(fn_table_(?:zero|one|ref_foreach|ref))_/);
+                if (m && line !~ /_obe_\d+\(/) {
+                    cur = m[0];
+                    stats{cur} = {
+                        "sync_calls": 0,
+                        "obe_publish_calls": 0,
+                        "obe_publish_max_count": 0,
+                    };
+                } else {
+                    cur = NOTHING;
+                }
+                continue;
+            }
+            if (line == "}") {
+                cur = NOTHING;
+                continue;
+            }
+            if (!exists cur) {
+                continue;
+            }
+            if (line =~ /call void @qore_rt_sync_local_aot\(/) {
+                ++stats{cur}.sync_calls;
+            } else if (line =~ /call void @qore_rt_obe_publish\(/) {
+                ++stats{cur}.obe_publish_calls;
+                list<*string> cm = (line =~ x/i32 (\d+)/);
+                if (cm) {
+                    int c = int(cm[0]);
+                    if (c > stats{cur}.obe_publish_max_count) {
+                        stats{cur}.obe_publish_max_count = c;
+                    }
+                }
+            }
+        }
+        return stats;
+    }
+
+    private string scriptSource() {
+        string src = ModuleSource;
+        int start = src.find("module SelectivePublishChecks {");
+        int end = src.find("}\n", start) + 2;
+        assertTrue(start > 0 && end > start, "module block");
+        src = src.substr(0, start) + src.substr(end);
+        return src + WorkerLoop;
+    }
+
+    private writeSources(string dir) {
+        writeFile(dir + DirSep + "SelectivePublishChecks.qm", ModuleSource);
+        writeFile(dir + DirSep + "worker.q", Worker);
+    }
+
+    private writeFile(string path, string data) {
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    private checkOutput(string label, string out) {
+        list<string> lines = (map $1, out.split("\n"), $1.val());
+        assertEq(5, lines.size(), label + ": lines: " + out);
+        for (int i = 0; i < 3; ++i) {
+            assertEq(ExpectedLine, lines[i], sprintf("%s: round %d", label, i));
+        }
+        assertEq("TOP_INDIRECT=77", lines[3], label + ": top-level indirect on_exit");
+        assertEq("TOP=99", lines[4], label + ": top-level on_exit");
+    }
+}
