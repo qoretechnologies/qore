@@ -243,18 +243,21 @@ class HttpServerStreamSendRatePrecedenceTest inherits QUnit::Test {
         covers on its own.
     */
     testPumpedBodyNotCharged(bool http3) {
-        if (http3 && !Option::HAVE_LIBRARY_DEBUGGING) {
+        if (!http3) {
+            PrecedenceHandler h();
+            hash<auto> setup = startServer(h, 0);
+            on_exit setup.server.stop();
+            pumpedHttp2(setup.port);
+            return;
+        }
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
             # the client of an HTTP/3 body takes nothing only while the server holds its data with a debug hook
             testSkip("requires a debug build");
         }
         PrecedenceHandler h();
         hash<auto> setup = startServer(h, 0);
         on_exit setup.server.stop();
-        if (http3) {
-            pumpedHttp3(h, setup.port);
-        } else {
-            pumpedHttp2(setup.port);
-        }
+        pumpedHttp3(h, setup.port);
     }
 
     #! explicit bounds without a rate do not remove the listener's rate from the HTTP/3 connection: the listener's
