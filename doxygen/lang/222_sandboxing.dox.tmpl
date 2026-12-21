@@ -1689,8 +1689,17 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
       @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()":
       a sandboxed lookup of it (\c getScheme(), \c getSchemeEx() and the methods that use it, and \c getLoadAll())
       runs the host's initialization, and it may load the module that the host wrote into it, as far as the policies
-      of the sandbox allow; the lookups made in that initialization still load nothing, as they are made for the
-      sandbox, so an initialization that looks up a scheme whose module is not loaded gets it only when trusted code
+      of the sandbox allow.  On the thread of a caller that an
+      @ref sandbox_isolation_domains "isolation domain" governs, the host's initialization runs with the authority
+      of the host instead, in
+      @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", so that it can
+      change what it captured, which its registration marks: the policies of the sandbox do not apply to its own
+      code, and the code of a sandboxed %Program that it calls back, and code that sandboxed code created, is under
+      the domain again; for a lookup on a thread that sandboxed code started, or one that an object or a closure
+      that sandboxed code created makes (its provenance), the sandbox still governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9620">issue 9620</a>).  The lookups made in that
+      initialization still load nothing, as they are made for the sandbox, so an initialization that looks up a
+      scheme whose module is not loaded gets it only when trusted code
       runs it.  The initialization runs without the lock of the scheme registry, and the scheme stays pending while
       it runs: a lookup of the scheme by another thread waits for it to end, unless that thread is loading a module
       or the initialization waits for one that the waiting thread runs, and then does not resolve the scheme by it;

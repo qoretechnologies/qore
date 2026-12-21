@@ -780,23 +780,50 @@ public class ConnectionSchemeCache {
         stays admissible (while any sandboxed or restricted code it calls is still checked as itself by
         trustedSchemeInit()).  On the thread of a caller that a trusted (governed) sandbox governs without an isolation
         domain, it also runs detached from that sandbox (see runDetached()), so that objects and closures created by it
-        do not record the caller's sandbox provenance (qore#7838, qore#8245).
+        do not record the caller's sandbox provenance (qore#7838, qore#8245).  On the thread of a caller that an
+        isolation domain governs, which cannot run code detached, it runs with the authority of the host, in
+        Qore::SandboxManager::callWithSystemPolicy(): the code under a domain cannot change what the code of other
+        domains uses, such as the variables that the host's initialization captured, which its registration marks
+        (qore#6948), while the initialization is the host's code; the code of a sandboxed %Program that it calls back,
+        and code that sandboxed code created, is under the domain again, and a lookup made on a thread that sandboxed
+        code started, or by an object or a closure that sandboxed code created, whose provenance the barrier does not
+        lift, runs it governed by the domain (qore#9620).
     */
     private:internal static runPendingInit(code init) {
         *bool save = Priv::_trusted_scheme_init;
         on_exit Priv::_trusted_scheme_init = save;
         Priv::_trusted_scheme_init = True;
-        # only the outermost initialization is made to run detached: one that a lookup runs from inside another
-        # initialization (by any code, also sandboxed or restricted code that the outer one calls) runs as it is
-        # called, detached only if the outer one is, so that what it creates otherwise records the sandbox that
-        # governs its thread: stricter, never looser (qore#8245)
-        if (!save && !Priv::_detached_scheme_registration
-                && SandboxManager::isSandboxed()
-                && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
-            ConnectionSchemeCache::runDetached(sub () { init(); });
-            return;
+        # only the outermost initialization is made to run detached, or with the authority of the host: one that a
+        # lookup runs from inside another initialization (by any code, also sandboxed or restricted code that the
+        # outer one calls) runs as it is called, detached or with the host's authority only if the outer one is, so
+        # that what it creates otherwise records the sandbox that governs its thread: stricter, never looser
+        # (qore#8245, qore#9620)
+        if (!save && !Priv::_detached_scheme_registration && SandboxManager::isSandboxed()) {
+            if (SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING)) {
+                ConnectionSchemeCache::runDetached(sub () { init(); });
+                return;
+            }
+            if (ConnectionSchemeCache::callerUnderIsolationDomain()) {
+                SandboxManager::callWithSystemPolicy(init);
+                return;
+            }
         }
         init();
+    }
+
+    #! Returns @ref True if the isolation domain of one tenant governs the calling code (qore#9620)
+    /** Code that the sandboxes of different tenants govern together (\c SANDBOX-ISOLATION-ERROR) belongs to no tenant:
+        the host's initialization runs for it as it is called, governed by them, as before (fails closed)
+    */
+    private:internal static bool callerUnderIsolationDomain() {
+        try {
+            return exists SandboxManager::getCallerIsolationDomain();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SANDBOX-ISOLATION-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
     }
 
     #! Runs the initialization of a pending scheme, if it is pending and no other thread runs it (qore#9062)
