@@ -1721,17 +1721,33 @@ static bool qore_ir_fast_entry_args_allow_optional_scalar_guard(bool call_gives_
     return needs_guard;
 }
 
+//! Returns the facts of the argument \a i of a call: those that the lowering proved for it, if any (see
+//! QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522), or else the operand's facts in the IR
+static const QoreIRValueFacts* qore_ir_call_operand_facts(const QoreIRFunction* ir_func,
+        const std::vector<QoreIRValue>& operands, int arg_start, int i,
+        const std::vector<QoreIRValueFacts>* lowered_facts) {
+    if (lowered_facts && static_cast<size_t>(i) < lowered_facts->size()
+            && (*lowered_facts)[static_cast<size_t>(i)].assigned_state == QoreIRAssignedState::Assigned) {
+        return &(*lowered_facts)[static_cast<size_t>(i)];
+    }
+    return ir_func->getValueFacts(operands[arg_start + i]);
+}
+
 //! Returns true if a call can pass its operands to the fast entry of \a variant without binding them
 /** With \a native_guard_args (a JIT method call, qore#8255), an operand whose type does not fit an int, float or bool
     parameter that rejects NOTHING is accepted and set there: the call checks it for the exact type of its native
     parameter when it runs (emitFastEntryNativeTypeGuard()) and takes the runtime path, which binds it, for a value that
     does not have it; the parsed types of the arguments then do not refuse the call, as every operand is checked here
+
+    With \a lowered_facts, the facts that the lowering proved for an argument from its native representation take the
+    place of the operand's facts in the IR (QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522)
 */
 static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
         int arg_start, int nargs, bool allow_relaxed_binding = false,
-        std::vector<bool>* native_guard_args = nullptr) {
+        std::vector<bool>* native_guard_args = nullptr,
+        const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
     if (native_guard_args) {
         native_guard_args->assign(nargs > 0 ? nargs : 0, false);
     }
@@ -1803,7 +1819,7 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
             relaxed_binding = allow_relaxed_binding;
             continue;
         }
-        const QoreIRValueFacts* facts = ir_func->getValueFacts(operands[arg_start + i]);
+        const QoreIRValueFacts* facts = qore_ir_call_operand_facts(ir_func, operands, arg_start, i, lowered_facts);
         // an int, float or bool parameter that rejects NOTHING takes an operand of any other type with the check of
         // its exact type when the call runs (qore#8255)
         bool native_guardable = native_guard_args && !QoreTypeInfo::parseAcceptsReturns(param_ti, NT_NOTHING)
@@ -1859,11 +1875,16 @@ static bool qore_ir_fast_entry_operands_need_no_binding(bool call_gives_args,
     return !relaxed_parsed_types || relaxed_binding;
 }
 
+//! Returns true if a call of a closure can pass its operands to the closure's native code with the kinds given
+/** With \a lowered_facts, the facts that the lowering proved for an argument from its native representation take the
+    place of the operand's facts in the IR (QoreIRToLLVM::getLoweredNativeOperandFacts(), qore#9522)
+*/
 static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
         const AbstractQoreFunctionVariant* variant, const QoreValue& expr,
         const QoreIRFunction* ir_func, const std::vector<QoreIRValue>& operands,
         int arg_start, int nargs,
-        const std::vector<BatchCalleeParamKind>& param_kinds) {
+        const std::vector<BatchCalleeParamKind>& param_kinds,
+        const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) {
     // the native code of a closure takes a reference of its own to each argument; whether a parameter of the closure
     // takes its argument over is known only from its IR, which the AOT compiler does not cache for a closure: a call
     // that gives the closure an argument is made by the consume path then (issue #6262)
@@ -1874,7 +1895,7 @@ static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
         }
     }
     if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, ir_func,
-            operands, arg_start, nargs)) {
+            operands, arg_start, nargs, false, nullptr, lowered_facts)) {
         return false;
     }
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
@@ -1890,8 +1911,7 @@ static bool qore_ir_native_closure_call_eligible(bool call_gives_args,
             return false;
         }
         BatchCalleeParamKind kind = param_kinds[static_cast<size_t>(i)];
-        const QoreIRValueFacts* facts = ir_func->getValueFacts(
-            operands[arg_start + i]);
+        const QoreIRValueFacts* facts = qore_ir_call_operand_facts(ir_func, operands, arg_start, i, lowered_facts);
         const LocalVar* param = sig->lv[static_cast<unsigned>(i)];
         const QoreTypeInfo* param_type = param ? param->getTypeInfo() : nullptr;
         bool rejects_nothing = QoreTypeInfo::hasType(param_type)
@@ -14027,6 +14047,55 @@ bool QoreIRToLLVM::callRefEntryCallEligible(const QoreIRInstruction* inst) const
     // the call in either case
     return aot_mode && !inst->operands.empty()
         && inst->operands.size() - 1 <= QORE_AOT_CALLREF_MAX_PARAMS && !disabled_env.get();
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::getLoweredNativeOperandFacts(const QoreIRInstruction* inst, int arg_start,
+        std::vector<QoreIRValueFacts>& facts) const {
+    facts.clear();
+    if (arg_start < 0 || static_cast<size_t>(arg_start) >= inst->operands.size()
+            || QORE_ENV_IS_SET("QORE_DISABLE_LOWERED_NATIVE_OPERAND_FACTS")) {
+        return;
+    }
+    facts.resize(inst->operands.size() - static_cast<size_t>(arg_start));
+    for (size_t i = 0; i < facts.size(); ++i) {
+        uint32_t id = inst->operands[static_cast<size_t>(arg_start) + i].id;
+        // a NaN-boxed value, a native value read from a boxed element and a value with a cleanup slot have no facts
+        // here (as for emitScalarCallRefEntryCall()):
+        // - a native element of a typed list (ListGetInt, ListGetFloat) can be an argument of a closure called where
+        //   it is created (ex: in a select or foldl operator), not of a stored closure: an argument other than a
+        //   local or a constant makes a call through a local pin its target, which ends the fusion; the read
+        //   converts an element that is NOTHING to a native zero, while boxValue() gives the generic call the element
+        //   itself (native_boxed_sources), so the exclusion keeps such a call where it binds the element; the
+        //   language refuses NOTHING as the element of a typed list (an assignment past its end, delete, remove,
+        //   cast<>() and an append raise RUNTIME-TYPE-ERROR), but this rule does not depend on that
+        // - a value with a cleanup slot (the result of a call or of an assignment that the frame releases) that
+        //   reaches the call is NaN-boxed, and an iterator's slot holds a pointer, not a scalar
+        if (nanboxed_values.count(id) || native_boxed_sources.count(id) || invoke_alloca_map.count(id)) {
+            continue;
+        }
+        auto it = values.find(id);
+        if (it == values.end() || !it->second) {
+            continue;
+        }
+        llvm::Type* type = it->second->getType();
+        QoreIRValueFacts& f = facts[i];
+        if (type == i64_type) {
+            f.type_info = bigIntTypeInfo;
+            f.representation = QoreIRValueRepresentation::NativeInt;
+        } else if (type == double_type) {
+            f.type_info = floatTypeInfo;
+            f.representation = QoreIRValueRepresentation::NativeFloat;
+        } else if (type == i1_type) {
+            f.type_info = boolTypeInfo;
+            f.representation = QoreIRValueRepresentation::NativeBool;
+        } else {
+            continue;
+        }
+        f.assigned_state = QoreIRAssignedState::Assigned;
+        f.never_nothing = true;
+        f.ownership = QoreIRValueOwnership::ReferenceFree;
+    }
 }
 
 // documented in QoreIRToLLVM.h
@@ -42711,12 +42780,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 auto callee = findBatchCallee(immediate_variant);
                 const auto* closure_call = static_cast<const QoreIRExprInstruction*>(inst);
                 int native_nargs = static_cast<int>(inst->operands.size()) - 1;
+                // the arguments that the lowering has in their native representation are proven, also where the
+                // call's operand facts are not (qore#9522)
+                std::vector<QoreIRValueFacts> lowered_facts;
+                getLoweredNativeOperandFacts(inst, 1, lowered_facts);
                 if (callee != batch_callees->end()
                         && !batchCalleeNeedsProgramEntry(callee->second)
                         && callee->second.approach_b_eligible
                         && qore_ir_native_closure_call_eligible(call_gives_args, immediate_variant,
                             closure_call->expr, current_ir_func, inst->operands,
-                            1, native_nargs, callee->second.param_kinds)) {
+                            1, native_nargs, callee->second.param_kinds, &lowered_facts)) {
                     llvm::Function* fast_fn = module.getFunction(callee->second.fast_name);
                     if (fast_fn) {
                         std::vector<llvm::Value*> raw_args;
@@ -42937,11 +43010,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         }
                     }
                 }
+                // the arguments that the lowering has in their native representation are proven, also where the
+                // call's operand facts are not, as in a loop whose locals the call can write (qore#9522)
+                std::vector<QoreIRValueFacts> lowered_facts;
+                getLoweredNativeOperandFacts(inst, 1, lowered_facts);
                 if (closure && !closure->isInMethod()
                         && captures_supported && variant
                         && qore_ir_native_closure_call_eligible(call_gives_args, variant,
                             closure_call->expr, current_ir_func, inst->operands,
-                            1, native_nargs, closure_param_kinds)) {
+                            1, native_nargs, closure_param_kinds, &lowered_facts)) {
                     QoreValue expr_val = create->expr;
                     uint64_t expr_bits;
                     std::memcpy(&expr_bits, &expr_val, sizeof(expr_bits));
