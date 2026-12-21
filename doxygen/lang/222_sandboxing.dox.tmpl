@@ -2180,9 +2180,9 @@ authenticate();
     %Program): such a store is refused as the registration of the object is, with \c SANDBOX-REGISTRATION-ERROR, and the
     object is not marked (as below, the objects that hold it and that the walk marked before it stay marked).  What code
     that no sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any
-    lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member holds marks only the new value of
-    the element, see @ref sandbox_registered_element_writes "below");
-    if it cannot be marked in full (the thread holds the lock of one of its objects itself, the data
+    lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member
+    holds marks only the new value of the element, see @ref sandbox_registered_element_writes "below"); if it cannot
+    be marked in full (the thread holds the lock of one of its objects itself, the data
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
