@@ -30,6 +30,7 @@
 %define NO_PGSQL
 %endtry
 
+%requires ../../TestConnectionCount.qm
 %include ../classes/FtpServer.qc
 
 %exec-class SandboxTrustedCallerRegistrationsTest

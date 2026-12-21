@@ -2879,13 +2879,13 @@ ds.setMutationObserver(\admission.event(), SQL_MUTATION_MASK_DEFAULT, tenant_id)
 */
 nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash<SqlMutationEventInfo>)> observer, int event_mask = SQL_MUTATION_MASK_DEFAULT, auto arg)
         [flags=NAMED_ARGS] {
-    // only the owner registers the observer, which can refuse the operations of every user of the object (qore#9040)
-    if (qore_check_caller_owns_object(*self, "set the mutation observer of", xsink)) {
-        return QoreValue();
-    }
     // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
     QoreRegisteredStore rs(self);
     if (rs.check(args, "set the mutation observer of", xsink)) {
+        return QoreValue();
+    }
+    // only the owner registers the observer, which can refuse the operations of every user of the object (qore#9040)
+    if (qore_check_caller_owns_object(*self, "set the mutation observer of", xsink)) {
         return QoreValue();
     }
     ds->setMutationObserver(observer->refRefSelf(), event_mask, arg.refSelf(), xsink);
@@ -2904,14 +2904,14 @@ nothing Datasource::setMutationObserver(code<*hash<SqlMutationDecisionInfo>(hash
     @since %Qore 3.0
 */
 nothing Datasource::clearMutationObserver() {
-    // only the owner removes the observer (qore#9040)
-    if (qore_check_caller_owns_object(*self, "remove the mutation observer of", xsink)) {
-        return QoreValue();
-    }
     // a removal from an object that a process-wide registration accepted is refused to code that a sandbox
     // governs (qore#6948)
     QoreRegisteredStore rs(self);
     if (rs.check(args, "remove the mutation observer of", xsink)) {
+        return QoreValue();
+    }
+    // only the owner removes the observer (qore#9040)
+    if (qore_check_caller_owns_object(*self, "remove the mutation observer of", xsink)) {
         return QoreValue();
     }
     ds->clearMutationObserver(xsink);
