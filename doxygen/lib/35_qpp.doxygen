@@ -177,4 +177,14 @@
     the generated C++ to <tt>cpp_sources</tt>. Its <tt>DOXLIST</tt>, <tt>METALIST</tt>, <tt>STUBLIST</tt> and <tt>APILIST</tt> arguments name
     additional output lists. Compile the generated C++ into the module and call its generated initialization
     functions from module initialization to register the bindings. See @ref qore_cmake and @ref qore_modules.
+
+    @subsection qpp_missing_return Returning a value on every path
+
+    In a typed or <tt>auto</tt> qpp body that returns a value, every path that reaches the end must return a
+    value. This includes error paths that set an exception in <tt>xsink</tt>. For example, after raising an
+    exception in a function returning <tt>QoreValue</tt>, use <tt>return QoreValue();</tt>.
+
+    <tt>qore_external_binary_module()</tt> and <tt>qore_binary_module()</tt> treat missing returns as errors
+    in the module's C++ sources, including single compilation units that include generated code. They use
+    <tt>-Werror=return-type</tt> with GCC, Clang and AppleClang, and <tt>/we4715</tt> with MSVC.
 */

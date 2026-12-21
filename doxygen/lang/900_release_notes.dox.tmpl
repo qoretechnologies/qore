@@ -1841,6 +1841,10 @@
     a server on a specific address must use another port than a server of the same user on all interfaces; see
     @ref Qore::Socket::bindINET() "Socket::bindINET()".
 
+    @par Missing Returns Fail External Module Builds
+    The %Qore CMake macros now reject @ref qpp_missing_return "missing return values" in external binary
+    modules, including generated C++ code for typed qpp bodies.
+
     @par qpp Fails the Build for Every Error It Reports
     \c qpp exits with an error status and removes its output files when it has reported an error, such as a function
     with functional domains or code flags but no long comment, so such a binary module source must be fixed for the
