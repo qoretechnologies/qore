@@ -60008,6 +60008,12 @@ static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig
         qore_dbg_fail_lent_state_frame(get_param_value(params, 0).getAsBigInt());
         return QoreValue();
     }
+    // -11 makes a DGC allocation in customDeref()/RSet/RSetHelper/RSetDerefHelper/deleteOrDefer() fail instead
+    // (qore#9057)
+    if (min_size == -11) {
+        qore_dbg_fail_dgc_allocation(get_param_value(params, 0).getAsBigInt());
+        return QoreValue();
+    }
     // -2 makes a value that an lvalue helper saves to release after its lock fail instead (qore#8034)
     if (min_size == -2) {
         qore_dbg_fail_lvalue_temp_save(get_param_value(params, 0).getAsBigInt());

@@ -9738,6 +9738,15 @@ void ClosureVarValue::deref(ExceptionSink* xsink, bool real) {
     // freed while this frame still uses its lock.  RObject::derefDone() does not wait for a dereference that this
     // thread owns (it would wait for itself), so nothing else stops that.  A weak reference does not keep the
     // variable alive, only allocated, so this changes nothing about when its value is released.
+    // If an earlier dereference queued objects on the DGC OOM retry list, drain it once this dereference finishes
+    // releasing all locks and helpers (qore#9057)
+    bool drain_dgc_retry = qore_dgc_retry_count.load(std::memory_order_relaxed) != 0;
+    ON_BLOCK_EXIT([&]() {
+        if (drain_dgc_retry) {
+            qore_dgc_drain_retry_list(xsink);
+        }
+    });
+
     tRef();
     ON_BLOCK_EXIT_OBJ(*static_cast<RObject*>(this), &RObject::tDeref);
 
