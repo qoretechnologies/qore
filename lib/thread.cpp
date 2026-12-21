@@ -1990,7 +1990,8 @@ public:
     /** While it is set, the thread is treated as inside a lent-state method (fails closed); it is cleared when that
         helper leaves its context, so that one allocation failure does not affect the later calls of the thread
         (qore#8774).  The contexts are left in the reverse order of their entry, so a frame entered after it (whose
-        own failure is not recorded) has been left by then.
+        own failure is not recorded) has been left by then.  While it is set, the frames that the method's callees
+        push are still removed by their own leaves, so none is left behind when the state ends.
     */
     const void* lent_state_method_lost_helper = nullptr;
     //! a call into a host Program that a Program object lent to code restricted from external information names

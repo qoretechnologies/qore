@@ -1134,6 +1134,10 @@ public namespace %s {
             return call_function(getter);
         }
     }
+    # module code with no object context: no frame of an object masks a lent-state frame that is left behind
+    public DerivedBox sub make_box(string s) {
+        return new DerivedBox(s);
+    }
 }
 ", mod_name, mod_name));
         # a module whose initialization creates an object: the module's state; a copy of it under each name
@@ -1208,9 +1212,13 @@ hash<auto> sub run_lost_probe(object runner) {
         %s::HostRunner own_r(\"guest-in\");
         in_cb = try_steal(own_r.makeDerived());
     });
+    # first, in the same call of this Program (no Program context entered since the lent method returned, which
+    # would mask it) and with no object context: a frame that the lent method's callees left behind would show here
+    string after_fn = try_steal(%s::make_box(\"guest-after-fn\"));
     %s::HostRunner own_after(\"guest-after\");
     return {
         \"in_cb\": in_cb,
+        \"after_fn\": after_fn,
         \"after\": try_steal(own_after.makeDerived()),
     };
 }
@@ -1218,7 +1226,11 @@ hash<auto> sub run_lost_probe(object runner) {
 auto sub load_state(object runner, string path, string getter) {
     return runner.loadModuleState(path, getter);
 }
-", mod_name, mod_name, mod_name, mod_name, mod_name), "guest-lost");
+
+string sub own_fn() {
+    return try_steal(%s::make_box(\"guest-fn\"));
+}
+", mod_name, mod_name, mod_name, mod_name, mod_name, mod_name, mod_name), "guest-lost");
 
         # F2: the state that a module's initialization creates is the module's, wherever the module is first loaded:
         # inside a lent method it gets the lent state that it gets when the host loads the module outside of one (the
@@ -1257,7 +1269,7 @@ string sub read_state(%s::Holder h) {
         # for it (an object of the borrower, and what that object's methods create) is not lent
         {
             hash<auto> res = guest.callFunction("run_lost_probe", host_runner);
-            assertEq({"in_cb": "guest-in", "after": "guest-after"}, res,
+            assertEq({"in_cb": "guest-in", "after_fn": "guest-after-fn", "after": "guest-after"}, res,
                 "a callback of the borrower in a lent method reads the private state of its own objects");
         }
 
@@ -1268,10 +1280,51 @@ string sub read_state(%s::Holder h) {
         call_function("dbg_fail_allocation", 1, -10);
         on_exit call_function("dbg_fail_allocation", 0, -10);
         hash<auto> res = guest.callFunction("run_lost_probe", host_runner);
+        call_function("dbg_fail_allocation", 0, -10);
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res.in_cb,
             "inside the lent method whose frame was lost, what module code creates is lent (fails closed)");
         assertEq("guest-after", res.after,
             "after the lent method whose frame was lost returns, the thread is no longer in a lent method");
+        # the frames that the lost method's callees pushed (the DerivedBox constructor that it ends with) were removed
+        # when they returned: what module code with no object context creates right after it is not lent
+        assertEq("guest-after-fn", res.after_fn,
+            "after the lent method whose frame was lost returns, it leaves no lent-state frame behind");
+        # and in a later call of the borrower's Program
+        assertEq("guest-fn", guest.callFunction("own_fn"),
+            "after the lent method whose frame was lost returns, a module function creates no lent object");
+        # the failed state ended when the method returned: a second lend of the same object on the same thread, with
+        # no failure, is as before the failure
+        assertEq({"in_cb": "guest-in", "after_fn": "guest-after-fn", "after": "guest-after"},
+            guest.callFunction("run_lost_probe", host_runner),
+            "a lend of the object after its lost lend returns is as one with no failure");
+        assertEq("guest-fn", guest.callFunction("own_fn"),
+            "after a lend that follows the lost one, a module function creates no lent object");
+
+        # the same in another thread: the failed state is the thread's, and ends there in the same way
+        hash<auto> th;
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            try {
+                call_function("dbg_fail_allocation", 1, -10);
+                on_exit call_function("dbg_fail_allocation", 0, -10);
+                th.lost = guest.callFunction("run_lost_probe", host_runner);
+                call_function("dbg_fail_allocation", 0, -10);
+                th.fn = guest.callFunction("own_fn");
+                th.relend = guest.callFunction("run_lost_probe", host_runner);
+            } catch (hash<ExceptionInfo> ex) {
+                th.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }();
+        done.waitForZero();
+        assertEq({
+            "lost": {"in_cb": "SANDBOX-OBJECT-ACCESS-ERROR", "after_fn": "guest-after-fn", "after": "guest-after"},
+            "fn": "guest-fn",
+            "relend": {"in_cb": "guest-in", "after_fn": "guest-after-fn", "after": "guest-after"},
+        }, th, "in another thread, the lost lend fails closed until it returns, and a later lend is as before");
+        # the other thread's failed state is not this thread's
+        assertEq("guest-fn", guest.callFunction("own_fn"),
+            "a lend that lost its frame in another thread leaves no failed state in this thread");
     }
 
     firstLoaderRestrictedModuleTest() {
