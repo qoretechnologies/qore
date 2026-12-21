@@ -54,6 +54,8 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
         addTestCase("direct object cycle OOM during customDeref/endCall", \directCycleOomTest());
         addTestCase("container-node cycle OOM (recordDecision retain + watch_node + scan + commit)",
             \containerCycleOomTest());
+        addTestCase("private-container held-edge OOM retry (held invariant, F1)",
+            \privateContainerHeldEdgeOomTest());
         addTestCase("closed-set and region OOM (closed_edges + removeInvalidate + assignRegions)",
             \closedSetAndRegionOomTest());
         addTestCase("region dependency chain cleanup OOM (allocation-free RRegion::deref)",
@@ -117,6 +119,35 @@ class CustomDerefAllocFailureTest inherits QUnit::Test {
                 armDgcFail(0);
             }
             assertEq(before + 2, CycleNode::destroyed, sprintf("container cycle collected cleanly at n=%d", n));
+        }
+    }
+
+    #! Cycle through a private-data container (Queue, which scans under RSetHeldEdgeHelper with hold_edges = true):
+    #! exercises held_nodes (checkNode(AbstractQoreNode*)) and held_objects (checkNode(RObject&)) across OOM retry
+    #! so every entry in held must correspond to an actually held reference (qore#9057 F1)
+    privateContainerHeldEdgeOomTest() {
+        checkDebug();
+        for (int n = 1; n <= 60; ++n) {
+            int before = CycleNode::destroyed;
+            {
+                *CycleNode a = new CycleNode();
+                *CycleNode b = new CycleNode();
+                Queue q();
+                hash<auto> h = {"peer": b};
+                q.push(h);
+                q.push(b);
+                a.extra = b;
+                b.box = {"q": q, "a": a};
+                remove h;
+                remove q;
+                armDgcFail(n);
+                on_exit armDgcFail(0);
+                remove b;
+                remove a;
+                armDgcFail(0);
+            }
+            assertEq(before + 2, CycleNode::destroyed,
+                sprintf("private-container held-edge cycle collected cleanly at n=%d", n));
         }
     }
 

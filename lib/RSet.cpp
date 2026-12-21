@@ -2188,7 +2188,12 @@ RObject* erase_node_watch(std::unordered_map<const AbstractQoreNode*, NodeWatch>
 }
 
 // Allocation-free intrusive retry list for objects whose DGC scan, decision, or watch registration failed due to
-// persistent OOM (protected by node_watch_lock; qore#9057)
+// persistent OOM (protected by node_watch_lock; qore#9057).
+//
+// Transient OOM is retried once immediately on the last external release; under persistent OOM (two consecutive
+// allocation failures), the object is enqueued here so collection occurs on the next QoreObject::customDeref(),
+// ClosureVarValue::deref(), non-final watchable-container release (qore_dgc_node_dereferenced()), or qore_cleanup()
+// once memory is available again.
 RObject* dgc_retry_head = nullptr;
 thread_local bool draining_dgc_retry = false;
 
@@ -2351,6 +2356,11 @@ void qore_dgc_drain_retry_list(ExceptionSink* xsink) {
 }
 
 void qore_dgc_node_dereferenced(AbstractQoreNode* n, ExceptionSink* xsink) {
+    // Under persistent OOM, if qore_dgc_watch_node() failed to register a container-mediated cycle's external
+    // container, the last external release of that cycle can be a non-final deref (e.g. refcount 2 -> 1) of a
+    // watchable container with no QoreObject::customDeref() running.  Draining here while qore_dgc_retry_count > 0
+    // guarantees such cycles are still collected once memory returns; node_watch_lock is released before
+    // releaseCycleReference(), and draining_dgc_retry prevents reentrant drains (qore#9057).
     if (qore_dgc_retry_count.load(std::memory_order_acquire)) {
         qore_dgc_drain_retry_list(xsink);
     }
@@ -2746,11 +2756,15 @@ bool RSetHelper::checkNode(AbstractQoreNode* n) {
     }
 
     assert(current >= 0);
-    // a value held already cannot have been freed and replaced by another at the same address
-    if (hold_edges && held.insert(n).second) {
+    // a value held already cannot have been freed and replaced by another at the same address;
+    // reserve and run the fail point before inserting into held so a bad_alloc never leaves an unheld entry in held
+    // across an OOM rollback and retry (qore#9057)
+    if (hold_edges && !held.count(n)) {
+        held_nodes.reserve(held_nodes.size() + 1);
 #ifdef DEBUG
         qore_dbg_dgc_alloc_fail_point();
 #endif
+        held.insert(n);
         held_nodes.push_back(n);
         n->ref();
     }
@@ -2798,10 +2812,14 @@ bool RSetHelper::checkNode(RObject& robj) {
         robj.tRef();
         return false;
     }
-    if (hold_edges && held.insert(&robj).second) {
+    // reserve and run the fail point before inserting into held so a bad_alloc never leaves an unheld entry in held
+    // across an OOM rollback and retry (qore#9057)
+    if (hold_edges && !held.count(&robj)) {
+        held_objects.reserve(held_objects.size() + 1);
 #ifdef DEBUG
         qore_dbg_dgc_alloc_fail_point();
 #endif
+        held.insert(&robj);
         held_objects.push_back(&robj);
         robj.tRef();
     }
@@ -3860,6 +3878,7 @@ void RSetHelper::recheckOrphans() {
 }
 
 void RSetHelper::releaseHeld() {
+    assert(held.size() == held_nodes.size() + held_objects.size());
     if (held_nodes.empty() && held_objects.empty()) {
         return;
     }
@@ -4105,7 +4124,9 @@ void RSetHelper::rollback(bool yield) {
     tr_out.clear();
     tr_invalidate.clear();
     releaseRegionState();
-    // the held values are released by the destructor, after the scan lock of the object that the scan started at
+    // the held values are released by the destructor, after the scan lock of the object that the scan started at;
+    // every entry in held must correspond to an actually held node or object reference (qore#9057)
+    assert(held.size() == held_nodes.size() + held_objects.size());
 
 #ifdef _POSIX_PRIORITY_SCHEDULING
     // a rollback made to start over with exclusive rsections is not waiting for another thread
