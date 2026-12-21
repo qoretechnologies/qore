@@ -10479,5 +10479,55 @@ public class DpqlTest inherits QUnit::Test {
             assertFalse(AbstractDataProvider::evalGenericExpressionValue(c.nomatch_rec, reparsed),
                 c.label + ": eval nomatch");
         }
+
+        # 2c. Hand-built ASTs containing '/' and ending in a lone (odd-run) trailing backslash:
+        # serializer must preserve the trailing backslash (so re-parse fails loudly with DPQL-PARSE-ERROR
+        # instead of silently dropping it and changing the regex), while an even trailing backslash run
+        # round-trips cleanly.
+        {
+            # Positive control: even run of trailing backslashes after '/' round-trips cleanly
+            hash<DataProviderExpression> even_ast = <DataProviderExpression>{
+                "exp": DP_OP_REGEX_MATCH,
+                "args": (path_ref, 'a/b\\'),
+            };
+            string even_dpql = DataProvider::serializeDpqlExpression(even_ast);
+            assertEq('@path =~ /a\/b\\/', even_dpql, "even trailing backslash after /: serialized");
+            hash<DataProviderExpression> even_reparsed = DataProvider::parseDpqlExpression(even_dpql);
+            assertEq(even_ast, even_reparsed, "even trailing backslash after /: round-trip AST equality");
+            assertEq(even_dpql, DataProvider::serializeDpqlExpression(even_reparsed),
+                "even trailing backslash after /: fixed point");
+
+            # Odd trailing backslash runs (1 and 3 backslashes, =~ and !~) must retain the trailing '\'
+            list<hash<auto>> trailing_bs_cases = (
+                {
+                    "label": "AST =~ with / and lone trailing \\",
+                    "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, 'a/b\')},
+                    "expected_dpql": '@path =~ /a\/b\/',
+                },
+                {
+                    "label": "AST !~ with / and lone trailing \\",
+                    "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_NMATCH, "args": (path_ref, 'a/b\')},
+                    "expected_dpql": '@path !~ /a\/b\/',
+                },
+                {
+                    "label": "AST =~ with / and three trailing backslashes",
+                    "ast": <DataProviderExpression>{"exp": DP_OP_REGEX_MATCH, "args": (path_ref, 'a/b\\\')},
+                    "expected_dpql": '@path =~ /a\/b\\\/',
+                },
+            );
+
+            foreach hash<auto> c in (trailing_bs_cases) {
+                string serialized = DataProvider::serializeDpqlExpression(c.ast);
+                assertEq(c.expected_dpql, serialized, c.label + ": serialized keeps trailing backslash");
+                *hash<ExceptionInfo> err;
+                try {
+                    DataProvider::parseDpqlExpression(serialized);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex;
+                }
+                assertTrue(exists err, c.label + ": re-parse must throw");
+                assertEq("DPQL-PARSE-ERROR", err.err, c.label + ": exact error code");
+            }
+        }
     }
 }
