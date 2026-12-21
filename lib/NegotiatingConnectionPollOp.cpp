@@ -201,19 +201,17 @@ QoreHashNode* NegotiatingConnectionPollOpPriv::handleConnecting(ExceptionSink* x
         return nullptr;
     }
 
-    // Publish the decision to the owning connection (which will read it
-    // after waitForReady returns) and fire the ready callback to wake
-    // the app thread.  The ownership transition from I/O thread to app
-    // thread is ordered by the AbstractHttpPollConnectionPriv condition
-    // variable internal to onConnectionReady().
-    ASYNC_IO_TRACE("onAlpnDecided fire alpn='%s' target='%s:%d' priv=%p elapsed_us=%lld\n",
+    // The decision is published to the owning connection only when the controller completes this operation (see
+    // handleCompletion()): the connection that takes the socket over submits it under the socket's key, which this
+    // operation holds until the controller has removed it (qore#9617)
+    ASYNC_IO_TRACE("negotiate-decided alpn='%s' target='%s:%d' priv=%p elapsed_us=%lld\n",
         alpn_id.c_str(), target_host.c_str(), target_port, (void*)this,
         (long long)elapsed_us);
     qore_async_io_log(QORE_LOG_LEVEL_DEBUG,
         "negotiate-alpn-decided alpn='%s' target='%s:%d' priv=%p elapsed_us=%lld",
         alpn_id.c_str(), target_host.c_str(), target_port, (void*)this,
         (long long)elapsed_us);
-    notifyOwnerReady(std::move(alpn_id));
+    decided_alpn = std::move(alpn_id);
 
     // Drop the inner connect op — its dtor clears the socket's
     // non_block_flags, leaving the socket ready to be adopted by an
@@ -317,6 +315,28 @@ void NegotiatingConnectionPollOpPriv::abort(ExceptionSink* xsink) {
     notifyOwnerClosed(xsink);
 }
 
+bool NegotiatingConnectionPollOpPriv::handleCompletion(bool canceled, const QoreHashNode* ex_hash,
+        ExceptionSink* xsink) {
+    // the controller calls this on the I/O thread when it completes the operation, and removes the operation (with
+    // its key, that of the socket) in the same pass, before it steps another operation or reads a command: an
+    // operation of the thread that waits for the connection (an HTTPClient request) is stepped only afterwards, and
+    // the submission of the connection that takes the socket over on another thread goes to this thread (all
+    // operations of a socket run on its thread) as a command that it reads afterwards, so it can use the socket's
+    // key at once (qore#9617).  A failed step reported the error to the owner in setError(), a canceled or timed-out
+    // operation is aborted, which reports it closed, and an operation whose socket was given another descriptor was
+    // closed by its owner; any other outcome than a successful negotiation reports the owner closed here, which is a
+    // no-op for an owner that was already reported closed, so that no owner waits for a negotiation that ended.
+    if (!canceled && !ex_hash && neg_state.load(std::memory_order_acquire) == NegState::DECIDED) {
+        ASYNC_IO_TRACE("onAlpnDecided fire alpn='%s' target='%s:%d' priv=%p\n",
+            decided_alpn.c_str(), target_host.c_str(), target_port, (void*)this);
+        notifyOwnerReady(std::move(decided_alpn));
+    } else {
+        notifyOwnerClosed(xsink);
+    }
+    // the result is delivered as for any other operation
+    return false;
+}
+
 void NegotiatingConnectionPollOpPriv::notifyOwnerReady(std::string&& alpn) {
     AutoLocker al(owner_lock);
     if (owner_conn) {
@@ -334,6 +354,16 @@ void NegotiatingConnectionPollOpPriv::notifyOwnerClosed(ExceptionSink* xsink) {
         conn->deref(xsink);
     }
 }
+
+#ifdef DEBUG
+NegotiatingHttpClientConnection* NegotiatingConnectionPollOpPriv::dbgGetOwnerRef() const {
+    AutoLocker al(owner_lock);
+    if (owner_conn) {
+        owner_conn->ref();
+    }
+    return owner_conn;
+}
+#endif
 
 // ============================================================
 // NegotiatingHttpClientConnection
@@ -533,8 +563,9 @@ int NegotiatingHttpClientConnection::buildAndSubmit(const Http1SslConfig& ssl_co
     // Ordering note: the commits happen AFTER submit() so that on submit
     // failure (xsink set) the holders' ReferenceHolder dtors release the
     // refs cleanly and we never leave members pointing at a half-submitted
-    // op.  An I/O thread that picks up the SubmitOp can race ahead and
-    // call onAlpnDecided -> onConnectionReady before we reach these lines,
+    // op.  An I/O thread that picks up the SubmitOp can race ahead, complete
+    // the op and call onAlpnDecided -> onConnectionReady (from the op's
+    // handleCompletion()) before we reach these lines,
     // but that path only touches the priv's owner_conn (a raw pointer set
     // in the priv ctor before submit) and the base class condition
     // variable — it does NOT read sock_priv / submitted_to_controller.
@@ -551,7 +582,8 @@ int NegotiatingHttpClientConnection::buildAndSubmit(const Http1SslConfig& ssl_co
 
 void NegotiatingHttpClientConnection::onAlpnDecided(std::string alpn) {
     // Called on the I/O thread from NegotiatingConnectionPollOpPriv
-    // after a successful connect+SSL handshake.  Store the ALPN id and
+    // when the controller completes the operation after a successful
+    // connect+SSL handshake (handleCompletion(), qore#9617).  Store the ALPN id and
     // broadcast the READY state via the base class condition variable.
     alpn_result = std::move(alpn);
     onConnectionReady();
