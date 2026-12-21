@@ -612,6 +612,7 @@ kill -9 $shells
                 "examples/test/qore/misc/live-provider-optin.qtest": "it does not connect",
                 "examples/test/qlib/SqlUtil/SqlUtilSchemaSections.qtest": "it makes a schema of its own run",
                 "examples/test/qore/classes/Datasource/Datasource.qtest": no_objects,
+                "examples/test/qore/classes/Datasource/commit-lost-connection.qtest": unique,
                 "examples/test/qore/classes/DatasourcePool/DatasourcePool.qtest": no_objects,
                 "modules/dataframe/test/dataframe-dbi.qtest": unique,
                 "modules/dataframe/test/dataframe.qtest": "its tables are temporary tables of its own session",

@@ -105,6 +105,12 @@
     @ref sandbox_process_wide_registries "process-wide registry", even when the callback itself is allowed
     (<a href="https://github.com/qoretechnologies/qore/issues/9037">issue 9037</a>).
 
+    @par Lost Connections During Commit or Rollback Raise Errors
+    @ref Qore::SQL::Datasource::commit() "Datasource::commit()" and \c rollback(), and their DatasourcePool and SQLStatement
+    forms, keep the transaction state visible until the driver returns, so a driver that detects a lost connection
+    (pgsql 3.6) raises on ambiguous commits and lost rollbacks and never continues a started transaction in autocommit
+    mode (<a href="https://github.com/qoretechnologies/qore/issues/9575">issue 9575</a>).
+
     @par Date Compound Assignments Use Timeout Values in Milliseconds
     For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
