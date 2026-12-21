@@ -1975,9 +1975,11 @@ public:
     enum ReleasedSandboxTrust : uint8_t {
         //! no sandbox manager of the Program was released
         QPRT_NONE = 0,
-        //! every manager released trusted the Program's code with uncontrolled APIs
+        //! every manager released trusted the Program's code with uncontrolled APIs (and the Program was not marked
+        //! restricted)
         QPRT_TRUSTED = 1,
-        //! a manager released did not trust the Program's code with uncontrolled APIs (once set, never cleared)
+        //! a manager released did not trust the Program's code with uncontrolled APIs, or the Program was marked
+        //! restricted (once set, never cleared)
         QPRT_RESTRICTED = 2,
     };
 
@@ -2077,11 +2079,17 @@ public:
     //! the policy manager that the teardown kept with \c retired_creator_sandbox (referenced), or nullptr
     QoreSandboxManager* retired_creator_policy = nullptr;
 
-    //! A restricting Program can still be a call context after clear(). Keep its rules for stack walks until
-    //! the last dependency reference goes away (qore#9396). Protected by sm_lock, separate from module teardown.
+    //! A sandboxed Program can still be a call context after clear(). Keep its governing managers for stack walks
+    //! until the Program is destroyed (or a later full release) (qore#9396). Protected by sm_lock, separate from
+    //! module teardown.
     QoreSandboxManager* context_own = nullptr;
     QoreSandboxManager* context_creator = nullptr;
     QoreSandboxManager* context_policy = nullptr;
+    //! true while context_own / context_creator / context_policy hold managers retained at clear() for stack walks
+    /** Written under sm_lock before any_sandbox_manager is cleared, and cleared on a full release, so stack walks can
+        skip sm_lock for every Program that has no live or retained managers (qore#9396).
+    */
+    std::atomic<bool> has_context_sandbox{false};
 
     //! the sandbox of the code that parsed the pending code of the Program (referenced), or nullptr
     /** Set by a parse entry point for sandboxed code (pendCreatorSandbox()) once the parse may go ahead, attached to
@@ -3673,6 +3681,11 @@ public:
     //! Returns the trust of the sandboxes that releaseSandboxManagers() released (a ReleasedSandboxTrust value)
     DLLLOCAL ReleasedSandboxTrust getReleasedSandboxTrust() const {
         return static_cast<ReleasedSandboxTrust>(released_sandbox_trust.load(std::memory_order_acquire));
+    }
+
+    //! Returns true if releaseSandboxManagers() retained context managers for stack walks (qore#9396)
+    DLLLOCAL bool hasContextSandboxManager() const {
+        return has_context_sandbox.load(std::memory_order_acquire);
     }
 
     //! Releases the managers of the creator's sandbox that releaseSandboxManagers() kept, if any (qore#7028)

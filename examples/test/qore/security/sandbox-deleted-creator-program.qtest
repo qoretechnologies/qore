@@ -142,6 +142,12 @@ Program sub make() {
         addTestCase("a trusting creator whose parent trusts", \trustingParentTest());
         addTestCase("the creator acquired a sandbox later", \lateSandboxTest());
         addTestCase("restricted code added code to the creator later", \restrictingAdderTest());
+        addTestCase("restricted_marked creator with trusting restricting sandbox", \restrictedMarkedRestrictingTest());
+        addTestCase("restricted_marked creator with trusting allow-all sandbox", \restrictedMarkedAllowAllTest());
+        addTestCase("trusting restricting creator late sandbox", \trustingRestrictingLateSandboxTest());
+        addTestCase("trusting restricting creator late adder", \trustingRestrictingLateAdderTest());
+        addTestCase("created Program with its own sandbox", \childWithOwnSandboxTest());
+        addTestCase("system-policy capability adder keeps policy separation", \systemPolicyCallAdderTest());
         addTestCase("a call into the Program while the creator is deleted", \callDuringDeleteTest());
         addTestCase("calls racing the deletion of the creator", \raceTest());
         addTestCase("a parse in the Program while the creator is deleted", \parseDuringDeleteTest());
@@ -246,6 +252,325 @@ list sub files() {
         assertEq(Restricted, states.parse, label + ": parse");
         assertEq(Restricted, states.run, label + ": run");
         assertEq(Restricted, states.thread, label + ": thread");
+    }
+
+    #! parses and queries full policy + restriction state (parse, run, parse-thread, run-thread) in \a p
+    private hash<auto> queryFullPolicyState(Program p) {
+        p.parse("
+bool sub net_ok() {
+    try {
+        SandboxManager::checkNetworkConnect(\"127.0.0.1\", 80);
+        return True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == \"NETWORK-ACCESS-DENIED\") {
+            return False;
+        }
+        rethrow;
+    }
+}
+const PF = SandboxManager::isFilesystemAccessAllowed(\"/policy-query\", QSEC_READ);
+const PN = (sub () {
+    try {
+        SandboxManager::checkNetworkConnect(\"127.0.0.1\", 80);
+        return True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == \"NETWORK-ACCESS-DENIED\") {
+            return False;
+        }
+        rethrow;
+    }
+})();
+const PR = SandboxManager::isRestricted();
+const PA = SandboxManager::isUncontrolledApiAllowed();
+const PTR = (sub () {
+    Queue q();
+    background sub () {
+        bool n;
+        try {
+            SandboxManager::checkNetworkConnect(\"127.0.0.1\", 80);
+            n = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == \"NETWORK-ACCESS-DENIED\") {
+                n = False;
+            } else {
+                rethrow;
+            }
+        }
+        q.push({
+            \"f\": SandboxManager::isFilesystemAccessAllowed(\"/policy-query\", QSEC_READ),
+            \"n\": n,
+            \"r\": SandboxManager::isRestricted(),
+            \"a\": SandboxManager::isUncontrolledApiAllowed(),
+        });
+    }();
+    return q.get();
+})();
+hash<auto> sub full_state() {
+    Queue q();
+    background sub () {
+        q.push({
+            \"f\": SandboxManager::isFilesystemAccessAllowed(\"/policy-query\", QSEC_READ),
+            \"n\": net_ok(),
+            \"r\": SandboxManager::isRestricted(),
+            \"a\": SandboxManager::isUncontrolledApiAllowed(),
+        });
+    }();
+    return {
+        \"pf\": PF,
+        \"pn\": PN,
+        \"rf\": SandboxManager::isFilesystemAccessAllowed(\"/policy-query\", QSEC_READ),
+        \"rn\": net_ok(),
+        \"pr\": PR,
+        \"rr\": SandboxManager::isRestricted(),
+        \"pa\": PA,
+        \"ra\": SandboxManager::isUncontrolledApiAllowed(),
+        \"ptr\": PTR,
+        \"tr\": q.get(),
+    };
+}
+", "policy-probe");
+        return p.callFunction("full_state");
+    }
+
+    #! a creator marked restricted (restricted_marked) with trustingRestricting() keeps its policies and parse-time
+    #! restriction after deletion (qore#9396 B1: P2)
+    restrictedMarkedRestrictingTest() {
+        checkRestrictedMarkedCreator("trusting restricting", \SandboxDeletedCreatorProgramTest::trustingRestricting(),
+            False);
+    }
+
+    #! a creator marked restricted (restricted_marked) with trustingAllowAll() keeps its parse-time restriction after
+    #! deletion (qore#9396 B1: P24)
+    restrictedMarkedAllowAllTest() {
+        checkRestrictedMarkedCreator("trusting allow-all", \SandboxDeletedCreatorProgramTest::trustingAllowAll(), True);
+    }
+
+    private checkRestrictedMarkedCreator(string name, code sm_factory, bool io) {
+        hash<auto> alive_state;
+        foreach bool del in ((False, True)) {
+            Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+            tenant.parsePending(TenantCode, "tenant");
+            tenant.parseCommit();
+            Program p = tenant.callFunction("make");
+            tenant.setSandboxManager(sm_factory());
+            Program nm_adder = noManagerProgram();
+            nm_adder.parsePending("sub add(Program x) { x.parsePending(\"sub added() {}\", \"added\"); x.parseCommit(); }",
+                "nm-adder");
+            nm_adder.parseCommit();
+            nm_adder.callFunction("add", tenant);
+            if (del) {
+                delete tenant;
+                delete nm_adder;
+            } else {
+                push kept, tenant;
+                push kept, nm_adder;
+            }
+            hash<auto> st = queryFullPolicyState(p);
+            string label = sprintf("%s, %s", name, del ? "deleted" : "alive");
+            assertEq(io, st.pf, label + ": parse file policy");
+            assertEq(io, st.pn, label + ": parse net policy");
+            assertEq(io, st.rf, label + ": run file policy");
+            assertEq(io, st.rn, label + ": run net policy");
+            assertTrue(st.pr, label + ": parse isRestricted");
+            assertTrue(st.pa, label + ": parse isUncontrolledApiAllowed");
+            assertTrue(st.ra, label + ": run isUncontrolledApiAllowed");
+            assertEq({"f": io, "n": io, "r": True, "a": True}, st.ptr, label + ": parse thread");
+            assertEq({"f": io, "n": io, "r": True, "a": True}, st.tr, label + ": run thread");
+            if (!del) {
+                alive_state = st;
+            } else {
+                assertEq(alive_state, st, name + ": deleted matches alive");
+            }
+        }
+    }
+
+    #! a governed-trusted creator with policy restrictions (trustingRestricting) keeps its file/network deny policies
+    #! and trusted uncontrolled-API classification across deletion in pre-creation and late-sandbox orders
+    #! (qore#9396 B2: P1b, P1/P15)
+    trustingRestrictingLateSandboxTest() {
+        hash<auto> expected = {
+            "pf": False,
+            "pn": False,
+            "rf": False,
+            "rn": False,
+            "pr": False,
+            "rr": False,
+            "pa": True,
+            "ra": True,
+            "ptr": {"f": False, "n": False, "r": False, "a": True},
+            "tr": {"f": False, "n": False, "r": False, "a": True},
+        };
+        # pre-creation control (P1b)
+        foreach bool del in ((False, True)) {
+            Program tenant = newTenant(trustingRestricting());
+            Program p = tenant.callFunction("make");
+            if (del) {
+                delete tenant;
+            } else {
+                push kept, tenant;
+            }
+            assertEq(expected, queryFullPolicyState(p), "pre-creation, " + (del ? "deleted" : "alive"));
+        }
+        # late-sandbox (P1/P15)
+        foreach bool del in ((False, True)) {
+            Program tenant = newTenant(NOTHING);
+            Program p = tenant.callFunction("make");
+            tenant.setSandboxManager(trustingRestricting());
+            if (del) {
+                delete tenant;
+            } else {
+                push kept, tenant;
+            }
+            assertEq(expected, queryFullPolicyState(p), "late-sandbox, " + (del ? "deleted" : "alive"));
+        }
+    }
+
+    #! a trusting creator whose code receives a late trustingRestricting adder keeps the adder's file/network deny
+    #! policies across deletion (qore#9396 B2: P17)
+    trustingRestrictingLateAdderTest() {
+        hash<auto> expected = {
+            "pf": False,
+            "pn": False,
+            "rf": False,
+            "rn": False,
+            "pr": False,
+            "rr": False,
+            "pa": True,
+            "ra": True,
+            "ptr": {"f": False, "n": False, "r": False, "a": True},
+            "tr": {"f": False, "n": False, "r": False, "a": True},
+        };
+        # late-adder (P17)
+        foreach bool del in ((False, True)) {
+            Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+            tenant.parsePending(TenantCode, "tenant");
+            tenant.parseCommit();
+            tenant.setSandboxManager(trustingAllowAll());
+            Program p = tenant.callFunction("make");
+            Program adder(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            adder.parse("sub add(Program x) { x.parsePending(\"sub added() {}\", \"added\"); x.parseCommit(); }",
+                "adder");
+            adder.setSandboxManager(trustingRestricting());
+            adder.callFunction("add", tenant);
+            if (del) {
+                delete tenant;
+                delete adder;
+            } else {
+                push kept, tenant;
+                push kept, adder;
+            }
+            assertEq(expected, queryFullPolicyState(p), "late-adder, " + (del ? "deleted" : "alive"));
+        }
+    }
+
+    #! a created Program that has a permissive sandbox of its own (set before or after creator deletion) still keeps
+    #! the creator's restrictions after the creator is deleted (qore#9396 M1)
+    childWithOwnSandboxTest() {
+        foreach hash<auto> kind in ({
+                "untrusting": {
+                    "sm": \SandboxDeletedCreatorProgramTest::untrusting(),
+                    "expected": {
+                        "pf": False, "pn": False, "rf": False, "rn": False,
+                        "pr": True, "rr": True, "pa": False, "ra": False,
+                        "ptr": {"f": False, "n": False, "r": True, "a": False},
+                        "tr": {"f": False, "n": False, "r": True, "a": False},
+                    },
+                },
+                "trusting restricting": {
+                    "sm": \SandboxDeletedCreatorProgramTest::trustingRestricting(),
+                    "expected": {
+                        "pf": False, "pn": False, "rf": False, "rn": False,
+                        "pr": False, "rr": False, "pa": True, "ra": True,
+                        "ptr": {"f": False, "n": False, "r": False, "a": True},
+                        "tr": {"f": False, "n": False, "r": False, "a": True},
+                    },
+                },
+            }.pairIterator()) {
+            foreach string path in (("late-sandbox", "late-adder")) {
+                foreach string own_when in (("before-delete", "after-delete")) {
+                    foreach bool del in ((False, True)) {
+                        if (!del && own_when == "after-delete") {
+                            continue;
+                        }
+                        Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+                        tenant.parsePending(TenantCode, "tenant");
+                        tenant.parseCommit();
+                        *Program adder;
+                        Program p;
+                        if (path == "late-sandbox") {
+                            p = tenant.callFunction("make");
+                            tenant.setSandboxManager(kind.value.sm());
+                        } else {
+                            tenant.setSandboxManager(trustingAllowAll());
+                            p = tenant.callFunction("make");
+                            adder = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+                            adder.parse("sub add(Program x) { x.parsePending(\"sub added() {}\", \"added\"); x.parseCommit(); }",
+                                "adder");
+                            adder.setSandboxManager(kind.value.sm());
+                            adder.callFunction("add", tenant);
+                        }
+                        if (own_when == "before-delete") {
+                            p.setSandboxManager(trustingAllowAll());
+                        }
+                        if (del) {
+                            delete tenant;
+                            delete adder;
+                        } else {
+                            push kept, tenant;
+                            if (adder) {
+                                push kept, adder;
+                            }
+                        }
+                        if (own_when == "after-delete") {
+                            p.setSandboxManager(trustingAllowAll());
+                        }
+                        string label = sprintf("%s, %s, own %s, %s", kind.key, path, own_when,
+                            del ? "deleted" : "alive");
+                        assertEq(kind.value.expected, queryFullPolicyState(p), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! a restricting adder committing code through SandboxManager::createSystemPolicyCall() keeps context_creator
+    #! separate from context_policy after deletion (qore#9396 M2: P5)
+    systemPolicyCallAdderTest() {
+        code cap = SandboxManager::createSystemPolicyCall(sub (Program x) {
+            x.parsePending("sub added() {}", "added");
+            x.parseCommit();
+        });
+        hash<auto> expected = {
+            "pf": True,
+            "pn": True,
+            "rf": True,
+            "rn": True,
+            "pr": True,
+            "rr": True,
+            "pa": True,
+            "ra": True,
+            "ptr": {"f": True, "n": True, "r": True, "a": True},
+            "tr": {"f": True, "n": True, "r": True, "a": True},
+        };
+        foreach bool del in ((False, True)) {
+            Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_REPARSE);
+            tenant.parsePending(TenantCode, "tenant");
+            tenant.parseCommit();
+            tenant.setSandboxManager(trustingAllowAll());
+            Program p = tenant.callFunction("make");
+            Program adder(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            adder.parse("sub run_cap(code c, Program x) { c(x); }", "adder");
+            adder.setSandboxManager(untrusting());
+            adder.callFunction("run_cap", cap, tenant);
+            if (del) {
+                delete tenant;
+                delete adder;
+            } else {
+                push kept, tenant;
+                push kept, adder;
+            }
+            assertEq(expected, queryFullPolicyState(p), "system-policy-call adder, " + (del ? "deleted" : "alive"));
+        }
     }
 
     #! another thread is in a call into the created Program when the host deletes the creator; it reads the state
@@ -417,19 +742,18 @@ list sub files() {
     }
 
     #! returns a Program that is sandboxed but never had a manager, and is not marked restricted
-    /** The tenant's code creates the Program before the tenant has a sandbox; the host parses code in it after the
-        tenant, given a trusting sandbox, is deleted: the parse marks the Program sandboxed (its caller is the deleted
-        tenant), but no sandbox governs it, and nothing marks it restricted (the deleted tenant's sandboxes trusted
-        its code).  The sandboxes of such a Program were never recorded as trusted (its trust is not known), so what
-        its code captures is restricted, and so is what the host's work in a Program that its code created captures
+    /** A trusting tenant calls parsePending() and parseRollback() on the Program: markSandboxedParse() marks it
+        sandboxed, while the rollback drops the pending sandbox without attaching any manager or setting
+        restricted_marked.  The sandboxes of such a Program were never recorded as trusted (its trust is not known), so
+        what its code captures is restricted, and so is what the host's work in a Program that its code created captures
         once it is deleted (the uncontrolled-API walk of the threads finds the captured contexts restricted)
     */
     private static Program noManagerProgram() {
         Program tenant(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
-        tenant.parse(TenantCode, "tenant");
-        Program p = tenant.callFunction("make");
+        tenant.parse("sub touch(Program x) { x.parsePending(\"sub f() {}\", \"t\"); x.parseRollback(); }", "tenant");
         tenant.setSandboxManager(trustingAllowAll());
-        delete tenant;
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        tenant.callFunction("touch", p);
         p.parse(NoManagerCode, "no-manager");
         return p;
     }

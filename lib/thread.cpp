@@ -11501,7 +11501,7 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
             return false;
         }
         qore_program_private* pp = qore_program_private::get(*p);
-        if (pp->hasSandboxManager() || pp->getReleasedSandboxTrust() == qore_program_private::QPRT_RESTRICTED) {
+        if (pp->hasSandboxManager() || pp->hasContextSandboxManager()) {
             visited_any = true;
         }
         QoreSandboxManager* own_ptr;

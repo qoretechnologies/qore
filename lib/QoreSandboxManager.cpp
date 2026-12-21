@@ -3785,7 +3785,7 @@ void qore_program_private::getSandboxManagerRefs(QoreSandboxManager*& own, QoreS
     // Almost every program has no manager, and this runs at every cancellation point of every thread running in
     // the program, so that is decided without sm_lock.  A manager set concurrently is found by the next lookup,
     // exactly as if this one had taken the lock just before it was set.
-    if (!hasSandboxManager() && !(context && getReleasedSandboxTrust() == QPRT_RESTRICTED)) {
+    if (!hasSandboxManager() && !(context && hasContextSandboxManager())) {
         return;
     }
     // Read the live slots and their replacements under the same lock as the transfer at clear().
@@ -4345,11 +4345,11 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
         AutoLocker al(sm_lock);
         // the trust of the managers released, recorded before they leave their slots and before any_sandbox_manager
         // is cleared, so that a lookup that finds them gone finds it (qore#9373): restricted if any of them (own,
-        // creator's, creator's policy manager; a composition through its members) does not trust the code; never
-        // loosened by a later release
+        // creator's, creator's policy manager; a composition through its members) does not trust the code, or if the
+        // Program is marked restricted (qore#7737, qore#9396); never loosened by a later release
         {
             bool any = false;
-            bool trusted = true;
+            bool trusted = !restricted_marked.load(std::memory_order_acquire);
             for (const std::atomic<QoreSandboxManager*>* slot : {&sandbox_manager, &creator_sandbox_manager,
                     &creator_policy_manager}) {
                 if (const QoreSandboxManager* m = slot->load(std::memory_order_relaxed)) {
@@ -4370,9 +4370,11 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
         sm = sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_sm = creator_sandbox_manager.exchange(nullptr, std::memory_order_acq_rel);
         creator_policy = creator_policy_manager.exchange(nullptr, std::memory_order_acq_rel);
-        // A Program object made before these rules were attached relies on its call context alone (qore#9396).
-        // Keep the original managers, including the distinction between all and policy, without allocating.
-        if (keep_creator && getReleasedSandboxTrust() == QPRT_RESTRICTED && (sm || creator_sm || creator_policy)) {
+        // A Program object made before its creator's sandboxes were attached relies on its call context alone
+        // (qore#9396).  Keep every governing manager (including the distinction between all and policy) for stack
+        // walks, so deletion leaves the exact restriction and policy state the Program had while alive, without
+        // allocating.
+        if (keep_creator && (sm || creator_sm || creator_policy)) {
             assert(!context_own && !context_creator && !context_policy);
             context_own = sm;
             sm = nullptr;
@@ -4385,7 +4387,9 @@ void qore_program_private::releaseSandboxManagers(ExceptionSink* xsink, bool kee
             if (context_policy) {
                 context_policy->ref();
             }
+            has_context_sandbox.store(true, std::memory_order_release);
         } else if (!keep_creator) {
+            has_context_sandbox.store(false, std::memory_order_release);
             old_context[0] = std::exchange(context_own, nullptr);
             old_context[1] = std::exchange(context_creator, nullptr);
             old_context[2] = std::exchange(context_policy, nullptr);
