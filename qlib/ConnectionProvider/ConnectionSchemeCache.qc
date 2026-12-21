@@ -519,8 +519,8 @@ public class ConnectionSchemeCache {
         The initialization runs later, when the scheme is first looked up, as the deferred initialization of trusted
         code.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
         code loads first by its path, it runs at once, on the calling thread and not as trusted code, and its error is
-        raised to the caller; other code that no sandbox governs cannot register an initialization that reaches what
-        restricted code created, or that cannot be checked (see Qore::SandboxManager::checkUnrestrictedOrigin() and
+        raised to the caller; other code that no sandbox governs cannot register an initialization that cannot be
+        checked (see Qore::SandboxManager::checkUnrestrictedOrigin() and
         @ref sandbox_deferred_registrations; qore#8245); code of a sandboxed or restricted Program that a trusted
         initialization calls is checked as itself when it runs
 
@@ -689,12 +689,12 @@ public class ConnectionSchemeCache {
         }
     }
 
-    #! Refuses the initialization of a pending scheme that reaches what restricted code created, for a registrant
-    #! that no sandbox governs and that has no restrictions (qore#8245)
+    #! Refuses the initialization of a pending scheme that cannot be checked, for a registrant that no sandbox governs
+    #! and that has no restrictions (qore#8245)
     /** The initialization would run later, for another caller, as trusted code (see
         DataProvider::DataProviderSandboxState::checkTrustedInitialization(), whose rule it follows)
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init reaches what restricted code created, or cannot be checked
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init cannot be checked
     */
     private:internal static checkTrustedInitialization(string scheme, code init) {
         try {

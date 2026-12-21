@@ -1287,7 +1287,8 @@ hashdecl DataProviderDiscoveryStateInfo {
     @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", which no sandbox governs, registers as any code that
     no sandbox governs does, so its callback stays deferred; the callback is a closure of its own %Program, which runs
     restricted there on whichever thread calls it, so the type that it builds records the restrictions of its
-    registrar, as a type that the registrar registers directly does.  The rules for the readers below decide only
+    registrar, as a type that the registrar registers directly does; such restrictions refuse nothing without a
+    sandbox, so the type is published (qore#8245).  The rules for the readers below decide only
     which thread calls a callback, not whose the type is (qore#8853).  A reader that a sandbox governs, or that may
     not change a process-wide registry
     (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which also fails closed), calls no callback that other
@@ -2019,19 +2020,17 @@ public class DataProviderActionCatalog {
         sandboxed code, or by code that may not create the worker's capability), \a init runs at once for every
         caller.  For code with a restricting parse option and no sandbox, also the initialization of a module that such
         code loads first by its path, \a init runs at once, on the calling thread and not as trusted code, and its error
-        is raised to the caller: the objects that it creates record the caller's restrictions, which a registry that
-        publishes them refuses (see @ref sandbox_published_objects; qore#8245).  Other code (that no sandbox governs and
-        that has no such restrictions) cannot register an initialization that reaches what restricted code created,
-        which would run as trusted code: it is refused at once, as is one that cannot be checked (see
-        Qore::SandboxManager::checkUnrestrictedOrigin()).  Code of a sandboxed or restricted Program that a trusted
-        initialization calls is checked as itself when it runs.
+        is raised to the caller (qore#8245).  Other code (that no sandbox governs and that has no such restrictions)
+        cannot register an initialization that cannot be checked, which would run as trusted code: it is refused at
+        once (see Qore::SandboxManager::checkUnrestrictedOrigin()).  Code of a sandboxed or restricted Program that a
+        trusted initialization calls is checked as itself when it runs.
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, also
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
-        Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has
-        no restrictions registers an initialization that reaches what restricted code created or that cannot be
-        checked, or restricted code names a module other than its own in \a module_context (since %DataProvider 3.14)
+        Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has no
+        restrictions registers an initialization that cannot be checked, or restricted code names a module other than
+        its own in \a module_context (since %DataProvider 3.14)
 
         @since DataProvider 3.0
     */
@@ -2107,8 +2106,7 @@ public class DataProviderActionCatalog {
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
         Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has
-        no restrictions registers an initialization that reaches what restricted code created or that cannot be
-        checked (since %DataProvider 3.14)
+        no restrictions registers an initialization that cannot be checked (since %DataProvider 3.14)
 
         @since DataProvider 3.0
     */
@@ -2194,8 +2192,7 @@ public class DataProviderActionCatalog {
         through a policy barrier or a system-policy capability, or a sandbox governs it and the registered value records
         the provenance of a sandbox or runs the code of a sandboxed Program (create it in
         Qore::SandboxManager::callDetached(); since %DataProvider 3.12); or code that no sandbox governs and that has
-        no restrictions registers an initialization that reaches what restricted code created or that cannot be
-        checked (since %DataProvider 3.14)
+        no restrictions registers an initialization that cannot be checked (since %DataProvider 3.14)
 
         @par Example
         @code{.py}
@@ -8280,18 +8277,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return !DataProviderActionCatalog::isGoverned() && SandboxManager::isCallerRestricted(-1);
     }
 
-    #! Refuses an initialization that reaches what restricted code created for a deferred registration that runs as
-    #! trusted code (qore#8245)
+    #! Refuses an initialization that cannot be checked for a deferred registration that runs as trusted code
+    #! (qore#8245)
     /** The deferred registration of code that no sandbox governs and that has no restrictions runs as trusted code
-        (see doInitIntern()), later or, without a catalog worker, now: an initialization that reaches what restricted
-        code created (a closure of restricted code, or one that holds or reaches what restricted code created, however
-        it reaches it), or that cannot be checked, would register with the rights of trusted code, and what it creates
-        would be refused later, for an unrelated reader of the app.  It is refused to the registrant instead.  The
-        registrations of restricted code run at once
+        (see doInitIntern()), later or, without a catalog worker, now: an initialization that cannot be checked to the
+        end is refused to the registrant (fails closed); what code restricted only by parse options created is accepted,
+        as such restrictions refuse nothing without a sandbox.  The registrations of restricted code run at once
         and not as trusted code (see isRestrictedRegistrant()), and those of code that a sandbox governs are checked by
         DataProviderSandboxState::checkRegistrationOf()
 
-        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init reaches what restricted code created, or cannot be checked
+        @throw DATA-PROVIDER-REGISTRATION-DENIED \a init cannot be checked
     */
     private:internal static checkTrustedInit(string what, string name, code init) {
         if (!DataProviderActionCatalog::isGoverned() && !DataProviderActionCatalog::isRestrictedRegistrant()) {

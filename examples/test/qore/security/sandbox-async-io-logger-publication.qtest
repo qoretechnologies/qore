@@ -621,7 +621,7 @@ string sub set_socket_controller_logger(object l) {
             \isolationDomainQueueTest());
         addTestCase("code with restricting parse options and no sandbox processes a frozen queue",
             \parseOptionQueueTest());
-        addTestCase("a logger of code with restricting parse options is refused for that cause",
+        addTestCase("a logger of code with restricting parse options is published",
             \parseOptionLoggerTest());
         addTestCase("a server whose logger was not set leaves no entry for the restore", \serverSkippedEntryTest());
         set_return_value(main());
@@ -1717,49 +1717,31 @@ object sub make_obj() {
     }
 
     parseOptionLoggerTest() {
+        # the logger that code restricted only by parse options created records its restrictions, which refuse nothing
+        # without a sandbox (qore#8245): each setter publishes it
         Program p = parseOptionProgram();
-        object logger = p.callFunction("new_logger");
         on_exit set_async_io_logger();
         on_exit AsyncIoController::setLogger();
-        # the refusal names the cause (the restrictions of the code that created the logger) and the remedy
-        string cause = "records the restrictions of the code that created it";
         foreach string f in (("set_process_logger", "set_controller_logger", "set_socket_controller_logger")) {
-            string rv = p.callFunction(f, logger);
-            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", rv, f);
-            assertTrue(rv.find(cause) >= 0, f + ": " + rv);
-            # the restrictions by their names and the remedy (the unified refusal of qore#8245, arg.cause
-            # creator-restrictions)
-            assertTrue(rv.find("(PO_NO_TERMINAL_IO; create the value, and declare its class, in code without these "
-                "restrictions") >= 0, f + ": " + rv);
-            assertEq(-1, rv.find("provenance of a sandbox"), f + ": " + rv);
+            object logger = p.callFunction("new_logger");
+            assertEq("OK", p.callFunction(f, logger), f);
+            # published: the logger and its appender are shared
+            assertTrue(SandboxManager::isSharedObject(logger), f + ": logger shared");
+            assertTrue(SandboxManager::isSharedObject(logger.getAppenders()[0]), f + ": appender shared");
         }
-        assertNothing(get_async_io_logger());
-        assertNothing(AsyncIoController::getLogger());
+        assertEq("OK", p.callFunction("set_process_logger", p.callFunction("new_logger")));
         # whoever sets it: the host too
-        assertThrows("SANDBOX-REGISTRATION-ERROR", cause, \set_async_io_logger(), (logger,));
-        assertNothing(get_async_io_logger());
-        # the objects that set their logger on the controller use it for themselves, and say why
-        Logger previous = newLogger("parse options previous");
-        AsyncIoController::setLogger(previous);
-        string reason = AsyncSocketIoController::trySetControllerLogger(logger);
-        assertTrue(reason.find(cause) >= 0, reason);
-        AsyncSocketIoController ctrl(logger);
-        on_exit ctrl.stop();
-        assertTrue(ctrl.isLogger(logger));
-        assertEq(previous, AsyncIoController::getLogger());
-        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
-        on_exit server.stop();
-        assertEq(previous, AsyncIoController::getLogger());
-        server.stop();
-        assertEq(previous, AsyncIoController::getLogger());
-        # nothing was marked
-        assertFalse(SandboxManager::isSharedObject(logger));
-        assertFalse(SandboxManager::isRegisteredObject(logger));
-        # the remedy: a logger that the host created, which such a Program sets
-        Logger host_logger = newLogger("host for parse options");
-        assertEq("OK", p.callFunction("set_process_logger", host_logger));
-        assertEq(host_logger, get_async_io_logger());
-        assertFrozen(host_logger, "logger of the host set by code with restricting parse options");
+        object logger = p.callFunction("new_logger");
+        set_async_io_logger(logger);
+        assertEq(logger, get_async_io_logger());
+        AsyncIoController::setLogger(logger);
+        assertEq(logger, AsyncIoController::getLogger());
+        # a logger that a sandboxed tenant created is still refused for its sandbox
+        Program t = tenant();
+        object tenant_logger = t.callFunction("new_logger");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "provenance of a sandbox", \set_async_io_logger(),
+            (tenant_logger,));
+        assertEq(logger, get_async_io_logger());
     }
 
     serverSkippedEntryTest() {

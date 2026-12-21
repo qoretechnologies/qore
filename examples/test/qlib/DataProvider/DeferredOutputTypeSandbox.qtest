@@ -699,8 +699,9 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         assertEq(1, r.callFunction("call_count"));
         assertEq((gettid(),), r.callFunction("call_tids"), "a reader that may publish ran the callback");
         assertEq((True,), r.callFunction("call_restricted"), "the callback ran restricted in its own Program");
-        # what the callback builds records the registrar's restrictions, as a type that the registrar registered itself
-        assertFalse(hostOwned(info.output_type), "the type records the registrar's restrictions");
+        # what the callback builds records the registrar's restrictions, which refuse nothing without a sandbox
+        # (qore#8245): a trusted tenant may register it
+        assertTrue(hostOwned(info.output_type), "the registrar's restrictions do not refuse the type");
         assertEq(1, r.callFunction("call_count"));
         # a later read gets the published type
         assertTrue(DataProviderActionCatalog::getAppActionEx(app, "act").output_type instanceof HashDataType);
@@ -711,8 +712,8 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         registerApp(app3);
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app3);
         r.callFunction("register_direct", app3);
-        assertFalse(hostOwned(DataProviderActionCatalog::getAppActionEx(app3, "act").output_type),
-            "a type that the restricted registrar registered itself records its restrictions as well");
+        assertTrue(hostOwned(DataProviderActionCatalog::getAppActionEx(app3, "act").output_type),
+            "a type that the restricted registrar registered itself is not refused for its restrictions either");
 
         # a reader that may not publish gets the catalog worker to run it
         Program r2 = getRestrictedRegistrar();
@@ -723,10 +724,10 @@ public class DeferredOutputTypeSandboxTest inherits QUnit::Test {
         Program reader = getRestrictedReader();
         hash<auto> rv = reader.callFunction("get_action", app2);
         assertTrue(rv.resolved, "the restricted reader gets the output type");
-        # whichever thread runs the callback, the type is the registrar's: the worker changes who runs it, not
-        # whose it is
-        assertFalse(hostOwned(DataProviderActionCatalog::getAppActionEx(app2, "act").output_type),
-            "the type records the registrar's restrictions, not the reader's");
+        # whichever thread runs the callback, the type is the registrar's, whose restrictions refuse nothing without a
+        # sandbox: a trusted tenant may register it (qore#8245)
+        assertTrue(hostOwned(DataProviderActionCatalog::getAppActionEx(app2, "act").output_type),
+            "the registrar's restrictions do not refuse the type");
         assertEq(1, r2.callFunction("call_count"));
         assertTrue(r2.callFunction("call_tids")[0] != gettid(), "the catalog worker ran the callback");
         assertEq((True,), r2.callFunction("call_restricted"), "the callback ran restricted in its own Program");
