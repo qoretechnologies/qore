@@ -88,6 +88,31 @@ public:
     DLLLOCAL static bool softEqualImpl(const QoreValue& l, const QoreValue& r, ExceptionSink* xsink,
             LexicalSemanticPolicy policy);
 
+    //! Out-of-line slow path for softEqualStrings() (different encodings or generic Unicode BOM on RHS)
+    DLLLOCAL QORE_INTERN_NOINLINE static bool softEqualStringsSlow(const QoreString& ls, const QoreString& rs,
+            ExceptionSink* xsink);
+
+    //! Soft equality of two strings matching AST softEqualImpl() conversion order (qore#9123)
+    /** Preserves QoreString::equalSoft() for independent callers (such as QoreValue::isEqualHard())
+        while keeping the hot same-encoding UTF-8 path free of PLT calls and TempEncodingHelper
+        overhead, and aligning both cross-encoding and same-tag generic UTF-16/UTF-32 BOM RHS
+        comparisons with AST semantics.
+    */
+    DLLLOCAL static QORE_INTERN_ALWAYS_INLINE bool softEqualStrings(const QoreString& ls, const QoreString& rs,
+            ExceptionSink* xsink) {
+        const qore_string_private* lp = qore_string_private::get(ls);
+        const qore_string_private* rp = qore_string_private::get(rs);
+        const QoreEncoding* lenc = lp->getEncoding();
+        const QoreEncoding* renc = rp->getEncoding();
+        if (lenc == QCS_UTF8 && renc == QCS_UTF8) {
+            return lp->len == rp->len && (!lp->len || !memcmp(lp->effective_buf(), rp->effective_buf(), lp->len));
+        }
+        if (lenc == renc && !rp->needsEncodingConversion(lenc)) {
+            return ls.equalSoft(rs, xsink);
+        }
+        return softEqualStringsSlow(ls, rs, xsink);
+    }
+
 
     DLLLOCAL virtual const QoreTypeInfo *getTypeInfo() const {
         return typeInfo;

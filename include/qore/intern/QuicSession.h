@@ -1786,8 +1786,10 @@ public:
         only until the bounds are set by a call without it (qore#7653)
 
         The bounds of a connection are set once, with its first such body; later calls are ignored, except that a
-        call without \a listener_default replaces a listener's default.  Without bounds, the minimum rate is set by
-        the first checkStreamSendRate() of a send of a handler thread.
+        call without \a listener_default replaces a listener's default; the rate of a listener's default is a floor:
+        such a call keeps it unless it brings a higher rate in a window that is not longer (qore#7280).  A rate of
+        the bounds is the connection's; without one (no bounds, or bounds without a rate), the minimum rate is set by
+        the first checkStreamSendRate() of a send of a handler thread that brings a rate (qore#7280).
     */
     DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms,
         bool listener_default = false);
@@ -1798,7 +1800,8 @@ public:
 
         @param stream_id the stream of the send
         @param waiting true while the send waits for the client; false once it is done, which ends its wait
-        @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet
+        @param min_rate the minimum rate in bytes per second of the send, which sets the connection's rate if it has
+        none; 0 for a send without a rate of its own, which only the rate of the connection's bounds covers
         @param window_ms the window of the minimum rate in milliseconds, if the connection's rate is not set yet
         @param verdict set to true if this call found the connection below the rate, which ends the other waiting
         bodies as well
@@ -2693,8 +2696,12 @@ private:
     int64_t pump_stall_ms_ = 30 * 60 * 1000;
     //! true once the bounds of the response bodies have been set
     bool pump_bound_set_ = false;
-    //! true once the minimum rate of the connection has been set by a send of a handler thread, without bounds
+    //! true once the connection has a minimum rate: that of its bounds, or the rate that a send of a handler thread
+    //! brought; bounds or a check without a rate leave it unset (qore#7280)
     bool pump_rate_set_ = false;
+    //! true if the minimum rate of the connection is that of its bounds (its listener's), which covers its bodies and
+    //! every send of a handler thread; a rate that a send brought covers only the sends that bring a rate (qore#7280)
+    bool pump_rate_bounds_ = false;
     //! the streams whose sends on handler threads wait for the client, which the connection's minimum rate covers
     std::unordered_set<int64_t> send_rate_waiters_;
     //! the streams whose sends on handler threads waited when the connection was found below its minimum rate, and
@@ -2702,6 +2709,12 @@ private:
     std::unordered_set<int64_t> send_rate_ended_;
     //! true if the bounds were set by a call that is not a listener's default (qore#7653)
     bool pump_bound_explicit_ = false;
+    //! the minimum rate of the listener's default bounds in bytes per second, or 0: a floor for the bounds that are
+    //! set for the connection itself (qore#7280)
+    int64_t pump_listener_min_rate_ = 0;
+    //! the window of the listener's default bounds in milliseconds: bounds that are set for the connection itself
+    //! replace the floor only with a higher rate in a window that is not longer (qore#7280)
+    int64_t pump_listener_window_ms_ = 0;
 
     //! A response body that the bounds charge to its client until the client has acknowledged it (qore#7653)
     struct BoundBody {
@@ -2737,7 +2750,7 @@ private:
     //! Checks the bounds of the response bodies; the bodies of a client below them are ended (qore#7280, qore#7653)
     DLLLOCAL void checkInputStreamSendBound();
 
-    //! Sets the minimum rate of the connection if it has no bounds; the caller holds the lock
+    //! Sets the minimum rate of the connection if it has none and \a min_rate is positive; the caller holds the lock
     DLLLOCAL void setSendRateUnlocked(int64_t min_rate, int64_t window_ms);
 
     //! Returns true if a send of a handler thread other than @p except, or a bounded body, waits for the client

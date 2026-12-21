@@ -5038,6 +5038,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         }
     }
 
+    #! Returns the document of this schema object, or @ref nothing if it has been destroyed
+    /** The member holds the document weakly and reads a destroyed document as the destroyed object, which exists; a
+        variable of a type that accepts nothing takes a destroyed object as nothing (qore#9601)
+    */
+    private:internal *SwaggerSchema getDocument() {
+        *SwaggerSchema doc = swagger;
+        return doc;
+    }
+
     #! Returns the document whose type builds this schema takes part in
     /** The types of a document are built in type builds (see
         @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
@@ -5051,15 +5060,14 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since Swagger 2.6
     */
     *RestSchemaValidator::AbstractRestSchemaValidator getTypeBuildSchema() {
-        # the document is held through a weak reference, which does not exist once the document is deleted
-        return exists swagger ? swagger : NOTHING;
+        return getDocument();
     }
 
     #! Returns @ref True once the document of this schema object has been destroyed
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::isTypeBuildSchemaDestroyed() "AbstractRestSchemaObject::isTypeBuildSchemaDestroyed()"
     */
     bool isTypeBuildSchemaDestroyed() {
-        return !exists swagger;
+        return !getDocument();
     }
 
     #! Returns the data provider type for a given type/format/items path
@@ -5069,12 +5077,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     AbstractDataProviderType getSchemaType(string path, string typestr, *string format,
             *AbstractSchemaObject arrayItems, bool required) {
-        if (!exists swagger) {
+        *SwaggerSchema doc = getDocument();
+        if (!doc) {
             throw "SCHEMA-DOCUMENT-DESTROYED", sprintf("schema %y can no longer build types or resolve references, "
                 "because its document has been destroyed; keep the document while using its schema objects (the "
                 "types that it has already built do not need it)", name);
         }
-        return swagger.getType(path, typestr, format, arrayItems, required);
+        return doc.getType(path, typestr, format, arrayItems, required);
     }
 
     #! Copies the schema object

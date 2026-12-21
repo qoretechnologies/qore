@@ -86,8 +86,12 @@ QoreValue SelfVarrefNode::evalValue(RuntimeConfig& rc, ExceptionSink* xsink) con
 
     // issue 3523: evaluate in case the value is a reference
     ValueHolder val(qore_object_private::get(*obj)->getReferencedMemberForSelf(str, xsink), xsink);
-    // the value here must always require a dereference
-    return val->needsEval() ? val->eval(xsink) : val.release();
+    if (*xsink) {
+        return QoreValue();
+    }
+    // the value here must always require a dereference; a weak reference reads as its target, as through "self."
+    // (qore#9601)
+    return qore_read_member_value(val, xsink);
 }
 
 char* SelfVarrefNode::takeString() {

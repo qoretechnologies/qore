@@ -28,8 +28,9 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
         *string expected;
 
         #! the methods whose stores of a member have the identical type: no coercion
-        const ExactMethods = ("exactHash", "exactPublic", "exactObject", "exactInternal", "exactHashDecl",
-            "exactTransient", "exactUnset", "exactList", "exactLoop", "derivedInternal", "declared", "readPrivate");
+        const ExactMethods = ("exactHash", "exactPublic", "exactObject", "exactDestroyed", "exactInternal",
+            "exactHashDecl", "exactTransient", "exactUnset", "exactList", "exactLoop", "derivedInternal", "declared",
+            "readPrivate");
         #! the methods whose stores of a member convert or check the value: the coercion is made
         const CoercedMethods = ("compatibleHash", "compatibleNothing", "compatibleObject", "convertingHash",
             "convertingList");
@@ -99,6 +100,8 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
         assertLine(out, "exact hash: {k: \"priv\"}");
         assertLine(out, "exact public: {k: \"pub\"}");
         assertLine(out, "exact object: \"Mutex\"");
+        # a destroyed object and a freed hash that members hold are stored as no value (qore#9601)
+        assertLine(out, "exact destroyed: \"False False null\"");
         assertLine(out, "exact internal: {k: \"base-internal\"}");
         assertLine(out, "exact hashdecl: \"hash<SmPair>:2:x\"");
         assertLine(out, "exact transient: {k: \"transient\"}");
@@ -195,7 +198,9 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
         }
     }
 
-    #! the stores of members to locals of the identical exact type are not coerced; the other stores are
+    #! the stores of members to locals of the identical exact type are not coerced, but call
+    #! qore_rt_exact_member_store_value_aot(), which coerces only a destroyed object or a freed container (qore#9601);
+    #! the other stores are coerced
     stores() {
         foreach hash<auto> control in (Controls) {
             string dump = getDump(control);
@@ -204,6 +209,9 @@ class SelfMemberSiteCacheTest inherits QUnit::Test {
                 assertGt(0, bodies.size(), control.name + " " + method);
                 int coercions = (foldl $1 + $2, (map countConversions($1), bodies)) ?? 0;
                 assertEq(control.enabled, coercions == 0, control.name + " " + method);
+                int exact_stores = (foldl $1 + $2,
+                    (map countCalls($1, "qore_rt_exact_member_store_value", True), bodies)) ?? 0;
+                assertEq(control.enabled, exact_stores > 0, control.name + " " + method + " exact store helper");
             }
             # negative: a compatible or converting type keeps its coercion
             foreach string method in (CoercedMethods) {

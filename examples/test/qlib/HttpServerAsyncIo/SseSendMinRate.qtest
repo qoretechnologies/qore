@@ -1,0 +1,1226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# SseSendMinRate.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The minimum send rate of Server-Sent Events streams (qoretechnologies/qore#7280):
+# - HTTP/1.x: the stream's poll operation measures the bytes that the client takes while a send waits for it, with a
+#   credit of at least one window; the progress and the clock are given by the test, so that no timing is involved
+# - HTTP/2 and HTTP/3: a stream whose data waits for the client is checked against the minimum rate of its connection
+#   (Socket::checkHttp2StreamSendRate() / checkQuicStreamSendRate()); the socket is a fake that records the checks and
+#   gives their verdicts, and the timer of the checks is replaced by direct calls, so that no network is needed; only
+#   data handed to the transport at least one check interval before a check waits for the client, so that data in
+#   flight (on HTTP/3, until the client's acknowledgement arrives) never counts as waiting
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerAsyncIo
+
+%exec-class SseSendMinRateTest
+
+#! the window of the rate in the HTTP/1.x cases, in milliseconds
+const WindowMs = 1000;
+
+#! the check interval of the rate in the HTTP/1.x cases: the window divided by 16
+const CheckMs = 62;
+
+#! a rate of exactly 1000 bytes per millisecond, so that the bytes of a step of the clock are a whole number
+const Rate = 1024000;
+
+#! the step of the virtual clock in the HTTP/1.x cases, less than the check interval, in milliseconds
+const StepMs = 50;
+
+#! a fake credential in the description of the errors of the checks, which a warning must give masked (qore#9272)
+const Secret = "Fake7280Secret";
+
+#! the description of the errors of the checks: a URL with the credential in its query (qore#9272)
+const SecretDesc = "GET https://example.com/events?access_token=" + Secret + " failed";
+
+#! an HTTP/1.x SSE poll operation whose client's progress and clock are set by the test
+class TestSseOp inherits HttpSseStreamPollOperation {
+    public {
+        #! the bytes that the client has taken
+        int progress = 0;
+        #! the time of the virtual clock in milliseconds
+        int now_ms = 0;
+    }
+
+    constructor() : HttpSseStreamPollOperation(new Socket()) {
+    }
+
+    #! checks a send that waits for the client with the given poll timeout of the send's wait
+    *hash<SocketPollInfo> waitCheck(*int poll_timeout_ms) {
+        return checkSendWait(<SocketPollInfo>{
+            "events": SOCK_POLLOUT,
+            "socket": getSocket(),
+            "poll_timeout_ms": poll_timeout_ms,
+        });
+    }
+
+    #! records the end of a send
+    sendEnded() {
+        endSendWait();
+    }
+
+    private int getSendProgress() {
+        return progress;
+    }
+
+    private int getSendRateNowMs() {
+        return now_ms;
+    }
+}
+
+#! a socket of an HTTP/2 or HTTP/3 stream that records the checks of the minimum rate and gives their verdicts
+class SseRateSocket inherits Socket {
+    public {
+        #! the payload bytes that the client has taken of the stream
+        int taken = 0;
+        #! the payload bytes handed to the stream
+        int sent = 0;
+        #! the checks of the minimum rate made: waiting, min_rate, window
+        list<hash<auto>> checks = ();
+        #! the verdict of the next checks
+        bool verdict = False;
+        #! an error raised by the next check
+        *string check_error;
+        #! True if the stream is gone when the check raises check_error (its session ended), as the transport then
+        #! gives -1 for it
+        bool check_error_gone = False;
+        #! an error that the measurement of the client's progress raises after a check raised check_error
+        *string probe_error;
+        #! True once a check raised check_error
+        bool check_failed = False;
+        #! the streams reset or cancelled
+        list<int> resets = ();
+        #! the minimum rate of the connection; 0: none
+        int conn_rate = 0;
+        #! the check interval of the connection's rate in milliseconds; -1: no rate
+        int conn_check_ms = -1;
+        #! called by each check of the rate after it was recorded, if set
+        *code on_check;
+    }
+
+    bool isOpen() {
+        return True;
+    }
+
+    nothing sendHttp2StreamData(int stream_id, *binary data, softbool end_stream = False) {
+        sent += data.size();
+    }
+
+    int submitQuicStreamData(int session_id, int stream_id, *data body, softbool end_stream = False) {
+        sent += body.size();
+        return 0;
+    }
+
+    int getHttp2StreamTakenBytes(int stream_id) {
+        return getTaken();
+    }
+
+    int getQuicStreamAckedBytes(int session_id, int stream_id) {
+        return getTaken();
+    }
+
+    private int getTaken() {
+        if (check_failed && probe_error) {
+            throw probe_error, "the measurement failed";
+        }
+        return taken;
+    }
+
+    bool checkHttp2StreamSendRate(int stream_id, bool waiting, int min_rate, timeout window) {
+        return check(waiting, min_rate, window);
+    }
+
+    bool checkQuicStreamSendRate(int session_id, int stream_id, bool waiting, int min_rate, timeout window) {
+        return check(waiting, min_rate, window);
+    }
+
+    nothing resetHttp2Stream(int stream_id) {
+        resets += stream_id;
+    }
+
+    nothing cancelQuicStream(int session_id, int stream_id) {
+        resets += stream_id;
+    }
+
+    int getHttp2SendMinRate() {
+        return conn_rate;
+    }
+
+    int getQuicSendMinRate(int session_id) {
+        return conn_rate;
+    }
+
+    int getHttp2SendRateCheckInterval() {
+        return conn_check_ms;
+    }
+
+    int getQuicSendRateCheckInterval(int session_id) {
+        return conn_check_ms;
+    }
+
+    private bool check(bool waiting, int min_rate, int window) {
+        checks += {"waiting": waiting, "min_rate": min_rate, "window": window};
+        if (check_error) {
+            if (check_error_gone) {
+                taken = -1;
+            }
+            check_failed = True;
+            throw check_error, "no session: " + SecretDesc;
+        }
+        if (on_check) {
+            on_check();
+        }
+        return verdict;
+    }
+}
+
+#! an HTTP/2 SSE stream whose checks of the rate are run by the test instead of a timer
+class TestH2Sse inherits Http2SseStream {
+    public {
+        #! the number of times that the timer of a check was armed
+        int arms = 0;
+        #! the delay of each timer armed, in milliseconds
+        list<int> delays = ();
+        #! the error raised when a timer is added, if any
+        *string timer_error;
+        #! the generation of the timer last armed
+        int generation = 0;
+    }
+
+    constructor(Socket s) : Http2SseStream(s, 1) {
+    }
+
+    #! runs the check of the rate as the timer last armed runs it
+    runCheck() {
+        bool entered;
+        handleSendRateTimer(generation, \entered);
+    }
+
+    private int addSendRateTimer(int delay_ms, int generation) {
+        if (timer_error) {
+            throw timer_error, "the timer cannot be added: " + SecretDesc;
+        }
+        delays += delay_ms;
+        self.generation = generation;
+        return ++arms;
+    }
+
+    private cancelSendRateTimer(int timer_id) {
+    }
+}
+
+#! an HTTP/3 SSE stream whose checks of the rate are run by the test instead of a timer
+class TestH3Sse inherits Http3SseStream {
+    public {
+        #! the number of times that the timer of a check was armed
+        int arms = 0;
+        #! the delay of each timer armed, in milliseconds
+        list<int> delays = ();
+        #! the error raised when a timer is added, if any
+        *string timer_error;
+        #! the generation of the timer last armed
+        int generation = 0;
+    }
+
+    constructor(Socket s) : Http3SseStream(s, 1, 4) {
+    }
+
+    #! runs the check of the rate as the timer last armed runs it
+    runCheck() {
+        bool entered;
+        handleSendRateTimer(generation, \entered);
+    }
+
+    private int addSendRateTimer(int delay_ms, int generation) {
+        if (timer_error) {
+            throw timer_error, "the timer cannot be added: " + SecretDesc;
+        }
+        delays += delay_ms;
+        self.generation = generation;
+        return ++arms;
+    }
+
+    private cancelSendRateTimer(int timer_id) {
+    }
+}
+
+class SseSendMinRateTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SseSendMinRate", "1.0") {
+        addTestCase("HTTP/1.x: the settings of the rate", \h1Settings());
+        addTestCase("HTTP/1.x: a wait is woken at least every check interval", \h1PollTimeout());
+        addTestCase("HTTP/1.x: a client that takes nothing is dropped after a whole window", \h1NoProgress());
+        addTestCase("HTTP/1.x: a client at exactly the minimum rate is not dropped", \h1AtRate());
+        addTestCase("HTTP/1.x: a client a little below the minimum rate runs out of credit", \h1JustBelowRate());
+        addTestCase("HTTP/1.x: the time without a send waiting is not charged", \h1IdleNotCharged());
+        addTestCase("HTTP/1.x: a delay of the sender is charged only up to twice the check interval",
+            \h1SenderDelay());
+        addTestCase("HTTP/1.x: the end of a send that used up the credit drops the client", \h1EndOfSend());
+        addTestCase("HTTP/1.x: a rate of 0 disables the check", \h1Disabled());
+        addTestCase("HTTP/1.x: Http1SseConnection gives the rate of its operation", \h1Connection());
+        addTestCase("HTTP/1.x: no rate, floor or change of the rate weakens the listener's floor", \h1Floor());
+        addTestCase("HTTP/1.x: a client below the floor and a stricter rate of the handler in the same check is "
+            "dropped by the stricter rate", \h1StricterRateFirst());
+        foreach bool http3 in ((False, True)) {
+            string v = http3 ? "HTTP/3" : "HTTP/2";
+            addTestCase(v + ": the settings of the rate", \muxSettings(), http3);
+            addTestCase(v + ": no check without a rate", \muxNoRate(), http3);
+            addTestCase(v + ": a stream with a rate of 0 and no floor is not checked on a rated connection",
+                \muxExemptOnRatedConnection(), http3);
+            addTestCase(v + ": a stream whose data was taken is not checked: an idle stream is never charged",
+                \muxIdle(), http3);
+            addTestCase(v + ": a waiting stream is checked against its connection until its data is taken",
+                \muxWaiting(), http3);
+            addTestCase(v + ": a connection below the rate drops the client", \muxBelowRate(), http3);
+            addTestCase(v + ": a rate of 0 set later ends the wait that the connection counts", \muxDisabledLater(),
+                http3);
+            addTestCase(v + ": a stream that is gone ends the checks", \muxStreamGone(), http3);
+            addTestCase(v + ": an aborted stream is not checked", \muxAborted(), http3);
+            addTestCase(v + ": data sent after the client took the earlier data is waited for", \muxNewData(),
+                http3);
+            addTestCase(v + ": data in flight for less than a check interval never waits: frequent small events "
+                "with a client that takes them with a delay are never charged", \muxInFlightNotWaiting(), http3);
+            addTestCase(v + ": data that the client has not taken a check interval after it was sent waits",
+                \muxOldDataWaits(), http3);
+            addTestCase(v + ": the warning gives the connection's rate, which decided", \muxConnectionRateInWarning(),
+                http3);
+            addTestCase(v + ": the checks are timed by the connection's check interval", \muxConnectionInterval(),
+                http3);
+            addTestCase(v + ": a rate of 0 set while a check runs ends the wait that the check reported",
+                \muxDisabledDuringCheck(), http3);
+            addTestCase(v + ": a timer that cannot be added does not fail the send", \muxTimerError(), http3);
+            addTestCase(v + ": an unexpected error of a check ends the stream", \muxCheckErrorFailsClosed(),
+                http3);
+            addTestCase(v + ": no rate or floor weakens the listener's floor", \muxFloor(), http3);
+        }
+        addTestCase("a floor set through the server's stream before the server's only makes it stricter",
+            \serverStreamEarlyFloor());
+        set_return_value(main());
+    }
+
+    #! a handler that gets the stream that the server made (the handler of sandboxed code) can set a floor before the
+    #! server sets the listener's, which only makes the floor stricter: the server sets its floor before the stream
+    #! can send, and the floor of the first measurement is at least the listener's (qore#7280)
+    serverStreamEarlyFloor() {
+        list<string> warnings = ();
+        TestSseOp op();
+        op.setWarningCallback(sub (string msg) { warnings += msg; });
+        Http1SseConnection handler_stream(op, True);
+        handler_stream.setSendMinRateFloor(1, 1h);
+        handler_stream.setSendMinRate(1, 1h);
+        # the server's floor
+        op.setSendMinRateFloor(1024, 1s);
+        assertEq(1024, op.getSendMinRate(), "the server's rate is the floor");
+        assertEq(1000, op.getSendMinRateWindow(), "the server's window is the floor's");
+        int dropped_at = -1;
+        int i = 0;
+        int next_change = 0;
+        while (op.now_ms <= 1100000) {
+            # the handler's changes of its rate and floor through its stream do not weaken the floor
+            if (op.now_ms >= next_change) {
+                handler_stream.setSendMinRate(++i % 2 ? 1 : 2, 1h);
+                handler_stream.setSendMinRateFloor(1, 1h);
+                next_change += 1000;
+            }
+            if (!op.waitCheck()) {
+                dropped_at = op.now_ms;
+                break;
+            }
+            op.now_ms += StepMs;
+            op.progress += 900 * StepMs / 1000;
+        }
+        assertGt(0, dropped_at, "the client below the server's floor is dropped");
+        assertRegex("less than the minimum rate of 1024 bytes/s", warnings[0] ?? "", "by the server's floor");
+    }
+
+    private TestSseOp newOp(int min_rate = Rate) {
+        TestSseOp op();
+        op.setSendMinRate(min_rate, WindowMs);
+        return op;
+    }
+
+    h1Settings() {
+        TestSseOp op();
+        assertFalse(op.hasSendMinRate(), "no rate is set at first");
+        assertEq(0, op.getSendMinRate());
+        assertEq(0, op.getSendMinRateWindow());
+        op.setSendMinRate(2048, 5s);
+        assertTrue(op.hasSendMinRate());
+        assertEq(2048, op.getSendMinRate());
+        assertEq(5000, op.getSendMinRateWindow());
+        assertThrows("SEND-RATE-ERROR", \op.setSendMinRate(), (-1, 1s));
+        assertThrows("SEND-RATE-ERROR", \op.setSendMinRate(), (1024, 0));
+        assertEq(2048, op.getSendMinRate(), "an invalid setting changes nothing");
+        assertEq(5000, op.getSendMinRateWindow(), "an invalid setting changes nothing");
+        op.setSendMinRate(0, 0);
+        assertTrue(op.hasSendMinRate(), "a rate of 0 is set");
+        assertEq(0, op.getSendMinRate());
+        assertEq(0, op.getSendMinRateWindow());
+    }
+
+    h1PollTimeout() {
+        TestSseOp op = newOp();
+        assertEq(CheckMs, op.waitCheck().poll_timeout_ms, "a wait without a timeout");
+        assertEq(CheckMs, op.waitCheck(500).poll_timeout_ms, "a longer timeout is capped");
+        assertEq(10, op.waitCheck(10).poll_timeout_ms, "a shorter timeout is kept");
+        assertEq(0, op.waitCheck(0).poll_timeout_ms, "a timeout of 0 continues the operation at once");
+    }
+
+    #! returns the time of the first check that found the client below the rate, or -1 if none did up to max_ms
+    private int waitUntilBelow(TestSseOp op, int step_bytes, int max_ms) {
+        while (op.now_ms <= max_ms) {
+            if (!op.waitCheck()) {
+                return op.now_ms;
+            }
+            op.now_ms += StepMs;
+            op.progress += step_bytes;
+        }
+        return -1;
+    }
+
+    h1NoProgress() {
+        list<string> warnings = ();
+        TestSseOp op = newOp();
+        op.setWarningCallback(sub (string msg) { warnings += msg; });
+        # the credit is one window: the waiting time reaches it at the check made at the window's end
+        assertEq(WindowMs, waitUntilBelow(op, 0, 10 * WindowMs), "dropped exactly when the window was used up");
+        hash<auto> out = op.getOutput();
+        assertTrue(out.disconnected, "the stream ended");
+        assertEq("SOCKET-TIMEOUT", out.error_info.err);
+        assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate), out.error_info.desc);
+        assertEq(1, warnings.size(), "one warning");
+        assertRegex("^http1 SSE stream: the client took less than the minimum rate.*dropping the client",
+            warnings[0]);
+    }
+
+    h1AtRate() {
+        TestSseOp op = newOp();
+        # each step the client takes the bytes of the step at exactly the rate
+        assertEq(-1, waitUntilBelow(op, Rate * StepMs / 1000, 30 * WindowMs), "never dropped");
+        assertFalse(op.getOutput().disconnected);
+    }
+
+    h1JustBelowRate() {
+        TestSseOp op = newOp();
+        # 100 bytes short per step: the credit of a window (Rate * WindowMs / 1000 bytes) lasts 10240 steps
+        int below = waitUntilBelow(op, Rate * StepMs / 1000 - 100, 20000 * StepMs);
+        assertEq(10240 * StepMs, below, "dropped when the deficit used up the credit");
+    }
+
+    h1IdleNotCharged() {
+        TestSseOp op = newOp();
+        # a send waits for 50 ms and ends
+        assertTrue(exists op.waitCheck());
+        op.now_ms = StepMs;
+        op.sendEnded();
+        # no data waits for 100 seconds
+        op.now_ms = 100000;
+        # the next send waits: it has the rest of the window, from the time it started waiting
+        assertEq(100000 + WindowMs - StepMs, waitUntilBelow(op, 0, 200000),
+            "the idle time was not charged");
+    }
+
+    h1SenderDelay() {
+        TestSseOp op = newOp();
+        assertTrue(exists op.waitCheck());
+        # the operation itself was not run for 10 seconds: only twice the check interval is charged
+        op.now_ms = 10000;
+        assertTrue(exists op.waitCheck(), "not dropped for the delay of the sender");
+        op.now_ms += StepMs;
+        # 2 * CheckMs (124 ms) was charged; the 18th step of 50 ms after it reaches the window (124 + 900 >= 1000)
+        assertEq(10000 + StepMs + 17 * StepMs, waitUntilBelow(op, 0, 20000),
+            "the window was used up by the waits after the delay");
+    }
+
+    h1EndOfSend() {
+        TestSseOp op = newOp();
+        while (op.now_ms < WindowMs) {
+            assertTrue(exists op.waitCheck());
+            op.now_ms += StepMs;
+        }
+        assertFalse(op.getOutput().disconnected, "not dropped before the window was used up");
+        # the send completes at the end of the window, having taken nothing while it waited
+        op.sendEnded();
+        hash<auto> out = op.getOutput();
+        assertTrue(out.disconnected, "dropped by the end of the send");
+        assertEq("SOCKET-TIMEOUT", out.error_info.err);
+    }
+
+    #! returns a poll operation with the floor of the rate, if \a floor_rate is not 0, and the handler's rate, if
+    #! \a handler_rate is set
+    private TestSseOp newFloorOp(int floor_rate, *int handler_rate, reference<list<string>> warnings) {
+        TestSseOp op();
+        op.setWarningCallback(sub (string msg) { warnings += msg; });
+        if (floor_rate) {
+            op.setSendMinRateFloor(floor_rate, WindowMs);
+        }
+        if (handler_rate) {
+            op.setSendMinRate(handler_rate, WindowMs);
+        }
+        return op;
+    }
+
+    #! returns the warning of the check of a client that takes nothing, made at the end of the window by a wait
+    #! (\a end_of_send False) or by the end of a send, or no value if the client was not dropped then
+    private *string dropAtWindowEnd(int floor_rate, *int handler_rate, bool end_of_send) {
+        list<string> warnings = ();
+        TestSseOp op = newFloorOp(floor_rate, handler_rate, \warnings);
+        while (op.now_ms < WindowMs) {
+            assertTrue(exists op.waitCheck(), "not dropped before the end of the window");
+            op.now_ms += StepMs;
+        }
+        if (end_of_send) {
+            op.sendEnded();
+            if (!op.getOutput().disconnected) {
+                return;
+            }
+        } else if (exists op.waitCheck()) {
+            # not dropped: the caller's assertion on the warning reports it
+            return;
+        }
+        assertEq(1, warnings.size(), "one warning");
+        # the error of the stream gives the same rate as the warning
+        *string rate = (warnings[0] =~ x/minimum rate of ([0-9]+) bytes/)[0];
+        assertTrue(exists rate, "the warning gives the rate");
+        assertRegex(sprintf("less than the minimum rate of %s bytes/s", rate), op.getOutput().error_info.desc ?? "",
+            "the error of the stream gives the rate of the warning");
+        return warnings[0];
+    }
+
+    #! a client that is below the listener's floor and below a stricter rate of the handler in the same check is
+    #! dropped by the stricter rate, which the stream's own measurement measures and is checked before the floor's:
+    #! the warning gives that rate, both for the check of a wait (checkSendWait()) and for the end of a send
+    #! (endSendWait()) (fail-first: with the floor's measurement checked first, the warning gave the floor's rate)
+    h1StricterRateFirst() {
+        foreach bool end_of_send in ((False, True)) {
+            string check_desc = end_of_send ? "at the end of a send" : "in a wait";
+            # a client that takes nothing uses up the credit of one window of each rate alone at the same check
+            *string floor_only = dropAtWindowEnd(Rate, NOTHING, end_of_send);
+            assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate), floor_only ?? "",
+                "the floor alone drops the client at the end of the window " + check_desc);
+            *string handler_only = dropAtWindowEnd(0, Rate * 2, end_of_send);
+            assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate * 2), handler_only ?? "",
+                "the stricter rate alone drops the client at the end of the window " + check_desc);
+            # with both, the check finds the client below both, and the stricter rate decides
+            *string both = dropAtWindowEnd(Rate, Rate * 2, end_of_send);
+            assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate * 2), both ?? "",
+                "the stricter rate of the handler decides " + check_desc);
+        }
+    }
+
+    h1Disabled() {
+        TestSseOp op = newOp(0);
+        for (int i = 0; i < 1000; ++i) {
+            hash<SocketPollInfo> info = op.waitCheck();
+            assertNothing(info.poll_timeout_ms, "the wait is not capped");
+            op.now_ms += 1000;
+        }
+        assertFalse(op.getOutput().disconnected);
+        # without any call of setSendMinRate() as well
+        TestSseOp op2();
+        assertNothing(op2.waitCheck().poll_timeout_ms);
+    }
+
+    h1Connection() {
+        TestSseOp op();
+        Http1SseConnection c(op);
+        assertFalse(c.hasSendMinRate());
+        c.setSendMinRate(4096, 2s);
+        assertTrue(op.hasSendMinRate(), "set on the operation");
+        assertEq(4096, op.getSendMinRate());
+        assertEq(4096, c.getSendMinRate());
+        assertEq(2000, c.getSendMinRateWindow());
+        assertTrue(c.hasSendMinRate());
+    }
+
+    private AbstractSseConnection newStream(bool http3, SseRateSocket s) {
+        return http3 ? new TestH3Sse(s) : new TestH2Sse(s);
+    }
+
+    private int arms(AbstractSseConnection sse) {
+        return sse instanceof TestH3Sse ? cast<TestH3Sse>(sse).arms : cast<TestH2Sse>(sse).arms;
+    }
+
+    private runCheck(AbstractSseConnection sse) {
+        if (sse instanceof TestH3Sse) {
+            cast<TestH3Sse>(sse).runCheck();
+        } else {
+            cast<TestH2Sse>(sse).runCheck();
+        }
+    }
+
+    muxSettings(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        assertFalse(sse.hasSendMinRate());
+        assertEq(0, sse.getSendMinRate());
+        sse.setSendMinRate(2048, 5s);
+        assertTrue(sse.hasSendMinRate());
+        assertEq(2048, sse.getSendMinRate());
+        assertEq(5000, sse.getSendMinRateWindow());
+        assertThrows("SEND-RATE-ERROR", \sse.setSendMinRate(), (-1, 1s));
+        assertThrows("SEND-RATE-ERROR", \sse.setSendMinRate(), (1024, 0));
+        assertEq(2048, sse.getSendMinRate(), "an invalid setting changes nothing");
+        assertEq(5000, sse.getSendMinRateWindow(), "an invalid setting changes nothing");
+        sse.setSendMinRate(0, 0);
+        assertTrue(sse.hasSendMinRate(), "a rate of 0 is set explicitly");
+        assertEq(0, sse.getSendMinRate());
+    }
+
+    muxNoRate(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.queueRawString("data: x\n\n");
+        assertEq(0, arms(sse), "no check is armed");
+        runCheck(sse);
+        assertEq((), s.checks, "the connection is not asked");
+    }
+
+    #! a rate of 0 set explicitly exempts a stream without a floor: its waits are never counted by its connection,
+    #! even when the connection has a rate of its own; HttpServer sets its listener's rate as the floor of every
+    #! stream, which a rate of 0 does not lower (see muxFloor(); qore#7280)
+    muxExemptOnRatedConnection(bool http3) {
+        SseRateSocket s();
+        s.conn_rate = 8 * 1024 * 1024;
+        s.conn_check_ms = 1000;
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(0, 0);
+        assertTrue(sse.hasSendMinRate(), "the exemption is set");
+        sse.queueRawString("data: x\n\n");
+        assertEq(0, arms(sse), "no check is armed for an exempt stream");
+        # the client takes nothing
+        runCheck(sse);
+        assertEq((), s.checks, "the connection is not asked about an exempt stream");
+        assertEq((), s.resets, "an exempt stream is not dropped");
+    }
+
+    muxIdle(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        assertEq(0, arms(sse), "nothing to check before data is sent");
+        sse.queueRawString("data: x\n\n");
+        assertEq(1, arms(sse), "a check is armed when data is handed to the transport");
+        # the client took all of it before the check
+        s.taken = s.sent;
+        runCheck(sse);
+        assertEq((), s.checks, "a stream that does not wait is not counted by its connection");
+        assertEq(1, arms(sse), "and is not checked again until data is sent");
+        runCheck(sse);
+        assertEq((), s.checks, "an idle stream is never charged");
+    }
+
+    muxWaiting(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: 0123456789\n\n");
+        # the client took a part of it
+        s.taken = 5;
+        runCheck(sse);
+        assertEq(({"waiting": True, "min_rate": 1024, "window": 60000},), s.checks, "the wait is checked");
+        assertEq(2, arms(sse), "checked again after the check interval");
+        runCheck(sse);
+        assertEq(2, s.checks.size());
+        assertTrue(s.checks[1].waiting);
+        # the client took the rest: the wait ends once, and nothing more is checked
+        s.taken = s.sent;
+        runCheck(sse);
+        assertEq(3, s.checks.size());
+        assertFalse(s.checks[2].waiting, "the end of the wait is reported to the connection");
+        assertEq(3, arms(sse), "not armed again");
+        runCheck(sse);
+        assertEq(3, s.checks.size(), "a stream that no longer waits is not counted");
+        assertTrue(sse.isOpen(), "the client is not dropped");
+    }
+
+    muxBelowRate(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        list<string> warnings = ();
+        sse.setWarningCallback(sub (string msg) { warnings += msg; });
+        int ends = 0;
+        sse.setPeerCloseCallback(sub () { ++ends; });
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        s.verdict = True;
+        runCheck(sse);
+        assertEq(1, s.checks.size());
+        assertEq((http3 ? 4 : 1,), s.resets, "the stream is reset");
+        assertFalse(sse.isOpen(), "the stream is closed");
+        assertEq(1, ends, "the end of the stream is reported");
+        assertEq(1, warnings.size());
+        assertRegex(sprintf("^http%d SSE stream: the client took less than the minimum rate of 1024 bytes/s on its "
+            "connection; dropping the client", http3 ? 3 : 2), warnings[0]);
+        assertThrows("SSE-CLOSED", \sse.queueRawString(), "data: y\n\n");
+        runCheck(sse);
+        assertEq(1, s.checks.size(), "a dropped client is not checked again");
+        assertEq(1, ends, "its end is reported once");
+    }
+
+    muxDisabledLater(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        runCheck(sse);
+        assertEq(1, s.checks.size());
+        assertTrue(s.checks[0].waiting);
+        sse.setSendMinRate(0, 0);
+        assertEq(2, s.checks.size(), "the wait that the connection counted is ended");
+        assertFalse(s.checks[1].waiting);
+        s.verdict = True;
+        runCheck(sse);
+        assertEq(2, s.checks.size(), "no check with a rate of 0");
+        assertTrue(sse.isOpen());
+        # a rate set again checks the data that waits
+        int armed = arms(sse);
+        sse.setSendMinRate(1024, 60s);
+        assertEq(armed + 1, arms(sse), "a check is armed for the data that was sent before");
+    }
+
+    muxStreamGone(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        s.taken = -1;
+        runCheck(sse);
+        assertEq((), s.checks, "a stream that is gone is not counted");
+        s.taken = 0;
+        sse.queueRawString("data: y\n\n");
+        runCheck(sse);
+        assertEq((), s.checks, "the checks have ended");
+
+        # a check that raises an error (the session is gone) ends the checks as well
+        s = new SseRateSocket();
+        sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        s.check_error = http3 ? "QUIC-SESSION-ERROR" : "HTTP2-ERROR";
+        s.check_error_gone = True;
+        runCheck(sse);
+        assertEq(1, s.checks.size());
+        remove s.check_error;
+        runCheck(sse);
+        assertEq(1, s.checks.size(), "the checks have ended");
+        assertTrue(sse.isOpen(), "the transport reports the end of the stream, not the check");
+    }
+
+    muxAborted(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        sse.abort();
+        s.verdict = True;
+        runCheck(sse);
+        assertEq((), s.checks, "an aborted stream is not checked");
+    }
+
+    muxNewData(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        # the client took the event: the stream does not wait
+        s.taken = s.sent;
+        runCheck(sse);
+        assertEq((), s.checks);
+        # another event that the client does not take: the stream waits for it
+        sse.queueRawString("data: y\n\n");
+        runCheck(sse);
+        assertEq(1, s.checks.size(), "only the data that was not taken is waited for");
+        assertTrue(s.checks[0].waiting);
+    }
+
+    #! the delays of the timers armed for a stream
+    private list<int> delays(AbstractSseConnection sse) {
+        return sse instanceof TestH3Sse ? cast<TestH3Sse>(sse).delays : cast<TestH2Sse>(sse).delays;
+    }
+
+    muxInFlightNotWaiting(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        # any check that reported a wait would drop the client
+        s.verdict = True;
+        sse.setSendMinRate(1024, 60s);
+        # the data handed to the transport when the timer of the next check was armed
+        int armed_at = -1;
+        for (int i = 0; i < 100; ++i) {
+            # several small events between two checks, more often than the client's acknowledgements arrive
+            for (int j = 0; j < 4; ++j) {
+                sse.queueRawString(sprintf("data: %d.%d\n\n", i, j));
+                # the first event arms the timer of the first check
+                if (armed_at < 0) {
+                    armed_at = s.sent;
+                }
+            }
+            # the client takes the data with a delay of less than one check interval: it has taken everything that
+            # was sent before the timer of the check was armed, while the events sent since then are in flight
+            s.taken = armed_at;
+            runCheck(sse);
+            # the check armed the timer of the next check with everything that was sent until then
+            armed_at = s.sent;
+        }
+        assertEq((), s.checks, "the connection is never told of a wait");
+        assertTrue(sse.isOpen(), "the client is not dropped");
+        assertEq(101, arms(sse), "the stream is checked while data is in flight");
+    }
+
+    muxOldDataWaits(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        int first = s.sent;
+        # an event sent after the timer was armed is in flight at the check: the first event waits
+        sse.queueRawString("data: y\n\n");
+        s.taken = first - 1;
+        runCheck(sse);
+        assertEq(({"waiting": True, "min_rate": 1024, "window": 60000},), s.checks,
+            "the data sent before the check was armed and not taken waits");
+        # the client takes the first event: the second one was sent before the next check was armed, so it waits
+        s.taken = first;
+        runCheck(sse);
+        assertEq(2, s.checks.size());
+        assertTrue(s.checks[1].waiting, "the second event waits once a check interval has passed");
+        s.taken = s.sent;
+        runCheck(sse);
+        assertEq(3, s.checks.size());
+        assertFalse(s.checks[2].waiting, "the wait ends when the client has taken everything");
+    }
+
+    muxConnectionRateInWarning(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        list<string> warnings = ();
+        sse.setWarningCallback(sub (string msg) { warnings += msg; });
+        sse.setSendMinRate(1024, 60s);
+        # the connection's rate, which governs
+        s.conn_rate = 8192;
+        sse.queueRawString("data: x\n\n");
+        s.verdict = True;
+        runCheck(sse);
+        assertFalse(sse.isOpen(), "the client is dropped");
+        assertEq(1, warnings.size());
+        assertRegex("less than the minimum rate of 8192 bytes/s on its connection", warnings[0],
+            "the rate that decided is the connection's");
+        assertEq(1024, s.checks[0].min_rate, "the stream's own rate is given to the connection");
+    }
+
+    muxConnectionInterval(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        # the stream's own check interval: 60 s / 16
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        assertEq((3750,), delays(sse), "the first check is timed by the stream's own rate");
+        # the connection's rate governs, with a shorter window
+        s.conn_check_ms = 125;
+        runCheck(sse);
+        assertEq((3750, 125), delays(sse), "the next checks are timed by the connection's check interval");
+    }
+
+    muxDisabledDuringCheck(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        # the rate is disabled on another thread while the check that reports the wait runs: the stream was not yet
+        # counted as waiting, so setSendMinRate() finds no wait to end
+        s.on_check = sub () {
+            remove s.on_check;
+            sse.setSendMinRate(0, 0);
+        };
+        runCheck(sse);
+        assertEq(2, s.checks.size(), "the wait that the check reported is ended");
+        assertTrue(s.checks[0].waiting);
+        assertFalse(s.checks[1].waiting, "the connection does not count the stream as waiting");
+        # nothing more is checked
+        int armed = arms(sse);
+        runCheck(sse);
+        assertEq(2, s.checks.size());
+        assertEq(armed, arms(sse), "no check is armed with a rate of 0");
+    }
+
+    muxTimerError(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        list<string> warnings = ();
+        sse.setWarningCallback(sub (string msg) { warnings += msg; });
+        sse.setSendMinRate(1024, 60s);
+        if (http3) {
+            TestH3Sse t = cast<TestH3Sse>(sse);
+            t.timer_error = "TIMER-ERROR";
+        } else {
+            TestH2Sse t = cast<TestH2Sse>(sse);
+            t.timer_error = "TIMER-ERROR";
+        }
+        # the event has been handed to the transport when the timer fails: the send does not raise
+        sse.queueRawString("data: x\n\n");
+        assertEq(9, s.sent, "the event was sent");
+        assertEq(1, warnings.size(), "the error is logged");
+        assertRegex("check of the minimum send rate could not be scheduled: TIMER-ERROR", warnings[0]);
+        assertEq(-1, warnings[0].find(Secret), "the error is logged masked (qore#9272)");
+        assertTrue(sse.isOpen(), "the stream goes on");
+    }
+
+    #! the listener's floor of an HTTP/1.x stream: a rate of 0 or a lower rate set by the handler, before or after
+    #! the floor, gives the floor, and only a higher rate replaces it (qore#7280)
+    h1Floor() {
+        TestSseOp op();
+        op.setSendMinRate(0, 0);
+        op.setSendMinRateFloor(Rate, WindowMs);
+        assertEq(Rate, op.getSendMinRate(), "a rate of 0 set before the floor gives the floor");
+        assertEq(WindowMs, op.getSendMinRateWindow());
+        assertEq(CheckMs, op.waitCheck().poll_timeout_ms, "the floor is checked");
+        op.setSendMinRate(0, 0);
+        assertEq(Rate, op.getSendMinRate(), "a rate of 0 set after the floor gives the floor");
+        op.setSendMinRate(1, 1s);
+        assertEq(Rate, op.getSendMinRate(), "a lower rate gives the floor");
+        op.setSendMinRate(Rate * 2, 10s);
+        assertEq(Rate, op.getSendMinRate(), "a higher rate in a longer window does not replace the floor");
+        assertEq(WindowMs, op.getSendMinRateWindow(), "the floor's window is kept");
+        op.setSendMinRate(Rate * 2, 500ms);
+        assertEq(Rate * 2, op.getSendMinRate(), "a higher rate in a window that is not longer replaces the floor");
+        assertEq(500, op.getSendMinRateWindow(), "with its own window");
+        op.setSendMinRateFloor(1, 1s);
+        assertEq(Rate * 2, op.getSendMinRate(), "a lower floor changes nothing");
+        op.setSendMinRateFloor(0, 0);
+        assertEq(Rate * 2, op.getSendMinRate(), "a floor of 0 changes nothing");
+        assertThrows("SEND-RATE-ERROR", \op.setSendMinRateFloor(), (-1, 1s));
+        assertThrows("SEND-RATE-ERROR", \op.setSendMinRateFloor(), (Rate * 4, 0));
+        op.setSendMinRate(0, 0);
+        assertEq(Rate, op.getSendMinRate(), "the floor is kept when the handler's rate is removed");
+        # a floor with a higher rate in a longer window makes the floor stricter on both terms: it cannot lengthen
+        # the window (fail-first: the floor became the higher rate in the 10 times longer window)
+        op.setSendMinRateFloor(Rate * 2, 10 * WindowMs);
+        assertEq(Rate * 2, op.getSendMinRate(), "the higher rate of the floor is taken");
+        assertEq(WindowMs, op.getSendMinRateWindow(), "the shorter window of the floor is kept");
+
+        # the same before the server's floor: the server's floor still shortens the window
+        TestSseOp op5();
+        op5.setSendMinRateFloor(Rate + 1, 1000 * WindowMs);
+        op5.setSendMinRateFloor(Rate, WindowMs);
+        assertEq(Rate + 1, op5.getSendMinRate(), "the higher rate of the earlier floor is kept");
+        assertEq(WindowMs, op5.getSendMinRateWindow(), "the server's shorter window is taken (fail-first: the "
+            "server's floor was ignored, and the window stayed 1000 times longer)");
+
+        # a client that takes nothing is dropped at the floor's rate although the handler set 0
+        list<string> warnings = ();
+        TestSseOp op2();
+        op2.setWarningCallback(sub (string msg) { warnings += msg; });
+        op2.setSendMinRate(0, 0);
+        op2.setSendMinRateFloor(Rate, WindowMs);
+        assertEq(WindowMs, waitUntilBelow(op2, 0, 10 * WindowMs), "dropped when the window was used up");
+        assertTrue(op2.getOutput().disconnected, "the stream ended");
+        assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate), warnings[0] ?? "");
+
+        # a handler that sets its rate again while a client takes nothing does not give the client a new window: the
+        # measurement is kept when the rate and window stay as they are (fail-first: each call made a new monitor,
+        # and the client was never dropped)
+        TestSseOp op4();
+        op4.setSendMinRateFloor(Rate, WindowMs);
+        int dropped_at = -1;
+        while (op4.now_ms <= 10 * WindowMs) {
+            if (!op4.waitCheck()) {
+                dropped_at = op4.now_ms;
+                break;
+            }
+            op4.now_ms += StepMs;
+            op4.setSendMinRate(0, 0);
+            op4.setSendMinRate(1, 100s);
+        }
+        assertEq(WindowMs, dropped_at, "dropped when the floor's window was used up");
+
+        # a handler that changes its rate again and again, between two rates that are both stricter than the floor,
+        # does not give the client a new credit either: the floor's measurement goes on beside the measurement of the
+        # stricter rate (fail-first: each change made a new monitor, and the client was never dropped)
+        list<string> warnings6 = ();
+        TestSseOp op6();
+        op6.setWarningCallback(sub (string msg) { warnings6 += msg; });
+        op6.setSendMinRateFloor(Rate, WindowMs);
+        dropped_at = -1;
+        int i = 0;
+        while (op6.now_ms <= 10 * WindowMs) {
+            if (!op6.waitCheck()) {
+                dropped_at = op6.now_ms;
+                break;
+            }
+            op6.now_ms += StepMs;
+            op6.setSendMinRate(++i % 2 ? Rate * 2 : Rate * 3, WindowMs);
+        }
+        assertEq(WindowMs, dropped_at, "dropped when the window of the first measurement was used up");
+        assertRegex(sprintf("less than the minimum rate of %d bytes/s", Rate), warnings6[0] ?? "",
+            "by the measurement that was running");
+
+        # the same with a floor whose first credit is longer than its window (128 KiB at 1 KiB/s: 128 s in a window of
+        # 1 s) and changes spaced a little more than one window apart: the floor's measurement is never replaced
+        # (fail-first: the replaced measurement ended after one window, and every new measurement started with a new
+        # credit of 128 s, so the client was never dropped)
+        TestSseOp op7();
+        op7.setSendMinRateFloor(1024, 1s);
+        dropped_at = -1;
+        i = 0;
+        int next_change = WindowMs + StepMs;
+        while (op7.now_ms <= 600000) {
+            if (!op7.waitCheck()) {
+                dropped_at = op7.now_ms;
+                break;
+            }
+            op7.now_ms += StepMs;
+            if (op7.now_ms >= next_change) {
+                op7.setSendMinRate(++i % 2 ? 1025 : 1026, 1s);
+                next_change += WindowMs + StepMs;
+            }
+        }
+        assertGt(0, dropped_at, "the client is dropped");
+        assertLe(130000, dropped_at, "by the end of the first credit at the floor's rate (128 s)");
+
+        # a rate that is lowered applies at once, however often the rate changes after it: a client that takes 1900
+        # bytes/s, short of a rate of 2000 bytes/s by so little that the credit of that rate (128 KiB) lasts about
+        # 1310 s, is not dropped when the rate is lowered to 1100 bytes/s at 601 s and then changed between 1100 and
+        # 1200 bytes/s every 5 minutes (fail-first, when a replaced measurement was kept beside the new one: with its
+        # time extended by each change, the measurement of 2000 bytes/s dropped the client at about 1310 s)
+        TestSseOp op8();
+        op8.setSendMinRateFloor(1024, 1s);
+        op8.setSendMinRate(2000, 1s);
+        dropped_at = -1;
+        i = 0;
+        next_change = 601000;
+        while (op8.now_ms <= 1500000) {
+            if (!op8.waitCheck()) {
+                dropped_at = op8.now_ms;
+                break;
+            }
+            op8.now_ms += StepMs;
+            op8.progress += 1900 * StepMs / 1000;
+            if (op8.now_ms >= next_change) {
+                op8.setSendMinRate(++i % 2 ? 1100 : 1200, 1s);
+                next_change += 300000;
+            }
+        }
+        assertEq(-1, dropped_at, "a client above the lowered rate stays");
+
+        # a handler that changes its rate all the time cannot keep a client that takes less than the floor: the
+        # floor's measurement runs from the stream's first measurement to its end, whatever the rate is; a client that
+        # takes 900 bytes/s of a floor of 1024 bytes/s uses up the floor's credit of 128 KiB in about 1057 s
+        # (fail-first, when a replaced measurement was kept for 10 minutes beside the new one and a change while it
+        # ran threw the newer one away: no measurement lasted much longer than 10 minutes, and the client stayed)
+        list<string> warnings9 = ();
+        TestSseOp op9();
+        op9.setWarningCallback(sub (string msg) { warnings9 += msg; });
+        op9.setSendMinRateFloor(1024, 1s);
+        dropped_at = -1;
+        i = 0;
+        next_change = 0;
+        while (op9.now_ms <= 1500000) {
+            if (op9.now_ms >= next_change) {
+                op9.setSendMinRate(++i % 2 ? 1025 : 1026, 1s);
+                next_change += 1000;
+            }
+            if (!op9.waitCheck()) {
+                dropped_at = op9.now_ms;
+                break;
+            }
+            op9.now_ms += StepMs;
+            op9.progress += 900 * StepMs / 1000;
+        }
+        assertGt(0, dropped_at, "the client below the floor is dropped");
+        assertLe(1100000, dropped_at, "when the floor's credit is used up (about 1057 s)");
+        assertRegex("less than the minimum rate of 1024 bytes/s", warnings9[0] ?? "", "by the floor's measurement");
+
+        # the same with a floor made stricter every second: a stricter floor is measured beside the floor that the
+        # stream started with, which is never replaced (the floor's setter can be called by any code that has the
+        # stream)
+        list<string> warnings10 = ();
+        TestSseOp op10();
+        op10.setWarningCallback(sub (string msg) { warnings10 += msg; });
+        op10.setSendMinRateFloor(1024, 1s);
+        dropped_at = -1;
+        i = 0;
+        next_change = 1000;
+        while (op10.now_ms <= 1500000) {
+            if (op10.now_ms >= next_change) {
+                op10.setSendMinRateFloor(1024 + ++i, 1s);
+                next_change += 1000;
+            }
+            if (!op10.waitCheck()) {
+                dropped_at = op10.now_ms;
+                break;
+            }
+            op10.now_ms += StepMs;
+            op10.progress += 900 * StepMs / 1000;
+        }
+        assertGt(0, dropped_at, "the client below the first floor is dropped");
+        assertLe(1100000, dropped_at, "when the first floor's credit is used up (about 1057 s)");
+        assertRegex("less than the minimum rate of 1024 bytes/s", warnings10[0] ?? "",
+            "by the measurement of the floor that the stream started with");
+
+        # a weaker floor set before the server's (by the handler, which gets the stream first) is not the floor that
+        # is measured: the floor's measurement is made at the stream's first measurement, with the server's floor, so
+        # the handler's changes of its rate cannot keep a client below the server's floor either
+        list<string> warnings11 = ();
+        TestSseOp op11();
+        op11.setWarningCallback(sub (string msg) { warnings11 += msg; });
+        op11.setSendMinRateFloor(1, 1s);
+        op11.setSendMinRateFloor(1024, 1s);
+        dropped_at = -1;
+        i = 0;
+        next_change = 0;
+        while (op11.now_ms <= 1500000) {
+            if (op11.now_ms >= next_change) {
+                op11.setSendMinRate(++i % 2 ? 1025 : 1026, 1s);
+                next_change += 1000;
+            }
+            if (!op11.waitCheck()) {
+                dropped_at = op11.now_ms;
+                break;
+            }
+            op11.now_ms += StepMs;
+            op11.progress += 900 * StepMs / 1000;
+        }
+        assertGt(0, dropped_at, "the client below the server's floor is dropped");
+        assertLe(1100000, dropped_at, "when the server's floor's credit is used up (about 1057 s)");
+        assertRegex("less than the minimum rate of 1024 bytes/s", warnings11[0] ?? "",
+            "by the measurement of the server's floor");
+
+        # a client above the floor but below a stricter rate of the handler is dropped by the measurement of that rate
+        list<string> warnings12 = ();
+        TestSseOp op12();
+        op12.setWarningCallback(sub (string msg) { warnings12 += msg; });
+        op12.setSendMinRateFloor(1024, 1s);
+        op12.setSendMinRate(2000, 1s);
+        dropped_at = -1;
+        while (op12.now_ms <= 600000) {
+            if (!op12.waitCheck()) {
+                dropped_at = op12.now_ms;
+                break;
+            }
+            op12.now_ms += StepMs;
+            op12.progress += 1500 * StepMs / 1000;
+        }
+        assertGt(0, dropped_at, "the client below the handler's rate is dropped");
+        assertRegex("less than the minimum rate of 2000 bytes/s", warnings12[0] ?? "", "by the handler's rate");
+
+        # a wait is checked at the shortest check interval of the measurements: the handler's rate in a shorter window
+        # than the floor's is checked every 500 / 16 ms
+        TestSseOp op13();
+        op13.setSendMinRateFloor(1024, 1s);
+        op13.setSendMinRate(2048, 500ms);
+        int short_ms = new SendRateMonitor(2048, 500ms).getCheckInterval();
+        int floor_ms = new SendRateMonitor(1024, 1s).getCheckInterval();
+        assertLt(floor_ms, short_ms, "the check intervals differ");
+        assertEq(short_ms, op13.waitCheck().poll_timeout_ms, "the shorter check interval");
+        op13.setSendMinRate(0, 0);
+        assertEq(floor_ms, op13.waitCheck().poll_timeout_ms,
+            "the floor's check interval once only the floor is measured");
+
+        # Http1SseConnection forwards the floor to its operation
+        TestSseOp op3();
+        Http1SseConnection c(op3);
+        c.setSendMinRate(0, 0);
+        c.setSendMinRateFloor(Rate, WindowMs);
+        assertEq(Rate, c.getSendMinRate(), "the connection gives its operation's rate");
+        assertEq(Rate, op3.getSendMinRate(), "the operation has the floor");
+    }
+
+    #! an error of a check of the rate while the stream still exists ends the stream: it must not go on without the
+    #! checks of its rate (fail closed, qore#7280)
+    /** Fail-first: before qore#7280's fix-up, the stream went on without the checks and stayed open
+    */
+    muxCheckErrorFailsClosed(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        list<string> warnings = ();
+        sse.setWarningCallback(sub (string msg) { warnings += msg; });
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        s.check_error = "UNEXPECTED-ERROR";
+        runCheck(sse);
+        assertEq(1, s.checks.size(), "the check ran");
+        assertFalse(sse.isOpen(), "the stream ended");
+        assertEq(1, s.resets.size(), "the stream was reset or cancelled once");
+        assertEq(1, warnings.size(), "the error is logged");
+        assertRegex("check of the minimum send rate failed: UNEXPECTED-ERROR.*dropping the client", warnings[0] ?? "");
+        assertEq(-1, (warnings[0] ?? "").find(Secret), "the error is logged masked (qore#9272)");
+        # nothing more is checked
+        remove s.check_error;
+        runCheck(sse);
+        assertEq(1, s.checks.size(), "the checks have ended");
+
+        # the measurement that tells whether the stream is gone raises an error that does not mean that it is gone:
+        # the stream ends as well
+        s = new SseRateSocket();
+        sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        s.check_error = "UNEXPECTED-ERROR";
+        s.probe_error = "QUIC-ERROR";
+        runCheck(sse);
+        assertFalse(sse.isOpen(), "the stream ended");
+
+        # an HTTP/2 socket without an active session: the stream is gone, which the transport reports
+        s = new SseRateSocket();
+        sse = newStream(http3, s);
+        sse.setSendMinRate(1024, 60s);
+        sse.queueRawString("data: x\n\n");
+        s.check_error = "UNEXPECTED-ERROR";
+        s.probe_error = "HTTP2-ERROR";
+        runCheck(sse);
+        assertTrue(sse.isOpen(), "the transport reports the end of a stream whose session is gone");
+    }
+
+    #! the listener's floor of an HTTP/2 or HTTP/3 stream: a rate of 0 or a lower rate set by the handler gives the
+    #! floor, which is checked, and only a higher rate replaces it (qore#7280)
+    /** Fail-first: before the floor, the handler's rate of 0 exempted the stream (no check was armed)
+    */
+    muxFloor(bool http3) {
+        SseRateSocket s();
+        AbstractSseConnection sse = newStream(http3, s);
+        sse.setSendMinRate(0, 0);
+        sse.setSendMinRateFloor(8192, 60s);
+        assertEq(8192, sse.getSendMinRate(), "a rate of 0 set before the floor gives the floor");
+        sse.setSendMinRate(1024, 60s);
+        assertEq(8192, sse.getSendMinRate(), "a lower rate gives the floor");
+        sse.setSendMinRate(0, 0);
+        assertEq(8192, sse.getSendMinRate(), "a rate of 0 set after the floor gives the floor");
+        sse.queueRawString("data: x\n\n");
+        assertEq(1, arms(sse), "the floor is checked");
+        runCheck(sse);
+        assertEq(({"waiting": True, "min_rate": 8192, "window": 60000},), s.checks,
+            "the wait is checked at the floor's rate");
+        int armed = arms(sse);
+        # setting the rate again, to the floor's, changes nothing: no check is armed again, so the check cannot be
+        # postponed by a handler that sets its rate again and again
+        sse.setSendMinRate(0, 0);
+        sse.setSendMinRate(1, 365D);
+        assertEq(armed, arms(sse), "no check is armed again when the rate stays as it is");
+        assertEq(8192, sse.getSendMinRate(), "a lower rate in a longer window gives the floor");
+        sse.setSendMinRate(8193, 365D);
+        assertEq(8192, sse.getSendMinRate(), "a higher rate in a much longer window does not replace the floor");
+        assertEq(60000, sse.getSendMinRateWindow(), "the floor's window is kept");
+        sse.setSendMinRate(16384, 30s);
+        assertEq(16384, sse.getSendMinRate(), "a higher rate in a shorter window replaces the floor");
+        sse.setSendMinRateFloor(4096, 60s);
+        assertEq(16384, sse.getSendMinRate(), "a lower floor changes nothing");
+        # a floor with a higher rate in a longer window makes the floor stricter on both terms (fail-first: the floor
+        # became the higher rate in a window of a year)
+        sse.setSendMinRateFloor(9000, 365D);
+        sse.setSendMinRate(0, 0);
+        assertEq(9000, sse.getSendMinRate(), "the higher rate of the floor is taken");
+        assertEq(60000, sse.getSendMinRateWindow(), "the shorter window of the floor is kept");
+
+        # the same before the server's floor
+        sse = newStream(http3, new SseRateSocket());
+        sse.setSendMinRateFloor(8193, 365D);
+        sse.setSendMinRateFloor(8192, 60s);
+        assertEq(8193, sse.getSendMinRate(), "the higher rate of the earlier floor is kept");
+        assertEq(60000, sse.getSendMinRateWindow(), "the server's shorter window is taken");
+        assertThrows("SEND-RATE-ERROR", \sse.setSendMinRateFloor(), (-1, 1s));
+    }
+}

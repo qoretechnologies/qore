@@ -1546,8 +1546,9 @@ struct QoreIRValueFacts {
     //! a type that the value is known to have exactly, as the value of an lvalue of this declared type (qore#7856)
     /** Set for the value of a member of self whose declared type is one that an assignment leaves such a value
         unchanged with (see qore_ir_store_type_is_exact()): a store to a local of the identical type needs no
-        conversion.  Unlike \c type_info, which the other optimizations read, it is read only by that store; it is not
-        propagated through a phi.
+        conversion, but for a destroyed object or a freed container that the member holds, which the store checks for
+        (qore_rt_exact_member_store_value(), qore#9601).  Unlike \c type_info, which the other optimizations read, it
+        is read only by that store; it is not propagated through a phi.
     */
     const QoreTypeInfo* exact_lvalue_type = nullptr;
     QoreIRAssignedState assigned_state = QoreIRAssignedState::Unknown;
@@ -1893,6 +1894,9 @@ public:
     // reference that the local holds, and it gives a container that the operation changed in place back to the local
     // without a share copy (qore#7421)
     bool paired_auto_add_store = false;
+    // The StoreLocal paired with ListPush on the same local (qore#9614): when the push mutates the local's own
+    // weakly-shared container in place and returns it, storing it back replaces the local's reference without copying
+    bool paired_list_push_store = false;
     bool string_append_local_cow = false;  // Transient: instruction belongs to a paired local append with alias guard
     // Transient: AppendStringCow whose right operand the lowering proved to be a string with a value; only such an
     // append can be marked in place, as qore_rt_string_append_in_place() requires a string (issue #6266)

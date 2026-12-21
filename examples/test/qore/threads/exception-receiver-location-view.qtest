@@ -71,6 +71,14 @@ DatasourcePool sub observed_pool(string connstr, Queue q) {
     return ds;
 }
 
+# runs a statement that fails in the driver, in the restricted Program's own code
+nothing sub failing_select(AbstractDatasource ds) {
+    try {
+        ds.select(\"select * from no_such_table_9255\");
+    } catch (hash<ExceptionInfo> ex) {
+    }
+}
+
 nothing sub subscribe(Program p, Queue q) {
     p.subscribeThreadEvents(q, <ProgramThreadEventOptions>{\"events\": PTE_FINISHED});
 }
@@ -193,6 +201,20 @@ nothing sub start_with(code c) {
             hostFailingSelect(ds);
             checkRedacted(q.get(HangGuard), NOTHING, cfg.label + ": restricted pool observer");
         }
+        # the restricted code runs the failing statement itself: its observer sees the locations of its own code, with
+        # the file name only, as it is restricted from external information
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            if (!(cfg.po & PO_NO_EXTERNAL_INFO)) {
+                continue;
+            }
+            Program p = newRestricted(cfg);
+            Queue q();
+            Datasource ds("sqlite3:x@:memory:");
+            on_exit ds.close();
+            p.callFunction("observe", ds, q);
+            p.callFunction("failing_select", ds);
+            checkOwn(q.get(HangGuard), NOTHING, cfg, cfg.label + ": restricted observer, own code");
+        }
         # control: the host's own observer
         {
             Queue q();
@@ -259,6 +281,14 @@ nothing sub start_with(code c) {
             Queue q();
             p.callFunction("submit", thrower, q, "rlv-restricted-" + cfg.label + "-" + gettid());
             checkRedacted(q.get(HangGuard), "HOST-POLL-ERROR", cfg.label + ": restricted submitter");
+        }
+        # the step fails in the submitter's own code: it sees the locations of its own code, with the file name only
+        # when it is restricted from external information
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newRestricted(cfg);
+            Queue q();
+            p.callFunction("submit", p.callFunction("get_failer"), q, "rlv-own-" + cfg.label + "-" + gettid());
+            checkOwn(q.get(HangGuard), "OWN-THREAD-ERROR", cfg, cfg.label + ": restricted submitter, own code");
         }
         # control: the same operation class in a Program without restrictions, which sees every location
         {
@@ -329,9 +359,30 @@ nothing sub start_with(code c) {
         }
         assertEq("<builtin>", ex.file, label + ": the location of the exception is redacted");
         assertEq(-1, ex.line, label + ": the line of the exception is redacted");
-        list<string> files = map $1.file, ex.callstack, $1.typecode != CT_Builtin;
+        # every frame: the location of a frame is that of its call, in the code of its caller, so a builtin frame that
+        # the host's code called has a location of the host's code
+        list<string> files = map $1.file, ex.callstack;
         assertEq((), (select files, $1 != "<builtin>" && $1 != RestrictedLabel && $1 != basename(RestrictedLabel)),
             label + ": no frame has a location of the host's code");
+    }
+
+    #! the exception was raised in the code of the restricted Program that registered: it has the locations of that
+    #! code as that code sees them, the file name only when it is restricted from external information (qore#7507),
+    #! and no location of the host's code
+    private checkOwn(hash<ExceptionInfo> ex, *string err, hash<auto> cfg, string label) {
+        if (err) {
+            assertEq(err, ex.err, label + ": the exception");
+        }
+        string own_file = ownFile(cfg);
+        assertEq(own_file, ex.file, label + ": the location of the exception");
+        assertGt(0, ex.line, label + ": the line of the exception");
+        # every frame: the location of a frame is that of its call, in the code of its caller; the frame of the builtin
+        # call that the restricted code made has the location of that code, while the frame of the restricted code's
+        # function that the host called has the host's (redacted) location
+        list<string> files = map $1.file, ex.callstack;
+        assertTrue(inlist(own_file, files), label + ": a frame has the location of its own code");
+        assertEq((), (select files, $1 != "<builtin>" && $1 != own_file),
+            label + ": no other location (no directory, no location of the host's code)");
     }
 
     #! the code that registered is the host's: the exception has the location of the host's code

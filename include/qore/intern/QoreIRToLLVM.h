@@ -2822,6 +2822,9 @@ private:
     /** @param for_call true for a value used only as the base of a method call (qore_rt_load_self_member_for_call())
     */
     llvm::Value* emitLoadSelfMember(llvm::Value* member_name, bool for_call, llvm::Module& module);
+    //! Creates the cache of a site that loads a member of self (a zero-initialized QoreSelfMemberSiteCache in the
+    //! writable data of the module, qore#7856)
+    llvm::Value* createSelfMemberSiteCache(llvm::Module& module);
 
     // Load an imported exact explicit-object getter in its declared scalar representation.
     llvm::Value* emitAOTObjectGetter(const BatchCalleeInfo& info,
@@ -3312,8 +3315,12 @@ private:
         llvm::Function* llvm_func, llvm::Module& module);
     //! Returns the type path argument of the return type of a method that AOT-compiled code reads a member for
     //! directly (a getter, an assignment or a compound assignment that returns the member), or a null pointer
-    //! when the return type accepts no value
-    llvm::Value* getAOTGetterReturnTypePathArg(const AbstractQoreFunctionVariant* variant, bool rejects_nothing);
+    //! when the method has no return type
+    /** The runtime helper gives no value to a return type that requires one as the method's return statement gives
+        it, and converts a destroyed object or a freed container that the member holds as the return statement
+        converts it (qore#9601)
+    */
+    llvm::Value* getAOTGetterReturnTypePathArg(const AbstractQoreFunctionVariant* variant);
 
     // Preserve timeout's relative-date-to-milliseconds assignment semantics.
     llvm::Value* ensureTimeoutTypeInline(llvm::Value* val, uint32_t value_id);
@@ -3624,6 +3631,9 @@ private:
 
     //! true if the reload storage of the local is released for handlers run out of line (see handler_locals)
     bool releasesReloadStorageForHandlers(const void* key) const;
+
+    //! true if the local must be published to the runtime stack before on_block_exit handlers run (qore#7936)
+    bool needsPublishForHandlers(const void* key) const;
 
     //! the locals that the function's handlers reference (QoreIRFunction::collectHandlerLocals()), whose reload
     //! storage is released for handlers run out of line; when handler_locals_known is false, every local's

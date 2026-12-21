@@ -35,6 +35,7 @@
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/QC_Socket.h"
+#include "qore/intern/SocketPollEventsOps.h"
 
 static SocketConnectPollOperation* get_connect_poll_operation(ExceptionSink* xsink, bool ssl,
         const QoreHashNode* opts, ReferenceHolder<QoreSocketObject>& holder) {
@@ -179,4 +180,30 @@ nothing SocketPollOperation::migrateQuicConnection() [dom=NETWORK] {
         return QoreValue();
     }
     quic_op->migrateConnection(xsink);
+}
+
+//! Returns the number of payload bytes that a send operation has written to the socket so far
+/** The count never decreases, and it is the size of the data once the operation has reached its goal.  A sender that
+    measures the progress of its peer (see @ref Qore::Socket::getUnacknowledgedSendBytes()
+    "Socket::getUnacknowledgedSendBytes()") reads it while the operation waits for the socket.  It is read with the
+    socket's lock held, so it can be read while another thread continues the operation.
+
+    @par Example:
+    @code{.py}
+AbstractPollOperation op = sock.startPollSend(data);
+# ... while the operation waits for the socket:
+int written = cast<SocketPollOperation>(op).getBytesSent();
+    @endcode
+
+    @return the number of payload bytes written to the socket so far; -1 if the operation is not a send operation (one
+    returned by @ref Qore::Socket::startPollSend() "Socket::startPollSend()")
+
+    @since %Qore 3.0
+*/
+int SocketPollOperation::getBytesSent() [flags=RET_VALUE_ONLY] {
+    const SocketSendPollOperation* send = dynamic_cast<const SocketSendPollOperation*>(op);
+    if (!send) {
+        return -1;
+    }
+    return qore_socket_poll_events_ops::getBytesSent(*send);
 }

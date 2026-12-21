@@ -90,11 +90,34 @@ public:
     //! Returns the location information for this logging event, as the code running on the current thread sees it
     /** A location that the logger took from the call stack is given as get_thread_call_stack() would give it to the
         calling code: an appender or layout in restricted code does not get the location of the host's code that
-        logged the event (qore#9255); a location that Qore code gave to the event's constructor is given as it is
+        logged the event (qore#9255); a location that Qore code gave to the event's constructor is given as it is.
+
+        While an appender's layout formats in the current thread (QoreLoggerAppenderFormatHelper), the code that runs
+        reads the location for that appender: it gets it only as both it and the code that set the appender's layout
+        see it (qore#9613)
 
         @return a new reference to the location, or nullptr if there is none or an exception was raised in \a xsink
     */
     DLLLOCAL QoreHashNode* getLocationInfo(ExceptionSink* xsink) const;
+
+    //! Returns the location information for this logging event, as the code whose view is \a view sees it
+    /** For the builtin formatting of an appender's layout only (QoreLoggerAppenderWithLayout::serializeImpl()), whose
+        result the appender gets: the location is given with the view of the code that set the layout (qore#9255);
+        Qore code that runs in the formatting reads it with getLocationInfo()
+
+        @return a new reference to the location, or nullptr if there is none or an exception was raised in \a xsink
+    */
+    DLLLOCAL QoreHashNode* getLocationInfoForAppender(const QoreLocationReceiverView& view, ExceptionSink* xsink)
+            const;
+
+    //! Returns a new event with the given message and throwable and the other values of this event (qore#9255)
+    /** The location is kept with the Programs that decide which code sees it, so that the new event gives it to
+        each reader as this one does
+
+        @return a new LoggerEvent object, or nullptr if an exception was raised in \a xsink
+    */
+    DLLLOCAL QoreObject* copyWithMessage(const QoreStringNode* message, const QoreListNode* msg_args,
+            const QoreHashNode* throwable, ExceptionSink* xsink) const;
 
     //! Returns the level of this event
     DLLLOCAL QoreObject* getLevel(ExceptionSink* xsink);

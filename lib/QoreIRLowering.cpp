@@ -15702,6 +15702,7 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
 
                 // Store result back
                 auto* store_inst = builder.createStoreLocal(var->ref.id, inst->result, op->loc);
+                store_inst->paired_list_push_store = true;
                 store_inst->exception_target = exception_stack.back();
                 return inst->result;
             }
@@ -15714,7 +15715,8 @@ QoreIRValue QoreIRLowering::lowerPush(const QoreValue& expr, std::string& error)
             QoreIRValue result = push_inst->result;
 
             // Store result back (may be new list if auto-vivified from NOTHING)
-            builder.createStoreLocal(var->ref.id, result, op->loc);
+            auto* store_inst = builder.createStoreLocal(var->ref.id, result, op->loc);
+            store_inst->paired_list_push_store = true;
             return result;
         }
     }

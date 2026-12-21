@@ -512,6 +512,11 @@ A declaration must not turn the module's public API into a bypass, so for each m
   refused (`qlib/WebSocketHandler/WebSocketHandlerRestrictedTimers.qtest`).  As in C3, the module's timers call
   methods that a caller's subclass may override (the handler's log methods, the connection's close path), as its
   stream workers already call the caller's `gotMessage()`;
+- Connect declares `THREAD_CONTROL` for the timers of the checks of the minimum send rate that it arms with the
+  `AsyncIoController` builtins for the data of its own HTTP/2 and HTTP/3 server streams (qore#7280); the timers run
+  module code only (the classes of the checks are in the module's private `ConnectPriv` namespace), and a sandboxed
+  Program restricted from thread and process control that loads it first still sends its streams and has them
+  bounded (`qlib/Connect/ConnectH2SendMinRateRestricted.qtest`);
 - the core `AsyncIoController::setLogger()`, `setAutostop()` and `cancelByOwner()` act on the process-wide
   singleton but are only `dom=NETWORK` (`set_async_io_logger()` is `PROCESS`); the AsyncSocketIo wrappers
   `setLogger()` and `setAutostop()` declare `PROCESS`, and the builtins should too (follow-up);

@@ -33,6 +33,7 @@
 #include "QC_LoggerEvent.h"
 #include "QC_LoggerLevel.h"
 #include "QoreLoggerEvent.h"
+#include "QoreLoggerLayoutPattern.h"
 
 static QoreNeverDestroyed<SimpleRefHolder<DateTimeNode>> logger_event_startTime_storage;
 SimpleRefHolder<DateTimeNode>& QoreLoggerEvent::startTime = logger_event_startTime_storage.value;
@@ -88,9 +89,44 @@ QoreHashNode* QoreLoggerEvent::getLocationInfo(ExceptionSink* xsink) const {
     }
     // a location taken from the call stack is given as the reading code would get it from the call stack (qore#9255)
     if (hasLocationPids) {
+        // code that runs while an appender's layout formats the event (a layout's format(), a message parameter, a
+        // resolveField() override) reads it for the appender: it gets the location only as both it and the code that
+        // set the appender's layout see it, so that the appender's view never widens the view of the code that runs
+        // (qore#9613), nor does the view of that code widen the appender's (qore#9255)
+        if (const QoreLocationReceiverView* view = QoreLoggerAppenderFormatHelper::locationView()) {
+            return qore_get_location_for_caller_and_receiver(locationInfo, locationPids, *view, xsink);
+        }
         return qore_get_location_for_caller(locationInfo, locationPids, xsink);
     }
     return locationInfo->hashRefSelf();
+}
+
+QoreHashNode* QoreLoggerEvent::getLocationInfoForAppender(const QoreLocationReceiverView& view,
+        ExceptionSink* xsink) const {
+    if (!locationInfo) {
+        return nullptr;
+    }
+    // the builtin formatting of the appender's layout, whose result the appender gets: the location is
+    // given as the code that set the layout sees it, not as the code that logs (whose thread formats) sees it
+    // (qore#9255)
+    if (hasLocationPids) {
+        return qore_get_location_for_receiver(locationInfo, locationPids, view, xsink);
+    }
+    return locationInfo->hashRefSelf();
+}
+
+QoreObject* QoreLoggerEvent::copyWithMessage(const QoreStringNode* message, const QoreListNode* msg_args,
+        const QoreHashNode* throwable, ExceptionSink* xsink) const {
+    ReferenceHolder<QoreObject> rv(new QoreObject(QC_LOGGEREVENT, getProgram()), xsink);
+    // the level object of the copy is made from the level when it is read (see getLevel())
+    QoreLoggerEvent* ev = new QoreLoggerEvent(fqcn ? fqcn->stringRefSelf() : new QoreStringNode, *categoryName,
+        nullptr, lvl, message, msg_args, 0, locationInfo, hasLocationPids ? &locationPids : nullptr, threadId,
+        *timeStamp, throwable);
+    rv->setPrivate(CID_LOGGEREVENT, ev);
+    if (ev->bind(*rv, xsink)) {
+        return nullptr;
+    }
+    return rv.release();
 }
 
 //! Returns the level of this event

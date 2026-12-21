@@ -5662,16 +5662,23 @@ size_t qore_type_retirement_free(bool drain_all) {
             {
                 AutoLocker al(ctl);
                 for (auto& c : candidates) {
+                    if (min_epoch && min_epoch < c.second) {
+                        continue;
+                    }
                     QoreTypeOwner* o = c.first;
+                    // Check membership in retired_type_owners by pointer comparison before reading any field of o:
+                    // a concurrent qore_type_retirement_free() can erase and free o while ctl was dropped, and a
+                    // reused address subsequently retired into retired_type_owners is caught by the monotonic retire
+                    // epoch check below (qore#9622).
+                    auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
+                    if (i == retired_type_owners.end()) {
+                        continue;
+                    }
                     // its epoch is taken again when a derived type is orphaned from it after its retirement: one taken
                     // again since the candidates were read is left to a later scan, as a thread that this scan did not
                     // see can have read the pointer before the orphaning (issue #8442)
-                    if (o->type_owner_retire_epoch != c.second || (min_epoch && min_epoch < c.second)) {
-                        continue;
-                    }
-                    auto i = std::find(retired_type_owners.begin(), retired_type_owners.end(), o);
                     // only the retirement holds a reference: no thread can reach it anymore, so none can take one
-                    if (i == retired_type_owners.end() || o->type_owner_kept_by || o->type_owner_derived_head
+                    if (o->type_owner_retire_epoch != c.second || o->type_owner_kept_by || o->type_owner_derived_head
                             || o->type_owner_unfreeable
                             || o->type_owner_group || !o->type_owner_retirement_ref
                             || o->getTypeOwnerReferenceCount() != 1) {

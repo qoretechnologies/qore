@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.3";
+    version = "1.4";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -311,6 +311,12 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_4 v1.4
+    - @ref Logger::MaskingLoggerWrapper::logEvent() "MaskingLoggerWrapper::logEvent()" passes on the masked event with
+      \c LoggerEvent::copyWithMessage(), which keeps the Programs of its location, so that each appender gets the
+      location as it would get it from its own call stack, as from the original event
+      (<a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>)
 
     @section logger_v1_3 v1.3
     - added the masking of credentials in log messages (see @ref logger_masking), the implementation of the masking
@@ -3835,11 +3841,12 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         if (!logger.isEnabledFor(level)) {
             return;
         }
-        # the event is passed on as a new event with the masked text, so that the logger receives it as an event
+        # the event is passed on as a new event with the masked text, so that the logger receives it as an event; the
+        # copy keeps the location with the Programs that decide which code sees it, so that each appender gets it as
+        # from the original event, not as this code sees it (qore#9255)
         *hash<ExceptionInfo> ex = event.getThrowableInfo();
-        logger.logEvent(new Logger::LoggerEvent(event.getFullQualifiedClassname(), event.getCategoryName(), level,
-            "%s", (MaskingLoggerWrapper::maskText(event.getMessage(), m),), event.getLocationInfo(),
-            event.getThreadId(), event.getTimeStamp(), ex ? MaskingLoggerWrapper::maskException(ex, m) : NOTHING));
+        logger.logEvent(event.copyWithMessage("%s", (MaskingLoggerWrapper::maskText(event.getMessage(), m),),
+            ex ? MaskingLoggerWrapper::maskException(ex, m) : NOTHING));
     }
 
     #! Logs a message at the TRACE level if a logger is set

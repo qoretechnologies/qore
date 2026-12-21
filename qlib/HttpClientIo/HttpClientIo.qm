@@ -34,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.6";
+    version = "1.7";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -316,6 +316,11 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_7 Version 1.7
+    - @ref HttpClientIo::http_client_ca_data_has_private_key() "http_client_ca_data_has_private_key()" takes an
+      optional reference that the work of the check is added to, for the tests of its linear time
+      (<a href="https://github.com/qoretechnologies/qore/issues/9593">issue 9593</a>)
 
     @subsection httpclientio_v1_6 Version 1.6
     - the CA certificates of an \c ssl_ca_file location with a scheme and of the \c ssl_ca_cert_data option are
@@ -1627,6 +1632,11 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
 
         @param content the content of a CA certificate option: PEM text, as a string or as binary data, or one
         certificate in DER format
+        @param work if given, the work of the check is added to it (since HttpClientIo 1.7), for the tests of its linear
+        time (qore#9593): the
+        characters (bytes) that each search, copy, match or parse of the content or of a part of it reads, and 64
+        for each of them, about the cost of a step of Qore code; it is the same for the same content in every run,
+        and the work of a check whose time grows faster than the size of the content grows as fast
 
         @return @ref True if the content holds a private key by the rule above
 
@@ -1639,38 +1649,93 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
 
         @since HttpClientIo 1.6
     */
-    public bool sub http_client_ca_data_has_private_key(data content) {
+    public bool sub http_client_ca_data_has_private_key(data content, *reference<int> work) {
+        # OpenSSL's reader reads the content once
+        ca_scan_count(content.size(), \work);
         if (SSLPrivateKey::hasPemPrivateKey(content)) {
             return True;
         }
-        # the bytes of the content, one character for each byte
+        # the bytes of the content, one character for each byte, and the text in lower case: two copies of them
         binary bytes = content.typeCode() == NT_BINARY ? content : binary(content);
         string text = bytes.toString("ISO-8859-1");
-        # a BEGIN header of a private key in any form, in any case, anywhere in a line: the rest of the line after
-        # the first "begin" of each line is searched once
         string lower = text.lwr();
-        int pos = lower.find("private") >= 0 ? 0 : -1;
-        while (pos >= 0 && (pos = lower.find("begin", pos)) >= 0) {
-            int eol = lower.find("\n", pos);
+        ca_scan_count(2 * text.size(), \work);
+        # a BEGIN header of a private key in any form, in any case, anywhere in a line: the rest of the line after
+        # the first "begin" of each line is searched once; every search and copy of the text is counted in the work
+        # of the check (see ca_scan_count())
+        int pos = ca_scan_find(lower, "private", 0, \work) >= 0 ? 0 : -1;
+        while (pos >= 0 && (pos = ca_scan_find(lower, "begin", pos, \work)) >= 0) {
+            int eol = ca_scan_find(lower, "\n", pos, \work);
             if (eol < 0) {
                 eol = lower.size();
             }
-            string rest = lower.substr(pos + 5, eol - pos - 5);
-            int priv = rest.find("private");
-            if (priv >= 0 && rest.find("key", priv + 7) >= 0) {
+            string rest = ca_scan_substr(lower, pos + 5, eol - pos - 5, \work);
+            int priv = ca_scan_find(rest, "private", 0, \work);
+            if (priv >= 0 && ca_scan_find(rest, "key", priv + 7, \work) >= 0) {
                 return True;
             }
             pos = eol;
         }
-        if (text.find("-----BEGIN ") >= 0) {
-            # PEM text that holds binary data (a trailing end-of-file byte or NUL of a legacy file aside)
+        if (ca_scan_find(text, "-----BEGIN ", 0, \work) >= 0) {
+            # PEM text that holds binary data (a trailing end-of-file byte or NUL of a legacy file aside): a
+            # substitution and a match of the text
+            ca_scan_count(2 * text.size(), \work);
             if (regex_subst(text, "[\x00\x1a]+$", "") =~ /[\x00-\x08\x0e-\x1f]/) {
                 return True;
             }
-            return ca_pem_blocks_have_private_key(text);
+            return ca_pem_blocks_have_private_key(text, \work);
         }
         # binary data: one certificate in DER format and more bytes after it, or a private key in DER format
-        return ca_der_has_private_key(bytes);
+        return ca_der_has_private_key(bytes, \work);
+    }
+
+    #! Adds the work of a search, copy, match or parse of the given number of characters to the work of the CA check
+    /** The work of http_client_ca_data_has_private_key() for the tests of its linear time (qore#9593): the
+        characters (bytes) read, and 64 for each step, about the cost of a step of Qore code in characters of a native
+        search, so that a loop of Qore code over the parts of the content counts more than one native search of it.
+        Every search, copy, match and parse of the content, or of a part of it, of the check is counted, with this
+        function or with ca_scan_find(), ca_scan_rfind() and ca_scan_substr(), but for the trust settings of a
+        \c TRUSTED \c CERTIFICATE block, of at most 1 KiB (see ca_der_is_trust_settings()); nothing is done when
+        \a work is not given.
+    */
+    sub ca_scan_count(int chars, *reference<int> work) {
+        if (exists work) {
+            work += chars + 64;
+        }
+    }
+
+    #! Returns the offset of the needle in the string from the start, or -1, and counts the search (qore#9593)
+    /** The search reads the string from the start to the end of the needle found, or to the end of the string when
+        the needle is not found; see ca_scan_count().
+    */
+    int sub ca_scan_find(string str, string needle, int start, *reference<int> work) {
+        int rv = str.find(needle, start);
+        if (exists work) {
+            # nothing is read from a start at or after the end
+            work += max((rv < 0 ? str.size() : rv + needle.size()) - start, 0) + 64;
+        }
+        return rv;
+    }
+
+    #! Returns the offset of the last needle in the string, or -1, and counts the search (qore#9593)
+    /** The search reads the string from its end back to the needle found, or the whole string when the needle is not
+        found; see ca_scan_count().
+    */
+    int sub ca_scan_rfind(string str, string needle, *reference<int> work) {
+        int rv = str.rfind(needle);
+        if (exists work) {
+            work += (rv < 0 ? str.size() : str.size() - rv) + 64;
+        }
+        return rv;
+    }
+
+    #! Returns a part of the string and counts its size (see ca_scan_count())
+    string sub ca_scan_substr(string str, int start, int len, *reference<int> work) {
+        string rv = str.substr(start, len);
+        if (exists work) {
+            work += rv.size() + 64;
+        }
+        return rv;
     }
 
     #! Returns @ref True if the PEM blocks of the text may hold a private key in DER format (qore#9124)
@@ -1686,23 +1751,29 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         so that the text is scanned a fixed number of times and the time is linear in its size, also for many BEGIN
         lines without their END line (qore#9593).  Every \c "-----BEGIN " is read, also one in the dashes of the line
         before it (ex: an END line glued to the BEGIN of the next block), and a label must not hold a line end.
+
+        Every search, copy, match and parse of the text is counted in \a work (see ca_scan_count()).
     */
-    bool sub ca_pem_blocks_have_private_key(string text) {
+    bool sub ca_pem_blocks_have_private_key(string text, *reference<int> work) {
         # the last END line: no block after it is complete
-        int last_end = text.rfind("-----END ");
+        int last_end = ca_scan_rfind(text, "-----END ", \work);
         int pos = 0;
-        while ((pos = text.find("-----BEGIN ", pos)) >= 0) {
+        while ((pos = ca_scan_find(text, "-----BEGIN ", pos, \work)) >= 0) {
             if (pos > last_end) {
                 # every block from here is without its END line: a certificate block is left to the parse of the
                 # content and a block of another label is refused, which one search of the rest of the text tells
                 # (qore#9593)
-                return text.substr(pos) =~ /-----BEGIN (?!(?:X509 |TRUSTED )?CERTIFICATE-----)/;
+                string tail = ca_scan_substr(text, pos, text.size() - pos, \work);
+                ca_scan_count(tail.size(), \work);
+                return tail =~ /-----BEGIN (?!(?:X509 |TRUSTED )?CERTIFICATE-----)/;
             }
-            int label_end = text.find("-----", pos + 11);
+            int label_end = ca_scan_find(text, "-----", pos + 11, \work);
             if (label_end < 0) {
                 return True;
             }
-            string label = text.substr(pos + 11, label_end - pos - 11);
+            string label = ca_scan_substr(text, pos + 11, label_end - pos - 11, \work);
+            # two matches of the label
+            ca_scan_count(2 * label.size(), \work);
             # \z: a label must not end with a line end ("$" matches before one)
             if (label !~ /^(?:(?:X509 |TRUSTED )?CERTIFICATE|X509 CRL|PUBLIC KEY|[A-Z0-9 .]+ PARAMETERS)\z/) {
                 return True;
@@ -1715,9 +1786,10 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
             # of such lines (qore#9593)
             # the next BEGIN is searched for from this one, so that also a BEGIN in the dashes of this line (ex:
             # "-----BEGIN CERTIFICATE-----BEGIN FOO-----") is read, as the search after the last END line reads it
-            int next = text.find("-----BEGIN ", pos + 11);
+            int next = ca_scan_find(text, "-----BEGIN ", pos + 11, \work);
             int segment_end = next < 0 ? text.size() : (next > data_start ? next : data_start);
-            int end = text.substr(data_start, segment_end - data_start).find(end_line);
+            int end = ca_scan_find(ca_scan_substr(text, data_start, segment_end - data_start, \work), end_line, 0,
+                \work);
             if (end >= 0) {
                 end += data_start;
             }
@@ -1736,7 +1808,10 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
             pos = end + end_line.size();
             binary der;
             try {
-                der = parse_base64_string(text.substr(data_start, end - data_start));
+                # a copy of the data and its decoding
+                string b64 = ca_scan_substr(text, data_start, end - data_start, \work);
+                ca_scan_count(b64.size(), \work);
+                der = parse_base64_string(b64);
             } catch (hash<ExceptionInfo> ex) {
                 if (cert) {
                     continue;
@@ -1744,13 +1819,16 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
                 return True;
             }
             if (!cert) {
-                if (der_element_size(der, 0) != der.size() || ca_der_hides_private_key(der)) {
+                if (der_element_size(der, 0) != der.size() || ca_der_hides_private_key(der, \work)) {
                     return True;
                 }
                 continue;
             }
             int size;
             try {
+                # the parse of the certificate and its DER data (the trust settings after it, if any, are at most
+                # 1 KiB: see ca_der_is_trust_settings())
+                ca_scan_count(2 * der.size(), \work);
                 size = (new SSLCertificate(der)).getDER().size();
             } catch (hash<ExceptionInfo> ex) {
                 continue;
@@ -1774,11 +1852,14 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         which no private key comes near, is not parsed, and data with more than 64 such elements, which no real CRL,
         public key or parameters have (random bytes hold one in about 8 MiB), is taken to hold a key, so that the
         cost of the parses is bounded.
+
+        Every search, copy and parse of the data is counted in \a work (see ca_scan_count()).
     */
-    bool sub ca_der_hides_private_key(binary der) {
+    bool sub ca_der_hides_private_key(binary der, *reference<int> work) {
         string bytes = der.toString("ISO-8859-1");
+        ca_scan_count(bytes.size(), \work);
         foreach binary oid in (<2a864886f70d0105>, <2a864886f70d010c>) {
-            if (bytes.find(oid.toString("ISO-8859-1")) >= 0) {
+            if (ca_scan_find(bytes, oid.toString("ISO-8859-1"), 0, \work) >= 0) {
                 return True;
             }
         }
@@ -1786,7 +1867,7 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
         foreach binary version in (<020100>, <020101>) {
             string needle = version.toString("ISO-8859-1");
             int pos = 0;
-            while ((pos = bytes.find(needle, pos)) >= 0) {
+            while ((pos = ca_scan_find(bytes, needle, pos, \work)) >= 0) {
                 # a constructed element whose header (of 2 to 6 bytes) ends right before the version
                 for (int header = 2; header <= 6 && header <= pos; ++header) {
                     int start = pos - header;
@@ -1801,7 +1882,9 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
                     if (++tries > 64) {
                         return True;
                     }
-                    if (ca_der_is_private_key(<30> + der.substr(start + 1, size - 1))) {
+                    # the copy of the element, which is parsed (counted once for its two copies of at most 64 KiB)
+                    ca_scan_count(size, \work);
+                    if (ca_der_is_private_key(<30> + der.substr(start + 1, size - 1), \work)) {
                         return True;
                     }
                 }
@@ -1837,16 +1920,21 @@ if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
     }
 
     #! Returns @ref True if the data is one certificate in DER format with more bytes after it, or a private key in DER format (qore#9124)
-    bool sub ca_der_has_private_key(binary der) {
+    bool sub ca_der_has_private_key(binary der, *reference<int> work) {
+        # the parse of the certificate and its DER data (see ca_scan_count())
+        ca_scan_count(2 * der.size(), \work);
         try {
             return (new SSLCertificate(der)).getDER().size() != der.size();
         } catch (hash<ExceptionInfo> ex) {
         }
-        return ca_der_is_private_key(der);
+        return ca_der_is_private_key(der, \work);
     }
 
     #! Returns @ref True if the data is a private key in DER format that is not encrypted
-    bool sub ca_der_is_private_key(binary der) {
+    /** The parse of the data is counted in \a work (see ca_scan_count()).
+    */
+    bool sub ca_der_is_private_key(binary der, *reference<int> work) {
+        ca_scan_count(der.size(), \work);
         try {
             new SSLPrivateKey(der);
             return True;

@@ -6381,19 +6381,23 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since OpenApi3 1.0
     */
     *OpenApi3Schema tryGetDocument() {
-        return exists openapi3 ? openapi3 : NOTHING;
+        # the member holds the document weakly and reads a destroyed document as the destroyed object, which exists;
+        # a variable of a type that accepts nothing takes a destroyed object as nothing (qore#9601)
+        *OpenApi3Schema doc = openapi3;
+        return doc;
     }
 
     #! Returns the document, which building a type of this schema object or resolving one of its references needs
     /** @throw SCHEMA-DOCUMENT-DESTROYED the document of this schema object has been destroyed
     */
     private OpenApi3Schema getLiveDocument() {
-        if (!exists openapi3) {
+        *OpenApi3Schema doc = tryGetDocument();
+        if (!doc) {
             throw "SCHEMA-DOCUMENT-DESTROYED", sprintf("schema %y can no longer build types or resolve references, "
                 "because its document has been destroyed; keep the document while using its schema objects (the "
                 "types that it has already built do not need it)", name);
         }
-        return openapi3;
+        return doc;
     }
 
     #! Returns the document whose type builds this schema takes part in
@@ -6404,8 +6408,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @since OpenApi3 1.0
     */
     *RestSchemaValidator::AbstractRestSchemaValidator getTypeBuildSchema() {
-        # the document is held through a weak reference, which does not exist once the document is deleted
-        return exists openapi3 ? openapi3 : NOTHING;
+        return tryGetDocument();
     }
 
     #! Restores the object; a shared object restores no alternative type in its cache (qore#6843)
@@ -6422,7 +6425,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::isTypeBuildSchemaDestroyed() "AbstractRestSchemaObject::isTypeBuildSchemaDestroyed()"
     */
     bool isTypeBuildSchemaDestroyed() {
-        return !exists openapi3;
+        return !tryGetDocument();
     }
 
     #! private constructor; use newSchemaObject() instead

@@ -34,6 +34,28 @@ class TenantAppender inherits LoggerAppender {
     }
 }
 
+#! an appender that uses the builtin formatting of its layout: the layout formats each event in the thread that logs
+class BuiltinAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> seen = ();
+    }
+
+    constructor(LoggerLayout layout) : LoggerAppenderWithLayout(\"builtin\", layout) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            seen += params;
+        }
+    }
+}
+
+BuiltinAppender sub make_builtin_appender(*LoggerLayout layout) {
+    BuiltinAppender a(layout ?? new LoggerLayoutPattern(\"%F:%L\"));
+    a.open();
+    return a;
+}
+
 TenantAppender sub make_appender() {
     TenantAppender a();
     a.open();
@@ -46,6 +68,10 @@ sub own_log(Logger l) {
 
 *hash<auto> sub call_code(code c) {
     return c();
+}
+
+*hash<auto> sub read_location(LoggerEvent event) {
+    return event.getLocationInfo();
 }
 ";
 
@@ -64,6 +90,45 @@ class HostAppender inherits LoggerAppender {
             "info": event.getLocationInfo(),
             "formatted": layout.format(event),
         };
+        return "";
+    }
+}
+
+#! an appender of the host that uses the builtin formatting of its layout
+class HostBuiltinAppender inherits LoggerAppenderWithLayout {
+    public {
+        list<string> seen = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("host-builtin", new LoggerLayoutPattern("%F:%L")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            seen += params;
+        }
+    }
+}
+
+#! a layout of the host that formats the location of an event in its own code
+class HostLayout inherits LoggerLayout {
+    string format(LoggerEvent event) {
+        *hash<auto> loc = event.getLocationInfo();
+        return sprintf("%s:%d", loc.file, loc.line);
+    }
+}
+
+#! an appender of the host that keeps the events
+class HostEventAppender inherits LoggerAppender {
+    public {
+        list<LoggerEvent> events = ();
+    }
+
+    processEventImpl(int type, auto params) {
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+        events += event;
         return "";
     }
 }
@@ -93,6 +158,10 @@ public class LoggerLocationRedactionTest inherits QUnit::Test {
         addTestCase("a restricted appender gets the locations of its own code's logging", \ownLoggingTest());
         addTestCase("the host's appender gets every location", \hostAppenderTest());
         addTestCase("Logger::getLocation() gives the location of its call", \getLocationTest());
+        addTestCase("a restricted appender's builtin formatting gives the locations that it sees", \builtinFormattingTest());
+        addTestCase("the host's builtin-formatting appender gets every location", \hostBuiltinFormattingTest());
+        addTestCase("an event copied with a new message keeps its location's view", \copyWithMessageTest());
+        addTestCase("MaskingLoggerWrapper passes the location's view on", \maskingWrapperTest());
         set_return_value(main());
     }
 
@@ -125,9 +194,11 @@ public class LoggerLocationRedactionTest inherits QUnit::Test {
             assertEq(1, a.seen.size(), cfg.label + ": one event");
             hash<auto> seen = a.seen[0];
             int line = lineOf("@OWN-LOG", RestrictedCode);
-            assertEq(cfg.label, seen.info.file, cfg.label + ": its own file");
+            # the directories of the sources are external information (qore#7507)
+            string file = ownFile(cfg);
+            assertEq(file, seen.info.file, cfg.label + ": its own file");
             assertEq(line, seen.info.line, cfg.label + ": its own line");
-            assertEq(sprintf("%s:%d", cfg.label, line), seen.formatted, cfg.label + ": the layout's %F:%L");
+            assertEq(sprintf("%s:%d", file, line), seen.formatted, cfg.label + ": the layout's %F:%L");
         }
     }
 
@@ -171,6 +242,125 @@ public class LoggerLocationRedactionTest inherits QUnit::Test {
         }
     }
 
+    builtinFormattingTest() {
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            # with its own pattern layout, and with a layout of the host whose format() reads the location in the
+            # host's code: the layout formats for the appender, in the thread of the code that logs (qore#9255)
+            foreach hash<auto> lcfg in ({"label": "pattern"}, {"label": "host layout", "layout": new HostLayout()}) {
+                string label = cfg.label + ", " + lcfg.label;
+                Logger logger("builtin-formatting-" + label);
+                logger.setLevel(LoggerLevel::ALL);
+                Program p = newProgram(cfg);
+                object a = p.callFunction("make_builtin_appender", lcfg.layout);
+                logger.addAppender(a);
+                hostLog(logger);
+                assertEq(("<builtin>:-1",), a.seen, label + ": the host's location is redacted");
+                checkNoHostLocation(a.seen, label);
+                # its own code's logging; a layout of the host reads the location in the host's code, as both that
+                # code and the appender see it (qore#9613): host code that runs for PO_NO_EXTERNAL_INFO code has the
+                # view of its own Program, which does not see the locations of that code
+                p.callFunction("own_log", logger);
+                if (!lcfg.layout || cfg.sm) {
+                    assertEq(sprintf("%s:%d", ownFile(cfg), lineOf("@OWN-LOG", RestrictedCode)), a.seen[1],
+                        label + ": its own location");
+                } else {
+                    assertEq("<builtin>:-1", a.seen[1], label + ": its own location, as the host's layout sees it");
+                }
+            }
+        }
+    }
+
+    hostBuiltinFormattingTest() {
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Logger logger("host-builtin-formatting-" + cfg.label);
+            logger.setLevel(LoggerLevel::ALL);
+            HostBuiltinAppender a();
+            a.open();
+            logger.addAppender(a);
+            # the restricted code logs through the host's appender: the layout formats for the host
+            Program p = newProgram(cfg);
+            p.callFunction("own_log", logger);
+            hostLog(logger);
+            assertEq((sprintf("%s:%d", ownPath(cfg), lineOf("@OWN-LOG", RestrictedCode)),
+                sprintf("%s:%d", script_file, lineOf("@HOST-LOG"))), a.seen, cfg.label);
+        }
+    }
+
+    copyWithMessageTest() {
+        LoggerEvent ev = getHostEvent();
+        hash<ExceptionInfo> ex;
+        try {
+            throw "COPY-ERROR", "copy";
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        LoggerEvent copy = ev.copyWithMessage("new %s", ("message",), ex);
+        assertEq("new message", copy.getMessage());
+        assertEq("COPY-ERROR", copy.getThrowableInfo().err);
+        assertEq(ev.getFullQualifiedClassname(), copy.getFullQualifiedClassname());
+        assertEq(ev.getCategoryName(), copy.getCategoryName());
+        assertEq(ev.getLevel().getValue(), copy.getLevel().getValue());
+        assertEq(ev.getThreadId(), copy.getThreadId());
+        assertEq(ev.getTimeStamp(), copy.getTimeStamp());
+        assertNothing(copy.getLogger());
+        assertEq(ev.getLocationInfo(), copy.getLocationInfo(), "the host reads the same location");
+        assertEq(script_file, copy.getLocationInfo().file);
+        # restricted code reads the copy's location as it reads the original's
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Program p = newProgram(cfg);
+            *hash<auto> loc = p.callFunction("read_location", copy);
+            assertEq("<builtin>", loc.file, cfg.label + ": the copy's location is redacted");
+            assertEq(-1, loc.line, cfg.label + ": the copy's line is redacted");
+            loc = p.callFunction("read_location", ev);
+            assertEq("<builtin>", loc.file, cfg.label + ": premise: the original's location is redacted");
+        }
+    }
+
+    maskingWrapperTest() {
+        LoggerEvent ev = getHostEvent();
+        foreach hash<auto> cfg in (getRestrictedConfigs()) {
+            Logger dst("masking-wrapper-" + cfg.label);
+            dst.setLevel(LoggerLevel::ALL);
+            Program p = newProgram(cfg);
+            object a = p.callFunction("make_appender");
+            dst.addAppender(a);
+            HostAppender ha();
+            ha.open();
+            dst.addAppender(ha);
+            MaskingLoggerWrapper w(dst, (string sub (string s) { return replace(s, "host", "****"); },));
+            w.logEvent(ev);
+            assertEq(1, a.seen.size(), cfg.label + ": one event");
+            assertEq("<builtin>", a.seen[0].info.file, cfg.label + ": the restricted appender's location");
+            assertEq("<builtin>:-1", a.seen[0].formatted, cfg.label + ": the restricted appender's %F:%L");
+            checkNoHostLocation(a.seen, cfg.label);
+            assertEq(script_file, ha.seen[0].info.file, cfg.label + ": the host's appender gets the location");
+            assertEq(lineOf("@HOST-LOG"), ha.seen[0].info.line, cfg.label + ": the host's appender's line");
+        }
+    }
+
+    #! returns an event that the host logged: its location is the host's code, with its Programs
+    private LoggerEvent getHostEvent() {
+        Logger logger("host-event");
+        logger.setLevel(LoggerLevel::ALL);
+        HostEventAppender a();
+        a.open();
+        logger.addAppender(a);
+        hostLog(logger);
+        assertEq(1, a.events.size(), "premise: one event");
+        return a.events[0];
+    }
+
+    #! the parse label of the restricted Program of \a cfg: with directories, which are external information
+    private string ownPath(hash<auto> cfg) {
+        return sprintf("/rlv-9255/src/%s.q", cfg.label);
+    }
+
+    #! the file of the restricted code as that code sees it: its name only for code restricted from external
+    #! information (qore#7507)
+    private string ownFile(hash<auto> cfg) {
+        return (cfg.po & PO_NO_EXTERNAL_INFO) ? basename(ownPath(cfg)) : ownPath(cfg);
+    }
+
     #! the host logs a message: the host's code is the location of the event
     private hostLog(Logger logger) {
         logger.info("host"); # @HOST-LOG
@@ -195,7 +385,7 @@ public class LoggerLocationRedactionTest inherits QUnit::Test {
         if (cfg.sm) {
             p.setSandboxManager(call_function(cfg.sm));
         }
-        p.parse(RestrictedCode, cfg.label);
+        p.parse(RestrictedCode, ownPath(cfg));
         return p;
     }
 

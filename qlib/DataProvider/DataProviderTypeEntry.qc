@@ -190,8 +190,10 @@ public class DataProviderTypeEntry inherits Qore::Serializable {
     private:internal DataProviderTypeEntry newChild(string child) {
         DataProviderTypeEntry rv(path, child);
         # the child of an entry of a type cache is an entry of the cache (qore#8950)
-        if (exists type_cache) {
-            rv.type_cache := type_cache;
+        # the member holds the cache weakly and reads a destroyed cache as the destroyed object, which exists; a
+        # variable of a type that accepts nothing takes a destroyed object as nothing (qore#9601)
+        if (*DataProviderTypeCache cache = type_cache) {
+            rv.type_cache := cache;
         }
         if (shared) {
             # the child is an entry of the process-wide cache before this entry stores it (qore#8245)

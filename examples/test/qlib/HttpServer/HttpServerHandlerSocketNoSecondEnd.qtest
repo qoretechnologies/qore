@@ -288,11 +288,15 @@ hash<auto> sub run_case(string mode) {
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
         *string sender = (src =~ x/(\nclass MultiplexedErrorSender \{.*?\n\}\n)/s)[0];
         assertTrue(exists sender, "the server's sender is found in the module");
+        # the sockets of the requests check the owner rules for the actions on a connection that other handlers share
+        # (qore#7280)
+        *string owner_rules = (src =~ x/(\nbool sub http_owner_rules_apply\(\) \{.*?\n\}\n)/s)[0];
+        assertTrue(exists owner_rules, "the server's owner rules are found in the module");
         # the sender's send() of a response is not under test: the function that it calls is a stub
         p.parse(sprintf("%%modern\n%%prepend-module-path \"%s/../../../../qlib\"\n%%requires HttpServerUtil\n",
             get_script_dir()) + "nothing sub http_send_multiplexed_stream(Socket s, hash<auto> info, int status, "
             "hash<auto> hdr, code<*binary()> producer, reference<bool> headers_sent) {}\n"
-            + cls + sender + StateStub + (proto == "h2" ? H2Fake : H3Fake), "fake");
+            + cls + sender + owner_rules + StateStub + (proto == "h2" ? H2Fake : H3Fake), "fake");
         return p.callFunction("run_case", mode);
     }
 

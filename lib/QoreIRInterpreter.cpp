@@ -496,7 +496,6 @@ private:
 // Defined in QoreIRAnalysis.cpp: the AOT compiler's outlining pass calls it too,
 // and the qcc format fingerprint (see _qcc_format_sources in CMakeLists.txt) tracks
 // the analysis file but deliberately not this one.
-extern const VarRefNode* extractLValueBaseVarRef(const QoreValue& lvalue);
 
 static bool guardPredicate(QoreIROpcode opcode, const QoreValue& value, const QoreTypeInfo* type_info) {
     switch (opcode) {
@@ -916,7 +915,7 @@ QoreValue QoreIRInterpreter::evalComparison(QoreIROpcode op, const QoreValue& le
             }
             QoreStringNodeValueHelper lstr(left);
             QoreStringNodeValueHelper rstr(right);
-            return QoreValue(lstr && rstr && lstr->equalSoft(**rstr, xsink));
+            return QoreValue(lstr && rstr && QoreLogicalEqualsOperatorNode::softEqualStrings(**lstr, **rstr, xsink));
         }
         case QoreIROpcode::EqAny:
             if (qore_buffer_binary_op_applies(left, right)) {
@@ -933,7 +932,7 @@ QoreValue QoreIRInterpreter::evalComparison(QoreIROpcode op, const QoreValue& le
             }
             QoreStringNodeValueHelper lstr(left);
             QoreStringNodeValueHelper rstr(right);
-            return QoreValue(!lstr || !rstr || !lstr->equalSoft(**rstr, xsink));
+            return QoreValue(!lstr || !rstr || !QoreLogicalEqualsOperatorNode::softEqualStrings(**lstr, **rstr, xsink));
         }
         case QoreIROpcode::NeAny:
             if (qore_buffer_binary_op_applies(left, right)) {
@@ -19092,15 +19091,14 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 // Dot-eval method dispatch handles weak refs itself. Preserve the raw
-                // reference when this load is only used as a dot-eval base; a weak reference to a destroyed
-                // object is read as no value, as the AST interpreter reads a member without "self."
-                // a weak reference to an object is read as its object also as the base of a call: the receiver of
-                // a call read from a member is a temporary of the statement, kept until the statement ends, as in
-                // the AST interpreter (qore#6594)
+                // reference when this load is only used as a dot-eval base.
+                // a weak reference to an object is read as its object also as the base of a call, also when it has
+                // been destroyed, so that a method call on it raises OBJECT-ALREADY-DELETED, as the AST interpreter
+                // reads a member without "self." (qore#9601): the receiver of a call read from a member is a
+                // temporary of the statement, kept until the statement ends, as in the AST interpreter (qore#6594)
                 bool needs_eval = (!isDotEvalOnlyBase(inst)
                     || qore_value_is_object_weak_reference(*val)) && val->needsEval();
-                QoreValue out = needs_eval ? val->eval(xsink)
-                    : (qore_weak_reference_target_destroyed(*val) ? QoreValue() : val.release());
+                QoreValue out = needs_eval ? qore_read_member_value(val, xsink) : val.release();
                 if (xsink && *xsink) {
                     unwindForException();
                     cleanupLocalCaches();
@@ -19986,7 +19984,7 @@ load_local_done:
                     // to the local and no new holder (QoreIRInstruction::paired_auto_add_store, qore#7421)
                     if (store_mode != AssignmentMode::Weak && store_mode != AssignmentMode::Opaque
                             && qore_weak_shared_local(stored)
-                            && !(local_inst->paired_auto_add_store
+                            && !((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
                                 // raw slot: the node that the local holds
                                 && locals_slot_cache.storage(local_inst->slot_id).getInternalNode()
                                     == stored.getInternalNode())) [[unlikely]] {
@@ -20126,6 +20124,44 @@ load_local_done:
                     markParentLocalStoreDirty(local_inst);
                     ++ip;
                     break;
+                }
+
+                // A paired in-place mutation (ListPush or generic +=) that updated the local's own weakly-shared
+                // container in place returns that same container node with a second reference: assigning it back
+                // through LValueHelper::assign() would see !is_unique(), copy it, and destroy the original container
+                // under its weak aliases (qore#9614).
+                if ((local_inst->paired_auto_add_store || local_inst->paired_list_push_store)
+                        && store_mode == AssignmentMode::Normal
+                        && !local_inst->foreach_assignment
+                        && !local_inst->is_closure
+                        && qore_weak_shared(val)) [[unlikely]] {
+                    LocalVarValue* lvv = thread_try_find_lvar(local_inst->local);
+                    if (lvv && lvv->val.getInternalNode() == val.getInternalNode()
+                            && !local_inst->local->isRef()) {
+                        if (local_inst->slot_id != UINT32_MAX
+                                && local_inst->slot_id < locals_slot_cache.size()) {
+                            locals_slot_cache.release(local_inst->slot_id, xsink);
+                            locals_slot_cache.set(local_inst->slot_id, QoreValue());
+                        }
+                        if (local_inst->slot_id != UINT32_MAX
+                                && local_inst->slot_id < locals_lvar_cache.size()) {
+                            locals_lvar_cache[local_inst->slot_id] = nullptr;
+                        }
+                        if (transfer_owned_operand) {
+                            val.discard(xsink);
+                            removeCleanupEntry(cleanup, operand.id);
+                            values[operand.id] = QoreValue();
+                            markLocalOwnedSlot(operand.id, false);
+                        }
+                        if (local_inst->result.isValid()) {
+                            setValueSlot(values, local_inst->result.id, lvv->val.getReferencedValue(), xsink);
+                            if (values[local_inst->result.id].hasNode()) {
+                                cleanup.push_back(local_inst->result.id);
+                            }
+                        }
+                        ++ip;
+                        break;
+                    }
                 }
 
                 if (transfer_owned_operand) {

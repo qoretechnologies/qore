@@ -9,6 +9,7 @@ caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCh
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
 derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
+derived-state qlib/DataProvider/AbstractDataField.qc AbstractDataField::freeze  # its own frozen and shared_object flags, when it is frozen as a shared object (qore#9085)
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 helper qlib/OpenApi3.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/OpenApi3.qm OpenApi3Schema::setCachedType
@@ -37,8 +38,9 @@ caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordType
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::recordTypeBuildCache  # a type or field of a build in progress, which the build freezes and then forgets
 helper modules/logger_bin/src/QoreLoggerAppender.cpp qore_logger_eval_for  # module-private (not exported): runs the logger module's code of a filter, layout or appender of a shared logger for a caller that cannot change it
 caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post  # a filter's eval() of the event that the caller logs, which a logger exists to take: the class of the host's filter decides what it keeps; the caller's code (message parameters) ran before, in post()
-caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#2  # the appender's serializeImpl() of the event that the caller logs, as for its filters
-caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#3  # the appender's own pushEvent() of the event that the caller logs, as for its serializeImpl()
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#2  # the builtin serializeImpl() of LoggerAppenderWithLayout (its layout's format()) of the event that the caller logs, as for its filters
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#3  # the appender's serializeImpl() of the event that the caller logs, as for its filters
+caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::post#4  # the appender's own pushEvent() of the event that the caller logs, as for its serializeImpl()
 caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::dispatchEvent  # the appender's processing of the event that the caller logs, as for its filters; a direct processEvent() of a caller is refused
 caller-input modules/logger_bin/src/QoreLoggerAppenderWithLayout.cpp QoreLoggerAppenderWithLayout::serializeImpl  # the layout's format() of the event that the caller logs, as for the appender's filters
 helper qlib/Swagger.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes

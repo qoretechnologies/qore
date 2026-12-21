@@ -1,0 +1,190 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ConnectListenerSendMinRate.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The minimum send rate of a Connect server stream is the rate of the listener of its request
+# (qoretechnologies/qore#7280): a real HttpServer listener's stream_send_min_rate and stream_send_min_rate_window
+# options reach the ConnectServerStream of a request over HTTP/2 and HTTP/3, which gives them to the sends that wait
+# for the client (ConnectHelper::sendQuicStreamData()); a listener rate of 0 means that the connection has no rate,
+# and a listener without the option has the default rate.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires yaml
+%requires Connect
+
+%exec-class ConnectListenerSendMinRateTest
+
+#! the rate of the listener that sets one: a value that no default has
+const ListenerRate = 4321;
+
+#! the window of the listener that sets one
+const ListenerWindow = 7s;
+
+const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+class ConnectListenerSendMinRateTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        Connect::YamlConnectCodec codec();
+        #! the port of the listener with ListenerRate
+        int rate_port;
+        #! the port of the listener with a rate of 0
+        int zero_port;
+        #! the port of the listener without the options
+        int default_port;
+        #! True if the listeners serve HTTP/3
+        bool h3;
+    }
+
+    constructor() : QUnit::Test("ConnectListenerSendMinRate", "1.0") {
+        foreach string proto in (("h2", "h3")) {
+            addTestCase(proto + ": the listener's rate reaches the stream", \rateTest(), proto);
+            addTestCase(proto + ": a listener rate of 0 reaches the stream as no rate", \zeroTest(), proto);
+            addTestCase(proto + ": a listener without the option gives the default rate", \defaultTest(), proto);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("connect-send-min-rate", LoggerLevel::getLevelInfo()),
+            "quic_headers_only": True,
+        });
+        Connect::ConnectHandler handler();
+        # each message of the stream gives the minimum rate of the stream and its window in milliseconds
+        handler.registerServerStream("Test", "Rate",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                stream.write({
+                    "rate": stream.getSendMinRate(),
+                    "window": stream.getSendMinRateWindow(),
+                });
+            });
+        server.setDefaultHandler("connect", handler);
+        server.waitForAsyncIo();
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        };
+        try {
+            default_port = server.addListener(opts).port;
+            h3 = True;
+        } catch (hash<ExceptionInfo> ex) {
+            # QUIC is not available in this build
+            remove opts.enable_h3;
+            default_port = server.addListener(opts).port;
+        }
+        opts.stream_send_min_rate = ListenerRate;
+        opts.stream_send_min_rate_window = ListenerWindow;
+        rate_port = server.addListener(opts).port;
+        opts.stream_send_min_rate = 0;
+        zero_port = server.addListener(opts).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    rateTest(string proto) {
+        assertEq({"rate": ListenerRate, "window": 7000}, getRate(proto, rate_port),
+            "the listener's rate and window are the stream's");
+    }
+
+    zeroTest(string proto) {
+        assertEq(0, getRate(proto, zero_port).rate, "the listener's rate of 0: no rate");
+    }
+
+    defaultTest(string proto) {
+        assertEq({
+            "rate": HttpServer::DefaultStreamSendMinRate,
+            "window": get_duration_milliseconds(HttpServer::StreamSendBound::DefaultMinRateWindow),
+        }, getRate(proto, default_port), "the default rate and window of a listener");
+    }
+
+    #! Makes a request of the server-streaming method; returns the message of the stream
+    private hash<auto> getRate(string proto, int port) {
+        if (proto == "h3" && !h3) {
+            testSkip("HTTP/3 is not available");
+        }
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": proto,
+            "accept_all_certs": True,
+            "request_timeout": 30s,
+            "connect_timeout": 15s,
+        });
+        on_exit delete mgr;
+        hash<auto> resp = mgr.request(sprintf("https://127.0.0.1:%d", port), "POST", "/Test/Rate",
+            Connect::ConnectHelper::buildStreamRequestHeaders("yaml"),
+            Connect::ConnectHelper::frameMessage(codec.serialize({})));
+        assertEq(200, resp.status_code);
+        binary body = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body);
+        list<hash<auto>> msgs = ();
+        foreach hash<Connect::ConnectFrameInfo> f in (Connect::ConnectHelper::unframeMessages(body)) {
+            if (!(f.flags & Connect::CONNECT_FLAG_END_STREAM)) {
+                msgs += codec.deserialize(f.data);
+            }
+        }
+        assertEq(1, msgs.size(), "one message");
+        return msgs[0] ?? {};
+    }
+}

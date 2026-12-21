@@ -33,6 +33,10 @@ public namespace HttpServerAsyncIo {
 
     SSE connections are persistent and unidirectional (server to client).
     The client receives events in the text/event-stream format.
+
+    With a minimum send rate (see @ref setSendMinRate(); the HTTP server sets the rate of its listener, see
+    @ref httpserverasyncio_sse_send_rate), a send that waits for a client that takes the data more slowly ends the
+    stream: the client is dropped, as for any other failed send.
 */
 public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase {
     public {
@@ -143,6 +147,56 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
         #! Set when the client was dropped because its queued data would have exceeded the bound
         bool overflowed = False;
+
+        #! The measurement of the minimum rate of the stream, if any, unless it is the floor's (qore#7280)
+        /** The rate set with @ref setSendMinRate() if it is stricter than the floor, or the floor before the stream's
+            first measurement, or a floor made stricter after it; a change of that rate replaces it, so that a lowered
+            rate applies at once: it is never the only measurement of the floor that the stream had at its first
+            measurement (see @ref send_rate_floor).  A check that allows for the client's progress in steps of its TCP
+            receive window (see
+            @ref Qore::SendRateMonitor::enableProgressSteps() "SendRateMonitor::enableProgressSteps()")
+        */
+        *SendRateMonitor send_rate;
+
+        #! The measurement of the floor (the listener's rate), made at the stream's first measurement and never
+        #! replaced (qore#7280)
+        /** A floor set with @ref setSendMinRateFloor() is measured from the stream's first measurement to its end,
+            whatever the rate set with @ref setSendMinRate() is and however often it changes, so that no change of the
+            rate gives a client that takes less than the floor a new credit.  It is made at the first measurement with
+            the floor of that time, which for a poll operation that the HTTP server makes is the listener's floor or a
+            stricter one (see @ref setSendMinRateFloor()); a floor made stricter later is measured by @ref send_rate.
+        */
+        *SendRateMonitor send_rate_floor;
+
+        #! True once @ref setSendMinRate() was called, also with a rate of 0
+        bool send_rate_set = False;
+
+        #! The minimum rate that the handler set with @ref setSendMinRate(), in bytes per second
+        int send_min_rate_req = 0;
+
+        #! The window of the minimum rate that the handler set
+        timeout send_min_rate_req_window = 0;
+
+        #! The floor of the minimum rate set with @ref setSendMinRateFloor() (the listener's), in bytes per second
+        int send_min_rate_floor = 0;
+
+        #! The window of the floor of the minimum rate
+        timeout send_min_rate_floor_window = 0;
+
+        #! The payload bytes of the sends that have ended
+        int send_bytes_done = 0;
+
+        #! True if the current send has waited for the client
+        bool send_waited = False;
+
+        #! The time of the last sample of the client's progress, in milliseconds of the monotonic clock
+        int send_rate_sample_ms = 0;
+
+        #! The shortest time between two samples of the client's progress from sends that did not wait, in ms
+        /** A send that does not wait is the path of every event: it is sampled only now and then, to learn how much
+            the client's buffers hold
+        */
+        const SendRateSampleMs = 100;
     }
 
     #! Creates the poll operation
@@ -337,7 +391,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                     return NOTHING;
                 }
                 if (info) {
-                    return info;
+                    # the send waits for the client: checked after the attempt to send, so that a late wakeup is not
+                    # charged to a client that has made room (qore#7280)
+                    return checkSendWait(info);
                 }
                 continue;
             }
@@ -388,7 +444,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                     return NOTHING;
                 }
                 if (info) {
-                    return info;
+                    return checkSendWait(info);
                 }
                 return getIdlePollInfo(heartbeat_ms);
             }
@@ -459,6 +515,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             }
 
             remove send_op;
+            send_bytes_done += pending_data.size();
             remove pending_data;
             if (pending_counted) {
                 AutoLock al(qm);
@@ -466,6 +523,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 pending_counted = 0;
             }
             last_send_us = clock_get_monotonic_us();
+            # the time until the next send is not time waiting for the client; a wait that used up the client's credit
+            # between two checks is decided here, so that no verdict is left for a later send (qore#7280)
+            if (send_rate || send_rate_floor) {
+                endSendWait();
+            }
             return NOTHING;
         } catch (hash<ExceptionInfo> ex) {
             # the stream ends; the reason is kept (see getOutput()), and an error that is not the end of the
@@ -482,6 +544,12 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Logs an error that ended the stream through the warning callback, if any
     private logSendError(hash<ExceptionInfo> ex) {
+        logWarning(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err,
+            log_get_masked_exception_desc(ex)));
+    }
+
+    #! Logs a warning through the warning callback, if any
+    private logWarning(string msg) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex qm_pin = qm;
         *code<nothing(string)> cb;
@@ -491,12 +559,302 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         }
         if (cb) {
             try {
-                cb(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex)));
+                cb(msg);
             } catch (hash<ExceptionInfo> ex1) {
                 # logging must not change the outcome
             }
         }
+    }
+
+    #! Sets the minimum average rate at which the client must take the data while a send waits for it
+    /** Only the time that a send waits for the client counts, and only the bytes that the client takes in that time
+        (the bytes that it acknowledges, see @ref Qore::Socket::getUnacknowledgedSendBytes()
+        "Socket::getUnacknowledgedSendBytes()"): a stream with nothing to send is never below the rate.  The
+        measurement is kept across the sends of the stream, so that a client cannot start it again with each event.
+        A sender sees a slow reader's progress only in steps of its TCP receive window, so the rate is a credit (see
+        @ref Qore::SendRateMonitor::enableProgressSteps() "SendRateMonitor::enableProgressSteps()"): each byte that the
+        client takes buys the time that it takes at the minimum rate, and waiting uses it up; the credit holds at
+        least one window.  A client that runs out of credit while a send waits for it is dropped: the stream ends
+        with a \c SOCKET-TIMEOUT error (see the \c error_info key of @ref getOutput()), and a warning is logged
+        through the warning callback (see @ref setWarningCallback()).
+
+        A floor set with @ref setSendMinRateFloor() (the HTTP server sets the rate of its listener as the floor of
+        every stream) is not lowered: a rate that is lower than the floor, or a rate of 0, gives the floor, and only a
+        higher rate in a window that is not longer replaces it (qore#7280).
+
+        A change of the rate does not give a client that takes less than the floor that the stream had at its first
+        measurement a new credit: that floor is measured on its own from then to the end of the stream, and a change
+        of the rate replaces only the measurement of a stricter rate (also of a floor made stricter later), so a rate
+        that is lowered applies at once.
+
+        @param min_rate the minimum rate in bytes per second; 0 disables the check if the stream has no floor
+        @param window the window of the minimum rate; must be positive with a non-zero \a min_rate
+
+        @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
+
+        @note the HTTP server sets the minimum rate of its listener (the \c stream_send_min_rate and
+        \c stream_send_min_rate_window listener options) as the floor of every stream
+
+        @since HttpServerAsyncIo 1.3
+    */
+    setSendMinRate(int min_rate, timeout window) {
+        if (min_rate) {
+            # validates the arguments
+            SendRateMonitor rate(min_rate, window);
+        }
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("setSendMinRate");
+        on_exit m_pin.unlock();
+        send_min_rate_req = min_rate;
+        send_min_rate_req_window = min_rate ? window : 0;
+        send_rate_set = True;
+        applySendMinRateLocked();
+    }
+
+    #! Sets the floor of the minimum rate of the stream, which a rate set with @ref setSendMinRate() does not lower
+    /** The HTTP server sets the minimum rate of its listener (the \c stream_send_min_rate and
+        \c stream_send_min_rate_window listener options) as the floor of every SSE stream, so that the handler of a
+        stream cannot exempt it from the listener's rate or set a lower one (qore#7280).  The floor is only made
+        stricter: it takes the higher of the two rates and the shorter of the two windows, so that no call, before or
+        after the server's, can lower its rate or lengthen its window.  The rate set with @ref setSendMinRate() is the
+        rate of the stream only if it is higher than the floor in a window that is not longer, else the floor is.  A
+        call that leaves the rate and window of the stream as they are changes nothing: it does not restart the
+        measurement.
+
+        The floor that the stream has at its first measurement is measured to its end.  For a handler that a sandbox
+        restricts, or one that serves a request of sandboxed code, the HTTP server makes the poll operation itself and
+        sets the listener's floor before the stream can send, so that a floor set by the handler before the server's
+        only makes it stricter.  A handler that makes its own poll operation is trusted code: it can set a weaker
+        floor and start the stream's first measurement with it before the server sets the listener's (as it can bound
+        or end its stream in any other way).
+
+        @param min_rate the floor in bytes per second; 0 changes nothing
+        @param window the window of the floor; must be positive with a non-zero \a min_rate
+
+        @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
+
+        @since HttpServerAsyncIo 1.3
+    */
+    final setSendMinRateFloor(int min_rate, timeout window) {
+        if (min_rate) {
+            # validates the arguments
+            SendRateMonitor rate(min_rate, window);
+        }
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("setSendMinRateFloor");
+        on_exit m_pin.unlock();
+        if (!min_rate) {
+            return;
+        }
+        if (send_min_rate_floor) {
+            # only stricter on each term
+            if (min_rate < send_min_rate_floor) {
+                min_rate = send_min_rate_floor;
+            }
+            if (window > send_min_rate_floor_window) {
+                window = send_min_rate_floor_window;
+            }
+            if (min_rate == send_min_rate_floor && window == send_min_rate_floor_window) {
+                return;
+            }
+        }
+        send_min_rate_floor = min_rate;
+        send_min_rate_floor_window = window;
+        applySendMinRateLocked();
+    }
+
+    #! Makes the rate that the handler set the rate of the stream if it is stricter than the floor on both terms, else
+    #! the floor; called with the state lock held
+    /** A rate replaces the floor only if it is higher in a window that is not longer, so that a handler cannot weaken
+        the floor with a long window.  Once the floor's own measurement runs (@ref send_rate_floor), @ref send_rate
+        measures only a rate that is stricter than the floor that it measures; a call that leaves the rate and window
+        as they are keeps that measurement, and a call that changes them replaces it, which leaves the floor's
+        measurement as it is, so that no sequence of changes of the rate gives a client that takes less than the
+        floor a new credit (qore#7280)
+    */
+    private:internal applySendMinRateLocked() {
+        int min_rate = send_min_rate_req;
+        int window = send_min_rate_req_window;
+        if (send_min_rate_floor && (min_rate <= send_min_rate_floor || window > send_min_rate_floor_window)) {
+            min_rate = send_min_rate_floor;
+            window = send_min_rate_floor_window;
+        }
+        if (send_rate_floor && min_rate == send_rate_floor.getMinRate() && window == send_rate_floor.getWindow()) {
+            # the floor's measurement measures it
+            remove send_rate;
+            return;
+        }
+        if (min_rate == (send_rate ? send_rate.getMinRate() : 0)
+                && (!min_rate || window == send_rate.getWindow())) {
+            return;
+        }
+        # no rate disables the check if there is no floor
+        send_rate = min_rate ? newSendRateMonitor(min_rate, window) : NOTHING;
+    }
+
+    #! Returns a new measurement of the minimum rate of the stream; the arguments were validated when they were set
+    private:internal SendRateMonitor newSendRateMonitor(int min_rate, timeout window) {
+        SendRateMonitor rate(min_rate, window);
+        # TCP shows a slow reader's progress only in steps of its receive window; the operation wakes at least every
+        # check interval while a send waits, so a longer time between two checks is its own delay
+        rate.enableProgressSteps();
+        rate.setMaxWaitCharge(2 * rate.getCheckInterval());
+        return rate;
+    }
+
+    #! Makes the floor's own measurement at the stream's first measurement, if the stream has a floor; called with
+    #! the state lock held
+    /** For a poll operation that the HTTP server makes, the server sets the listener's rate as the floor before it
+        hands the operation to the async I/O controller, which alone measures it, so a floor set before the server's,
+        which the server's makes stricter, is never the one measured; a handler that makes its own poll operation can
+        start its first measurement itself (see @ref setSendMinRateFloor()) (qore#7280)
+    */
+    private:internal startFloorMeasurementLocked() {
+        if (send_min_rate_floor && !send_rate_floor) {
+            send_rate_floor = newSendRateMonitor(send_min_rate_floor, send_min_rate_floor_window);
+            # the stream's measurement so far, of the same floor before any measurement, is no longer needed
+            applySendMinRateLocked();
+        }
+    }
+
+    #! Updates a measurement of the stream, if set, and ends the stream if the client is below its rate; called with
+    #! the state lock held
+    /** @return True if the client was below the rate, which ended the stream
+    */
+    private:internal bool belowRateLocked(*SendRateMonitor rate, int progress, bool waiting, int now) {
+        if (rate && rate.update(progress, waiting, now)) {
+            endBelowRate(rate.getMinRate());
+            return True;
+        }
+        return False;
+    }
+
+    #! Returns the minimum rate of the stream in bytes per second, or 0 if there is none
+    /** The higher of the rate set with @ref setSendMinRate() and the floor set with @ref setSendMinRateFloor()
+
+        @since HttpServerAsyncIo 1.3
+    */
+    int getSendMinRate() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("getSendMinRate");
+        on_exit m_pin.unlock();
+        *SendRateMonitor rate = send_rate ?? send_rate_floor;
+        return rate ? rate.getMinRate() : 0;
+    }
+
+    #! Returns the window of the minimum rate in milliseconds, or 0 if there is no minimum rate
+    /** @since HttpServerAsyncIo 1.3
+    */
+    int getSendMinRateWindow() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("getSendMinRateWindow");
+        on_exit m_pin.unlock();
+        *SendRateMonitor rate = send_rate ?? send_rate_floor;
+        return rate ? rate.getWindow() : 0;
+    }
+
+    #! Returns @ref True if @ref setSendMinRate() was called, also with a rate of 0
+    /** @since HttpServerAsyncIo 1.3
+    */
+    bool hasSendMinRate() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("hasSendMinRate");
+        on_exit m_pin.unlock();
+        return send_rate_set;
+    }
+
+    #! Checks a send that waits for the client against the minimum rate; called with the state lock held
+    /** @param info the poll info of the send's wait for the socket
+
+        @return the poll info to wait with, which wakes the operation at least every check interval of the rate so
+        that a client that does not read at all is found, or no value if the client was found below the rate, which
+        ended the stream
+    */
+    private *hash<SocketPollInfo> checkSendWait(hash<SocketPollInfo> info) {
+        if (!send_rate && !send_rate_floor) {
+            return info;
+        }
+        send_waited = True;
+        int now = getSendRateNowMs();
+        send_rate_sample_ms = now;
+        startFloorMeasurementLocked();
+        # the progress is read once, for both measurements; the stream's own measurement, when set beside the floor's,
+        # has the higher rate and the shorter window (see applySendMinRateLocked()), so it is checked first and gives
+        # its rate for a client that is below both in the same check
+        int progress = getSendProgress();
+        if (belowRateLocked(send_rate, progress, True, now) || belowRateLocked(send_rate_floor, progress, True, now)) {
+            return NOTHING;
+        }
+        # the shortest check interval of the measurements; at least one is set
+        int check_ms = (send_rate_floor ?? send_rate).getCheckInterval();
+        if (send_rate && send_rate.getCheckInterval() < check_ms) {
+            check_ms = send_rate.getCheckInterval();
+        }
+        # a timeout of 0 or less continues the operation at once, and is kept
+        if (!exists info.poll_timeout_ms || info.poll_timeout_ms > check_ms) {
+            info.poll_timeout_ms = check_ms;
+        }
+        return info;
+    }
+
+    #! Records the end of a send for the minimum rate; called with the state lock held, with a minimum rate set
+    private endSendWait() {
+        int now = getSendRateNowMs();
+        bool waited = send_waited;
+        send_waited = False;
+        # a send that did not wait is sampled only now and then
+        if (!waited && (now - send_rate_sample_ms) < SendRateSampleMs) {
+            return;
+        }
+        send_rate_sample_ms = now;
+        startFloorMeasurementLocked();
+        # the progress is read once, for both measurements; the stricter one first (as in checkSendWait())
+        int progress = getSendProgress();
+        if (!belowRateLocked(send_rate, progress, False, now)) {
+            belowRateLocked(send_rate_floor, progress, False, now);
+        }
+    }
+
+    #! Ends the stream of a client that took less than the minimum rate; called with the state lock held
+    /** @param min_rate the minimum rate that the client did not reach
+    */
+    private endBelowRate(int min_rate) {
+        string msg = sprintf("the client took less than the minimum rate of %d bytes/s", min_rate);
+        try {
+            throw "SOCKET-TIMEOUT", msg;
+        } catch (hash<ExceptionInfo> ex) {
+            error_info = ex;
+        }
+        state = STATE_DISCONNECTED;
+        # the send is abandoned: the controller closes the connection when the operation ends
+        remove send_op;
+        logWarning(sprintf("http1 SSE stream: %s; dropping the client", msg));
+    }
+
+    #! Returns the payload bytes that the client has acknowledged so far, as far as the system tells
+    /** The bytes written by the sends of the stream, less those in the socket's send buffer that the client has not
+        acknowledged
+    */
+    private int getSendProgress() {
+        int written = send_bytes_done;
+        if (send_op instanceof SocketPollOperation) {
+            int op_sent = cast<SocketPollOperation>(send_op).getBytesSent();
+            if (op_sent > 0) {
+                written += op_sent;
+            }
+        }
+        int rv = written - sock.getUnacknowledgedSendBytes();
+        return rv > 0 ? rv : 0;
+    }
+
+    #! Returns the time of the monotonic clock in milliseconds, for the minimum rate
+    private int getSendRateNowMs() {
+        return clock_get_monotonic_us() / 1000;
     }
 
     #! Queues an SSE event for sending

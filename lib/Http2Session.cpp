@@ -5082,29 +5082,32 @@ void Http2Session::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, 
         return;
     }
     pump_bound_set = true;
-    // the bounds replace a rate that a check of a handler thread set without them, with a new measurement, as on
-    // HTTP/3
-    pump_rate_set = false;
-    pump_send_rate = SendRateWindow();
-    setSendRateUnlocked(min_rate, window_ms);
+    // a rate of the bounds (the listener's) is the connection's: it replaces a rate that a check of a handler thread
+    // set without them, with a new measurement, as on HTTP/3.  Bounds without a rate leave the connection without
+    // one, so that the rate that a send brings applies to it: a listener without a rate never disables the rate of a
+    // handler (qore#7280)
+    if (min_rate > 0 && window_ms > 0) {
+        pump_rate_set = false;
+        pump_send_rate = SendRateWindow();
+        setSendRateUnlocked(min_rate, window_ms);
+        pump_rate_bounds = true;
+    }
     if (stall_ms > 0) {
         pump_stall_ms = stall_ms;
     }
 }
 
 void Http2Session::setSendRateUnlocked(int64_t min_rate, int64_t window_ms) {
-    if (pump_rate_set) {
+    // no rate leaves the connection without one: a later send that brings a rate sets it (qore#7280)
+    if (pump_rate_set || min_rate <= 0 || window_ms <= 0) {
         return;
     }
     pump_rate_set = true;
-    if (min_rate > 0 && window_ms > 0) {
-        pump_send_rate = SendRateWindow(min_rate, window_ms);
-        // the transport shows a client's progress in steps of its flow-control window and of TCP's; the I/O thread
-        // and the waiting senders check at least every check interval, so a longer time between checks is their own
-        // delay
-        pump_send_rate.enableProgressSteps();
-        pump_send_rate.setMaxWaitCharge(2 * pump_send_rate.getCheckIntervalMs());
-    }
+    pump_send_rate = SendRateWindow(min_rate, window_ms);
+    // the transport shows a client's progress in steps of its flow-control window and of TCP's; the I/O thread and
+    // the waiting senders check at least every check interval, so a longer time between checks is their own delay
+    pump_send_rate.enableProgressSteps();
+    pump_send_rate.setMaxWaitCharge(2 * pump_send_rate.getCheckIntervalMs());
 }
 
 void Http2Session::refreshClientTakenUnlocked() {
@@ -5123,6 +5126,11 @@ bool Http2Session::isConnectionWaitingUnlocked(int32_t except) const {
         if (id != except) {
             return true;
         }
+    }
+    // the bodies are charged only by the rate of the bounds: a rate that a send brought is not the listener's
+    // (qore#7280)
+    if (!pump_rate_bounds) {
+        return false;
     }
     for (auto& [stream_id, b] : bound_bodies) {
         if (isBoundBodyWaiting(stream_id)) {
@@ -5149,9 +5157,12 @@ bool Http2Session::updateSendRateUnlocked(int64_t now_ms, std::vector<int32_t>& 
         pump_send_rate.restart();
         return false;
     }
-    for (auto& [stream_id, b] : bound_bodies) {
-        if (isBoundBodyWaiting(stream_id)) {
-            ended_bodies.push_back(stream_id);
+    // only the rate of the bounds ends bodies (see isConnectionWaitingUnlocked())
+    if (pump_rate_bounds) {
+        for (auto& [stream_id, b] : bound_bodies) {
+            if (isBoundBodyWaiting(stream_id)) {
+                ended_bodies.push_back(stream_id);
+            }
         }
     }
     // the waiting sends of handler threads end when they check next
@@ -5169,6 +5180,12 @@ bool Http2Session::checkStreamSendRate(int32_t stream_id, bool waiting, int64_t 
     setSendRateUnlocked(min_rate, window_ms);
     if (send_rate_ended.erase(stream_id)) {
         return true;
+    }
+    // a send without a rate of its own is covered only by the rate of the connection's bounds (its listener's); a
+    // rate that another send brought covers the sends that bring a rate (qore#7280)
+    if (min_rate <= 0 && !pump_rate_bounds) {
+        endSendRateWaitUnlocked(stream_id);
+        return false;
     }
     // only an open stream waits: a wait registered for another one would never be ended by its close
     if (waiting && stream_id > 0 && session && !isSessionClosed() && nghttp2_session_find_stream(session, stream_id)) {
@@ -5308,7 +5325,7 @@ int Http2Session::getInputStreamPollTimeoutMs() const {
         }
         // a body that waits but was not seen yet is seen at the next check, not a whole stall time later
         int64_t t = b.bound_progress_ms ? b.bound_progress_ms + pump_stall_ms - now : 1;
-        if (pump_send_rate.enabled() && pump_send_rate.getCheckIntervalMs() < t) {
+        if (pump_rate_bounds && pump_send_rate.enabled() && pump_send_rate.getCheckIntervalMs() < t) {
             t = pump_send_rate.getCheckIntervalMs();
         }
         if (rv < 0 || t < rv) {

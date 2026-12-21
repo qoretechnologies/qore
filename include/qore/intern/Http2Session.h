@@ -1792,8 +1792,12 @@ private:
     int64_t pump_stall_ms = 30 * 60 * 1000;
     //! true once the bounds of the pumped bodies have been set
     bool pump_bound_set = false;
-    //! true once the minimum rate of the connection has been set, by its bounds or by a check of a handler thread
+    //! true once the connection has a minimum rate: that of its bounds, or the rate that a check of a handler thread
+    //! brought; bounds or a check without a rate leave it unset (qore#7280)
     bool pump_rate_set = false;
+    //! true if the minimum rate of the connection is that of its bounds (its listener's), which covers its bodies and
+    //! every send of a handler thread; a rate that a send brought covers only the sends that bring a rate (qore#7280)
+    bool pump_rate_bounds = false;
     //! the streams whose sends on handler threads wait for the client, which the connection's minimum rate covers
     std::unordered_set<int32_t> send_rate_waiters;
     //! the streams whose sends on handler threads waited when the connection was found below its minimum rate, and
@@ -1836,7 +1840,7 @@ private:
     //! has taken less those still unwritten in the send buffer (qore#7653)
     uint64_t conn_client_taken = 0;
 
-    //! Sets the minimum rate of the connection once; the caller holds the lock
+    //! Sets the minimum rate of the connection once, if \a min_rate is positive; the caller holds the lock
     DLLLOCAL void setSendRateUnlocked(int64_t min_rate, int64_t window_ms);
 
     //! Updates the count of the body bytes that the client has taken; the caller holds the lock (qore#7653)
@@ -1947,8 +1951,9 @@ public:
         @param window_ms the window of the minimum rate in milliseconds
         @param stall_ms the time in milliseconds after which a body that the client takes nothing of is ended
 
-        The bounds of a connection are set once; later calls are ignored.  They replace a minimum rate that a
-        checkStreamSendRate() set on the connection without them, with a new measurement.
+        The bounds of a connection are set once; later calls are ignored.  A rate of the bounds replaces a minimum
+        rate that a checkStreamSendRate() set on the connection without them, with a new measurement; bounds without
+        a rate leave the connection without one, so that a send that brings a rate sets it.
     */
     DLLLOCAL void setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms);
 
@@ -1959,7 +1964,8 @@ public:
 
         @param stream_id the stream of the send
         @param waiting true while the send waits for the client; false once it is done, which ends its wait
-        @param min_rate the minimum rate in bytes per second, if the connection's rate is not set yet
+        @param min_rate the minimum rate in bytes per second of the send, which sets the connection's rate if it has
+        none; 0 for a send without a rate of its own, which only the rate of the connection's bounds covers
         @param window_ms the window of the minimum rate in milliseconds, if the connection's rate is not set yet
         @param verdict set to true if this call found the connection below the rate, which ends the other waiting
         bodies as well: the caller must then wake the I/O thread, so that their RST_STREAM frames are sent

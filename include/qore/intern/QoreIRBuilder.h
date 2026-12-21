@@ -67,7 +67,8 @@ struct QoreIRRegionRecord {
 //! type unchanged, with no conversion and no check that depends on the context of the assignment (qore#7856)
 /** The or-nothing forms of \c object, of a hashdecl type and of a complex hash or list type (not a soft list),
     without a type parameter; NOTHING passes such a type unchanged.  A store to a local of such a type of the value of
-    a member of self of the identical type needs no conversion (QoreIRValueFacts::exact_lvalue_type).
+    a member of self of the identical type needs no conversion (QoreIRValueFacts::exact_lvalue_type) unless the member
+    holds a destroyed object or a freed container (qore_rt_exact_member_store_value(), qore#9601).
 */
 DLLLOCAL bool qore_ir_store_type_is_exact(const QoreTypeInfo* ti);
 

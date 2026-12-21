@@ -52,6 +52,8 @@ void QoreLoggerLayoutPattern::del() {
 static thread_local int logger_host_info_suppressed = 0;
 // true while an appender formats in this thread
 static thread_local bool logger_appender_formats = false;
+// the view of the locations for the appender that formats in this thread (qore#9255)
+static thread_local const QoreLocationReceiverView* logger_appender_location_view = nullptr;
 
 QoreLoggerHostInfoHelper::QoreLoggerHostInfoHelper() {
     if (!logger_appender_formats && !QoreLoggerLayoutPattern::callerMayReadExternalInfo()) {
@@ -70,9 +72,10 @@ bool QoreLoggerHostInfoHelper::suppressed() {
     return logger_host_info_suppressed > 0 && !logger_appender_formats;
 }
 
-QoreLoggerAppenderFormatHelper::QoreLoggerAppenderFormatHelper(bool host_info) : prev(logger_appender_formats),
-        suppressing(!host_info) {
+QoreLoggerAppenderFormatHelper::QoreLoggerAppenderFormatHelper(bool host_info, const QoreLocationReceiverView* view)
+        : prev(logger_appender_formats), suppressing(!host_info), prev_view(logger_appender_location_view) {
     logger_appender_formats = host_info;
+    logger_appender_location_view = view;
     if (suppressing) {
         ++logger_host_info_suppressed;
     }
@@ -83,14 +86,45 @@ QoreLoggerAppenderFormatHelper::~QoreLoggerAppenderFormatHelper() {
         --logger_host_info_suppressed;
     }
     logger_appender_formats = prev;
+    logger_appender_location_view = prev_view;
 }
 
 bool QoreLoggerAppenderFormatHelper::active() {
     return logger_appender_formats;
 }
 
+const QoreLocationReceiverView* QoreLoggerAppenderFormatHelper::locationView() {
+    return logger_appender_location_view;
+}
+
+QoreLoggerAppenderLocationViewHelper::QoreLoggerAppenderLocationViewHelper(const QoreLocationReceiverView* view)
+        : prev_view(logger_appender_location_view) {
+    logger_appender_location_view = view;
+}
+
+QoreLoggerAppenderLocationViewHelper::~QoreLoggerAppenderLocationViewHelper() {
+    logger_appender_location_view = prev_view;
+}
+
+//! Returns the location of the event for a location field (qore#9255, qore#9613)
+/** With \a appender_view (the builtin formatting of an appender, whose result the appender gets), as
+    the code that set the appender's layout sees it; otherwise as the code that runs sees it, which, while an
+    appender formats, reads it for the appender (see QoreLoggerEvent::getLocationInfo())
+*/
+static QoreValue getEventLocation(QoreObject* event, QoreLoggerEvent* ev,
+        const QoreLocationReceiverView* appender_view, ExceptionSink* xsink) {
+    if (ev) {
+        if (appender_view) {
+            return ev->getLocationInfoForAppender(*appender_view, xsink);
+        }
+        return ev->getLocationInfo(xsink);
+    }
+    // an event of a subclass, whose method Qore code can override: never with the appender's view alone
+    return event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
+}
+
 QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEvent* ev, const QoreStringNode* key,
-        const QoreStringNode* option, ExceptionSink* xsink) const {
+        const QoreStringNode* option, const QoreLocationReceiverView* appender_view, ExceptionSink* xsink) const {
     //printd(5, "QoreLoggerLayoutPattern::resolveField() key: '%s' (%llu) option: %p\n", key->c_str(), key->size(),
     //    option);
     if (key->size() != 1) {
@@ -135,12 +169,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
             return SystemEnvironment::getAsStringNode(option->c_str());
         }
         case 'F': {
-            ValueHolder v(xsink);
-            if (ev) {
-                v = ev->getLocationInfo(xsink);
-            } else {
-                v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
-            }
+            ValueHolder v(getEventLocation(event, ev, appender_view, xsink), xsink);
             if (v->getType() == NT_HASH) {
                 return v->get<const QoreHashNode>()->getKeyValue("file", xsink).refSelf();
             }
@@ -154,12 +183,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
             return HostName->stringRefSelf();
         }
         case 'l': {
-            ValueHolder v(xsink);
-            if (ev) {
-                v = ev->getLocationInfo(xsink);
-            } else {
-                v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
-            }
+            ValueHolder v(getEventLocation(event, ev, appender_view, xsink), xsink);
             if (v->getType() != NT_HASH) {
                 return new QoreStringNode;
             }
@@ -176,12 +200,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
                 function.getType() == NT_STRING ? function_str->c_str() : "");
         }
         case 'L': {
-            ValueHolder v(xsink);
-            if (ev) {
-                v = ev->getLocationInfo(xsink);
-            } else {
-                v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
-            }
+            ValueHolder v(getEventLocation(event, ev, appender_view, xsink), xsink);
             if (v->getType() != NT_HASH) {
                 return new QoreStringNode;
             }
@@ -195,12 +214,7 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
             return event->evalMethod(*event->getClass()->findMethod("getMessage"), nullptr, xsink);
         }
         case 'M': {
-            ValueHolder v(xsink);
-            if (ev) {
-                v = ev->getLocationInfo(xsink);
-            } else {
-                v = event->evalMethod(*event->getClass()->findMethod("getLocationInfo"), nullptr, xsink);
-            }
+            ValueHolder v(getEventLocation(event, ev, appender_view, xsink), xsink);
             if (v->getType() != NT_HASH) {
                 return new QoreStringNode;
             }
@@ -308,6 +322,6 @@ QoreValue QoreLoggerLayoutPattern::resolveField(QoreObject* event, QoreLoggerEve
 
 //! Format event record
 QoreStringNode* QoreLoggerLayoutPattern::format(ExceptionSink* xsink, const QoreValue data, const QoreObject* event,
-        QoreLoggerEvent* e) const {
-    return QoreLoggerPattern::format(xsink, this, data, event, e);
+        QoreLoggerEvent* e, const QoreLocationReceiverView* appender_view) const {
+    return QoreLoggerPattern::format(xsink, this, data, event, e, appender_view);
 }

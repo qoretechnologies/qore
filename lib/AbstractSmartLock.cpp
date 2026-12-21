@@ -197,8 +197,18 @@ void qore_smart_lock_site_raise(const AbstractSmartLock* l, ExceptionSink* xsink
             l->getName(), tid);
         return;
     }
+    // the file as the deleting code's call stack names it: its name only for code restricted from external
+    // information (qore#7507)
+    std::string file;
+    try {
+        file = qore_caller_msg_path(site.file.c_str());
+    } catch (std::bad_alloc&) {
+        xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while TID %d was holding the lock", mtid,
+            l->getName(), tid);
+        return;
+    }
     xsink->raiseException("LOCK-ERROR", "TID %d deleted %s object while TID %d was holding the lock (taken at %s:%d)",
-        mtid, l->getName(), tid, site.file.c_str(), site.line);
+        mtid, l->getName(), tid, file.c_str(), site.line);
 }
 }
 

@@ -112,10 +112,11 @@ public namespace TemporaryLifetimeChecks {
             "exists typed=True exists self.typed=True exists untyped=True exists self.untyped=True exists "
             "h.t=True typed.describe()=alive self.typed.describe()=alive untyped.describe()=alive "
             "self.untyped.describe()=alive h.t.describe()=alive",
+        # a member read by its name reads a destroyed object as through "self." (qore#9601)
         "weak destroyed":
-            "exists typed=False exists self.typed=True exists untyped=False exists self.untyped=True exists "
-            "h.t=True typed.describe()=PSEUDO-METHOD-DOES-NOT-EXIST self.typed.describe()=OBJECT-ALREADY-DELETED "
-            "untyped.describe()=PSEUDO-METHOD-DOES-NOT-EXIST self.untyped.describe()=OBJECT-ALREADY-DELETED "
+            "exists typed=True exists self.typed=True exists untyped=True exists self.untyped=True exists "
+            "h.t=True typed.describe()=OBJECT-ALREADY-DELETED self.typed.describe()=OBJECT-ALREADY-DELETED "
+            "untyped.describe()=OBJECT-ALREADY-DELETED self.untyped.describe()=OBJECT-ALREADY-DELETED "
             "h.t.describe()=OBJECT-ALREADY-DELETED",
         "weak destroyed local": "exists lw=True lw.describe()=OBJECT-ALREADY-DELETED",
     };

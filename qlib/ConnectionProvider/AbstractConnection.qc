@@ -321,6 +321,24 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         const list<string> HeaderOptionNames = ("headers", "ping_headers");
     }
 
+    private:internal {
+        # the text given in place of a masked part of a safe URL or of the URL hash of the information (qore#9317)
+        const SafeUrlMask = "<masked>";
+
+        #! The most times that a value is percent-decoded to find a sensitive parameter in it
+        /** A value that still has percent-encoding after it is decoded so many times is taken as sensitive
+        */
+        const MaximumSafeUrlDecodings = 3;
+
+        #! @ref True "True" if a reimplementation of getSafeUrl(hash) made the safe URL without the base implementation
+        /** Such a connection has its own URL syntax, and the \c url_hash of its information is the hash of its
+            parseUrl() without the password (see getInfo()); set when the connection is created and when it is
+            deserialized, as the safe URL is made then (qore#9317); transient, as a member that is not public is not
+            serialized for sandboxed code
+        */
+        transient bool own_safe_url;
+    }
+
     #! creates the AbstractConnection object
     /** @param name the name of the connection
         @param desc connection description
@@ -490,6 +508,9 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! The work of the redaction of header values (see dbgTakeHeaderRedactionOps())
         static int dbg_redaction_ops = 0;
 
+        #! The work of the masking of safe URLs (see dbgTakeSafeUrlWork())
+        static int dbg_safe_url_work = 0;
+
         #! Serializes the changes of dbg_redaction_ops
         static Mutex dbg_redaction_ops_lock();
 
@@ -580,7 +601,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
 
     #! Returns the connection safe URL (without password info)
     /** @return the connection safe URL (without password info); the URL that the connection shows when this method
-        is called (see getShownUrl())
+        is called (see getShownUrl()); the base implementation gives the URL with the values of sensitive parameters
+        masked too (see @ref connectionprovider_safe_urls)
 
         @since %ConnectionProvider 1.7
     */
@@ -1114,6 +1136,13 @@ conn.checkSandboxAccess(True);
         values hold are given with their passwords masked (\c "http://user:<masked>@host"), as the URL of the
         connection is (qore#9299)
 
+        Without \c with_passwords, the \c url (the safe URL; see getSafeUrl()) and the \c url_hash are rebuilt from the
+        parsed URL by the rules of @ref connectionprovider_safe_urls "Safe Connection URLs": the \c url_hash has no
+        password, and the values of the sensitive query and \c ";" parameters in its \c path, \c username and
+        \c host are masked (qore#9317); a connection whose reimplementation of getSafeUrl(hash) makes its safe URL
+        without calling the base implementation has a URL syntax of its own, and its \c url_hash is the hash that its
+        parseUrl() returns, without the \c password key
+
         @return a @ref ConnectionInfo hash of information about the connection
 
         @note Some of the information in this hash may be non-serializable objects, for a method that returns only
@@ -1146,7 +1175,14 @@ conn.checkSandboxAccess(True);
         h.opts = orig_opts;
         if (!opts.with_passwords) {
             h.url = getShownUrl();
-            delete h.url_hash.password;
+            if (own_safe_url) {
+                # a connection with its own URL syntax gives the hash of its parseUrl() without the password, as its
+                # safe URL is its own too (qore#9317)
+                delete h.url_hash.password;
+            } else {
+                # the URL hash has the masked parts of the safe URL (qore#9317)
+                h.url_hash = getSafeUrlHash(urlh);
+            }
             # remove all sensitive option values as well
             h.opts = getSafeOptions(h.opts);
         }
@@ -3972,12 +4008,17 @@ conn.checkSandboxAccess(True);
         return Qore::parse_url(url);
     }
 
-    #! creates a "safe" URL string with password information removed
-    /** @param urlh a parsed hash (as returned from parseUrl()
+    #! creates a "safe" URL string with no credentials, rebuilt from the parts of a parsed URL
+    /** @param urlh a parsed hash (as returned from parseUrl())
         @return string with safe URL
 
-        This base/default implementation expects the \c urlh
-        as returned by @ref Qore::parse_url())
+        This base/default implementation expects the \c urlh as returned by @ref Qore::parse_url(); it rebuilds the
+        URL from the parts of the hash, never from the text of the URL, by the rules of
+        @ref connectionprovider_safe_urls "Safe Connection URLs":
+        <tt>scheme://[user:&lt;masked&gt;\@]host[:port][path][?query][\#fragment]</tt>, with the values of sensitive
+        query and \c ";" parameters masked, and a query, a fragment or a \c ";" parameter section that cannot be
+        split unambiguously masked as a whole; \c "<masked>" is returned when @ref Qore::parse_url() "parse_url()"
+        refuses the URL of the connection
 
         The public attribute \c safe_url is created from the \c url calling
         AbstractConnection::getSafeUrl(). Reimplement this method if your
@@ -3985,79 +4026,684 @@ conn.checkSandboxAccess(True);
         @code
 scheme://user:pass@hostname:port/path
         @endcode
+        A reimplementation that makes the safe URL without calling this method marks the connection as one with a
+        URL syntax of its own: the \c url_hash of its information is then the hash that parseUrl() returns, without the
+        \c password key, so parseUrl() returns a hash without credentials (or getInfo() is reimplemented too, as
+        \c DbDataProvider::DatasourceConnection does), so that the \c url_hash agrees with the safe URL; a
+        reimplementation that calls this method, as InvalidConnection does, keeps the \c url_hash of the base rules
     */
     private string getSafeUrl(hash<auto> urlh) {
+        # the safe URL is made by the rules of the base class: the url_hash of the information is made by them too
+        # (see getInfo(); qore#9317)
+        own_safe_url = False;
+        # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found reliably
+        # (qore#8959); a parseUrl() of a connection can accept a URL that parse_url() refuses (qore#9317)
+        if (!AbstractConnection::isUrlParsed(self.url)) {
+            return SafeUrlMask;
+        }
+        string url = AbstractConnection::buildSafeUrl(urlh);
+        # other parts than those of the connection's URL, such as those of the root directory that
+        # FilesystemConnection gives (qore#7954), make a URL that is given as get_masked_url() gives it: "<masked>"
+        # for one that parse_url() refuses, such as one with user information and no host; one with nothing after
+        # the scheme is given as is (qore#8959)
+        if (urlh != self.urlh && url != SafeUrlMask && url != get_masked_url_scheme(urlh.protocol) + "://") {
+            return get_masked_url(url);
+        }
+        return url;
+    }
+
+    #! Returns the safe URL of a parsed URL hash by the rules of @ref connectionprovider_safe_urls (qore#9317)
+    /** @param urlh a parsed URL hash, as @ref Qore::parse_url() returns it
+
+        @return the URL rebuilt from the parts of \a urlh, with no credentials; \c "<masked>" for a hash with no host
+        and no path
+    */
+    private:internal static string buildSafeUrl(hash<auto> urlh) {
+        if (!AbstractConnection::hasText(urlh.host) && !AbstractConnection::hasText(urlh.path)) {
+            return SafeUrlMask;
+        }
+        int work = 0;
+        hash<auto> h = AbstractConnection::getSafeUrlParts(urlh, \work);
+%ifdef QoreDebug
+        AbstractConnection::addSafeUrlWork(work);
+%endif
         # the scheme is given only if it is one: the text before the first "://" can hold the password of a URL
         # without a scheme (qore#8912)
         string scheme_url = get_masked_url_scheme(urlh.protocol) + "://";
         string url = scheme_url;
         bool has_user_or_pass;
         if (urlh.username) {
-            url += urlh.username;
+            url += h.username;
             has_user_or_pass = True;
         }
         if (urlh.password) {
-            url += ":<masked>";
-            if (!has_user_or_pass) {
-                has_user_or_pass = True;
-            }
+            url += ":" + SafeUrlMask;
+            has_user_or_pass = True;
         }
         if (has_user_or_pass) {
             url += "@";
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-        url += format_url_host(urlh.host);
-        if (urlh.port)
-            url += ":" + urlh.port;
-        if (urlh.path && urlh.path != "/")
-            url += urlh.path;
-        # Qore 2 read a password that parse_url() does not find where a raw '#' now ends the authority, as in a URL
-        # with an empty authority before a raw '#' and user information: get_masked_url() masks it in
-        # the URL as given, which is then returned, as get_safe_url() returns it, as the parts do not have that
-        # password; the rebuilt URL would show it (qore#8827).  This applies only to the parts of the connection's URL:
-        # other parts, such as those of the root directory that FilesystemConnection gives (qore#7954), are rebuilt,
-        # and the rebuilt URL is masked by get_masked_url(); text of a password that Qore 2 read and that the parser
-        # takes for another part (such as the host, when a fragment after the path has an '@' and a ':') then appears
-        # in such a URL as the part that it is now, as the caller gives the parts (FilesystemConnection gives no host)
-        if (urlh != self.urlh) {
-            # a URL rebuilt with nothing after the scheme, as the root directory URL of a FilesystemConnection
-            # without a host, has no text of the parts to mask, and the scheme is given only if it is one; it is
-            # returned as is, as get_masked_url() gives "<masked>" for it, since parse_url() needs a host or a path
-            # (qore#8959)
-            if (url == scheme_url) {
-                return url;
-            }
-            return get_masked_url(url);
+        url += format_url_host(h.host);
+        if (h.port) {
+            url += ":" + h.port;
         }
-        string masked = get_masked_url(self.url);
-        if (masked != self.url && masked != AbstractConnection::maskParsedPassword(self.url, urlh.password)) {
-            return masked;
+        if (h.path && h.path != "/") {
+            url += h.path;
         }
         return url;
     }
 
-    #! Returns a URL with the password that parse_url() finds in it masked where it appears
-    /** @param url the URL as given
-        @param password the password that @ref Qore::parse_url() "parse_url()" finds in \a url, if any
+    #! Returns @ref True "True" if \a masked is \a url with no part or with parts of it masked (qore#9317)
+    /** @param masked a safe URL
+        @param url the safe URL that the rules make of the URL of the connection
 
-        @return \a url with \a password masked after the first \c ":" after any scheme where it is followed by an
-        \c "@"; a URL in which it is not found is returned unchanged
+        @return @ref True "True" if \a masked is \a url with zero or more substrings of it (also empty ones, as
+        module-v8's TypeScriptAppRestConnection gives \c "?<masked>" for an empty query) replaced by
+        \c "<masked>", so that \a masked shows nothing that \a url does not show: the parts of \a masked between
+        its masks are found in \a url in order, each at the first place at or after the end of the one before it,
+        the first one at its start and the last one at its end; @ref False "False" if a text cannot be converted to
+        UTF-8 or \a masked is not valid text
 
-        @note the text before the first \c "://" is taken for the scheme without checking its characters, unlike in
-        @ref Qore::get_masked_url() "get_masked_url()"; where they differ, the result differs from the URL that
-        get_masked_url() returns, which getSafeUrl() then returns: the URL with more of it masked
+        The texts are compared as UTF-8 bytes, so that the work is linear in their sizes (a character offset in a
+        string with multibyte characters is found from its start); a valid UTF-8 text is found in another only at
+        the boundaries of its characters
     */
-    private:internal static string maskParsedPassword(string url, *string password) {
-        if (!password) {
-            return url;
+    private:internal static bool isMaskedFormOf(string masked, string url) {
+        binary m;
+        binary u;
+        try {
+            # convert_encoding() refuses a text that is not valid, also one already in UTF-8: a part that is not
+            # valid UTF-8 could be found inside a character
+            m = binary(convert_encoding(masked, "UTF-8"));
+            u = binary(convert_encoding(url, "UTF-8"));
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
         }
-        int start = url.find("://");
-        start = start < 0 ? 0 : start + 3;
-        int pos = url.find(":" + password + "@", start);
+        # the parts of masked between its masks, also empty ones
+        binary mask = binary(SafeUrlMask);
+        list<binary> parts = ();
+        int start = 0;
+        while (True) {
+            int i = m.find(mask, start);
+            if (i < 0) {
+                push parts, m.substr(start);
+                break;
+            }
+            push parts, m.substr(start, i - start);
+            start = i + mask.size();
+        }
+        if (parts.size() == 1) {
+            return m == u;
+        }
+        # the first part starts the URL, and the last one ends it
+        if (u.substr(0, parts[0].size()) != parts[0]) {
+            return False;
+        }
+        int pos = parts[0].size();
+        for (int i = 1; i < parts.size() - 1; ++i) {
+            # a mask stands for zero or more bytes
+            if (!parts[i].size()) {
+                continue;
+            }
+            int found = u.find(parts[i], pos);
+            if (found < 0) {
+                return False;
+            }
+            pos = found + parts[i].size();
+        }
+        binary last = parts.last();
+        return u.size() - last.size() >= pos && u.substr(u.size() - last.size()) == last;
+    }
+
+    #! Masks a safe URL again by the rules of @ref connectionprovider_safe_urls (qore#9317)
+    /** Used for the serialized safe URL of a deserialized connection that is not the safe URL that the rules make
+        of its URL with parts of it masked, as one of data serialized before the rules: the result is used only if it
+        is such a form (see isMaskedFormOf())
+
+        @param url the safe URL to mask
+
+        @return \a url masked by the rules; \c "<masked>" for a URL that @ref Qore::parse_url() "parse_url()" refuses
+        or that is not valid text
+    */
+    private:internal static string remaskSafeUrl(*string url) {
+        if (!exists url || url == SafeUrlMask) {
+            return SafeUrlMask;
+        }
+        # a text that is not valid in its encoding or cannot be converted to UTF-8 is not shown (convert_encoding()
+        # refuses a text that is not valid, also one already in UTF-8)
+        try {
+            return AbstractConnection::remaskSafeUrlText(convert_encoding(url, "UTF-8"));
+        } catch (hash<ExceptionInfo> ex) {
+            return SafeUrlMask;
+        }
+    }
+
+    #! Masks a safe URL in UTF-8 again by the rules of @ref connectionprovider_safe_urls (see remaskSafeUrl())
+    private:internal static string remaskSafeUrlText(string url) {
+        # a safe URL without a scheme starts with "://" (see buildSafeUrl()), which parse_url() refuses: it is parsed
+        # with a scheme that is then left out
+        bool no_scheme = url.equalPartial("://");
+        string text = no_scheme ? "x" + url : url;
+        *hash<auto> urlh = Qore::parseURL(text);
+        if (!urlh) {
+            # user information without a host, which the rules give after the user information of such a URL that
+            # parse_url() accepts, as "gen://u:<masked>@:1/p": parsed with a host that is then left out
+            *list<*string> m = text =~ x/^([^\/]*:\/\/[^\/?#]*@)([:\/?#].*)?$/s;
+            if (m) {
+                urlh = Qore::parseURL(m[0] + "x" + m[1]);
+                if (urlh) {
+                    remove urlh.host;
+                    # a path of "/" is not given: the URL had one or another part after the host
+                    if (!exists urlh.path) {
+                        urlh.path = "/";
+                    }
+                }
+            }
+            if (!urlh) {
+                return SafeUrlMask;
+            }
+        }
+        if (no_scheme) {
+            remove urlh.protocol;
+        }
+        return AbstractConnection::buildSafeUrl(urlh);
+    }
+
+    #! Returns the parsed URL hash of the connection without credentials, for the information of the connection
+    /** @param urlh the parsed URL hash of the connection
+
+        @return \a urlh without its password and with the values of sensitive parameters masked by the rules of
+        @ref connectionprovider_safe_urls, as in the safe URL; an empty hash for a URL that
+        @ref Qore::parse_url() "parse_url()" refuses
+    */
+    private:internal hash<auto> getSafeUrlHash(*hash<auto> urlh) {
+        if (!urlh || !AbstractConnection::isUrlParsed(self.url)) {
+            return {};
+        }
+        int work = 0;
+        hash<auto> rv = AbstractConnection::getSafeUrlParts(urlh, \work);
+%ifdef QoreDebug
+        AbstractConnection::addSafeUrlWork(work);
+%endif
+        return rv;
+    }
+
+%ifdef QoreDebug
+    #! Adds to the count of the work of making safe URLs (see dbgTakeSafeUrlWork())
+    private:internal static addSafeUrlWork(int work) {
+        AutoLock al(dbg_redaction_ops_lock);
+        dbg_safe_url_work += work;
+    }
+
+    #! @cond nodoc
+    #! Returns the work that the masking of safe URLs and of the URL hashes of the information took since the last
+    #! call, and resets the count
+    /** A debug build only.  For tests: the count is process-wide; each pass over a text (a search, a split, a
+        decoding or a match of a regular expression) counts one unit per byte of the text, and each parameter one
+        unit
+    */
+    static int dbgTakeSafeUrlWork() {
+        AutoLock al(dbg_redaction_ops_lock);
+        int rv = dbg_safe_url_work;
+        dbg_safe_url_work = 0;
+        return rv;
+    }
+    #! @endcond
+%endif
+
+    #! Returns @ref True "True" if a part of a parsed URL is a non-empty string
+    /** a string part is tested by its size, not by its truth value, as the string \c "0" is @ref False "False"
+        (a host \c "0" is a host)
+    */
+    private:internal static bool hasText(auto v) {
+        return v.typeCode() == NT_STRING && v != "";
+    }
+
+    #! Returns @ref True "True" if @ref Qore::parse_url() "parse_url()" accepts a URL
+    private:internal static bool isUrlParsed(*string url) {
+        return exists url && exists Qore::parseURL(url);
+    }
+
+    #! Returns the parts of a parsed URL hash with no credentials (qore#9317)
+    /** @param urlh a parsed URL hash
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return \a urlh without the \c password key, with the \c username, \c host and \c path keys masked by the
+        rules of @ref connectionprovider_safe_urls; the \c host, the \c port and the \c path are masked where another
+        reader can take them for a part of a sensitive value
+    */
+    private:internal static hash<auto> getSafeUrlParts(hash<auto> urlh, reference<int> work) {
+        hash<auto> rv = urlh - "password";
+        # set when the text after the user information or the host can be read as a part of a sensitive value
+        bool mask_rest = False;
+        if (urlh.username.typeCode() == NT_STRING) {
+            rv.username = AbstractConnection::maskAuthorityPart(urlh.username, False, \mask_rest, \work);
+            # parse_url() takes the user information up to the last '@': the value of a ";" parameter of the user name
+            # can go on through an '@' into what parse_url() takes for the host, the port and the path
+            work += urlh.username.size();
+            if (urlh.username.find(";") >= 0) {
+                mask_rest = True;
+            }
+        }
+        # so can a password with an '@' (the end of the user information for a reader that takes it up to the first
+        # '@') or with the delimiters of parameters (';', '&', '='), also of a URL without "//", whose scheme
+        # parse_url() takes for the user name (as in "jdbc:h;password=@x")
+        if (urlh.password.typeCode() == NT_STRING) {
+            work += urlh.password.size();
+            if (urlh.password =~ /[@;&=]/) {
+                mask_rest = True;
+            }
+        }
+        if (mask_rest) {
+            # the host, the port and the path can be a part of a sensitive value of the user information
+            if (urlh.host.typeCode() == NT_STRING && urlh.host != "") {
+                rv.host = SafeUrlMask;
+            }
+            remove rv.port;
+            if (urlh.path.typeCode() == NT_STRING) {
+                rv.path = AbstractConnection::maskWholePath(urlh.path);
+            }
+            return rv;
+        }
+        # a password or a port without a host before a path with an '@': get_masked_url() and other readers take the
+        # user information up to that '@', so the port and the path can be a part of the password
+        if ((exists urlh.password || urlh.port) && !AbstractConnection::hasText(urlh.host)
+            && urlh.path.typeCode() == NT_STRING
+            && urlh.path.find("@") >= 0) {
+            work += urlh.path.size();
+            remove rv.port;
+            rv.path = AbstractConnection::maskWholePath(urlh.path);
+            return rv;
+        }
+        if (urlh.host.typeCode() == NT_STRING) {
+            rv.host = AbstractConnection::maskAuthorityPart(urlh.host, True, \mask_rest, \work);
+            # a host with ";" parameters before a path with an '@': a reader that takes the user information up to
+            # that '@' reads them as ";" parameters of the user name, whose value can go on through it
+            if (!mask_rest && urlh.host.find(";") >= 0 && urlh.path.typeCode() == NT_STRING) {
+                work += urlh.path.size();
+                if (urlh.path.find("@") >= 0) {
+                    mask_rest = True;
+                }
+            }
+            if (mask_rest) {
+                # the text after a sensitive parameter or a masked section can be read as a part of a sensitive value
+                remove rv.port;
+                if (urlh.path.typeCode() == NT_STRING) {
+                    rv.path = AbstractConnection::maskWholePath(urlh.path);
+                }
+                return rv;
+            }
+        }
+        if (urlh.path.typeCode() == NT_STRING) {
+            rv.path = AbstractConnection::maskUrlPath(urlh.path, \work);
+        }
+        return rv;
+    }
+
+    #! Returns a path that is masked as a whole, with its leading separator
+    /** @param path the \c path of a parsed URL hash, which holds the path, any query and any fragment
+
+        @return \a path if it has nothing after its leading \c "/", \c "?" or \c "#", otherwise its leading
+        separator, if any, and \c "<masked>"
+    */
+    private:internal static string maskWholePath(string path) {
+        string lead = path.substr(0, 1);
+        if (lead != "/" && lead != "?" && lead != "#") {
+            lead = "";
+        }
+        return path.size() <= lead.size() ? path : lead + SafeUrlMask;
+    }
+
+    #! Masks the user name or the host of a parsed URL hash
+    /** @param str the user name or the host
+        @param host @ref True "True" for a host, which is masked as a whole also if it has a character that no URL
+        syntax has in a host, such as the \c "{...}" options of a datasource
+        @param mask_rest set to @ref True "True" if the text after \a str can be read as a part of a sensitive value
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return \a str with the parameter section after its first \c ";" masked as in a path, or \c "<masked>" if
+        \a str is of another syntax, whose credentials cannot be found
+    */
+    private:internal static string maskAuthorityPart(string str, bool host, reference<bool> mask_rest,
+            reference<int> work) {
+        work += str.size() * 4;
+        int pos = str.find(";");
+        string head = pos < 0 ? str : str.substr(0, pos);
+        # text that is not valid, a '&' anywhere (a separator of parameters for other readers) or a '=' before the
+        # first ';' (a parameter of another syntax) make another syntax; so do, in a host, the characters that no URL
+        # syntax has in a host; and an encoded ";name=value" with a sensitive name or encoded user information
+        if (!str.isEncodingValid()
+            || str.find("&") >= 0
+            || head.find("=") >= 0
+            || (host && str =~ /[{}|\\^"<>`[:space:]]/)
+            || (head.find("%") >= 0 && AbstractConnection::hasEncodedSensitiveParam(head, \work))
+            || (!host && str.find("%") >= 0 && AbstractConnection::hasEncodedColon(str, \work))) {
+            mask_rest = True;
+            return SafeUrlMask;
+        }
         if (pos < 0) {
-            return url;
+            return str;
         }
-        return url.substr(0, pos + 1) + "<masked>" + url.substr(pos + 1 + password.length());
+        return str.substr(0, pos + 1) + AbstractConnection::maskParams(str.substr(pos + 1), ";", \mask_rest, \work);
+    }
+
+    #! Returns @ref True "True" if a user name has a \c ":" once percent-decoded, or cannot be decoded
+    /** A reader that decodes the user information before it splits it reads the text after the \c ":" as the
+        password
+    */
+    private:internal static bool hasEncodedColon(string str, reference<int> work) {
+        work += str.size() * 2;
+        try {
+            string decoded = decode_url(str);
+            return !decoded.isEncodingValid() || decoded.find(":") >= 0;
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+    }
+
+    #! Masks the path of a parsed URL hash, which holds the path, any query and any fragment
+    /** @param path the \c path of a parsed URL hash
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return the path with sensitive values masked by the rules of @ref connectionprovider_safe_urls
+    */
+    private:internal static string maskUrlPath(string path, reference<int> work) {
+        if (path == "") {
+            return path;
+        }
+        work += path.size() * 8;
+        # a ':' before an '@' can be user information that another reader takes from the path, as Qore 2 did, also
+        # when the '@' is in the query or the fragment (the password is then the text from the ':' to the '@'); a '{'
+        # or a '}', which no URL syntax has, starts text of another syntax, such as the "{...}" options of a
+        # datasource: only the segments before the segment with the first of them are given, if no '?', '#' or ';'
+        # comes before it
+        int cut = -1;
+        int colon = path.find(":");
+        if (colon >= 0 && path.find("@", colon + 1) > colon) {
+            cut = colon;
+        }
+        foreach string c in ("{", "}") {
+            int pos = path.find(c);
+            if (pos >= 0 && (cut < 0 || pos < cut)) {
+                cut = pos;
+            }
+        }
+        # the segments of the path before its first ';', '?' or '#' are not parameters, but a sensitive name before a
+        # '=' in them, as text or once decoded, is a sensitive parameter for another reader (as in "/x;token=t" read
+        # as "/token=t" or in "/token%3Dt"): from the first '=' or '%' of the segments, all is masked
+        int end = path.size();
+        foreach string c in (";", "?", "#") {
+            int pos = path.find(c);
+            if (pos >= 0 && pos < end) {
+                end = pos;
+            }
+        }
+        string segments = path.substr(0, end);
+        int eq = segments.find("=");
+        if (eq >= 0 && (cut < 0 || eq < cut)) {
+            hash<string, bool> checked = {};
+            if (AbstractConnection::hasSensitiveParamName(segments, \checked, \work)) {
+                cut = eq;
+            }
+        }
+        int pct = segments.find("%");
+        if (pct >= 0 && (cut < 0 || pct < cut) && AbstractConnection::hasEncodedSensitiveParam(segments, \work)) {
+            cut = pct;
+        }
+        if (cut >= 0) {
+            foreach string c in ("?", "#", ";") {
+                int pos = path.find(c);
+                if (pos >= 0 && pos < cut) {
+                    cut = pos;
+                }
+            }
+            int slash = cut > 0 ? path.rfind("/", cut - 1) : -1;
+            return (slash >= 0 ? path.substr(0, slash + 1) : "") + SafeUrlMask;
+        }
+        *string frag;
+        int pos = path.find("#");
+        if (pos >= 0) {
+            frag = path.substr(pos + 1);
+            path = path.substr(0, pos);
+        }
+        *string query;
+        pos = path.find("?");
+        if (pos >= 0) {
+            query = path.substr(pos + 1);
+            path = path.substr(0, pos);
+        }
+        # set when the text after a section can be read as a part of a sensitive value: after a section that is masked
+        # as a whole or that ends with a sensitive parameter
+        bool mask_rest = False;
+        pos = path.find(";");
+        if (pos >= 0) {
+            path = path.substr(0, pos + 1) + AbstractConnection::maskParams(path.substr(pos + 1), ";", \mask_rest,
+                \work);
+        }
+        if (exists query) {
+            path += "?" + ((mask_rest && query != "")
+                ? SafeUrlMask
+                : AbstractConnection::maskParams(query, "&", \mask_rest, \work));
+        }
+        if (exists frag) {
+            path += "#" + ((mask_rest && frag != "")
+                ? SafeUrlMask
+                : AbstractConnection::maskParams(frag, "&", \mask_rest, \work));
+        }
+        return path;
+    }
+
+    #! Masks a section of parameters: a query, a fragment, or the \c ";" parameters of a path, a user name or a host
+    /** @param section the text of the section, without its leading \c "?", \c "#" or \c ";"
+        @param sep the separator of its parameters: \c "&" for a query or a fragment, \c ";" for \c ";" parameters
+        @param mask_rest set to @ref True "True" if the text after the section can be read as a part of a sensitive
+        value: when the section is masked as a whole or ends with a sensitive parameter
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return the section with the values of sensitive parameters masked, or \c "<masked>" if the section cannot
+        be split unambiguously (see @ref connectionprovider_safe_urls)
+    */
+    private:internal static string maskParams(string section, string sep, reference<bool> mask_rest,
+            reference<int> work) {
+        if (section == "") {
+            return section;
+        }
+        *list<string> items = AbstractConnection::maskParamItems(section, sep, \mask_rest, \work);
+        if (!items) {
+            mask_rest = True;
+            return SafeUrlMask;
+        }
+        return join(sep, items);
+    }
+
+    #! Returns the parameters of a section with the values of sensitive parameters masked
+    /** @param section the text of the section, without its leading \c "?", \c "#" or \c ";"
+        @param sep the separator of its parameters
+        @param mask_rest set to @ref True "True" if the section has a sensitive parameter: the text after its value
+        can be read as a part of it
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return the parameters of the section with the value of the first sensitive parameter and all that follows it
+        masked, or @ref nothing if the section cannot be split unambiguously
+    */
+    private:internal static *list<string> maskParamItems(string section, string sep, reference<bool> mask_rest,
+            reference<int> work) {
+        work += section.size() * 7;
+        # characters that the parsers of other URL syntaxes read differently: a '#' (a fragment in a fragment), a '?'
+        # (a query in a value), a ';' in a query or a fragment and a '&' in ";" parameters (separators of other
+        # parsers), a '/' in ";" parameters (where the value of JDBC-style parameters goes on), a ':' before an '@'
+        # (user information)
+        if (section.find("#") >= 0
+            || section.find("?") >= 0
+            || (sep == "&" && section.find(";") >= 0)
+            || (sep == ";" && (section.find("/") >= 0 || section.find("&") >= 0))) {
+            return;
+        }
+        int colon = section.find(":");
+        if (colon >= 0 && section.find("@", colon + 1) > colon) {
+            return;
+        }
+        list<string> items = split(sep, section);
+        # split() leaves out an empty string after a trailing separator
+        if (section.substr(-1) == sep) {
+            push items, "";
+        }
+        # the names and the encoded texts checked in this section, for a section with many parameters of the same
+        # name or value (a URL has no NUL character, which a hash key cannot have)
+        hash<string, bool> sensitive_names = {};
+        hash<string, bool> encoded_texts = {};
+        list<string> rv = ();
+        foreach string item in (items) {
+            ++work;
+            if (item == "") {
+                push rv, item;
+                continue;
+            }
+            int eq = item.find("=");
+            string name = eq < 0 ? item : item.substr(0, eq);
+            # a name must have only the characters that every reader reads alike: no '%' or '+', which can be decoded
+            # to another name
+            if (!name.isEncodingValid() || name !~ /^[A-Za-z0-9._~$!'()*,\[\]-]+$/) {
+                if (eq >= 0) {
+                    return;
+                }
+                # a parameter without a value whose decoded text has a sensitive parameter (an encoded "name=value")
+                if (item.find("%") >= 0 && AbstractConnection::checkEncodedText(item, \encoded_texts, \work)) {
+                    return;
+                }
+                push rv, item;
+                continue;
+            }
+            bool sensitive = AbstractConnection::isSensitiveName(name, \sensitive_names, \work);
+            *string value;
+            if (eq >= 0) {
+                value = item.substr(eq + 1);
+                # a further '=' can be read as a part of the name or of the value, except in the padding of base64
+                # text: one or two '=' at the end of a value of base64 characters
+                if (value.find("=") >= 0 && value !~ /^[A-Za-z0-9+\/_-]*={1,2}$/) {
+                    return;
+                }
+                # a sensitive name before a '=' in the value, as text or once decoded, is a sensitive parameter for
+                # another reader
+                if (!sensitive) {
+                    sensitive = (value.find("=") >= 0
+                            && AbstractConnection::hasSensitiveParamName(value, \sensitive_names, \work))
+                        || (value.find("%") >= 0
+                            && AbstractConnection::checkEncodedText(value, \encoded_texts, \work));
+                }
+            }
+            if (sensitive) {
+                # the value of the first sensitive parameter is masked with all that follows it, as the text after it
+                # can be read as a part of the value
+                mask_rest = True;
+                push rv, (exists value && value != "") ? name + "=" + SafeUrlMask : item;
+                if ($# < items.size() - 1) {
+                    push rv, SafeUrlMask;
+                }
+                return rv;
+            }
+            push rv, item;
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if a parameter name is sensitive, checking each name once in a section
+    /** @param name the name
+        @param checked the names checked in the section, with their results
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()"
+        calls the name sensitive, also with each \c "+" read as a space
+    */
+    private:internal static bool isSensitiveName(string name, reference<hash<string, bool>> checked,
+            reference<int> work) {
+        *bool rv = checked{name};
+        if (!exists rv) {
+            work += name.size() * 2;
+            rv = checked{name} = log_is_sensitive_query_param(name)
+                || (name.find("+") >= 0 && log_is_sensitive_query_param(replace(name, "+", " ")));
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if a text has a sensitive name before a \c "="
+    /** @param text the text, such as a value
+        @param checked the names checked in the section, with their results
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if the text has a name that isSensitiveName() calls sensitive before a \c "=", at its
+        start or after a \c "?", \c "&", \c ";", \c "#" or \c "/"
+    */
+    private:internal static bool hasSensitiveParamName(string text, reference<hash<string, bool>> checked,
+            reference<int> work) {
+        work += text.size() * 2;
+        *list<auto> names = (text =~ x/(?:^|[?&;#\/])([^=?&;#\/]*)=/g);
+        foreach auto name in (names) {
+            ++work;
+            # a name with a NUL character (decoded from "%00") cannot be a hash key; it is checked without one
+            if (name.typeCode() == NT_STRING
+                && (name.contains(chr(0))
+                    ? (log_is_sensitive_query_param(name)
+                        || log_is_sensitive_query_param(replace(name, "+", " ")))
+                    : AbstractConnection::isSensitiveName(name, \checked, \work))) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns hasEncodedSensitiveParam() for a text, which is checked once in a section
+    /** @param text a parameter or a value with percent-encoding
+        @param checked the texts checked in the section, with their results
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+    */
+    private:internal static bool checkEncodedText(string text, reference<hash<string, bool>> checked,
+            reference<int> work) {
+        *bool rv = checked{text};
+        if (!exists rv) {
+            rv = checked{text} = AbstractConnection::hasEncodedSensitiveParam(text, \work);
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if the decoded text of a value has a sensitive parameter or cannot be decoded
+    /** @param value a parameter value with percent-encoding
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if the value, once percent-decoded, or decoded again up to
+        @ref MaximumSafeUrlDecodings times while it has percent-encoding, has a name that
+        @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()" calls sensitive before a \c "=",
+        at its start or after a \c "?", \c "&", \c ";", \c "#" or \c "/", or user information (a \c ":" before an
+        \c "@"); or if it cannot be decoded or still has percent-encoding after the last decoding
+    */
+    private:internal static bool hasEncodedSensitiveParam(string value, reference<int> work) {
+        string decoded = value;
+        # the names checked, for a value with many parameters of the same name
+        hash<string, bool> checked = {};
+        for (int i = 0; i < MaximumSafeUrlDecodings; ++i) {
+            work += decoded.size() * 4;
+            try {
+                decoded = decode_url(decoded);
+                if (!decoded.isEncodingValid()) {
+                    return True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return True;
+            }
+            int colon = decoded.find(":");
+            if (colon >= 0 && decoded.find("@", colon + 1) > colon) {
+                return True;
+            }
+            if (AbstractConnection::hasSensitiveParamName(decoded, \checked, \work)) {
+                return True;
+            }
+            if (decoded !~ /%[[:xdigit:]]{2}/) {
+                return False;
+            }
+        }
+        # still encoded after the most decodings: its text cannot be known
+        return True;
     }
 
     #! performs options validation in the constructor
@@ -4167,6 +4813,9 @@ scheme://user:pass@hostname:port/path
                 "characters", get_masked_url(url));
         }
         urlh = parseUrl(self.url);
+        # cleared by the base getSafeUrl(hash): a connection whose safe URL a reimplementation makes without it has its
+        # own URL syntax (qore#9317)
+        own_safe_url = True;
         safe_url = getSafeUrl(self.urlh);
 
         # attributes
@@ -4454,6 +5103,53 @@ scheme://user:pass@hostname:port/path
         self += members - TransientMembers;
         # the target of the deserialized connection, which the deserializing code creates (qore#7327)
         creator_target = getLentTarget();
+        # the parsed URL is made again from the URL, as when the connection is created, so that the url_hash of the
+        # information agrees with the URL and not with the serialized data (it is empty if the URL cannot be parsed
+        # again); whether the connection has a URL syntax of its own is found as when it is created (see
+        # constructorInit()), and such a connection makes its safe URL again with its getSafeUrl(hash); for another
+        # one, the safe URL that the rules make of the URL is the most that is shown: a serialized safe URL is kept if
+        # it is that one with parts of it masked (as module-v8's TypeScriptAppRestConnection masks a secret path
+        # segment after the connection is created), else it is masked again by the rules and kept if that gives such a
+        # form, as for one serialized before the rules, else nothing of the URL is shown; the safe URL of data
+        # serialized before the rules is masked so no less than the safe URL of a new connection (qore#9317)
+        *string stored_safe_url = members.safe_url.typeCode() == NT_STRING ? members.safe_url : NOTHING;
+        own_safe_url = False;
+        *string shown;
+        bool parsed = False;
+        # data without a URL (a subclass that gives its URL itself after deserialization, qore#6385) has no parsed URL
+        # and shows nothing of a URL
+        if (!exists self.url) {
+            urlh = {};
+        } else {
+            try {
+                urlh = parseUrl(self.url);
+                parsed = True;
+                own_safe_url = True;
+                shown = getSafeUrl(urlh);
+            } catch (hash<ExceptionInfo> ex) {
+                own_safe_url = False;
+                remove shown;
+                if (!parsed) {
+                    # nothing of the serialized parsed URL is shown
+                    urlh = {};
+                }
+            }
+        }
+        if (own_safe_url) {
+            safe_url = shown;
+        } else {
+            if (!exists shown) {
+                # the base rules on the URL
+                *hash<auto> h = exists self.url ? Qore::parseURL(self.url) : NOTHING;
+                shown = h ? AbstractConnection::buildSafeUrl(h) : SafeUrlMask;
+            }
+            if (exists stored_safe_url && AbstractConnection::isMaskedFormOf(stored_safe_url, shown)) {
+                safe_url = stored_safe_url;
+            } else {
+                string remasked = AbstractConnection::remaskSafeUrl(stored_safe_url);
+                safe_url = AbstractConnection::isMaskedFormOf(remasked, shown) ? remasked : SafeUrlMask;
+            }
+        }
         # issue #7236: a connection that was never checked is not up; a connection serialized before
         # ConnectionProvider 3.1 has up True with the status "not checked"
         if (status == "not checked") {
@@ -4464,7 +5160,7 @@ scheme://user:pass@hostname:port/path
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
         "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
-        "creator_lent_restrictions");
+        "creator_lent_restrictions", "own_safe_url");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);
