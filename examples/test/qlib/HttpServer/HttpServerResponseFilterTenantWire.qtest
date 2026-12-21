@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the HTTP/1.x server sockets, a tenant handler and its connections (qore#9253)
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  On HTTP/1.x a sandboxed tenant's handler sends nothing that the server's response filter did not see: the filter
+    replaces every body and every header, so any tenant byte on the wire (TENANT-SECRET, X-Tenant) is a bypass, and
+    every response head must carry the filter's mark.  The wire is read raw.  The tenant tries every socket method
+    that writes (qore#9253); a case with the gate of the response sends disabled fails with tenant bytes on the wire.
+*/
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerResponseFilterTenantWireTest
+
+#! The tenant is a Program with a default sandbox; the host registers its handler and its filter (qore#9253)
+class HttpServerResponseFilterTenantWireTest inherits QUnit::Test {
+    private {
+        *HttpServer hs;
+        *Program p;
+        object handler;
+        int port;
+        Counter calls(0);
+    }
+
+    constructor() : QUnit::Test("HttpServerResponseFilterTenantWire", "1.0") {
+        addTestCase("raw socket methods (keep-alive, HTTP/1.1)", \testRaw());
+        addTestCase("raw socket methods (HTTP/1.0)", \testRaw10());
+        addTestCase("raw socket methods (HEAD)", \testRawHead());
+        addTestCase("send_callback that the filter accepts uses the socket", \testCallback());
+        addTestCase("exception, redirect, reply_sent, 404 of the handler", \testErrors());
+        addTestCase("chunked request body", \testChunkedRequest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        p = new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(ReadOnlyFile::readTextFile(get_script_dir() + "/ResponseFilterTenant/tenant-http.ql"), "tenant");
+        handler = p.callFunction("tenant_handler");
+        hs = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("HttpServerResponseFilterTenantWire", LoggerLevel::getLevelFatal()),
+        });
+        hs.setDefaultHandler("tenant", handler);
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            calls.inc();
+            # every response that passes is marked; its body and headers are the filter's
+            hash<HttpResponseInfo> out = <HttpResponseInfo>{
+                "code": rv.code,
+                "hdr": {"X-Filtered": "1", "Content-Type": "text/plain"},
+                "body": sprintf("FILTERED-%d", rv.code),
+            };
+            if (rv.send_callback) {
+                out.send_callback = rv.send_callback;
+                remove out.body;
+            }
+            return out;
+        });
+        port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (hs) {
+            hs.stopImmediate();
+        }
+    }
+
+    # sends the bytes and returns everything that the server sends until it closes the connection; every request of
+    # the cases asks for the close, so a server that stays silent and open fails the case
+    private string wire(string req) {
+        Socket s();
+        s.connect("127.0.0.1:" + port, 5s);
+        s.send(req);
+        on_exit {
+            try {
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        string out = "";
+        while (True) {
+            string chunk;
+            try {
+                if (!s.isDataAvailable(30s)) {
+                    throw "WIRE-TIMEOUT", "the server neither sent nor closed";
+                }
+                chunk = s.recv(0, 1s);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "WIRE-TIMEOUT") {
+                    rethrow;
+                }
+                break;
+            }
+            if (!chunk.size()) {
+                break;
+            }
+            out += chunk;
+        }
+        return out;
+    }
+
+    private list<string> drain() {
+        list<string> l = ();
+        while (handler.results.size()) {
+            l += handler.results.get();
+        }
+        return l;
+    }
+
+    # checks the wire: nothing of the tenant, and every response head has the filter's mark
+    private checkWire(string label, string out, int responses) {
+        assertEq(-1, out.find("TENANT-SECRET"), label + ": no tenant body on the wire");
+        assertEq(-1, out.lwr().find("x-tenant"), label + ": no tenant header on the wire");
+        list<string> heads = (out =~ x/(HTTP\/1\.[01] [0-9]{3}[^\r]*\r\n(?:[^\r]+\r\n)*)\r\n/g) ?? ();
+        assertEq(responses, heads.size(), label + ": the number of responses");
+        foreach string h in (heads) {
+            assertTrue(h.lwr().find("x-filtered: 1") >= 0, label + ": the response passed the filter: " + h);
+        }
+    }
+
+    private checkRefused(string label, list<string> res) {
+        assertTrue(res.size() > 0, label + ": the tenant tried");
+        foreach string r in (res) {
+            # the information getters may answer; nothing that sends
+            if (r =~ /: SENT/ && r !~ /socketobject/) {
+                assertTrue(False, label + ": a send was not refused: " + r);
+            }
+        }
+    }
+
+    testRaw() {
+        string out = wire("GET /raw HTTP/1.1\r\nHost: x\r\n\r\nGET /raw HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        checkWire("raw keep-alive", out, 2);
+        checkRefused("raw keep-alive", drain());
+    }
+
+    testRaw10() {
+        string out = wire("GET /raw HTTP/1.0\r\n\r\n");
+        checkWire("raw 1.0", out, 1);
+        checkRefused("raw 1.0", drain());
+    }
+
+    testRawHead() {
+        string out = wire("HEAD /raw HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        checkWire("raw HEAD", out, 1);
+        checkRefused("raw HEAD", drain());
+    }
+
+    testCallback() {
+        string out = wire("GET /cb HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        checkWire("cb", out, 1);
+        checkRefused("cb", drain());
+    }
+
+    testErrors() {
+        foreach string path in ("exc", "redir", "replysent", "nothing") {
+            int before = calls.getCount();
+            string out = wire("GET /" + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            checkWire(path, out, 1);
+            assertEq(before + 1, calls.getCount(), path + ": the filter saw one response");
+        }
+    }
+
+    testChunkedRequest() {
+        string out = wire("POST /raw HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            "5\r\nhello\r\n0\r\n\r\n");
+        checkWire("chunked req", out, 1);
+        checkRefused("chunked req", drain());
+    }
+}
