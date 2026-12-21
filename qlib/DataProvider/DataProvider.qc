@@ -2479,6 +2479,9 @@ if (action.data_provider_info) {
         if (!SandboxManager::isSandboxed()) {
             DataProviderSandboxState::checkTrustedInitialization("static initializer", "", init);
         }
+        # the initializer that is kept is checked and marked: it runs for the first caller that reads the catalog,
+        # and code that a sandbox governs that the host lends an object that it captured cannot change it unchecked
+        # (qore#6948)
         if (DataProviderSandboxState::marksSharedValue(init)) {
             DataProviderSandboxState::markSharedValue("DATA-PROVIDER-REGISTRATION-DENIED",
                 "register a static initializer of the data provider catalog", init);
