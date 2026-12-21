@@ -289,8 +289,9 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
     private binary ecKeyDer() {
         string file = tmp_location() + DirSep + sprintf("ec-key-%d.der", getpid());
         on_exit unlink(file);
-        int rc = system(sprintf("openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER "
-            "-out '%s' >/dev/null 2>&1", file));
+        # the curve by its name: LibreSSL writes the explicit parameters of the curve otherwise (364 bytes)
+        int rc = system(sprintf("openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 "
+            "-pkeyopt ec_param_enc:named_curve -outform DER -out '%s' >/dev/null 2>&1", file));
         assertEq(0, rc, "the premise: openssl writes an EC key");
         binary key = ReadOnlyFile::readBinaryFile(file);
         assertTrue(key.size() < 256, "the premise: the EC key fits in an alias");
@@ -302,8 +303,10 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
     private string realCrl() {
         TmpDir dir("crl-9124-");
         string d = dir.path;
+        # the subject key identifier that the authority key identifier of the CRL takes: OpenSSL 3 adds it to a
+        # self-signed certificate by default, LibreSSL does not
         int rc = system(sprintf("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout '%s/k.pem' "
-            "-out '%s/c.pem' -subj /CN=crl-ca -days 1 >/dev/null 2>&1", d, d));
+            "-out '%s/c.pem' -subj /CN=crl-ca -days 1 -addext subjectKeyIdentifier=hash >/dev/null 2>&1", d, d));
         assertEq(0, rc, "the premise: openssl writes a CA for the CRL");
         File f();
         f.open2(d + "/index.txt", O_CREAT | O_TRUNC | O_WRONLY);
@@ -380,8 +383,12 @@ class HttpConnectionCaFileCheckTest inherits QUnit::Test {
     private string encTradKey(string label) {
         string file = tmp_location() + DirSep + sprintf("enc-trad-%d.key", getpid());
         on_exit unlink(file);
-        int rc = system(sprintf("openssl pkey -in '%s' -traditional -aes256 -passout pass:enc-pass-9124 -out '%s' "
-            ">/dev/null 2>&1", s.client_key_file, file));
+        # OpenSSL 3 writes an encrypted key in PKCS#8 form unless -traditional is given; LibreSSL (the openssl of
+        # macOS) has no -traditional option, and its rsa command writes the traditional form (the client key is RSA)
+        string cmd = (`openssl version 2>/dev/null` =~ /^LibreSSL/)
+            ? "openssl rsa -in '%s' -aes256 -passout pass:enc-pass-9124 -out '%s' >/dev/null 2>&1"
+            : "openssl pkey -in '%s' -traditional -aes256 -passout pass:enc-pass-9124 -out '%s' >/dev/null 2>&1";
+        int rc = system(sprintf(cmd, s.client_key_file, file));
         assertEq(0, rc, "the premise: openssl encrypts the key in the traditional form");
         string pem = ReadOnlyFile::readTextFile(file);
         assertRegex("DEK-Info", pem, "the premise: a traditional encrypted key");
