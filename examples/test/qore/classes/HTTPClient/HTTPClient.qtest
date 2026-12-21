@@ -1,6 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HTTP client timeouts, UNIX-socket URLs, chunked disconnects, TLS client certs and HTTP/2
+# test-platform: macos - HTTP client timeouts, UNIX-socket URLs, chunked disconnects, TLS client certs, HTTP/2 and HTTP/3
 # test-loopback: localhost - its Host header, proxy and URL tests use the name localhost, and the servers of their clients are bound to the name "localhost", which listens on its first address and holds the port on the other loopback address; its 127.0.0.1 servers have 127.0.0.1 clients
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
@@ -576,6 +576,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         addTestCase("connect primes connection manager", \connectPrimesConnectionManagerTest());
         addTestCase("poll proxy test", \pollProxyTest());
         addTestCase("poll test", \pollTest());
+        addTestCase("HTTP/3 poll test", \http3PollTest());
         addTestCase("UNIX socket conn_mgr test", \unixSocketConnMgrTest());
         addTestCase("UNIX socket proxy conn_mgr test", \unixSocketProxyConnMgrTest());
         addTestCase("UNIX socket setURL reset test", \unixSocketSetURLResetTest());
@@ -1181,57 +1182,121 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
             delete hc;
             assertThrows("OBJECT-ALREADY-DELETED", \spop.continuePoll());
         }
+    }
 
-        # HTTP/3 poll test - only runs if QUIC/HTTP/3 upgrade succeeds
+    http3PollTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("HTTP/3 is not available in this build");
+        }
+
+        TempFile cert("cert.pem", TestCert);
+
+        RealTestHttpServer serv(cert.getPath(), cert.getPath(), <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "enable_h3": True,
+        });
+        serv.waitForAsyncIo();
+        on_exit delete serv;
+
+        # 1. Alt-Svc upgrade from HTTP/2 to HTTP/3 followed by poll operations
         {
-            TempFile cert("cert.pem", TestCert);
-
-            RealTestHttpServer serv(cert.getPath(), cert.getPath());
-            on_exit delete serv;
-
-            # Create client without http_version constraint to allow HTTP/3 upgrade
+            # Create client without http_version constraint to allow Alt-Svc HTTP/3 upgrade
             HTTPClient hc({
-                "url": "https://localhost:" + serv.getPort(),
+                "url": "https://127.0.0.1:" + serv.getPort(),
                 "ssl_verify_cert": False,
             });
 
-            # Make a synchronous request first to trigger Alt-Svc upgrade
-            hc.send("test", "PUT");
+            # First synchronous request runs over HTTP/2 and caches the server's Alt-Svc header
+            hash<auto> info1;
+            hc.send("test1", "PUT", "/", NOTHING, False, \info1);
+            assertRegex("h3=", info1."response-headers"."alt-svc", "server advertised Alt-Svc for HTTP/3");
+            assertEq("HTTP/2", hc.getHttpVersion(), "first request ran over HTTP/2");
+            assertFalse(hc.isHttp3Active(), "HTTP/3 is not active until the next request upgrades");
 
-            if (hc.isHttp3Active()) {
-                string msg = get_random_string(100);
+            # Second synchronous request follows the cached Alt-Svc header and upgrades to HTTP/3
+            hc.send("test2", "PUT");
+            assertTrue(hc.isHttp3Active(), "second request upgraded to HTTP/3 via Alt-Svc");
+            assertEq("HTTP/3", hc.getHttpVersion(), "HTTP/3 version reported after Alt-Svc upgrade");
 
-                SocketPollOperation spop = hc.startPollSendRecv("PUT", "/", msg);
-                assertEq("received", spop.getGoal());
-                assertEq("h3-active", spop.getState());
-                pollSocketOperation(spop, 30s);
-                assertEq("received", spop.getState());
-                assertTrue(spop.goalReached());
-                hash<auto> h = spop.getOutput();
-                assertEq(200, h."code");
-                assertEq(msg, h."response-body".toString());
+            string msg = get_random_string(100);
+            SocketPollOperation spop = hc.startPollSendRecv("PUT", "/", msg);
+            assertEq("received", spop.getGoal());
+            assertEq("sending", spop.getState());
+            pollSocketOperation(spop, 30s);
+            assertEq("received", spop.getState());
+            assertTrue(spop.goalReached());
+            hash<auto> h = spop.getOutput();
+            assertEq(200, h."code");
+            assertEq(msg, h."response-body".toString());
+            assertTrue(hc.isHttp3Active());
+            assertEq("HTTP/3", hc.getHttpVersion());
 
-                # Test with larger message
-                binary bigmsg = get_random_bytes(1024 * 64);
-                spop = hc.startPollSendRecv("PUT", "/", bigmsg, {"Content-Type": MimeTypeOctetStream});
-                assertEq("received", spop.getGoal());
-                assertEq("h3-active", spop.getState());
-                pollSocketOperation(spop, 30s);
-                assertEq("received", spop.getState());
-                assertTrue(spop.goalReached());
-                h = spop.getOutput();
-                assertEq(200, h."code");
-                assertEq(bigmsg.size(), h."response-body".size());
+            # Test with larger binary message over HTTP/3
+            binary bigmsg = get_random_bytes(1024 * 64);
+            spop = hc.startPollSendRecv("PUT", "/", bigmsg, {"Content-Type": MimeTypeOctetStream});
+            assertEq("received", spop.getGoal());
+            assertEq("sending", spop.getState());
+            pollSocketOperation(spop, 30s);
+            assertEq("received", spop.getState());
+            assertTrue(spop.goalReached());
+            h = spop.getOutput();
+            assertEq(200, h."code");
+            assertEq(bigmsg.size(), h."response-body".size());
+            assertEq(bigmsg, h."response-body");
 
-                # Test connect-only with HTTP/3
-                spop = hc.startPollConnect();
-                assertEq("connect", spop.getGoal());
-                # should immediately reach connected since QUIC session is already active
-                assertEq("connected", spop.getState());
-                assertTrue(spop.goalReached());
-            } else {
-                testSkip("HTTP/3 not active (server did not advertise Alt-Svc)");
-            }
+            # Test connect-only poll operation while HTTP/3 session is already active
+            spop = hc.startPollConnect();
+            assertEq("connect", spop.getGoal());
+            assertEq("connecting", spop.getState());
+            pollSocketOperation(spop, 30s);
+            assertEq("connected", spop.getState());
+            assertTrue(spop.goalReached());
+            assertNothing(spop.getOutput());
+
+            # Test disconnect and delete during active HTTP/3 poll operations
+            spop = hc.startPollSendRecv("PUT", "/", msg);
+            assertEq("received", spop.getGoal());
+            assertEq("sending", spop.getState());
+            hc.disconnect();
+            assertThrows("SOCKET-NOT-OPEN", \spop.continuePoll());
+            delete spop;
+
+            spop = hc.startPollSendRecv("PUT", "/", msg);
+            assertEq("received", spop.getGoal());
+            assertNewConnectionStartState(spop);
+            delete hc;
+            assertThrows("OBJECT-ALREADY-DELETED", \spop.continuePoll());
+        }
+
+        # 2. Direct HTTP/3 cold connect via startPollConnect() followed by startPollSendRecv()
+        {
+            HTTPClient hc({
+                "url": "https://127.0.0.1:" + serv.getPort(),
+                "ssl_verify_cert": False,
+                "http_version": "3.0",
+            });
+
+            SocketPollOperation spop = hc.startPollConnect();
+            assertEq("connect", spop.getGoal());
+            assertEq("connecting", spop.getState());
+            pollSocketOperation(spop, 30s);
+            assertEq("connected", spop.getState());
+            assertTrue(spop.goalReached());
+            assertNothing(spop.getOutput());
+            assertTrue(hc.isHttp3Active());
+
+            string msg = get_random_string(100);
+            spop = hc.startPollSendRecv("PUT", "/", msg);
+            assertEq("received", spop.getGoal());
+            assertEq("sending", spop.getState());
+            pollSocketOperation(spop, 30s);
+            assertEq("received", spop.getState());
+            assertTrue(spop.goalReached());
+            hash<auto> h = spop.getOutput();
+            assertEq(200, h."code");
+            assertEq(msg, h."response-body".toString());
+            assertTrue(hc.isHttp3Active());
+            assertEq("HTTP/3", hc.getHttpVersion());
         }
     }
 
