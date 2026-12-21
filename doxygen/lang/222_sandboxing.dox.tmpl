@@ -3045,9 +3045,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     classes).
 
     The logger of a connection or client is such an object, and restricted code gets it only in a
-    @ref Qore::Logger::RestrictedLogger "Logger::RestrictedLogger", a wrapper with which it can log, read the level of the
-    logger and pass it on as the logger of the objects that it creates, but which has no method that would change the
-    logger or reach its appenders (its level methods raise \c RESTRICTED-LOGGER-ERROR); it wraps a
+    @ref Qore::Logger::RestrictedLogger "Logger::RestrictedLogger" (except through an object that code restricted only
+    by parse options planted in a host object; see the last item below), a wrapper with which it can log, read the
+    level of the logger and pass it on as the logger of the objects that it creates, but which has no method that
+    would change the logger or reach its appenders (its level methods raise \c RESTRICTED-LOGGER-ERROR); it wraps a
     @ref Qore::Logger::Logger "Logger" or any other @ref Qore::Logger::LoggerInterface "LoggerInterface", such as a
     masking logger wrapper, which it calls by the same method names:
     - the \c getLogger() methods of the connections and clients (\c RestClient, \c RestClientIo, \c RestConnection and
@@ -3086,7 +3087,13 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       @ref Qore::Logger::RestrictedLogger "RestrictedLogger" whatever its class (see
       @ref Logger::LoggerWrapper::getLoggerForObject() "LoggerWrapper::getLoggerForObject()" and
       @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()", which evaluates the object once, so
-      that code that replaces the object in the holder at the same time cannot have another object get the logger)
+      that code that replaces the object in the holder at the same time cannot have another object get the logger).
+      This decision is made only by the sandbox or tenant of the object, not by parse options: an object of a class of
+      a %Program that is restricted only by parse options (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
+      @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE" or @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), that is
+      neither sandboxed nor a tenant, gets the logger itself, so such code can reach the logger of the host through an
+      object that it planted in an object of the host; protect a logger of the host from such code by not letting it
+      plant objects in the objects of the host, or by sandboxing it
 
     Sandboxed code that gave such an object a logger that it created itself gets that
     logger in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" from the object as well: it keeps its own reference to

@@ -286,6 +286,7 @@ public class LoggerForwardersTest inherits QUnit::Test {
         logger.addAppender(rec);
         pgms = programs();
         addTestCase("getLoggerForObject()", \helperTest());
+        addTestCase("sandbox set after the object was created", \lateSandboxTest());
         addTestCase("RestClient and RestConnection validators", \validatorTest());
         addTestCase("RestClientIo connection manager", \managerTest());
         addTestCase("RestConnection ping clients", \pingTest());
@@ -347,8 +348,8 @@ public class LoggerForwardersTest inherits QUnit::Test {
     }
 
     #! checks that an object of the given kind of code got the host's logger as it must
-    private checkGot(string kind, string path, auto got) {
-        if (Governed.contains(kind)) {
+    private checkGot(string kind, string path, auto got, *bool governed) {
+        if (governed ?? Governed.contains(kind)) {
             checkRestricted(kind, path, got);
         } else {
             assertTrue(got === logger, sprintf("%s: %s", kind, path) + ": the logger itself");
@@ -409,6 +410,32 @@ public class LoggerForwardersTest inherits QUnit::Test {
             assertEq(NOTHING, LoggerWrapper::getLoggerForObject(NOTHING, p.callFunction("thief_validator")),
                 kind + ": no logger");
         }
+    }
+
+    #! an object of a class of a Program that was sandboxed after the object was created: no sandbox governed its
+    #! creation, so only its class's Program being sandboxed restricts it (connection managers of the borrower's class:
+    #! a validator that unrestricted code created is shared by every Program, which the then sandboxed code of its
+    #! class could not change)
+    lateSandboxTest() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(BorrowerCode, "borrower-late-sandbox");
+        object mgr = p.callFunction("client_with_manager")[1];
+        object mgr2 = p.callFunction("client_with_manager")[1];
+        # before the sandbox is set, it gets the logger itself
+        checkGot("late-sandbox", "before the sandbox is set", LoggerWrapper::getLoggerForObject(logger, mgr), False);
+        p.setSandboxManager(new SandboxManager());
+        assertFalse(SandboxManager::isGovernedObject(mgr), "late-sandbox: no sandbox governed the object's creation");
+        assertTrue(SandboxManager::isFromSandboxedProgram(mgr),
+            "late-sandbox: the object's class's Program is sandboxed");
+        checkGot("late-sandbox", "getLoggerForObject()", LoggerWrapper::getLoggerForObject(logger, mgr), True);
+        # the manager records the logger in its setLogger() before the owner check of its base class, which then
+        # refuses the change, as the sandbox did not create the manager
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \LoggerWrapper::setLoggerOf(), (mgr2, logger));
+        checkGot("late-sandbox", "setLoggerOf()", mgr2.got, True);
+        # through a forwarder: the connection manager of a host REST client
+        RestClientIo rest({"url": "http://127.0.0.1:1"}, mgr);
+        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", sub () { rest.setLogger(logger); });
+        checkGot("late-sandbox", "RestClientIo::setLogger(), its connection manager", mgr.got, True);
     }
 
     #! the validators of a RestClient and a RestConnection

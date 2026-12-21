@@ -3244,6 +3244,13 @@ RestClient rc = getClient();
 rc.postponeUpdateOptions(LoggerWrapper::getLoggerForObject(logger, rc));
         @endcode
 
+        @note this method decides only by the sandbox or tenant of the object, not by parse options: an object of a
+        class of a %Program that is restricted only by parse options (such as
+        @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM"), that is neither sandboxed nor a tenant, gets the logger
+        itself, so such code can reach the logger through an object that it planted in the holder; do not let such
+        code plant objects in a holder whose logger it must not change, or sandbox it (see
+        @ref sandbox_host_wide_objects)
+
         @since Logger 1.5
     */
     static *LoggerInterface getLoggerForObject(*LoggerInterface logger, object obj) {

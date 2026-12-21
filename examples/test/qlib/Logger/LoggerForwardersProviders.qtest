@@ -134,7 +134,7 @@ public class LoggerForwardersProvidersTest inherits QUnit::Test {
         }
     }
 
-    #! the REST clients of RestClientDataProviderBase and SwaggerDataProvider
+    #! the REST clients of RestClientDataProviderBase, RestClientDataProvider and SwaggerDataProvider
     restTest() {
         foreach hash<auto> i in (objects().pairIterator()) {
             string kind = i.key;
@@ -149,6 +149,13 @@ public class LoggerForwardersProvidersTest inherits QUnit::Test {
                 ThiefRestProvider prov(i.value.rest_io);
                 prov.setLogger(logger);
                 checkGot(kind, "a RestClientDataProviderBase of the host, its client", i.value.rest_io.got);
+            }
+            # the concrete RestClientDataProvider of the host with a client of the code's class
+            {
+                object rest_io = pgms{kind} ? pgms{kind}.callFunction("make_objects").rest_io : make_objects().rest_io;
+                RestClientDataProvider prov(rest_io);
+                prov.setLogger(logger);
+                checkGot(kind, "a RestClientDataProvider of the host, its client", rest_io.got);
             }
             # a SwaggerDataProvider of the host given a client of the code's class
             {
