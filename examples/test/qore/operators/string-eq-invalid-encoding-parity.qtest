@@ -1,0 +1,246 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class StringEqInvalidEncodingParityTest
+
+#! Tests typed string == / != parity with AST across invalid bytes, stateful encodings, BOM, and hard equality (qore#9123)
+public class StringEqInvalidEncodingParityTest inherits QUnit::Test {
+    constructor() : QUnit::Test("StringEqInvalidEncodingParityTest", "1.0", \ARGV) {
+        addTestCase("invalid UTF-32LE vs empty and non-empty UTF-8 (both orders)", \invalidUtf32Test());
+        addTestCase("stateful ISO-2022-JP vs invalid UTF-8 and unrepresentable emoji", \statefulEncodingTest());
+        addTestCase("invalid US-ASCII vs empty UTF-8", \invalidUsAsciiTest());
+        addTestCase("raw UTF-16 BOM vs empty UTF-8 (soft and hard equality)", \rawUtf16BomTest());
+        addTestCase("same-tag generic UTF-16 and UTF-32 BOM RHS parity", \sameTagGenericBomRhsTest());
+        addTestCase("valid cross-encoding equality and fused case equality", \validAndCaseEqTest());
+        set_return_value(main());
+    }
+
+    private string typedEq(string a, string b) {
+        try {
+            return (a == b) ? "T" : "F";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private string typedNe(string a, string b) {
+        try {
+            return (a != b) ? "T" : "F";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private string autoEq(auto a, auto b) {
+        try {
+            return (a == b) ? "T" : "F";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private string autoNe(auto a, auto b) {
+        try {
+            return (a != b) ? "T" : "F";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private bool typedHardEq(string a, string b) {
+        return a === b;
+    }
+
+    private bool typedHardNe(string a, string b) {
+        return a !== b;
+    }
+
+    private string typedUprEq(string a, string b) {
+        try {
+            return (a.upr() == b) ? "T" : "F";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    invalidUtf32Test() {
+        string bad32 = binary_to_string(<ffffffff>, "UTF-32LE");
+        string empty8 = "";
+        string nonEmpty8 = "abc";
+        string err = "ENCODING-CONVERSION-ERROR";
+
+        # LHS is UTF-8, RHS is invalid UTF-32LE -> RHS conversion to UTF-8 raises ENCODING-CONVERSION-ERROR
+        assertEq(err, typedEq(empty8, bad32));
+        assertEq(err, typedNe(empty8, bad32));
+        assertEq(err, autoEq(empty8, bad32));
+        assertEq(err, autoNe(empty8, bad32));
+
+        assertEq(err, typedEq(nonEmpty8, bad32));
+        assertEq(err, typedNe(nonEmpty8, bad32));
+        assertEq(err, autoEq(nonEmpty8, bad32));
+        assertEq(err, autoNe(nonEmpty8, bad32));
+
+        # Reversed order: LHS is invalid UTF-32LE, RHS is UTF-8 -> RHS converts to UTF-32LE cleanly, then equalSoft()
+        assertEq("F", typedEq(bad32, empty8));
+        assertEq("T", typedNe(bad32, empty8));
+        assertEq("F", autoEq(bad32, empty8));
+        assertEq("T", autoNe(bad32, empty8));
+
+        assertEq("F", typedEq(bad32, nonEmpty8));
+        assertEq("T", typedNe(bad32, nonEmpty8));
+        assertEq("F", autoEq(bad32, nonEmpty8));
+        assertEq("T", autoNe(bad32, nonEmpty8));
+
+        # Hard equality never throws and returns False
+        assertFalse(typedHardEq(empty8, bad32));
+        assertFalse(typedHardEq(bad32, empty8));
+        assertTrue(typedHardNe(empty8, bad32));
+        assertTrue(typedHardNe(bad32, empty8));
+    }
+
+    statefulEncodingTest() {
+        string jp = convert_encoding("a", "ISO-2022-JP");
+        string bad8 = binary_to_string(<ff>, "UTF-8");
+        string emoji = "😀";
+        string err = "ENCODING-CONVERSION-ERROR";
+
+        # AST reference: ISO-2022-JP on LHS converts RHS to ISO-2022-JP -> ENCODING-CONVERSION-ERROR
+        assertEq(err, typedEq(jp, bad8));
+        assertEq(err, typedNe(jp, bad8));
+        assertEq(err, autoEq(jp, bad8));
+        assertEq(err, autoNe(jp, bad8));
+
+        assertEq(err, typedEq(jp, emoji));
+        assertEq(err, typedNe(jp, emoji));
+        assertEq(err, autoEq(jp, emoji));
+        assertEq(err, autoNe(jp, emoji));
+
+        # Reversed order: UTF-8 on LHS converts valid ISO-2022-JP RHS to UTF-8 ("a") -> False
+        assertEq("F", typedEq(bad8, jp));
+        assertEq("T", typedNe(bad8, jp));
+        assertEq("F", autoEq(bad8, jp));
+        assertEq("T", autoNe(bad8, jp));
+
+        assertEq("F", typedEq(emoji, jp));
+        assertEq("T", typedNe(emoji, jp));
+        assertEq("F", autoEq(emoji, jp));
+        assertEq("T", autoNe(emoji, jp));
+
+        # Equal ASCII content across ISO-2022-JP and UTF-8
+        assertEq("T", typedEq(jp, "a"));
+        assertEq("F", typedNe(jp, "a"));
+        assertEq("T", typedEq("a", jp));
+        assertEq("F", typedNe("a", jp));
+    }
+
+    invalidUsAsciiTest() {
+        string u = binary_to_string(<ff>, "US-ASCII");
+        string b = "";
+
+        # AST reference: LHS US-ASCII picks RHS UTF-8, RHS is already UTF-8, equalSoft sees one-empty -> False
+        assertEq("F", typedEq(u, b));
+        assertEq("T", typedNe(u, b));
+        assertEq("F", autoEq(u, b));
+        assertEq("T", autoNe(u, b));
+
+        # Reversed order: LHS UTF-8 converts invalid US-ASCII RHS to UTF-8 -> ENCODING-CONVERSION-ERROR
+        assertEq("ENCODING-CONVERSION-ERROR", typedEq(b, u));
+        assertEq("ENCODING-CONVERSION-ERROR", typedNe(b, u));
+        assertEq("ENCODING-CONVERSION-ERROR", autoEq(b, u));
+        assertEq("ENCODING-CONVERSION-ERROR", autoNe(b, u));
+
+        # Hard equality unchanged
+        assertFalse(typedHardEq(u, b));
+        assertFalse(typedHardEq(b, u));
+    }
+
+    rawUtf16BomTest() {
+        string a = force_encoding(<feff>.toString(), "UTF-16");
+        string b = "";
+
+        # Hard equality MUST remain False in both orders
+        assertFalse(typedHardEq(a, b));
+        assertFalse(typedHardEq(b, a));
+        assertTrue(typedHardNe(a, b));
+        assertTrue(typedHardNe(b, a));
+
+        # Soft equality: UTF-16 BOM on LHS vs empty UTF-8 RHS -> False (matches AST)
+        assertEq("F", typedEq(a, b));
+        assertEq("T", typedNe(a, b));
+        assertEq("F", autoEq(a, b));
+        assertEq("T", autoNe(a, b));
+
+        # Reversed order: empty UTF-8 on LHS converts UTF-16 BOM RHS to UTF-8 (strips BOM -> "") -> True (matches AST)
+        assertEq("T", typedEq(b, a));
+        assertEq("F", typedNe(b, a));
+        assertEq("T", autoEq(b, a));
+        assertEq("F", autoNe(b, a));
+    }
+
+    sameTagGenericBomRhsTest() {
+        # UTF-16 generic same-tag with BOM-only and truncated BOM RHS (review-9123fu1 8 residual pairs)
+        string u16_empty = convert_encoding("", "UTF-16");
+        string u16_bom = force_encoding(<feff>.toString(), "UTF-16");
+        string u16_bom_trunc = force_encoding(<feff00>.toString(), "UTF-16");
+        string u16_le_bom = force_encoding(<fffe>.toString(), "UTF-16");
+
+        assertEq("T", typedEq(u16_empty, u16_bom));
+        assertEq("F", typedNe(u16_empty, u16_bom));
+        assertEq("T", autoEq(u16_empty, u16_bom));
+        assertEq("F", autoNe(u16_empty, u16_bom));
+        assertEq("T", typedEq(u16_empty, u16_le_bom));
+        assertEq("F", typedNe(u16_empty, u16_le_bom));
+
+        assertEq("ENCODING-CONVERSION-ERROR", typedEq(u16_empty, u16_bom_trunc));
+        assertEq("ENCODING-CONVERSION-ERROR", typedNe(u16_empty, u16_bom_trunc));
+        assertEq("ENCODING-CONVERSION-ERROR", autoEq(u16_empty, u16_bom_trunc));
+        assertEq("ENCODING-CONVERSION-ERROR", autoNe(u16_empty, u16_bom_trunc));
+
+        # Hard equality unchanged (raw BOM bytes != empty)
+        assertFalse(typedHardEq(u16_empty, u16_bom));
+        assertTrue(typedHardNe(u16_empty, u16_bom));
+
+        # UTF-32 generic same-tag with BOM-only and truncated BOM RHS
+        string u32_empty = convert_encoding("", "UTF-32");
+        string u32_bom = force_encoding(<0000feff>.toString(), "UTF-32");
+        string u32_bom_trunc = force_encoding(<0000feff00>.toString(), "UTF-32");
+        string u32_le_bom = force_encoding(<fffe0000>.toString(), "UTF-32");
+
+        assertEq("T", typedEq(u32_empty, u32_bom));
+        assertEq("F", typedNe(u32_empty, u32_bom));
+        assertEq("T", autoEq(u32_empty, u32_bom));
+        assertEq("F", autoNe(u32_empty, u32_bom));
+        assertEq("T", typedEq(u32_empty, u32_le_bom));
+        assertEq("F", typedNe(u32_empty, u32_le_bom));
+
+        assertEq("ENCODING-CONVERSION-ERROR", typedEq(u32_empty, u32_bom_trunc));
+        assertEq("ENCODING-CONVERSION-ERROR", typedNe(u32_empty, u32_bom_trunc));
+        assertEq("ENCODING-CONVERSION-ERROR", autoEq(u32_empty, u32_bom_trunc));
+        assertEq("ENCODING-CONVERSION-ERROR", autoNe(u32_empty, u32_bom_trunc));
+
+        assertFalse(typedHardEq(u32_empty, u32_bom));
+        assertTrue(typedHardNe(u32_empty, u32_bom));
+    }
+
+    validAndCaseEqTest() {
+        string u8 = "café";
+        string l1 = convert_encoding(u8, "ISO-8859-1");
+        assertEq("T", typedEq(u8, l1));
+        assertEq("F", typedNe(u8, l1));
+        assertEq("T", typedEq(l1, u8));
+        assertEq("F", typedNe(l1, u8));
+        assertTrue(typedHardEq(u8, l1));
+        assertTrue(typedHardEq(l1, u8));
+
+        # Fused case-equal JIT path (a.upr() == b) matches AST on invalid cross-encoding RHS
+        string bad32 = binary_to_string(<ffffffff>, "UTF-32LE");
+        assertEq("ENCODING-CONVERSION-ERROR", typedUprEq("", bad32));
+        assertEq("ENCODING-CONVERSION-ERROR", typedUprEq("abc", bad32));
+    }
+}
