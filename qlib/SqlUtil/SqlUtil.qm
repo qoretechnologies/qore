@@ -277,7 +277,12 @@ module SqlUtil {
       (@ref SqlUtil::Tables::get() "Tables::get()", @ref SqlUtil::Tables::getIfExists() "Tables::getIfExists()",
       @ref SqlUtil::Tables::populate() "Tables::populate()"), a table of the schema alignment of a database object
       (@ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"), and the target tables that
-      the cache gets for them
+      the cache gets for them.  The exemption applies only to the code of the %Program that created the table:
+      other code that holds the table object, such as other restricted code that the object is given to, or
+      restricted code that the host's code created it for, gets no other table from it.  A table object of the
+      @ref SqlUtil::Table "Table" constructor with a table name is not such a table, as the module creates them for
+      such code on the connections of the tables that it holds as well; such code that holds the datasource gets a
+      table with a table cache from @ref SqlUtil::Tables::get() "Tables::get()"
 
     A table, database, mapper, bulk operation or schema object gives its connection
     (@ref SqlUtil::AbstractSqlUtilBase::getDatasource() "getDatasource()") to the code that holds it, and runs the SQL
@@ -814,7 +819,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 
     @section sqlutilv3_21_0 SqlUtil v3.21.0
     - removed a second, outdated copy of the section @ref sqlutil_sandbox_table_names, which described restrictions
-      on table names, \c setDatasource() and \c tablecode that the code no longer has (documentation only)
+      on table names, \c setDatasource() and \c tablecode that the code no longer has, keeping its statement that
+      the exemption of tables created with a datasource applies only to the code of the %Program that created them
+      (documentation only)
+
     @section sqlutilv3_19_0 SqlUtil v3.19.0
     - tables created with the internal \c datasource_of option in
       @ref SqlUtil::AbstractTable::getTable() "AbstractTable::getTable()" are constructed in the source object's method
