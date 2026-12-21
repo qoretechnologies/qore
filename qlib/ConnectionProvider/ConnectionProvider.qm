@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.9";
+    version = "3.12";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -272,9 +272,21 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a parameter is sensitive if its name is one that
       @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()" (the rule of
       @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()") calls sensitive, also with each
-      \c "+" read as a space, or if its value has such a name before a \c "=", as text or once percent-decoded, or
-      has user information (a \c ":" before an \c "\@") once decoded; a value that still has percent-encoding once
-      decoded is decoded again, up to three times, and is taken as sensitive if it still has it then
+      \c "+" read as a space, or if a part of a name with brackets or dots is such a name: every run of text between
+      the \c "[", \c "]" and \c "." characters of the name, also a text after a \c "]", which PHP, Rails, qs,
+      Spring, ASP.NET and other frameworks read as a parameter with keys (ex: <tt>?pwd[a]=p</tt>,
+      <tt>?key[]=k</tt>, <tt>?code[a][b]=c</tt>, <tt>?user[password]=p</tt> and <tt>?pwd.a=p</tt>); a name of which
+      only a key is such a name is masked too (ex: <tt>?filter[state]=open</tt> gives
+      <tt>?filter[state]=&lt;masked&gt;</tt>), as a part cannot be known not to be a secret: each part is judged
+      alone, so a name with dots or brackets with a sensitive part is masked, fail-safe, also where the whole name
+      would be shown (ex: <tt>?session.timeout=30</tt>, <tt>?error.code=4</tt> and <tt>?sort.key=name</tt>); or if
+      its value has such a name before a \c "=", or such a name without a value before a \c "&", a \c ";", a
+      \c "#" or a \c "?" (the last segment of a path in it: ex: <tt>/cb?password&p</tt>, while the host of
+      <tt>https://key.example.com/cb?x=1</tt> is not a name), as text or once percent-decoded, or has user
+      information (a \c ":" before an \c "\@") once decoded, as the password of a URL in it (ex:
+      <tt>?url=https%3A%2F%2Fu%3Ap%40h%2F</tt>); a value that still has percent-encoding once decoded is decoded
+      again, up to three times, and is taken as sensitive if it still has it then; these rules are the same for
+      every scheme
     - the value of the first sensitive parameter of a section is masked (an empty value stays empty) and so is all
       that follows it, as it can be a part of the value: the rest of the section as \c "<masked>" and all the
       sections, the port and the path after it (ex: <tt>?token=t&page=2#f</tt> gives
@@ -287,6 +299,13 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       ASCII letters and digits and \c "-._~$!'()*,[]" (a \c "%" or a \c "+" can be decoded to another name), or
       a parameter without a \c "=" whose decoded text has a sensitive parameter; parameters without a \c "=" are
       otherwise given as they are (ex: <tt>?debug&page=2</tt>)
+    - a parameter without a \c "=" whose name is sensitive, as text or once percent-decoded (up to three times, as a
+      value), is a sensitive parameter without a value: it is given as it is, and all that follows it is masked, as
+      the text after it can be read as its value (ex: <tt>?a&pass%77ord&p</tt> gives
+      <tt>?a&pass%77ord&&lt;masked&gt;</tt>)
+    - a URL with a part that is not valid text in its encoding (as a raw byte of invalid UTF-8, which
+      @ref Qore::parse_url() "parse_url()" accepts) is refused when a connection is created; in deserialized data,
+      its user name, host and path are given as \c "<masked>" and its port is not given
     - @ref Qore::parse_url() "parse_url()" takes the user information up to the last \c "\@", so what it takes for
       the host, the port and the path can be the rest of a value of the user information: they are masked after a
       user name with \c ";" parameters (ex: <tt>gen://h;password=p\@x:1/y</tt> gives
@@ -315,8 +334,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       path is given as above up to the segment with the first \c "=" or \c "%" (ex: <tt>gen://h/v1/token=t/x</tt>
       gives <tt>gen://h/v1/&lt;masked&gt;</tt>)
 
-    The user name before its first \c ";" (unless it is of another syntax as above) and the values of the
-    parameters that come before the first sensitive one of a URL are shown as they are, whatever they hold.
+    The user name before its first \c ";" (unless it is of another syntax as above), the host, the port, the
+    segments of the path (other than as above) and the values of the parameters that come before the first sensitive
+    one of a URL are shown as they are, whatever they hold: they are not taken as secrets (ex:
+    <tt>https://admin\@host/p</tt> is given as it is, and so is a secret path segment, as
+    <tt>https://host/hooks/T0K3N</tt>); a credential in them is not masked, and is given in the user information as
+    a password, or in a query parameter with a sensitive name, to be masked.
 
     A connection type with a URL syntax of its own, whose reimplementation of \c getSafeUrl(hash) makes the safe URL
     without calling the base implementation (ex: \c DbDataProvider::DatasourceConnection and the JDBC connections of
@@ -368,6 +391,14 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_12 ConnectionProvider 3.12
+    - security fix: a safe connection URL and the \c url and \c url_hash of the information of a connection mask the
+      value of a query or \c ";" parameter whose name is sensitive only with its brackets or dots removed (as
+      <tt>?pwd[a]=p</tt>, <tt>?key[]=k</tt> or <tt>?pwd.a=p</tt>) and all that follows a parameter without a value
+      whose name is sensitive once percent-decoded (as <tt>?a&pass%77ord&p</tt>), a URL with text that is not valid
+      in its encoding shows nothing, and the reference documents which parts of a URL are shown (see
+      @ref connectionprovider_safe_urls; <a href="https://github.com/qoretechnologies/qore/issues/9317">issue 9317</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - security fix: the safe URL of a connection

@@ -4015,7 +4015,7 @@ scheme://user:pass@hostname:port/path
 %endif
         # the scheme is given only if it is one: the text before the first "://" can hold the password of a URL
         # without a scheme (qore#8912)
-        string scheme_url = get_masked_url_scheme(urlh.protocol) + "://";
+        string scheme_url = get_masked_url_scheme(h.protocol) + "://";
         string url = scheme_url;
         bool has_user_or_pass;
         if (urlh.username) {
@@ -4221,6 +4221,14 @@ scheme://user:pass@hostname:port/path
     */
     private:internal static hash<auto> getSafeUrlParts(hash<auto> urlh, reference<int> work) {
         hash<auto> rv = urlh - "password";
+        # a part that is not valid text in its encoding (as one with a raw byte of invalid UTF-8, which parse_url()
+        # accepts and the URL of deserialized data can have, while the constructor refuses it) cannot be read by
+        # character: nothing of the URL is shown but its separators and a valid protocol (qore#9317)
+        foreach string key in ("protocol", "username", "host", "path") {
+            if (urlh{key}.typeCode() == NT_STRING && !urlh{key}.isEncodingValid()) {
+                return AbstractConnection::maskInvalidUrlParts(urlh);
+            }
+        }
         # set when the text after the user information or the host can be read as a part of a sensitive value
         bool mask_rest = False;
         if (urlh.username.typeCode() == NT_STRING) {
@@ -4283,6 +4291,30 @@ scheme://user:pass@hostname:port/path
         }
         if (urlh.path.typeCode() == NT_STRING) {
             rv.path = AbstractConnection::maskUrlPath(urlh.path, \work);
+        }
+        return rv;
+    }
+
+    #! Returns a parsed URL hash with all its text masked, for a URL with a part that is not valid text
+    /** @param urlh the parsed URL hash
+
+        @return \a urlh without its password and port and with its user name, host and path, if any, as
+        \c "<masked>" (the path with its leading separator), and its protocol too if it is not valid text
+    */
+    private:internal static hash<auto> maskInvalidUrlParts(hash<auto> urlh) {
+        hash<auto> rv = urlh - ("password", "port");
+        if (urlh.protocol.typeCode() == NT_STRING && !urlh.protocol.isEncodingValid()) {
+            rv.protocol = SafeUrlMask;
+        }
+        foreach string key in ("username", "host") {
+            if (urlh{key}.typeCode() == NT_STRING && urlh{key} != "") {
+                rv{key} = SafeUrlMask;
+            }
+        }
+        if (urlh.path.typeCode() == NT_STRING && urlh.path != "") {
+            # the leading separator, read as a byte, which is the character of any ASCII-compatible encoding
+            string lead = force_encoding(urlh.path, "ISO-8859-1").substr(0, 1);
+            rv.path = (lead == "/" || lead == "?" || lead == "#" ? lead : "") + SafeUrlMask;
         }
         return rv;
     }
@@ -4499,6 +4531,7 @@ scheme://user:pass@hostname:port/path
         # name or value (a URL has no NUL character, which a hash key cannot have)
         hash<string, bool> sensitive_names = {};
         hash<string, bool> encoded_texts = {};
+        hash<string, bool> encoded_names = {};
         list<string> rv = ();
         foreach string item in (items) {
             ++work;
@@ -4508,6 +4541,7 @@ scheme://user:pass@hostname:port/path
             }
             int eq = item.find("=");
             string name = eq < 0 ? item : item.substr(0, eq);
+            bool sensitive;
             # a name must have only the characters that every reader reads alike: no '%' or '+', which can be decoded
             # to another name
             if (!name.isEncodingValid() || name !~ /^[A-Za-z0-9._~$!'()*,\[\]-]+$/) {
@@ -4518,10 +4552,18 @@ scheme://user:pass@hostname:port/path
                 if (item.find("%") >= 0 && AbstractConnection::checkEncodedText(item, \encoded_texts, \work)) {
                     return;
                 }
-                push rv, item;
-                continue;
+                # a parameter without a value whose name is sensitive as text or once it is percent-decoded (as
+                # "pass%77ord"), up to MaximumSafeUrlDecodings times, is a sensitive parameter without a value, as
+                # the same name without encoding is: the text after it can be read as its value (qore#9317)
+                sensitive = AbstractConnection::isSensitiveName(item, \sensitive_names, \work)
+                    || (item.find("%") >= 0 && AbstractConnection::checkEncodedName(item, \encoded_names, \work));
+                if (!sensitive) {
+                    push rv, item;
+                    continue;
+                }
+            } else {
+                sensitive = AbstractConnection::isSensitiveName(name, \sensitive_names, \work);
             }
-            bool sensitive = AbstractConnection::isSensitiveName(name, \sensitive_names, \work);
             *string value;
             if (eq >= 0) {
                 value = item.substr(eq + 1);
@@ -4559,18 +4601,108 @@ scheme://user:pass@hostname:port/path
         @param checked the names checked in the section, with their results
         @param work the count of the work done (see dbgTakeSafeUrlWork())
 
-        @return @ref True "True" if @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()"
-        calls the name sensitive, also with each \c "+" read as a space
+        @return @ref True "True" if isSensitiveParamName() calls the name sensitive
     */
     private:internal static bool isSensitiveName(string name, reference<hash<string, bool>> checked,
             reference<int> work) {
         *bool rv = checked{name};
         if (!exists rv) {
-            work += name.size() * 2;
-            rv = checked{name} = log_is_sensitive_query_param(name)
-                || (name.find("+") >= 0 && log_is_sensitive_query_param(replace(name, "+", " ")));
+            rv = checked{name} = AbstractConnection::isSensitiveParamName(name, \work);
         }
         return rv;
+    }
+
+    #! Returns @ref True "True" if a parameter name is sensitive by the shared rule (qore#9317)
+    /** Every decision on a parameter name of a safe URL is made here, with the rule of
+        @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()"
+
+        @param name the name, as text or decoded
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if the shared rule calls sensitive the name, or one of the parts of a name with
+        brackets or dots: each run of text between \c "[", \c "]" and \c "." (\c "pwd" and \c "a" of \c "pwd[a]",
+        \c "pwd[a][b]" or \c "pwd.a", \c "password" of \c "user[password]"), which PHP, Rails, qs, Spring, ASP.NET
+        and other frameworks read as a parameter \c "pwd" with the key \c "a"; each also with each \c "+" read as a
+        space
+    */
+    private:internal static bool isSensitiveParamName(string name, reference<int> work) {
+        work += name.size() * 2;
+        if (AbstractConnection::isSensitiveNameText(name)) {
+            return True;
+        }
+        if (name.find("[") < 0 && name.find("]") < 0 && name.find(".") < 0) {
+            return False;
+        }
+        # the parts of a name with brackets or dots: the texts between and around its brackets and dots; the bytes of
+        # a name that is not valid text are taken as ISO-8859-1, as the shared rule takes them
+        work += name.size() * 2;
+        *list<auto> parts;
+        try {
+            parts = regex_extract(name.isEncodingValid() ? name : force_encoding(name, "ISO-8859-1"),
+                "([^\\[\\].]+)", RE_Global);
+        } catch (hash<ExceptionInfo> ex) {
+            # a name whose parts cannot be found is taken as sensitive
+            return True;
+        }
+        foreach auto part in (parts) {
+            if (part.typeCode() == NT_STRING && AbstractConnection::isSensitiveNameText(part)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True "True" if @ref Logger::log_is_sensitive_query_param() "log_is_sensitive_query_param()"
+    #! calls a name sensitive, also with each \c "+" read as a space
+    private:internal static bool isSensitiveNameText(string name) {
+        return log_is_sensitive_query_param(name)
+            || (name.find("+") >= 0 && log_is_sensitive_query_param(replace(name, "+", " ")));
+    }
+
+    #! Returns hasEncodedSensitiveName() for a parameter without a value, which is checked once in a section
+    /** @param text a parameter without a value with percent-encoding
+        @param checked the texts checked in the section, with their results
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+    */
+    private:internal static bool checkEncodedName(string text, reference<hash<string, bool>> checked,
+            reference<int> work) {
+        *bool rv = checked{text};
+        if (!exists rv) {
+            rv = checked{text} = AbstractConnection::hasEncodedSensitiveName(text, \work);
+        }
+        return rv;
+    }
+
+    #! Returns @ref True "True" if a parameter without a value has a sensitive name once percent-decoded (qore#9317)
+    /** @param text a parameter without a value with percent-encoding
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if the text, once percent-decoded, or decoded again up to
+        @ref MaximumSafeUrlDecodings times while it has percent-encoding, is a name that isSensitiveParamName() calls
+        sensitive (as \c "pass%77ord"); or if it cannot be decoded or still has percent-encoding after the last
+        decoding
+    */
+    private:internal static bool hasEncodedSensitiveName(string text, reference<int> work) {
+        string decoded = text;
+        for (int i = 0; i < MaximumSafeUrlDecodings; ++i) {
+            work += decoded.size() * 4;
+            try {
+                decoded = decode_url(decoded);
+                if (!decoded.isEncodingValid()) {
+                    return True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return True;
+            }
+            if (AbstractConnection::isSensitiveParamName(decoded, \work)) {
+                return True;
+            }
+            if (decoded !~ /%[[:xdigit:]]{2}/) {
+                return False;
+            }
+        }
+        # still encoded after the most decodings: its text cannot be known
+        return True;
     }
 
     #! Returns @ref True "True" if a text has a sensitive name before a \c "="
@@ -4590,8 +4722,7 @@ scheme://user:pass@hostname:port/path
             # a name with a NUL character (decoded from "%00") cannot be a hash key; it is checked without one
             if (name.typeCode() == NT_STRING
                 && (name.contains(chr(0))
-                    ? (log_is_sensitive_query_param(name)
-                        || log_is_sensitive_query_param(replace(name, "+", " ")))
+                    ? AbstractConnection::isSensitiveParamName(name, \work)
                     : AbstractConnection::isSensitiveName(name, \checked, \work))) {
                 return True;
             }
@@ -4641,7 +4772,8 @@ scheme://user:pass@hostname:port/path
             if (colon >= 0 && decoded.find("@", colon + 1) > colon) {
                 return True;
             }
-            if (AbstractConnection::hasSensitiveParamName(decoded, \checked, \work)) {
+            if (AbstractConnection::hasSensitiveParamName(decoded, \checked, \work)
+                || AbstractConnection::hasValuelessSensitiveName(decoded, \checked, \work)) {
                 return True;
             }
             if (decoded !~ /%[[:xdigit:]]{2}/) {
@@ -4650,6 +4782,33 @@ scheme://user:pass@hostname:port/path
         }
         # still encoded after the most decodings: its text cannot be known
         return True;
+    }
+
+    #! Returns @ref True "True" if a decoded text has a sensitive name without a value before another parameter
+    /** @param text the decoded text of a value
+        @param checked the names checked in the value, with their results
+        @param work the count of the work done (see dbgTakeSafeUrlWork())
+
+        @return @ref True "True" if the text has a name that isSensitiveParamName() calls sensitive without a
+        \c "=", at its start or after a \c "?", \c "&", \c ";", \c "#" or \c "/" (the last segment of a path, as
+        in hasSensitiveParamName()), and followed by a \c "&", a \c ";", a \c "#" or a \c "?" (as
+        \c "/cb?password&t" or \c "pwd#t"): as in a section, the text after it can be read as its value (qore#9317)
+    */
+    private:internal static bool hasValuelessSensitiveName(string text, reference<hash<string, bool>> checked,
+            reference<int> work) {
+        work += text.size() * 2;
+        *list<auto> names = (text =~ x/(?:^|[?&;#\/])([^=?&;#\/]+)(?=[&;#?])/g);
+        foreach auto name in (names) {
+            ++work;
+            # a name with a NUL character (decoded from "%00") cannot be a hash key; it is checked without one
+            if (name.typeCode() == NT_STRING
+                && (name.contains(chr(0))
+                    ? AbstractConnection::isSensitiveParamName(name, \work)
+                    : AbstractConnection::isSensitiveName(name, \checked, \work))) {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! performs options validation in the constructor
@@ -5079,8 +5238,9 @@ scheme://user:pass@hostname:port/path
             safe_url = shown;
         } else {
             if (!exists shown) {
-                # the base rules on the URL
-                *hash<auto> h = Qore::parseURL(self.url);
+                # the base rules on the URL; serialized data can have no URL, whose parsing fails above, and then
+                # nothing is shown (qore#9317)
+                *hash<auto> h = exists self.url ? Qore::parseURL(self.url) : NOTHING;
                 shown = h ? AbstractConnection::buildSafeUrl(h) : SafeUrlMask;
             }
             if (exists stored_safe_url && AbstractConnection::isMaskedFormOf(stored_safe_url, shown)) {
