@@ -4393,6 +4393,12 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     the @ref httpserverintro "HttpServer" module creates for sandboxed code.  Network checks honor
     @ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()".
 
+    An @ref httpserverintro "HttpServer" that restricted code creates and to which only the code of its own %Program
+    adds listeners and handlers is that %Program's own: its handlers get the \c Authorization field of their requests,
+    which the server withholds from the handlers of restricted code otherwise, so that the clients of the %Program
+    can authenticate to its own server (see @ref httpserverutil_own_program_credentials,
+    <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).
+
     A connection is decided by these rules in order, after DNS resolution, for each address:
     -# an address, port and protocol that an active network fixture lease of the manager allows is allowed (see
        @ref sandbox_net_leases); a lease compares the address as given, except that an IPv4-mapped IPv6 address is
@@ -4427,12 +4433,6 @@ sm.addNetworkAllowedPortRange(8000, 9000, QSEC_NET_TCP);  # Custom range
     -# a port outside the allowed ports for the protocol is denied
     -# a bind policy of allow allows the bind: allowed IP ranges, which describe destinations, no longer apply to it
     -# otherwise the rules of connections decide, from the allowed IP ranges and the default policy
-
-    An @ref httpserverintro "HttpServer" that restricted code creates and to which only the code of its own %Program
-    adds listeners and handlers is that %Program's own: its handlers get the \c Authorization field of their requests,
-    which the server withholds from the handlers of restricted code otherwise, so that the clients of the %Program
-    can authenticate to its own server (see @ref httpserverutil_own_program_credentials,
-    <a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>).
 
     The bind policy is part of the state of a manager that a copy and a composition keep: a copy carries it (and the
     enforcement level, so an unset policy is never looser in a copy), and for a composition every member decides with

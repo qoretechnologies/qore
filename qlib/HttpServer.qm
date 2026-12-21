@@ -4908,6 +4908,9 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     #! Returns @ref True if the restricted %Program that created the server calls, with an object of its own or none; fails closed
     private:internal bool isOwnProgramPart(auto obj) {
         try {
+            # the code of the owner always runs restricted: code that runs unrestricted under the owner's Program ID
+            # (such as library code of a host that acts for the owner) is not the owner's part, also if no such path
+            # is known; for an owner that is not restricted no owner is recorded (init()), so nothing is decided here
             if (!SandboxManager::isRestricted() || SandboxManager::getCallerProgramId() !== restricted_owner_pgm_id) {
                 return False;
             }
