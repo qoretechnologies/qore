@@ -66,6 +66,8 @@ class SandboxOsThreadLimitTest inherits QUnit::Test {
             \reaperReleaseTest());
         addTestCase("a thread that starts a thread while it ends does not wait for its own join",
             \teardownStartTest());
+        addTestCase("a thread that ends and starts a thread whose count cannot be allocated fails with that error only",
+            \teardownAllocFailureTest());
         addTestCase("a raised limit lets a start that waits for the count go on", \raiseLimitTest());
         addTestCase("a thread started under a composition of sandboxes is counted against each of them",
             \compositionTest());
@@ -568,6 +570,77 @@ sub go(Queue r) { background t(r); }
         }
     }
 
+    teardownAllocFailureTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        waitThreadsJoined();
+        on_exit failEntry(0);
+        # a thread starts a thread in its teardown (the destructor of a value of its thread data), where a start
+        # cannot wait for the join of the threads that fill the limit, and the memory for the count of the new thread
+        # cannot be allocated: the start fails with MEMORY-ALLOCATION-ERROR only (not also with the error of a limit
+        # that is full, which it is not), it counts nothing, and the limit is available again afterwards
+        SandboxManager sm = newManager(2);
+        # the starts of the check at the end wait for no count; this lets one go if a failure leaves a count behind
+        on_exit sm.setMaxThreads(0);
+        Program p = newProgram(sm);
+        p.parse('%modern
+class D {
+    private { Queue res; Counter gate; timeout to; }
+    constructor(Queue r, Counter g, timeout t) { res = r; gate = g; to = t; }
+    destructor() {
+        # the start waits until the host has armed the failure, so that no other start takes it
+        if (gate.waitForZero(to)) {
+            res.push(("gate timed out",));
+            return;
+        }
+        try {
+            background noop();
+            res.push(("started",));
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> errs;
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                errs += e.err;
+                e = e.next;
+            }
+            res.push(errs);
+        }
+    }
+}
+sub noop() {}
+sub t(Queue r, Counter g, timeout to) { save_thread_data("x", new D(r, g, to)); }
+sub go(Queue r, Counter g, timeout to) { background t(r, g, to); }
+sub w(Counter c, timeout to) { c.waitForZero(to); }
+# starts two threads that run at the same time: each needs a thread slot and an OS-thread count
+sub fill(Counter c, timeout to) { background w(c, to); background w(c, to); }
+', "t");
+        # the thread that ends is counted when it starts: the failure is armed after that start, for the start that
+        # it makes in its teardown, which is the next start of a sandboxed thread
+        Queue res();
+        Counter gate(1);
+        p.callFunction("go", res, gate, ReleaseTimeout);
+        assertEq(1, charged(sm), "the thread that will end is counted");
+        failEntry(1);
+        gate.dec();
+        assertEq(("MEMORY-ALLOCATION-ERROR",), res.get(ReleaseTimeout),
+            "the start in the teardown fails with the allocation error only");
+        failEntry(0);
+        assertEq(0, waitCount(sm, 0), "the failed start counts nothing, and the ending thread's count is released");
+
+        # the whole limit is available again: two threads run at the same time at limit 2, which fails if the failed
+        # start kept a thread slot or an OS-thread count
+        Counter hold(1);
+        # the threads end also if the case fails before it lets them go
+        on_exit if (hold.getCount()) {
+            hold.dec();
+        }
+        assertEq(NOTHING, callStart(p, "fill", hold), "two threads start at limit 2 after the failed start");
+        assertEq(2, charged(sm), "both threads are counted");
+        hold.dec();
+        assertEq(0, waitCount(sm, 0), "every count is released");
+    }
+
     raiseLimitTest() {
         if (!haveDebug()) {
             testSkip("the library has no debug functions");
@@ -718,6 +791,16 @@ sub run(ThreadPool tp, Counter c) { tp.submit(sub () { c.dec(); }); }
 
     private static string quote(string str) {
         return "'" + replace(str, "'", "'\\''") + "'";
+    }
+
+    #! calls \a func in \a p with \a c and the release timeout; returns the error code of the call, if any
+    private *string callStart(Program p, string func, Counter c) {
+        try {
+            p.callFunction(func, c, ReleaseTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
     }
 
     #! starts a thread in \a p; returns the error code of the start, if any
