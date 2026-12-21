@@ -1,0 +1,305 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A registration of actions refused at its publication marks no object of a sandbox as registered (qore#9012): an
+# object of a sandboxed Program attached to a host object of the value between the publication's check and its marks
+# (by another thread; here by dbg_registration_mark_hook()) stops the marking walk before it is marked, for
+# registerAction(), a registerActions() list of several apps, and the same list in a deferred registration; and a call
+# reference to host code that sandboxed code created, which only its provenance names the sandbox of, stops the walk
+# before it follows the reference (qore#6947), while the same reference created by host code is published
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class ActionPublicationRefusedMarkTest
+
+#! A host object that the value of an action holds
+class RefusedMarkHolder {
+    public {
+        auto v;
+    }
+}
+
+#! The host function and object whose call references the sandbox creates
+string sub refused_mark_host_fn() {
+    return "host";
+}
+
+#! A host class whose method the sandbox references
+class RefusedMarkHostTarget {
+    string get() {
+        return "host";
+    }
+}
+
+#! State that the hook and the deferred registration read when they run
+class Slot {
+    public {
+        #! A restricted Program and its sandbox
+        static Program sb;
+        static SandboxManager sb_sm;
+
+        #! The host object that the hook attaches a sandbox's object to, the object attached, and whether the hook ran
+        static *RefusedMarkHolder attach_holder;
+        static *object attach_obj;
+        static bool attached = False;
+
+        #! The value that armAttachValue() attaches
+        static auto attach_val;
+    }
+}
+
+class ActionPublicationRefusedMarkTest inherits QUnit::Test {
+    constructor() : Test("ActionPublicationRefusedMarkTest", "1.0") {
+        Slot::sb_sm = new SandboxManager();
+        Slot::sb = new Program(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        Slot::sb.setSandboxManager(Slot::sb_sm);
+        Slot::sb.importFunction("refused_mark_host_fn");
+        Slot::sb.parse("%modern\nclass SbObj {}\nobject sub mk() { return new SbObj(); }\n"
+            "code sub mk_fn_ref() { return \\refused_mark_host_fn(); }\n"
+            "code sub mk_method_ref(object o) { return \\o.get(); }\n", "refused-mark-sandbox");
+
+        addTestCase("a refused registerAction() marks no sandbox object", \singleTest());
+        addTestCase("a refused list of several apps marks no sandbox object", \multiDirectTest());
+        addTestCase("a refused deferred list of several apps marks no sandbox object", \multiDeferredTest());
+        addTestCase("a call reference to host code that sandboxed code created refuses the publication",
+            \sandboxCallReferenceTest());
+
+        set_return_value(main());
+    }
+
+    #! Registers a dynamic app of its own for a test
+    private static string registerTempApp(string prefix) {
+        string name = sprintf("%s_%d_%d", prefix, getpid(), clock_getnanos());
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": name,
+            "display_name": name,
+            "short_desc": name,
+            "desc": name,
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_file_name": "test.svg",
+            "logo_mime_type": MimeTypeSvg,
+            "dynamic": True,
+        });
+        return name;
+    }
+
+    #! Returns an action definition
+    private static hash<DataProviderActionInfo> action(string app, string action, *hash<auto> attr) {
+        return cast<hash<DataProviderActionInfo>>({
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": action,
+            "desc": action,
+            "action_code": DPAT_API,
+        } + attr);
+    }
+
+    #! Returns the names of the actions registered for an app, without running its deferred registrations
+    private static list<string> registered(string app) {
+        return map $1.action, (DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! Returns an output type that holds \a holder as the default value of a field
+    private static AbstractDataProviderType holderType(string name, RefusedMarkHolder holder) {
+        HashDataType rv(name);
+        rv.addField(new QoreDataField("f", "f", new Type("auto"), holder));
+        return rv;
+    }
+
+    #! Makes the next publication of the thread attach a new object of the sandboxed Program to \a holder between its
+    #! check and its marks, as another thread could; returns the object
+    private static object armAttach(RefusedMarkHolder holder) {
+        object obj = Slot::sb.callFunction("mk");
+        Slot::attach_holder = holder;
+        Slot::attach_obj = obj;
+        Slot::attached = False;
+%ifdef QoreDebug
+        dbg_registration_mark_hook(sub () {
+            Slot::attach_holder.v = Slot::attach_obj;
+            Slot::attached = True;
+        });
+%endif
+        return obj;
+    }
+
+    #! Makes the next publication of the thread attach \a v to \a holder between its check and its marks
+    private static armAttachValue(RefusedMarkHolder holder, auto v) {
+        Slot::attach_holder = holder;
+        Slot::attach_val = v;
+        Slot::attached = False;
+%ifdef QoreDebug
+        dbg_registration_mark_hook(sub () {
+            Slot::attach_holder.v = Slot::attach_val;
+            Slot::attached = True;
+        });
+%endif
+    }
+
+    #! Clears the hook of armAttach() if it did not run, and the objects that it holds
+    private static disarmAttach() {
+%ifdef QoreDebug
+        dbg_registration_mark_hook();
+%endif
+        remove Slot::attach_holder;
+        remove Slot::attach_obj;
+        remove Slot::attach_val;
+    }
+
+    #! Registers action \a act of \a app with an output type whose holder gets \a v between the check and the marks;
+    #! returns the error of the registration, if any
+    private *string publishWithAttached(string app, string act, auto v) {
+        RefusedMarkHolder holder();
+        armAttachValue(holder, v);
+        on_exit disarmAttach();
+        *string err;
+        try {
+            DataProviderActionCatalog::registerAction(action(app, act,
+                {"output_type": holderType(app + "Type", holder)}));
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertTrue(Slot::attached, app + ": the premise: the reference was attached between the check and the marks");
+        return err;
+    }
+
+    #! Checks that a registration refused after the attach of armAttach() left \a obj unmarked
+    private checkRefusedMark(*string err, object obj, string label) {
+        assertTrue(Slot::attached, label + ": the premise: the object was attached between the check and the marks");
+        assertEq("DATA-PROVIDER-REGISTRATION-DENIED", err, label + ": the publication is refused");
+        assertFalse(SandboxManager::isRegisteredObject(obj), label + ": the sandbox's object is not registered");
+        assertFalse(SandboxManager::isSharedObject(obj), label + ": the sandbox's object is not shared");
+    }
+
+    singleTest() {
+%ifdef QoreDebug
+        string app = registerTempApp("RefusedMark1");
+        RefusedMarkHolder holder();
+        object obj = armAttach(holder);
+        on_exit disarmAttach();
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::registerAction(action(app, "a1",
+                {"output_type": holderType("RefusedMark1Type", holder)}));
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        checkRefusedMark(ex.err, obj, "single");
+        assertEq((), registered(app), "single: nothing is registered");
+        # the control: a registration that is not refused marks the host objects of its value
+        RefusedMarkHolder ok_holder();
+        DataProviderActionCatalog::registerAction(action(app, "a1",
+            {"output_type": holderType("RefusedMark1Ok", ok_holder)}));
+        assertEq(("a1",), registered(app));
+        assertTrue(SandboxManager::isRegisteredObject(ok_holder), "single: a registration marks its host objects");
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    multiDirectTest() {
+%ifdef QoreDebug
+        string a_app = registerTempApp("RefusedMarkA");
+        string b_app = registerTempApp("RefusedMarkB");
+        RefusedMarkHolder holder();
+        object obj = armAttach(holder);
+        on_exit disarmAttach();
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::registerActions((action(a_app, "a1"), action(b_app, "b1",
+                {"output_type": holderType("RefusedMarkBType", holder)})));
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        checkRefusedMark(ex.err, obj, "multi direct");
+        assertEq((), registered(a_app), "multi direct: the app before the refused one gets nothing");
+        assertEq((), registered(b_app), "multi direct: the refused app gets nothing");
+        # the control
+        RefusedMarkHolder ok_holder();
+        DataProviderActionCatalog::registerActions((action(a_app, "a1"), action(b_app, "b1",
+            {"output_type": holderType("RefusedMarkBOk", ok_holder)})));
+        assertEq(("a1",), registered(a_app));
+        assertEq(("b1",), registered(b_app));
+        assertTrue(SandboxManager::isRegisteredObject(ok_holder), "multi direct: a list marks its host objects");
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! a call reference whose code is the host's but that sandboxed code created: only its provenance names the sandbox,
+    #! so the self-test of the publication's walk refuses it before it follows it (qore#6947 S1); the same reference
+    #! created by host code is published
+    sandboxCallReferenceTest() {
+%ifdef QoreDebug
+        RefusedMarkHostTarget target();
+        hash<string, code> sandbox_refs = {
+            "function": Slot::sb.callFunction("mk_fn_ref"),
+            "method": Slot::sb.callFunction("mk_method_ref", target),
+        };
+        hash<string, code> host_refs = {
+            "function": \refused_mark_host_fn(),
+            "method": \target.get(),
+        };
+        foreach string kind in (keys sandbox_refs) {
+            # the premise: the reference runs the host's code
+            assertEq("host", sandbox_refs{kind}(), kind + ": the sandbox's reference runs the host's code");
+            string app = registerTempApp("RefusedMarkSbRef" + kind);
+            assertEq("DATA-PROVIDER-REGISTRATION-DENIED", publishWithAttached(app, "r1", sandbox_refs{kind}),
+                kind + ": a reference that sandboxed code created refuses the publication");
+            assertEq((), registered(app), kind + ": nothing is registered");
+            # the control: the same reference created by host code
+            string ok_app = registerTempApp("RefusedMarkHostRef" + kind);
+            assertNothing(publishWithAttached(ok_app, "r1", host_refs{kind}),
+                kind + ": a reference that host code created is published");
+            assertEq(("r1",), registered(ok_app), kind + ": the host's reference is registered");
+        }
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+
+    #! the deferred registration arms the attach once, in the thread that runs it
+    multiDeferredTest() {
+%ifdef QoreDebug
+        string c_app = registerTempApp("RefusedMarkC");
+        string d_app = registerTempApp("RefusedMarkD");
+        RefusedMarkHolder holder();
+        Slot::attach_holder = holder;
+        remove Slot::attach_obj;
+        Slot::attached = False;
+        on_exit disarmAttach();
+        DataProviderActionCatalog::registerLazyAppActions(c_app, sub () {
+            if (!Slot::attach_obj) {
+                ActionPublicationRefusedMarkTest::armAttach(Slot::attach_holder);
+            }
+            DataProviderActionCatalog::registerActions((action(c_app, "c1"), action(d_app, "d1",
+                {"output_type": ActionPublicationRefusedMarkTest::holderType("RefusedMarkDType",
+                    Slot::attach_holder)})));
+        });
+        assertTrue(DataProviderActionCatalog::hasLazyAppActions(c_app), "the registration is deferred");
+        *hash<ExceptionInfo> ex;
+        try {
+            DataProviderActionCatalog::getActions(c_app);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        assertTrue(exists Slot::attach_obj, "multi deferred: the premise: the registration ran");
+        object obj = Slot::attach_obj;
+        # the refusal is raised to the reader, or retained as the failure of the registration
+        string err = ex.err ?? DataProviderActionCatalog::getInitializationFailures((c_app,))[0].error;
+        checkRefusedMark(err, obj, "multi deferred");
+        assertEq((), registered(c_app), "multi deferred: the app before the refused one gets nothing");
+        assertEq((), registered(d_app), "multi deferred: the refused app gets nothing");
+%else
+        testSkip("requires a debug build (dbg_registration_mark_hook())");
+%endif
+    }
+}

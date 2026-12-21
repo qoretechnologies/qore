@@ -2408,6 +2408,12 @@ examples/test/qlib/RestSchemaValidator/ReplaceTypeSandbox.qtest	0.0	1.0	-	0.0	1.
 examples/test/qlib/RestSchemaValidator/SchemaExamples.qtest	2.0	1.0	-	0.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/RestSchemaValidator/SerializedReferenceTrust.qtest	2.0	1.0	-	1.0	1.0	1.0	-	1.0	-	1.0	1.0
 examples/test/qlib/RestSchemaValidator/VariantOrder.qtest	12.0	12.0	-	30.0	10.0	-	-	37.0	-	11.0	7.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/SharedSchemaTenantBuilds-1.qtest	7.0	9.0	-	-	-	-	-	-	-	16.0	10.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/SharedSchemaTenantBuilds-2.qtest	7.0	9.0	-	-	-	-	-	-	-	16.0	10.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/SharedSchemaTenantBuilds-3.qtest	7.0	9.0	-	-	-	-	-	-	-	16.0	10.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/SharedSchemaTenantBuilds-4.qtest	7.0	9.0	-	-	-	-	-	-	-	16.0	10.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/SharedSchemaTenantBuilds-5.qtest	7.0	9.0	-	-	-	-	-	-	-	16.0	10.0
+examples/test/qlib/RestSchemaValidator/shared-schema-members/SharedSchemaTenantBuilds-6.qtest	7.0	9.0	-	-	-	-	-	-	-	16.0	10.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-caller-data.qtest	6.0	6.0	-	-	-	-	-	-	-	4.0	4.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-foreign-callables.qtest	18.0	10.0	-	-	-	-	-	-	-	6.0	7.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-frameless.qtest	5.0	4.0	-	-	-	-	-	-	-	4.0	3.0
@@ -2417,7 +2423,6 @@ examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-owner
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-release-race.qtest	0.0	0.0	-	0.0	0.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-release.qtest	11.0	5.0	-	-	-	-	-	-	-	3.0	3.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-sweep.qtest	207.0	67.0	-	-	-	-	-	-	-	51.0	49.0
-examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-tenant-builds.qtest	71.0	55.0	-	-	-	-	-	-	-	123.0	30.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-undo-kinds.qtest	6.0	6.0	-	-	-	-	-	-	-	5.0	5.0
 examples/test/qlib/RestSchemaValidator/shared-schema-members/shared-schema-undo.qtest	8.0	4.0	-	-	-	-	-	-	-	3.0	3.0
 examples/test/qlib/RpcClientHeaderValues/header-values.qtest	9.0	15.0	-	-	-	-	-	-	-	11.0	9.0

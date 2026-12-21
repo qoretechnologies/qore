@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.15
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) RestSchemaActions
 %requires PaddleRestClient
 %requires RestClientIo
@@ -39,7 +39,7 @@
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Paddle";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -91,6 +91,7 @@ module PaddleDataProvider {
         DataProviderActionCatalog::registerLazyAppActions(PaddleDataProvider::AppName, sub () {
             # register every action in the manifest
             RestSchemaActionSet action_set = PaddleSchema::getActionSet();
+            list<hash<DataProviderActionInfo>> batch = ();
             foreach hash<DataProviderActionInfo> action in (action_set.getActionInfoList(PaddleDataProvider::AppName)) {
                 # Catalog maintenance and retrieval do not create a payment transaction.
                 if (action_set.getOperationEx(action.action).getMethod().upr() == "GET"
@@ -102,20 +103,12 @@ module PaddleDataProvider {
                 if (action.action == "create_transaction") {
                     action.billing = <DataProviderBillingInfo>{"model": "unknown"};
                 }
-                DataProviderActionCatalog::registerAction(action);
+                push batch, action;
             }
-
-            # register the record-based table actions; declaring the tables is only half of it, and a table no
-            # action reaches is offered to nobody
-            RestSchemaTablesDataProvider::registerRecordActions(PaddleDataProvider::AppName,
-                "/" + PaddleDataProvider::TablesChildName, action_set, PaddleRecordTables::Tables,
-                PaddleRecordTables::RecordActionIds, {
-                    "groups": (PaddleRecordTables::RecordGroup,),
-                });
-
-            # register the webhook event actions
+            # the webhook event actions, which share PaddleEventDataType, are registered with the generated ones, so
+            # that they are published together, in one walk (qore#6947)
             foreach hash<PaddleEventRegistrationInfo> event in (PaddleEvents) {
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": PaddleDataProvider::AppName,
                     "path": "/" + PaddleDataProvider::EventsChildName + "/" + event.event,
                     "action": event.event,
@@ -127,8 +120,17 @@ module PaddleDataProvider {
                     "action_val": event.event,
                     "groups": ("Events",),
                     "output_type": PaddleEventDataType,
-                });
+                };
             }
+            DataProviderActionCatalog::registerActions(batch);
+
+            # register the record-based table actions; declaring the tables is only half of it, and a table no
+            # action reaches is offered to nobody
+            RestSchemaTablesDataProvider::registerRecordActions(PaddleDataProvider::AppName,
+                "/" + PaddleDataProvider::TablesChildName, action_set, PaddleRecordTables::Tables,
+                PaddleRecordTables::RecordActionIds, {
+                    "groups": (PaddleRecordTables::RecordGroup,),
+                });
         });
     };
 }
@@ -169,6 +171,12 @@ module PaddleDataProvider {
 */
 /** @page paddledataproviderrelnotes Release Notes
 
+
+    @section paddledataproviderv1_1 PaddleDataProvider v1.1
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @section paddledataproviderv1_0 PaddleDataProvider v1.0
     - initial release

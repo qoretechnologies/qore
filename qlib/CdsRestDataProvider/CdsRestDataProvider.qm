@@ -30,13 +30,13 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.13
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) CdsRestClient
 
 module CdsRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3.0";
+    version = "2.4.0";
     desc = "user module providing a data provider API for Microsoft Common Data Service instances through a REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,10 +170,12 @@ module CdsRestDataProvider {
             "data_provider_info": ODataEntityDataProvider::CdsProviderInfo,
         });
 
-        # register the polling event actions; the IDs come from the same map the child providers
-        # are built from, so an event cannot be registered without being reachable
+        # register the polling event actions in one list, so that they are published together, in one walk
+        # (qore#6947); the IDs come from the same map the child providers are built from, so an event cannot be
+        # registered without being reachable
+        list<hash<DataProviderActionInfo>> events = ();
         foreach hash<auto> i in (CdsEntityEvents.pairIterator()) {
-            DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            push events, <DataProviderActionInfo>{
                 "app": CdsRestDataProvider::DynamicsAppName,
                 "path": "/" + CdsRestDataProvider::EventsChildName + "/" + i.key,
                 "action": i.key,
@@ -183,10 +185,9 @@ module CdsRestDataProvider {
                 "action_code": DPAT_EVENT,
                 "action_val": i.key,
                 "groups": ("Events",),
-            });
+            };
         }
-
-        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        push events, <DataProviderActionInfo>{
             "app": CdsRestDataProvider::DynamicsAppName,
             "path": "/" + CdsRestDataProvider::EventsChildName + "/"
                 + CdsCustomEntityWatchDataProvider::EventName,
@@ -197,7 +198,8 @@ module CdsRestDataProvider {
             "action_code": DPAT_EVENT,
             "action_val": CdsCustomEntityWatchDataProvider::EventName,
             "groups": ("Events",),
-        });
+        };
+        DataProviderActionCatalog::registerActions(events);
 
         # Register Business Central app and actions
         DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
@@ -391,6 +393,12 @@ module CdsRestDataProvider {
     - @ref CdsRestDataProvider::BcTablesDataProvider "BcTablesDataProvider"
     - @ref CdsRestDataProvider::ODataEntityDataProvider "ODataEntityDataProvider"
     - @ref CdsRestDataProvider::ODataRecordIterator "ODataRecordIterator"
+
+    @subsection cdsrestdataprovider_v2_4 CdsRestDataProvider v2.4
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection cdsrestdataprovider_v2_3 CdsRestDataProvider v2.3
     - \c getAsyncClient() no longer forwards the host's \c logger or \c update_options callback to an

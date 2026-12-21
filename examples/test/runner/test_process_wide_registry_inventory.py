@@ -7,7 +7,9 @@ cannot change one: each place that changes one calls a process-wide registration
 qore_check_process_wide_registration(), qore_check_process_wide_registration_of() and
 qore_process_wide_registration_of_allowed(), the Qore methods SandboxManager::checkProcessWideRegistration(),
 SandboxManager::checkProcessWideRegistrationOf(), SandboxManager::isProcessWideRegistrationAllowed() and
-SandboxManager::isProcessWideRegistrationAllowedFor()), another check that refuses sandboxed, restricted or untrusted
+SandboxManager::isProcessWideRegistrationAllowedFor(); and the publication, which makes the same check of the caller and
+the value before it marks the value: qore_freeze_published_objects() and qore_freeze_published_objects_intern() in C++,
+SandboxManager::freezePublishedObjects() and SandboxManager::checkPublication() in Qore), another check that refuses sandboxed, restricted or untrusted
 callers or callers restricted from process control (CPP_CHECKS and QORE_CHECKS below: in C++ for example
 qore_caller_is_restricted(), qore_caller_is_sandboxed(), qore_caller_is_restricted_or_untrusted() and
 qore_check_process_control(), in Qore SandboxManager::isSandboxed(), SandboxManager::isRestricted() and
@@ -158,8 +160,12 @@ CLASSES = {"data-only", "never-handed-out", "frozen-on-publish", "copied-on-hand
     "handed-out-live:%s" % g for g in "abcdef"}
 
 #! the process-wide registration checks in C++ sources
+#! (the publication, qore_freeze_published_objects() and its internal form, checks the caller and the value as
+#! qore_check_process_wide_registration_of() does before it marks anything: a registry that publishes what it stores
+#! calls it in place of the registration check)
 CPP_REGISTRATION_CHECKS = ("qore_check_process_wide_registration", "qore_check_process_wide_registration_of",
-                           "qore_process_wide_registration_of_allowed", "qore_freeze_published_objects")
+                           "qore_process_wide_registration_of_allowed", "qore_freeze_published_objects",
+                           "qore_freeze_published_objects_intern")
 
 #! the checks and the hand-out marker in C++ sources: the registration checks, the checks that refuse sandboxed,
 #! restricted or untrusted callers or callers restricted from process control, and the marker
@@ -180,9 +186,12 @@ CPP_CHECKS = CPP_REGISTRATION_CHECKS + (
     "qore_caller_lent_to_restricts_domain")
 
 #! the process-wide registration checks in Qore sources (SandboxManager's static methods)
+#! (the publication, freezePublishedObjects() and its check without marks, checkPublication(), checks the caller and
+#! the value as checkProcessWideRegistrationOf() does: a registry that publishes what it stores calls one of them in
+#! place of the registration check; calls are matched by name, so DataProvider's wrappers of the same names count too)
 QORE_REGISTRATION_CHECKS = ("checkProcessWideRegistration", "checkProcessWideRegistrationOf",
                             "isProcessWideRegistrationAllowed", "isProcessWideRegistrationAllowedFor",
-                            "freezePublishedObjects")
+                            "freezePublishedObjects", "checkPublication")
 
 #! the checks in Qore sources (SandboxManager's static methods): the registration checks and the checks that refuse
 #! sandboxed, restricted or untrusted callers or callers restricted from process control

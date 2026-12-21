@@ -10535,12 +10535,27 @@ int64 qore_register_exit_hook(const ResolvedCallReferenceNode* code, ExceptionSi
     // process (as qore_check_process_wide_registration_of() decides, with the exception documented for this API);
     // fails closed
     QoreValue hook_value(const_cast<ResolvedCallReferenceNode*>(code));
-    if (qore_caller_is_sandboxed() && (qore_program_is_sandboxed(pgm)
-            || !qore_process_wide_registration_of_allowed(&hook_value, 1))) {
-        xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that a sandbox governs, "
-            "unless library code registers it and it records no sandbox provenance and runs no code of a sandboxed "
-            "Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
-        return -1;
+    if (qore_caller_is_sandboxed()) {
+        std::string desc;
+        int rc = qore_program_is_sandboxed(pgm) ? 1 : qore_process_wide_registration_of_decision(&hook_value, 1, desc);
+        // a stop of the check (a cancellation or an interrupt of the thread, or a limit of the sandbox of the calling
+        // code) and a bound of the check are reported as such, not as a hook that the rule refuses (qore#6947)
+        if (rc == 8) {
+            xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered: the check of the hook was "
+                "stopped: %s; it was not registered", desc.c_str());
+            return -1;
+        }
+        if (rc == 13) {
+            xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered with %s; it was not "
+                "registered", desc.c_str());
+            return -1;
+        }
+        if (rc) {
+            xsink->raiseException("EXIT-HOOK-ERROR", "an exit hook cannot be registered by code that a sandbox "
+                "governs, unless library code registers it and it records no sandbox provenance and runs no code of a "
+                "sandboxed Program (see SandboxManager::callDetached()): the exit hooks are process-wide");
+            return -1;
+        }
     }
     // the options of the code that registers the hook, which it runs with: captured before the lock, as the capture
     // walks the thread's stack (qore#7039); released after it if the hook is not registered

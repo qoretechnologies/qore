@@ -26,7 +26,7 @@
 %requires json
 
 %requires(reexport) ConnectionProvider >= 2.2
-%requires(reexport) DataProvider >= 3.0
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) FhirRestClient
 %requires(reexport) Mime
 %requires Util
@@ -36,7 +36,7 @@
 module FhirRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "FHIR REST data provider module for JSON-based FHIR servers";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -211,6 +211,12 @@ try {
     @endcode
 
     @section fhirrestdataprovider_relnotes Release Notes
+
+    @subsection fhirrestdataprovider_v1_2 FhirRestDataProvider v1.2
+    - the actions of the module are registered in one list with
+      @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
+      so that the types that they share are published together, in one publication walk; the module requires
+      DataProvider 3.27 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection fhirrestdataprovider_v1_1 FhirRestDataProvider v1.1
     - \c getAsyncClient() no longer forwards the host's \c logger or \c update_options callback to an
@@ -409,12 +415,15 @@ namespace Priv {
         throw "FHIR-DATA-PROVIDER-ERROR", sprintf("unsupported generated resource operation: %y", operation);
     }
 
+    # the generated actions are registered in one list, so that the types that they share are published together, in
+    # one walk (qore#6947)
     sub registerGeneratedResourceActions() {
+        list<hash<DataProviderActionInfo>> batch = ();
         foreach string resource_type in (FhirRestDataProvider::FhirR4GeneratedResourceTypeList) {
             string path_name = resource_type.lwr();
             foreach hash<auto> spec in (GeneratedResourceActionSpecs) {
                 string operation = spec.operation;
-                DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+                push batch, <DataProviderActionInfo>{
                     "app": FhirRestDataProvider::AppName,
                     "path": sprintf("/resources/%s/%s", path_name, operation),
                     "action": sprintf("%s-%s", operation, path_name),
@@ -426,9 +435,10 @@ namespace Priv {
                     "mutates_state": spec.mutates_state,
                     "options": getGeneratedResourceActionOptions(resource_type, operation),
                     "output_type": getGeneratedResourceActionOutputType(resource_type, operation),
-                });
+                };
             }
         }
+        DataProviderActionCatalog::registerActions(batch);
     }
 
     sub priv_init() {

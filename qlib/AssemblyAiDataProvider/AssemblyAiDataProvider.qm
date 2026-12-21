@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.12
+%requires(reexport) DataProvider >= 3.27
 %requires(reexport) AssemblyAiRestClient
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
@@ -33,7 +33,7 @@
 module AssemblyAiDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "typed AssemblyAI transcription, language model, and voice agent actions";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,12 @@ module AssemblyAiDataProvider {
     prewarming optimization rather than a workflow action. Retired LeMUR endpoints are not exported.
 
     @section AssemblyAiDataProviderRelnotes Release Notes
+    @subsection AssemblyAiDataProviderv1_1 AssemblyAiDataProvider v1.1
+    - the actions generated from each of the module's API descriptions are registered in a list of their own,
+      which the catalog publishes with the lock of that description's schema held, so that the first read of the
+      application waits for a type build of the schema in another thread instead of failing as busy
+      (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
     @subsection AssemblyAiDataProviderv1_0 AssemblyAiDataProvider v1.0
     - complete current REST action coverage with recursively typed requests and responses
     - regional authentication, resource dropdowns, discovery qualification, and translated presentation
