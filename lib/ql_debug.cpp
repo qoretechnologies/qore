@@ -2478,6 +2478,40 @@ static QoreValue f_dbg_type_retirement_hold_release(const QoreListNode* params, 
 #endif
 }
 
+//! Arms a one-shot ABA address-reuse simulation in qore_type_retirement_free() for \a tid (0: any, <0: disarm)
+//! (qore#9622)
+static QoreValue f_dbg_type_retirement_aba_arm(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    qore_type_dbg_retirement_aba_arm(static_cast<int>(HARD_QORE_VALUE_INT(params, 0)));
+#endif
+    return QoreValue();
+}
+
+//! Returns the number of candidates matched to live newer-epoch owners by the last armed ABA simulation in
+//! qore_type_retirement_free() (qore#9622)
+static QoreValue f_dbg_type_retirement_aba_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return qore_type_dbg_retirement_aba_count();
+#else
+    return 0;
+#endif
+}
+
+//! Returns epoch and match diagnostics from the last armed ABA simulation in qore_type_retirement_free() (qore#9622)
+static QoreValue f_dbg_type_retirement_aba_info(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), xsink);
+#ifdef DEBUG
+    QoreTypeRetirementAbaInfo info = qore_type_dbg_retirement_aba_info();
+    h->setKeyValue("count", info.count, xsink);
+    h->setKeyValue("retargeted", info.retargeted, xsink);
+    h->setKeyValue("genuine_reuse", info.genuine_reuse, xsink);
+    h->setKeyValue("min_epoch", static_cast<int64>(info.min_epoch), xsink);
+    h->setKeyValue("max_cand_epoch", static_cast<int64>(info.max_cand_epoch), xsink);
+    h->setKeyValue("min_live_epoch", static_cast<int64>(info.min_live_epoch), xsink);
+#endif
+    return h.release();
+}
+
 //! Sets whether the declarations that a Program makes from now on are mortal bases of derived types (issue #8442)
 /** With False, the derived types built on them are kept until library cleanup and orphaned when they are retired, as
     those of a Program that an embedder creates without Program::constructor()
@@ -62401,6 +62435,12 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_type_retirement_hold_release", f_dbg_type_retirement_hold_release, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "point", bigIntTypeInfo,
         QORE_PARAM_NO_ARG, "done_timeout_ms");
+    qns.addBuiltinVariant("dbg_type_retirement_aba_arm", f_dbg_type_retirement_aba_arm, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "tid");
+    qns.addBuiltinVariant("dbg_type_retirement_aba_count", f_dbg_type_retirement_aba_count, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_retirement_aba_info", f_dbg_type_retirement_aba_info, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_program_set_deletable_decls", f_dbg_program_set_deletable_decls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, objectTypeInfo, QORE_PARAM_NO_ARG, "pgm", boolTypeInfo,
         QORE_PARAM_NO_ARG, "on");
