@@ -9,6 +9,7 @@ caller-input qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCh
 trusted-state qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::decide  # DataProviderSandboxState, which only the catalog changes, for code that may register process-wide
 self-derived qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::getPatternRegex
 derived-state qlib/DataProvider/AbstractDataProviderType.qc AbstractDataProviderType::freeze
+derived-state qlib/DataProvider/AbstractDataField.qc AbstractDataField::freeze  # its own frozen and shared_object flags, when it is frozen as a shared object (qore#9085)
 self-derived qlib/DataProvider/HashDataType.qc HashDataType::getDefaultValue
 helper qlib/OpenApi3.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/OpenApi3.qm OpenApi3Schema::setCachedType
