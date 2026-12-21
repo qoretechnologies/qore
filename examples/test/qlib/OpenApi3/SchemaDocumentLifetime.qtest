@@ -43,6 +43,8 @@ class SchemaDocumentLifetimeTest inherits QUnit::Test {
         addTestCase("an OpenAPI schema object needs its document", \openApiSchemaTest());
         addTestCase("a Swagger type works after its document is destroyed", \swaggerTypeTest());
         addTestCase("a Swagger schema object needs its document", \swaggerSchemaTest());
+        addTestCase("an OpenAPI schema object knows that its document was destroyed", \openApiDestroyedTest());
+        addTestCase("a Swagger schema object knows that its document was destroyed", \swaggerDestroyedTest());
         set_return_value(main());
     }
 
@@ -89,6 +91,38 @@ class SchemaDocumentLifetimeTest inherits QUnit::Test {
         Swagger::SchemaObject owner = getSwaggerSchema();
         assertThrows("SCHEMA-DOCUMENT-DESTROYED", "can no longer build types or resolve references, because its "
             "document has been destroyed", \owner.getDataType());
+    }
+
+    # a schema object holds its document in a member with a weak reference, which reads a destroyed document as the
+    # destroyed object (qore#9601): the schema object must still see that the document is gone (qore#6843)
+    openApiDestroyedTest() {
+        {
+            OpenApi3Schema doc = openApi();
+            SchemaObject live = doc.components.schemas.Owner;
+            assertFalse(live.isTypeBuildSchemaDestroyed(), "a live document");
+            assertTrue(live.getTypeBuildSchema() == doc, "a live document");
+            assertTrue(live.tryGetDocument() == doc, "a live document");
+            assertTrue(live.getDocument() == doc, "a live document");
+        }
+        SchemaObject owner = getOpenApiSchema();
+        assertTrue(owner.isTypeBuildSchemaDestroyed());
+        assertNothing(owner.getTypeBuildSchema());
+        assertNothing(owner.tryGetDocument());
+        assertThrows("SCHEMA-DOCUMENT-DESTROYED", "schema \"Owner\" can no longer", \owner.getDocument());
+    }
+
+    swaggerDestroyedTest() {
+        {
+            SwaggerSchema doc = swagger();
+            Swagger::SchemaObject live = doc.definitions.Owner;
+            assertFalse(live.isTypeBuildSchemaDestroyed(), "a live document");
+            assertTrue(live.getTypeBuildSchema() == doc, "a live document");
+        }
+        Swagger::SchemaObject owner = getSwaggerSchema();
+        assertTrue(owner.isTypeBuildSchemaDestroyed());
+        assertNothing(owner.getTypeBuildSchema());
+        assertThrows("SCHEMA-DOCUMENT-DESTROYED", "can no longer build types or resolve references, because its "
+            "document has been destroyed", \owner.getSchemaType(), ("/x", "string", NOTHING, NOTHING, True));
     }
 
     #! Returns the type of an owner, built from a document that is destroyed when the function returns
