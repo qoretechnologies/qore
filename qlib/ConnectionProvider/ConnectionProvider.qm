@@ -48,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.11";
+    version = "3.12";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -367,6 +367,16 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 */
 /** @page connectionproviderrelnotes Release Notes
 
+    @section connectionprovider_3_12 ConnectionProvider 3.12
+    - the documented contract of
+      @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+      "AbstractConnection::callerMayUpdateStoredOptions()" and of
+      @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()" changed: code
+      that is lent a connection may call the \c update_options callback that it receives (see
+      @ref sandbox_lending_policy), and the method decides only who may change the stored options through the
+      methods of the connection, replace or clear the callback, and get the host's logger with the options of a REST
+      connection
+
     @section connectionprovider_3_11 ConnectionProvider 3.11
     - security fix: the safe URL of a connection
       (@ref ConnectionProvider::AbstractConnection::getSafeUrl() "AbstractConnection::getSafeUrl()") and the \c url
@@ -408,10 +418,6 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       (<a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
-    - the deprecated constructors of the connection classes that take a logger argument
-      (\c AbstractConnectionWithInfo, \c HttpBasedConnection, \c HttpConnection, \c FtpConnection,
-      \c FilesystemConnection and \c InvalidConnection) accept any \c Logger::LoggerInterface, such as the
-      \c Logger::RestrictedLogger that restricted code gets for the logger of a connection
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
       header options whose values the connection information redacts, for the clients of a connection to redact in
       their diagnostics
@@ -599,9 +605,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - a connection object that is lent to restricted code lends its configuration and credentials with it, while a
       data provider created from a connection does not give restricted code that it is lent the connection object or
       credentials that it keeps from it, while restricted code that created the data provider itself gets them: the
-      providers' methods that return them call the new \c AbstractConnection::checkCallerMayReceiveConnection()
-      (later removed in @ref connectionprovider_3_9 "ConnectionProvider 3.9"; see
-      @ref connectionprovider_caller_scoped)
+      providers' methods that return them call the new
+      @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
+      "AbstractConnection::checkCallerMayReceiveConnection()" (see @ref connectionprovider_caller_scoped)
       (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - a connection is a capability of the code that creates it: code restricted from the functional domain of a
       connection's clients (\c NETWORK, \c FILESYSTEM or \c DATABASE) cannot create the connection, by a constructor

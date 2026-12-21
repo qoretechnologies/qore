@@ -197,9 +197,10 @@
     (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
 
     @par Lending an Object Authorizes the Borrower to Everything It Holds
-    A connection, client, data provider or SqlUtil object that the host lends to restricted code gives that code its
-    secrets, options and datasource, while functional domains, the sandbox's own policies, masking and pinning still
-    apply (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
+    A lent connection, client, data provider or SqlUtil object gives restricted code its secrets, options (with the
+    \c update_options callback of a REST connection, which the borrower may call to change the options that the host
+    stores) and datasource, while functional domains, the sandbox's own policies, masking and pinning still apply
+    (see @ref sandbox_lent_ownership and @ref sandbox_lending_policy).
 
     @par Restricted Code Gets the Logger of a Client or Connection Only in a RestrictedLogger
     Sandboxed or restricted code (also with only a \c PO_NO_* option) gets the logger of a REST client or connection

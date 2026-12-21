@@ -268,6 +268,12 @@ resp = rc.restGet("/api/data");
       headers set one other than the default, so that a server that honours it answers in a type that the response
       validation accepts; it requires RestClient 2.14 and Swagger 2.9
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" now gives code that was lent
+      the client the \c update_options option, which it may call to change the options that the creator of the
+      connection stores (see @ref sandbox_lending_policy); it gives it the \c logger option only in a \c Logger::RestrictedLogger, and
+      @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" still raises
+      \c PERMISSION-DENIED for code that is not the code that the client's options are of and that is sandboxed,
+      restricted from external information or restricted from the \c NETWORK functional domain
 
     @subsection restclientio_v1_4 Version 1.4
     - a client certificate or key location (\c ssl_cert_path, \c ssl_key_path) that cannot be read raises the error
@@ -311,10 +317,8 @@ resp = rc.restGet("/api/data");
       code that is not the code that the client's options are of and that is sandboxed, restricted from external
       information or restricted from the \c NETWORK functional domain, as the callback persists the options that the
       creator of the connection stores
-    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" and
-      @ref RestClientIo::RestClientIo::getLogger() "getLogger()" give code that is sandboxed or restricted from any
-      functional domain the logger in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but
-      not change the logger (borrowers still receive \c update_options; see @ref sandbox_host_wide_objects)
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "getConstructorOptions()" no longer gives the
+      \c logger and \c update_options options to code that was lent the client
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again

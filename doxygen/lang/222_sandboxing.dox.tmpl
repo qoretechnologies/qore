@@ -2899,7 +2899,7 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     a client, a connection manager, a data provider, and a table, database, mapper, bulk operation or schema object of
     \c SqlUtil and the modules that use it give the code that holds them their secrets (tokens, headers, passwords,
     the URLs that carry credentials, OAuth2 options), their connection options and information (including the
-    \c update_options callback, without the host's logger; see below), their datasource and the other information that
+    \c update_options callback, and the host's logger only in a RestrictedLogger; see below), their datasource and the other information that
     their methods give the host; a
     client or data provider that a lent object creates or returns gives them too.  No library method refuses such a
     borrower what the object holds because it does not own the object, so a lent object's configuration or
@@ -2999,14 +2999,22 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       restricted from the \c NETWORK functional domain) and ping state, and a lent SqlUtil table's name, description
       and SQL callback, and every other holder of that same object sees the change.  Hosts must therefore lend each
       tenant an object of its own (a copy, or a wrapper that exposes only what that tenant needs), never one object
-      shared between tenants or with the host's own later use.  By contrast, code that did not create a REST connection
-      and that is sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK
-      functional domain cannot update the options that its creator stores for it, nor replace the
-      \c update_options callback that persists them, of the connection or of a REST client
-      (@ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      shared between tenants or with the host's own later use.  Lending a REST connection or client also lends the
+      \c update_options callback that persists the options that the connection's creator stores for it: every
+      borrower, also one restricted from the \c NETWORK functional domain, receives the callback from
+      \c getConnectionOptions() of a REST connection and \c getConstructorOptions() of a REST client, the
+      asynchronous clients that provider \c getAsyncClient() and derived-client helpers create for a borrower keep it,
+      and the borrower may call it, so it can change the stored options that the host's later clients use, their
+      target included.  A host
+      that does not want a borrower to change the stored options of a connection does not lend it the connection.
+      Code that did not create the REST connection or client and that is sandboxed, restricted from external
+      information or was lent it while restricted from the \c NETWORK functional domain still cannot give the
+      connection an OAuth2 token response, nor replace or clear the \c update_options callback of the connection or of
+      a REST client (@ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
       "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() raise
-      \c PERMISSION-DENIED); it does get the \c update_options callback in the options of the object, so that the
-      clients that it creates from them persist refreshed tokens.  The logger of the object is a host-wide object,
+      \c PERMISSION-DENIED); these refusals do not keep it from changing the stored options with the callback, and it
+      does get the \c update_options callback in the options of the object, so that the clients that it creates from
+      them persist refreshed tokens.  The logger of the object is a host-wide object,
       which restricted code gets only in a @ref Logger::RestrictedLogger "RestrictedLogger" (see
       @ref sandbox_host_wide_objects): \c getConnectionOptions() of a REST connection and \c getConstructorOptions()
       of a REST client give it the \c logger option in one, and provider \c getAsyncClient() and derived-client

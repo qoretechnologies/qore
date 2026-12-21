@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.12
+%requires(reexport) RestClient >= 2.14
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
@@ -43,7 +43,7 @@
 %requires QoreLlmTypes
 
 module PerplexityRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Perplexity AI REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -101,12 +101,15 @@ module PerplexityRestClient {
 
     @section perplexityrestclientrelnotes Release Notes
 
+    @subsection perplexityrestclientv1_2 PerplexityRestClient v1.2
+    - clients that the connection creates for code it is lent to now get the \c update_options callback, which it may
+      call (see @ref sandbox_lending_policy), and the host's logger only in a \c Logger::RestrictedLogger; requires RestClient 2.14
+    - \c PerplexityChatSseStream forwards the host's \c logger only in a \c Logger::RestrictedLogger when creating its asynchronous client for a
+      borrower (sandboxed, or restricted from any functional domain; \c update_options is preserved; see @ref sandbox_lent_ownership)
+
     @subsection perplexityrestclientv1_1 PerplexityRestClient v1.1
-    - clients that the connection creates for code it is lent to no longer expose the host's logger; requires
-      RestClient 2.12 (see @ref sandbox_lent_ownership)
-    - \c PerplexityChatSseStream forwards the host's \c logger only in a \c Logger::RestrictedLogger when creating its
-      asynchronous client for a borrower (sandboxed, or restricted from any functional domain; \c update_options is
-      preserved; see @ref sandbox_lent_ownership)
+    - clients that the connection creates for code it is lent to no longer expose the host's logger and update
+      callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
 
     @subsection perplexityrestclientv1_0 PerplexityRestClient v1.0
     - initial release

@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.10
+%requires(reexport) ConnectionProvider >= 3.11
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.9
 %requires OpenApi3 >= 1.0
@@ -385,6 +385,16 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "AbstractRestClient::getOperationAcceptHeader()" method gives the same \c Accept header to code that sends a
       request without the validation of the client
       (<a href="https://github.com/qoretechnologies/qore/issues/9589">issue 9589</a>)
+    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
+      and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" now give the
+      \c update_options option to code that was lent the object, which may call the callback and so change the options
+      that the creator of the connection stores (see @ref sandbox_lending_policy); they give it the
+      \c logger option only in a \c Logger::RestrictedLogger, and the clients that a connection creates get the connection's logger from
+      \c AbstractRestConnection::getClientCreationOptions(); @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      "AbstractRestConnection::processOAuth2TokenResponse()" and \c setUpdateOptionsCode() of a REST connection and of a
+      @ref RestClient::RestClient "RestClient" still raise \c PERMISSION-DENIED for code that did not create the object
+      and that is sandboxed, restricted from external information or was lent it while restricted from the \c NETWORK
+      functional domain; requires ConnectionProvider 3.11
 
     @section restclientv2_13 RestClient v2.13
     - the REST connections refuse a CA file that holds a private key or no PEM certificate with the check of
@@ -440,15 +450,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       \c NETWORK functional domain, and so does \c setUpdateOptionsCode() of a REST connection and of a
       @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces or
       clears the callback that persists the stored options; requires ConnectionProvider 3.9
-    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()",
-      @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" and the
-      \c getLogger() methods of @ref RestClient::RestClient "RestClient" and @ref RestClient::RestConnection
-      "RestConnection" give code that is sandboxed or restricted from any functional domain the logger in a
-      @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger (borrowers
-      still receive \c update_options), and the level methods of the objects raise \c PERMISSION-DENIED for such
-      code (see @ref sandbox_host_wide_objects); the clients that a connection creates get the connection's logger
-      from the new \c AbstractRestConnection::getClientCreationOptions(), which a subclass that creates clients uses
-      in place of \c getConnectionOptions()
+    - @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()"
+      and @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" no longer give
+      the \c logger and \c update_options options to code that was lent the object; the clients that a connection
+      creates get them from the new \c AbstractRestConnection::getClientCreationOptions(), which a subclass that
+      creates clients uses in place of \c getConnectionOptions()
     - @ref RestClient::RestClient::setServerGivenURL() "setServerGivenURL()" now refuses server-supplied URLs that
       contain user information, raising \c REST-URL-ERROR without exposing URL text
       (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
@@ -593,10 +599,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       query parameters masked, also without a URL path mask (see @ref RestClient::RestClient::maskDiagnosticPath()
       "maskDiagnosticPath()"), and the redirect errors of the HTTP client that it passes on give the values of every
       query parameter masked (<a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
-    - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" gives code that is sandboxed or restricted,
-      also a tenant that holds a client of another tenant, the logger only in a @ref Logger::RestrictedLogger
-      "RestrictedLogger", which can log and read but not change the logger (see @ref restclientv2_12); the client's
-      own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
+    - @ref RestClient::RestClient::getLogger() "RestClient::getLogger()" returns @ref nothing "NOTHING" to code that is
+      sandboxed or acts for sandboxed code whose sandbox did not create the client, under tenant isolation; the
+      client's own logging is unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7034">issue 7034</a>)
     - added @ref RestClient::RestRequestContext::path_is_encoded "RestRequestContext::path_is_encoded", which tells a
       signer that canonicalizes the path that the caller percent-encoded the path variables of the request
       (<a href="https://github.com/qoretechnologies/qore/issues/7648">issue 7648</a>)
@@ -10755,9 +10760,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         @throw PERMISSION-DENIED the calling code is not the code of the %Program that created the connection, and it
         is sandboxed, restricted from external information or was lent the connection while restricted from the
-        \c NETWORK functional domain: code that was lent a connection cannot update its stored options (see
-        @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
-        "AbstractConnection::callerMayUpdateStoredOptions()")
+        \c NETWORK functional domain: such code cannot update the stored options of the connection with a token
+        response (see @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()"), while it may call the \c update_options callback that
+        it receives with the options of the connection (see @ref sandbox_lending_policy)
 
         @since %RestClient 2.0
     */
