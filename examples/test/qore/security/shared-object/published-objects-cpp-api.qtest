@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires cppapiuser
+
+%exec-class PublishedObjectsCppApiTest
+
+#! a mutable object
+class Holder {
+    public {
+        auto v;
+    }
+}
+
+#! a subclass of a builtin class whose constructor shares the object with qore_share_object()
+class ProbeSub inherits CppApiTest::SharedObjectProbe {
+    public {
+        Holder h();
+    }
+
+    constructor() : CppApiTest::SharedObjectProbe(1) {
+    }
+}
+
+#! Test for qore#8992: the C++ API of the checks of published values
+/** The builtin class CppApiTest::SharedObjectProbe of the cppapiuser test module calls qore_share_object() with and
+    without its \c checked argument and qore_check_published_objects() from C++.  The C++ code that shares an object
+    with qore_share_object() vouches for the members that the builtin class whose method calls it declares, if that is
+    a class of the object: the host checks of published values do not read them below the value that they check, and
+    read every other member (one that a Qore subclass declares); a static method of the builtin class that shares an
+    object of another class vouches for nothing; one shared with \c checked false is walked, and refused while it holds
+    an object that is not frozen; the root of a check is always walked; a refused check records nothing, and a passed
+    check records what it walked.
+*/
+class PublishedObjectsCppApiTest inherits QUnit::Test {
+    constructor() : QUnit::Test("published objects C++ API", "1.0", \ARGV) {
+        addTestCase("an object shared without vouching for it", \uncheckedTest());
+        addTestCase("an object that trusted code vouches for", \vouchedTest());
+        addTestCase("errors", \errorTest());
+        set_return_value(main());
+    }
+
+    uncheckedTest() {
+        Holder h();
+        Holder inner();
+        h.v = inner;
+        CppApiTest::SharedObjectProbe::shareChecked(h, False);
+        assertTrue(CppApiTest::SharedObjectProbe::isShared(h));
+        # walked below the root, and refused for the object that it holds
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"h": h});
+        # a refused check records nothing: it is walked, and refused, again
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"h": h});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), h);
+
+        # accepted once what it holds is frozen; the passed check records h as checked
+        CppApiTest::SharedObjectProbe::shareChecked(inner, False);
+        CppApiTest::SharedObjectProbe::checkPublished({"h": h});
+        CppApiTest::SharedObjectProbe::checkPublished(h);
+        # trusted code changes the checked object: the change raises the publication generation, so the mark is no
+        # longer valid, and a check below the root walks it again, as one of it as the root does
+        h.v = new Holder();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"h": h});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), h);
+    }
+
+    vouchedTest() {
+        # the builtin class's constructor vouches for the members of its own class: the probe has only private data
+        CppApiTest::SharedObjectProbe p(1);
+        assertTrue(CppApiTest::SharedObjectProbe::isShared(p));
+        CppApiTest::SharedObjectProbe::checkPublished({"p": p});
+        CppApiTest::SharedObjectProbe::checkPublished((1, p));
+
+        # not for a member that a Qore subclass declares (qore#8992): read below the root, and refused
+        ProbeSub psub();
+        assertTrue(CppApiTest::SharedObjectProbe::isShared(psub));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"sub": psub});
+        # accepted once that member is frozen
+        CppApiTest::SharedObjectProbe::shareChecked(psub.h, False);
+        CppApiTest::SharedObjectProbe::checkPublished({"sub": psub});
+
+        # a static method of the builtin class that shares an object of another class vouches for nothing
+        Holder h();
+        h.v = new Holder();
+        CppApiTest::SharedObjectProbe::share(h);
+        assertTrue(CppApiTest::SharedObjectProbe::isShared(h));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"h": h});
+        Holder v();
+        v.v = new Holder();
+        CppApiTest::SharedObjectProbe::shareChecked(v, True);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"v": v});
+        # accepted once what it holds is frozen, which records v as checked (not a vouch: shareChecked(v, True) from a
+        # static method vouched for nothing); a later change invalidates the mark, and the check walks v again
+        CppApiTest::SharedObjectProbe::shareChecked(v.v, False);
+        CppApiTest::SharedObjectProbe::checkPublished({"v": v});
+        v.v = new Holder();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"v": v});
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), v);
+
+        # an object that is not shared at all is refused below the root
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \CppApiTest::SharedObjectProbe::checkPublished(), {"x": new Holder()});
+    }
+
+    errorTest() {
+        assertThrows("SHARED-OBJECT-ERROR", "no object was given",
+            \CppApiTest::SharedObjectProbe::shareChecked(), (NOTHING, False));
+        assertThrows("SHARED-OBJECT-ERROR", "no object was given",
+            \CppApiTest::SharedObjectProbe::shareChecked(), (NOTHING, True));
+        # values with no objects pass
+        CppApiTest::SharedObjectProbe::checkPublished({"a": (1, "two", 3.0)});
+        CppApiTest::SharedObjectProbe::checkPublished();
+    }
+}

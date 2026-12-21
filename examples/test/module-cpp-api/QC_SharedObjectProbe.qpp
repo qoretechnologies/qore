@@ -257,6 +257,24 @@ static nothing SharedObjectProbe::share(object obj) {
     qore_share_object(const_cast<QoreObject*>(obj), xsink);
 }
 
+//! marks the object as shared with qore_share_object() with its \c checked argument, or a null pointer for @ref nothing
+/** used by published-objects-cpp-api.qtest (qore#8992)
+
+    @throw SHARED-OBJECT-ERROR the calling code cannot share objects, or no object was given
+*/
+static nothing SharedObjectProbe::shareChecked(*object obj, bool checked) {
+    qore_share_object(const_cast<QoreObject*>(obj), checked, xsink);
+}
+
+//! calls qore_check_published_objects() for the value
+/** used by published-objects-cpp-api.qtest (qore#8992)
+
+    @throw SANDBOX-REGISTRATION-ERROR the value reaches an object that is not frozen
+*/
+static nothing SharedObjectProbe::checkPublished(auto value) {
+    qore_check_published_objects(value, xsink);
+}
+
 //! returns qore_object_is_shared() for the object, or for a null pointer if it is @ref nothing
 /** used by shared-object-cpp-api.qtest */
 static bool SharedObjectProbe::isShared(*object obj) [flags=CONSTANT] {

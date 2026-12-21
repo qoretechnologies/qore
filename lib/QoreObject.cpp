@@ -62,7 +62,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <new>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -451,7 +454,125 @@ QoreStringNode* QoreObject::getUniqueHash() const {
     return h;
 }
 
+std::atomic<uint64_t> qore_publication_generation{1};
+std::atomic<uint64_t> qore_publication_open_gen{0};
+
+void qore_publication_note_weak_holder() {
+    // the weak holder count of the container was raised before: a check that raises qore_publication_open_gen after
+    // the read below sees it after its own fence, and marks nothing (the container can be changed in place later);
+    // the marks of a check that started before could be made stale by the container's change in place, so the
+    // generation is raised (qore#8992)
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    qore_publication_note_change();
+}
+
+namespace {
+//! The classes that trusted code vouched for the members of, by object (qore#8992); see WG_VOUCHED
+/** Only an object that trusted code shared with a vouch enters it, so that no other object pays for it; an entry is
+    removed when its object is destroyed.  Allocated once and never destroyed, as objects can still be destroyed while
+    the static objects of the library are destroyed at exit.
+*/
+struct QoreVouchedObjectTable {
+    std::mutex m;
+    std::unordered_map<const qore_object_private*, qore_vouched_class_ids_t> map;
+};
+
+QoreVouchedObjectTable& qore_vouched_objects() {
+    static QoreVouchedObjectTable* table = new QoreVouchedObjectTable;
+    return *table;
+}
+}
+
+void qore_object_private::setVouchedBy(qore_classid_t cid) {
+    assert(cid);
+    QoreVouchedObjectTable& t = qore_vouched_objects();
+    {
+        std::lock_guard<std::mutex> l(t.m);
+        auto i = t.map.end();
+        try {
+            i = t.map.try_emplace(this).first;
+            if (std::find(i->second.begin(), i->second.end(), cid) == i->second.end()) {
+                i->second.push_back(cid);
+            }
+        } catch (const std::bad_alloc&) {
+            // not recorded: the object is not vouched for by this class, and a check reads the members of the class
+            // (fails closed); an entry left empty is removed, as the destructor removes only the entry of an object
+            // whose bit is set
+            if (i != t.map.end() && i->second.empty()) {
+                t.map.erase(i);
+            }
+            return;
+        }
+    }
+    // after the entry: a check that sees the bit finds the entry
+    write_gate.fetch_or(WG_VOUCHED, std::memory_order_release);
+}
+
+bool qore_object_private::getVouchedClassIdsIntern(qore_vouched_class_ids_t& cids) const {
+    QoreVouchedObjectTable& t = qore_vouched_objects();
+    std::lock_guard<std::mutex> l(t.m);
+    auto i = t.map.find(this);
+    if (i == t.map.end() || i->second.empty()) {
+        return false;
+    }
+    // a copy, as another thread can add a class meanwhile (throws std::bad_alloc, which the check reports)
+    cids = i->second;
+    return true;
+}
+
+void qore_object_private::noteSharedChangeIntern(const qore_class_private* writer_ctx, uint8_t g, const char* mem) {
+    // a member that a vouching class declares, written by code of another class, is no longer vouched for by it: what
+    // the code of another class stores is checked (qore#8992); a write whose member is not known (a merge, a deletion
+    // of several members) drops the vouch of every class but the writer's
+    if (g & WG_VOUCHED) {
+        dropVouchesForWrite(writer_ctx, mem);
+    }
+    // a check that runs now may have read the object before the change, and a check that the object passed did:
+    // either makes every mark of its generation invalid, so that the next check walks the object again; decided with
+    // the object's write lock held, after the change was accepted, so that a check that reads the object after the
+    // lock is released sees the change, and one that read it before has a lower generation than the one that its
+    // marks need (qore#8992)
+    qore_publication_note_change();
+}
+
+void qore_object_private::dropVouchesForWrite(const qore_class_private* writer_ctx, const char* mem) {
+    QoreVouchedObjectTable& t = qore_vouched_objects();
+    std::lock_guard<std::mutex> l(t.m);
+    auto i = t.map.find(this);
+    if (i == t.map.end()) {
+        return;
+    }
+    qore_vouched_class_ids_t& cids = i->second;
+    for (auto ci = cids.begin(); ci != cids.end();) {
+        qore_classid_t cid = *ci;
+        bool drop;
+        if (writer_ctx && writer_ctx->classID == cid) {
+            // the vouching class's own code
+            drop = false;
+        } else if (!mem) {
+            drop = true;
+        } else {
+            // only a member that the vouching class declares (normal or private:internal); the class's member map
+            // gives the declaring class of each member that it holds
+            const QoreClass* vc = theclass->getClass(cid);
+            const QoreMemberInfo* mi = vc ? qore_class_private::get(*vc)->members.find(mem) : nullptr;
+            drop = !vc || (mi && mi->getClass() && mi->getClass()->classID == cid);
+        }
+        if (drop) {
+            ci = cids.erase(ci);
+        } else {
+            ++ci;
+        }
+    }
+    // the bit stays; an object that no class vouches for any longer is read in full (getVouchedClassIdsIntern())
+}
+
 qore_object_private::~qore_object_private() {
+    if (write_gate.load(std::memory_order_acquire) & WG_VOUCHED) {
+        QoreVouchedObjectTable& t = qore_vouched_objects();
+        std::lock_guard<std::mutex> l(t.m);
+        t.map.erase(this);
+    }
     {
         // the context of a sandbox that the object was transferred to is referenced on its own
         QoreSandboxContext* owner = sandbox_owner.load(std::memory_order_relaxed);
@@ -1006,7 +1127,7 @@ bool qore_object_private::scanRegisteredPrivateData(RSetHelper& rsh, ExceptionSi
 
 int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values,
         std::vector<std::pair<qore_classid_t, AbstractPrivateData*>>* private_data, bool try_lock,
-        std::vector<std::string>* names) const {
+        std::vector<std::string>* names, const qore_vouched_class_ids_t* skip_cids, bool* shared_at_read) const {
     // the members cannot be read consistently while the current thread changes them or holds the object's recursive
     // section (and the read lock would wait for the thread itself): fails closed
     int tid = q_gettid();
@@ -1030,6 +1151,11 @@ int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values,
         try_held.l = &lock;
     }
     QoreSafeVarRWReadLocker sl(lock, !try_lock);
+    // read with the lock held: a change made after the lock is released is a change of a shared object, which raises
+    // the publication generation (noteSharedChange(), qore#8992)
+    if (shared_at_read) {
+        *shared_at_read = write_gate.load(std::memory_order_seq_cst) & WG_SHARED;
+    }
     if (status == OS_DELETED) {
         return 0;
     }
@@ -1047,12 +1173,54 @@ int qore_object_private::getMemberValuesForCheck(std::vector<QoreValue>& values,
             }
         };
         if (data) {
-            add(data);
+            if (!skip_cids) {
+                add(data);
+            } else {
+                // the members that the vouching class declares are not given (qore#8992); a member that no class
+                // declares, or that another class declares, is; the member map is searched for each member, which costs
+                // only for vouched objects, and only in the checks of published values
+                const qore_class_private* cls = qore_class_private::get(*theclass);
+                ConstHashIterator hi(data);
+                while (hi.next()) {
+                    const QoreMemberInfo* mi = cls->members.find(hi.getKey());
+                    if (mi && mi->getClass() && std::find(skip_cids->begin(), skip_cids->end(),
+                            mi->getClass()->classID) != skip_cids->end()) {
+                        continue;
+                    }
+                    if (names) {
+                        names->push_back(hi.getKey());
+                    }
+                    values.push_back(hi.get());
+                    values.back().ref();
+                }
+            }
         }
-        // the private:internal members of each class, in the set's first context and its map (qore#6929)
+        // the private:internal members of each class, in the set's first context and its map (qore#6929); those that a
+        // vouching class declares are not given (qore#8992): the storage of a class also holds the members of the base
+        // classes that it inherits with private:internal access (qore#6402), so each member is decided by the class
+        // that declares it, which its entry in the member map of the storage's class gives
         if (internal_data) {
-            internal_data->forEach([&add](qore_classid_t, const QoreHashNode* h) -> bool {
-                add(h);
+            internal_data->forEach([&add, &values, names, skip_cids, this](qore_classid_t cid, const QoreHashNode* h)
+                    -> bool {
+                const QoreClass* sc = skip_cids ? theclass->getClass(cid) : nullptr;
+                if (!sc) {
+                    add(h);
+                    return false;
+                }
+                const qore_class_private* scp = qore_class_private::get(*sc);
+                ConstHashIterator hi(h);
+                while (hi.next()) {
+                    const QoreMemberInfo* mi = scp->members.find(hi.getKey());
+                    if (mi && mi->getClass() && std::find(skip_cids->begin(), skip_cids->end(),
+                            mi->getClass()->classID) != skip_cids->end()) {
+                        continue;
+                    }
+                    if (names) {
+                        names->push_back(hi.getKey());
+                    }
+                    values.push_back(hi.get());
+                    values.back().ref();
+                }
                 return false;
             });
         }
@@ -1241,6 +1409,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(qore_object_privat
 
             mergeInternImpl<Lexical>(xsink, *new_data, check_recursive, class_ctx, sdh, *new_internal_data, policy,
                 sandbox_write, &bound);
+            // with the lock held, also after a merge that stopped partway (qore#8992)
+            noteSharedChange(nullptr, [class_ctx]() { return class_ctx; });
             break;
         }
     } else if (raiseIfDeleted(vl, xsink)) {
@@ -1424,6 +1594,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeImpl(const QoreHashNode
 
             mergeInternImpl<Lexical>(xsink, h, check_recursive, class_ctx, sdh, nullptr, policy, sandbox_write,
                 &bound);
+            // with the lock held, also after a merge that stopped partway (qore#8992)
+            noteSharedChange(nullptr, [class_ctx]() { return class_ctx; });
             break;
         }
     } else if (raiseIfDeleted(vl, xsink)) {
@@ -2211,7 +2383,7 @@ bool qore_caller_may_share_objects() {
         && !qore_thread_sandboxed_entered_since(qore_shared_update_scopes.back().marker);
 }
 
-int qore_object_private::shareChecked(ExceptionSink* xsink) {
+int qore_object_private::shareChecked(ExceptionSink* xsink, bool checked, const qore_class_private* vouching_cls) {
     if (!qore_caller_may_share_objects()) {
         if (qore_shared_object_trace()) {
             fprintf(stderr, "QORE-SHARED-OBJECT-TRACE: refused: share an object of class '%s'\n",
@@ -2222,6 +2394,21 @@ int qore_object_private::shareChecked(ExceptionSink* xsink) {
         return -1;
     }
     setShared();
+    // only trusted code shares an object (qore_caller_may_share_objects()): unless it shares it only so that a check
+    // that follows walks it, it vouches for what it knows of it: the members that its own class declares, if that
+    // class is a class of the object, which a later publication check of code that no sandbox governs then does not
+    // read below the value's root; it does not vouch for a member that a subclass declares, nor for one that a base
+    // class declares, which it may have set from a value that its caller gave; code that runs in no class of the
+    // object vouches for nothing; a check of code that a sandbox governs walks every member, as only the governed
+    // mark makes an object a leaf there; code that a sandbox governs (a tenant, also one with no restrictions) and
+    // restricted code that may share an object in an update scope (qore_caller_may_share_objects()) vouch for
+    // nothing: a vouch makes the check of code that no sandbox governs skip the members (qore#8992)
+    if (checked && vouching_cls && !qore_caller_is_restricted() && !qore_caller_is_sandboxed()) {
+        const QoreClass* own = theclass->getClass(vouching_cls->classID);
+        if (own) {
+            setVouchedBy(vouching_cls->classID);
+        }
+    }
     return 0;
 }
 
@@ -2394,13 +2581,23 @@ bool qore_caller_can_share_objects() {
 }
 
 int qore_share_object(QoreObject* obj, ExceptionSink* xsink) {
+    return qore_share_object(obj, true, xsink);
+}
+
+int qore_share_object(QoreObject* obj, bool checked, ExceptionSink* xsink) {
     assert(xsink);
     if (!obj) {
         qore_shared_object_api_raise(xsink, "SHARED-OBJECT-ERROR", "no object was given to mark as shared");
         return -1;
     }
     try {
-        return qore_object_private::get(*obj)->shareChecked(xsink);
+        // the C++ code vouches for the members that the builtin class whose method calls it declares, if that class is
+        // a class of the object; not for those of the object's class, which can be a subclass that Qore code declares,
+        // nor for any when the code runs in no builtin method (qore#8992)
+        qore_object_private* priv = qore_object_private::get(*obj);
+        const qore_class_private* vouching_cls = qore_innermost_frame_is_builtin() ? runtime_get_class_if_any()
+            : nullptr;
+        return priv->shareChecked(xsink, checked, vouching_cls);
     } catch (const std::bad_alloc&) {
         qore_shared_object_api_raise(xsink, "OUT-OF-MEMORY", "out of memory while marking an object as shared");
     } catch (...) {
@@ -4175,8 +4372,13 @@ int qore_object_private::getSharedMemberLValue(const SharedMemberLValueArgs& a, 
     if (checkSharedLValueChangeIntern(a.key, lvh, a.xsink, a.for_remove)) {
         return -1;
     }
-    return bindMemberLValueImpl<true>(a.key, a.len, lvh, a.class_ctx, a.member_class_ctx, a.mti, a.for_remove,
-        a.xsink);
+    if (bindMemberLValueImpl<true>(a.key, a.len, lvh, a.class_ctx, a.member_class_ctx, a.mti, a.for_remove,
+            a.xsink)) {
+        return -1;
+    }
+    // the lock is held until the lvalue helper commits the change (qore#8992)
+    noteSharedChange(a.key, [&a]() { return a.class_ctx; });
+    return 0;
 }
 
 int qore_object_private::getLValue(const char* key, LValueHelper& lvh, const qore_class_private* class_ctx,
@@ -4624,7 +4826,12 @@ int qore_object_private::getSharedMemberLValuePrehashed(const SharedMemberLValue
     if (checkSharedLValueChangeIntern(a.key, lvh, a.xsink, a.for_remove)) {
         return -1;
     }
-    return bindMemberLValuePrehashedImpl<true>(a.key, a.hash, lvh, a.member_class_ctx, a.mti, a.for_remove);
+    if (bindMemberLValuePrehashedImpl<true>(a.key, a.hash, lvh, a.member_class_ctx, a.mti, a.for_remove)) {
+        return -1;
+    }
+    // the lock is held until the lvalue helper commits the change (qore#8992)
+    noteSharedChange(a.key, []() { return runtime_get_class(); });
+    return 0;
 }
 
 int qore_object_private::tryAssignScalarMemberResolvedPrehashed(
@@ -4945,6 +5152,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
         before = needs_scan(old_value);
 
         qore_hash_private::get(*odata)->setKeyValue(key, val, this, xsink);
+        // with the lock held (qore#8992)
+        noteSharedChange(key, [class_ctx]() { return class_ctx ? class_ctx : runtime_get_class(); });
 
         // calculate and apply delta
         int dt = before ? (after ? 0 : -1) : (after ? 1 : 0);

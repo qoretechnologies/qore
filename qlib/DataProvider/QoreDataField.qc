@@ -269,6 +269,8 @@ public class QoreDataField inherits AbstractDataField {
     /** @param type the final or replacement field type
         @return this field
         @throw any type conversion error when finalizing choices from an AutoType placeholder
+        @throw SANDBOX-REGISTRATION-ERROR the field is a shared object, and the type reaches an object that is not
+        frozen; the field is not changed (DataProvider 3.28, qore#8992)
         Explicit type replacements leave choice replacement to the caller, such as a wire codec overlay.
     */
     AbstractDataField updateFieldType(AbstractDataProviderType type) {
@@ -287,6 +289,9 @@ public class QoreDataField inherits AbstractDataField {
         if (SandboxManager::isSharedObject(self)) {
             # a type that sandboxed code created cannot be marked: it cannot be held by a shared field (qore#7740)
             Priv::freeze_for_shared(type);
+            # every caller of a registry that published the field would share what the type holds; a type that never
+            # passed such a check is walked, its members at every access level (qore#8992)
+            SandboxManager::checkPublishedObjects(type);
         } else if (frozen) {
             type.freeze();
         }

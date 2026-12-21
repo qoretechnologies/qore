@@ -1,0 +1,1504 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class SandboxPublishedObjectsStrictTest
+
+#! Strict publications and the check of published values (qore#8992)
+/** A value that a registry publishes is shared by every caller of the registry: an object that it reaches and that
+    the publication does not freeze would be changeable by restricted code for every other caller.  A strict
+    publication (SandboxManager::freezePublishedObjects() with \c strict) and SandboxManager::checkPublishedObjects()
+    refuse a value that reaches an object that the publication does not freeze (one of an unselected class, and, in a
+    governed publication, one of a selected class that the publishing sandbox did not create detached) and that is
+    neither frozen (shared) nor a constant of the process; a refusal marks nothing as shared.
+*/
+
+#! a class of the model that is published (selected)
+class Model {
+    public {
+        auto v;
+    }
+
+    private:internal {
+        auto hidden;
+    }
+
+    setHidden(auto v) {
+        hidden = v;
+    }
+}
+
+#! a class that is not selected
+class Holder {
+    public {
+        auto v;
+    }
+
+    auto get() {
+        return v;
+    }
+}
+
+#! the host's function that a tenant uses to build a value in a detached call
+list<auto> sub host_value(bool shared) {
+    Model m();
+    Holder h();
+    if (shared) {
+        SandboxManager::shareObject(h);
+    }
+    m.v = h;
+    return (m, h);
+}
+
+#! the builder of a lazy value that the check of a published value reaches (qore#8992)
+Holder sub lazy_holder() {
+    return new Holder();
+}
+
+#! keeps the values of the tenant alive
+list<auto> kept;
+
+#! the code that the registration checks of the thread run with each object whose members they have read (debug builds)
+sub set_check_hook(*code c) {
+%ifdef QoreDebug
+    call_function("dbg_registration_check_hook", c);
+%else
+    throw "DEBUG-BUILTIN-ERROR", "dbg_registration_check_hook() is only available in debug builds";
+%endif
+}
+sub keep(auto v) {
+    push kept, v;
+}
+
+#! returns a model object that host code creates (an object that the tenant's own code creates of an imported class
+#! runs the code of its sandboxed Program, see SandboxManager::callDetached())
+Model sub host_model() {
+    return new Model();
+}
+
+#! the host's object that a tenant's value may reach
+our *Holder host_holder;
+Holder sub get_host_holder() {
+    # created on first use: a test with %exec-class has no top-level statements
+    if (!host_holder) {
+        host_holder = new Holder();
+    }
+    return host_holder;
+}
+
+#! an object that the host shared (vouched for) and that holds internals that are not frozen
+our *object host_shared;
+object sub get_host_shared() {
+    return host_shared;
+}
+
+#! a class whose code shares its objects with a vouch, which covers the members that this class declares (qore#8992)
+class Vouched {
+    public {
+        auto v;
+    }
+
+    constructor(auto v) {
+        self.v = v;
+        SandboxManager::shareObject(self);
+    }
+}
+
+#! a subclass with a member of its own, which the vouch of its base class does not cover
+class VouchedSub inherits Vouched {
+    public {
+        auto w;
+    }
+
+    constructor(auto v, auto w) : Vouched(v) {
+        self.w = w;
+    }
+}
+
+#! a vouching class with a method that writes its own member (qore#8992)
+class VouchedOwn {
+    public {
+        auto v;
+    }
+
+    constructor() {
+        SandboxManager::shareObject(self);
+    }
+
+    set(auto x) {
+        v = x;
+    }
+}
+
+#! a class whose first member initializer shares the object and checks it as a published value, before the later
+#! initializers run (qore#8992)
+class InitShared {
+    public {
+        auto a = InitShared::shareAndCheck(self);
+        auto b = new Holder();
+    }
+
+    static string shareAndCheck(object o) {
+        SandboxManager::shareObject(o, False);
+        SandboxManager::checkPublishedObjects({"o": o});
+        return "checked";
+    }
+}
+
+#! a class that its base class's constructor shares, whose base class declares a member that it sets from an argument
+class VouchedBase {
+    private {
+        auto given;
+    }
+
+    constructor(auto given) {
+        self.given = given;
+    }
+}
+
+#! shares its objects in its constructor after its base class's constructor stored the value that it was given
+class VouchedDerived inherits VouchedBase {
+    public {
+        auto own;
+    }
+
+    constructor(auto given) : VouchedBase(given) {
+        own = new Holder();
+        SandboxManager::shareObject(own);
+        SandboxManager::shareObject(self);
+    }
+}
+
+#! code of a class that is not a class of the objects that it shares, which vouches for nothing
+class UnrelatedSharer {
+    static share(object o) {
+        SandboxManager::shareObject(o);
+    }
+
+    shareIt(object o) {
+        SandboxManager::shareObject(o);
+    }
+}
+
+#! a base class with a private member that it sets from a value that its caller gave
+class InternalBase {
+    private {
+        auto given;
+    }
+
+    constructor(auto given) {
+        self.given = given;
+    }
+}
+
+#! inherits its base class with private:internal access: in an object of a subclass, the base class's members are in
+#! the storage of this class, which vouches only for its own members (qore#6402, qore#8992)
+class InternalMid inherits private:internal InternalBase {
+    private:internal {
+        auto own;
+    }
+
+    constructor(auto given, auto own) : InternalBase(given) {
+        self.own = own;
+        SandboxManager::shareObject(self);
+    }
+}
+
+#! a subclass of InternalMid with no members of its own
+class InternalLeaf inherits InternalMid {
+    constructor(auto given, auto own) : InternalMid(given, own) {
+    }
+}
+
+#! a shared object of the host whose class code shares an object of its class in an update scope of it
+class SharingCache {
+    public {
+        auto v;
+    }
+
+    #! shares a new object of this class that holds one that is not frozen, in an update scope of this object
+    SharingCache shareNew() {
+        return SandboxManager::updateSharedObject(self, SharingCache sub () {
+            SharingCache c();
+            c.v = new Holder();
+            SandboxManager::shareObject(c);
+            return c;
+        });
+    }
+
+    #! shares an object of this class that its caller gives, in an update scope of this object
+    shareGiven(SharingCache c) {
+        SandboxManager::updateSharedObject(self, sub () {
+            SandboxManager::shareObject(c);
+        });
+    }
+}
+
+#! a model object of a selected class that the host created (not detached), or that another tenant created detached
+our *Model ref_model;
+Model sub get_ref_model() {
+    return ref_model;
+}
+
+# writes a member of a vouched object from code that runs in no class (qore#8992)
+sub write_vouched_member(VouchedOwn o, auto x) {
+    o.v = x;
+}
+
+public class SandboxPublishedObjectsStrictTest inherits QUnit::Test {
+    private {
+        const TenantSource = "
+# the description of the last error that run() returned
+our string last_desc;
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        last_desc = ex.desc;
+        return ex.err;
+    }
+}
+
+string sub get_last_desc() {
+    return last_desc;
+}
+
+# publishes strictly a model that the tenant built in a detached call, with an unselected holder
+string sub publish_strict(bool shared, bool strict) {
+    return run(sub () {
+        list<auto> l = SandboxManager::callDetached(sub () { return host_value(shared); });
+        keep(l);
+        SandboxManager::freezePublishedObjects(l[0], ('Model',), strict);
+        return SandboxManager::isSharedObject(l[0]);
+    });
+}
+
+# publishes strictly a model that the tenant built in a detached call and that holds the host's object
+string sub publish_strict_host_object() {
+    return run(sub () {
+        Model m = SandboxManager::callDetached(sub () { return host_model(); });
+        keep(m);
+        m.v = get_host_holder();
+        SandboxManager::freezePublishedObjects(m, ('Model',), True);
+        return SandboxManager::isSharedObject(m);
+    });
+}
+
+# publishes a model that the tenant built in a detached call and that holds a model object of the host or of another
+# tenant (an object of a selected class that a governed publication does not freeze)
+string sub publish_ref_model(bool strict) {
+    return run(sub () {
+        Model m = SandboxManager::callDetached(sub () { return host_model(); });
+        keep(m);
+        m.v = get_ref_model();
+        SandboxManager::freezePublishedObjects(m, ('Model',), strict);
+        return SandboxManager::isSharedObject(m);
+    });
+}
+
+# returns a model object that the tenant created detached
+Model sub make_detached_model() {
+    Model m = SandboxManager::callDetached(sub () { return host_model(); });
+    keep(m);
+    return m;
+}
+
+# checks a value that holds the host's shared object below its root
+string sub check_host_shared() {
+    return run(sub () {
+        SandboxManager::checkPublishedObjects({'entry': get_host_shared()});
+        return 'OK';
+    });
+}
+
+# checks the host's shared object as the root of the value
+string sub check_host_shared_root() {
+    return run(sub () {
+        SandboxManager::checkPublishedObjects(get_host_shared());
+        return 'OK';
+    });
+}
+
+# calls the method of the host's shared object that shares an object in an update scope
+object sub share_in_host_scope() {
+    return get_host_shared().shareNew();
+}
+
+# has the host's shared object share an object that the host created (qore#8992)
+sub share_given_in_host_scope(object c) {
+    get_host_shared().shareGiven(c);
+}
+
+# writes a member of a host object, with a model that host code created in a detached call (qore#8992)
+string sub write_member(object h) {
+    return run(sub () {
+        Model m = SandboxManager::callDetached(sub () { return host_model(); });
+        keep(m);
+        h.v = m;
+        return 'OK';
+    });
+}
+
+# checks a value as a published value of the tenant (qore#8992)
+string sub check_value(auto v) {
+    return run(sub () {
+        SandboxManager::checkPublishedObjects(v);
+        return 'OK';
+    });
+}
+
+# creates an object of a host class that shares itself with a vouch in its constructor, directly or in a detached
+# call (qore#8992)
+object sub make_vouched(auto v, bool detached) {
+    object o = detached
+        ? SandboxManager::callDetached(sub () { return new Vouched(v); })
+        : new Vouched(v);
+    keep(o);
+    return o;
+}
+
+# checks a value that the tenant built in a detached call
+string sub check_published(bool shared) {
+    return run(sub () {
+        list<auto> l = SandboxManager::callDetached(sub () { return host_value(shared); });
+        keep(l);
+        SandboxManager::shareObject(l[0]);
+        SandboxManager::checkPublishedObjects(l[0]);
+        return 'OK';
+    });
+}
+";
+    }
+
+    constructor() : Test("SandboxPublishedObjectsStrictTest", "1.0") {
+        addTestCase("strict publication: unselected objects", \strictTest());
+        addTestCase("strict publication: nested and hidden", \strictNestedTest());
+        addTestCase("strict publication: default is not strict", \defaultTest());
+        addTestCase("strict publication: governed", \governedTest());
+        addTestCase("strict publication: governed, selected objects it does not freeze", \governedSelectedTest());
+        addTestCase("check of published values", \checkTest());
+        addTestCase("check: channel data and bound objects", \checkBoundaryTest());
+        addTestCase("check: governed", \checkGovernedTest());
+        addTestCase("check and strict publication: a checked object is a leaf", \checkedLeafTest());
+        addTestCase("check: a change after a check makes its marks invalid", \markInvalidationTest());
+        addTestCase("check: a change between the walk and the marks", \markWindowTest());
+        addTestCase("check: an object shared after the check read it", \sharedAfterReadTest());
+        addTestCase("check: a governed tenant changes a checked object", \governedWriteTest());
+        addTestCase("check: a governed tenant vouches for nothing", \governedVouchTest());
+        addTestCase("check: a vouched member written by another class", \vouchDropTest());
+        addTestCase("check: an object that trusted code shared", \vouchedTest());
+        addTestCase("check: restricted code records no check", \restrictedCheckTest());
+        addTestCase("check: restricted code records no check, at a generation that no host check opened",
+            \restrictedCheckOpenGenTest());
+        addTestCase("check: an object shared in an update scope for restricted code", \restrictedShareTest());
+        addTestCase("check: concurrent checks that share an object", \concurrentCheckTest());
+        addTestCase("strict publication: a value changed while it was published", \changedWhilePublishedTest());
+        addTestCase("strict publication: busy after the shared marks", \busyAfterMarksTest());
+        addTestCase("argument types", \argTest());
+        set_return_value(main());
+    }
+
+    #! a strict publication refuses an unselected object that is not frozen, and marks nothing as shared
+    strictTest() {
+        {
+            Model m();
+            Holder h();
+            m.v = h;
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            }));
+            # nothing was marked as shared
+            assertFalse(SandboxManager::isSharedObject(m));
+            assertFalse(SandboxManager::isSharedObject(h));
+            # the error names the class of the object and the remedy
+            string desc = errDesc(sub () { SandboxManager::freezePublishedObjects(m, ("Model",), True); });
+            assertRegex("object of class 'Holder'.*not frozen", desc);
+            assertRegex("shareObject", desc);
+            # admitted once the object is frozen
+            SandboxManager::shareObject(h);
+            SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            assertTrue(SandboxManager::isSharedObject(m));
+        }
+        {
+            # an object of a selected class is frozen by the publication itself
+            Model m();
+            Model m2();
+            m.v = m2;
+            SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            assertTrue(SandboxManager::isSharedObject(m));
+            assertTrue(SandboxManager::isSharedObject(m2));
+        }
+        {
+            # the root itself is an object of an unselected class
+            Holder h();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(h, ("Model",), True);
+            }));
+            assertFalse(SandboxManager::isSharedObject(h));
+            # with no class selected, every object must be frozen already
+            Model m();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m, (), True);
+            }));
+            SandboxManager::shareObject(m);
+            SandboxManager::freezePublishedObjects(m, (), True);
+        }
+        {
+            # a value with no object passes
+            SandboxManager::freezePublishedObjects({"a": (1, "two", {"three": 3.0})}, ("Model",), True);
+            SandboxManager::freezePublishedObjects(NOTHING, ("Model",), True);
+        }
+    }
+
+    #! the objects that the value reaches through lists, hashes, private:internal members and closures
+    strictNestedTest() {
+        {
+            # in a list in a hash in a private:internal member
+            Model m();
+            Holder h();
+            m.setHidden({"l": (1, h)});
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            }));
+            assertFalse(SandboxManager::isSharedObject(m));
+            SandboxManager::shareObject(h);
+            SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            assertTrue(SandboxManager::isSharedObject(m));
+        }
+        {
+            # captured by a closure that the value holds
+            Holder h();
+            Model m();
+            m.v = Holder sub () { return h; };
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            }));
+            assertFalse(SandboxManager::isSharedObject(m));
+        }
+        {
+            # the first object found refuses: the second is not marked either
+            Model m1();
+            Model m2();
+            list<auto> l = (m1, new Holder(), m2);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(l, ("Model",), True);
+            }));
+            assertFalse(SandboxManager::isSharedObject(m1));
+            assertFalse(SandboxManager::isSharedObject(m2));
+        }
+        {
+            # an object of a builtin class that is not frozen
+            Model m();
+            m.v = new Mutex();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m, ("Model",), True);
+            }));
+            assertFalse(SandboxManager::isSharedObject(m));
+        }
+    }
+
+    #! without strict, an unselected object is registered, not frozen, as before
+    defaultTest() {
+        Model m();
+        Holder h();
+        m.v = h;
+        SandboxManager::freezePublishedObjects(m, ("Model",));
+        assertTrue(SandboxManager::isSharedObject(m));
+        assertFalse(SandboxManager::isSharedObject(h));
+        assertTrue(SandboxManager::isRegisteredObject(h));
+
+        Model m2();
+        Holder h2();
+        m2.v = h2;
+        SandboxManager::freezePublishedObjects(m2, ("Model",), False);
+        assertTrue(SandboxManager::isSharedObject(m2));
+        assertFalse(SandboxManager::isSharedObject(h2));
+    }
+
+    #! a strict publication of code that a trusted (governed) sandbox governs
+    governedTest() {
+        Program p = tenant(manager("trusted"));
+        # an unselected detached object that is not frozen refuses the publication
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_strict", False, True));
+        # nothing was marked as shared
+        list<auto> l = kept[kept.size() - 1];
+        assertFalse(SandboxManager::isSharedObject(l[0]));
+        assertFalse(SandboxManager::isSharedObject(l[1]));
+        # admitted once the object is frozen
+        assertEq("True", p.callFunction("publish_strict", True, True));
+        # not strict: admitted, and the holder is not frozen
+        assertEq("True", p.callFunction("publish_strict", False, False));
+        l = kept[kept.size() - 1];
+        assertFalse(SandboxManager::isSharedObject(l[1]));
+        # the host's object that the value reaches is neither frozen by a governed publication nor allowed unfrozen
+        # (created here by the host, so that it records no provenance of the tenant's sandbox)
+        get_host_holder();
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_strict_host_object"));
+        # refused as not frozen, not for its provenance
+        assertRegex("object of class 'Holder'.*not frozen", p.callFunction("get_last_desc"));
+        assertFalse(SandboxManager::isSharedObject(host_holder));
+    }
+
+    #! a strict governed publication refuses an object of a selected class that it does not freeze (the host's, or
+    #! another tenant's) unless it is frozen already
+    governedSelectedTest() {
+        Program p = tenant(manager("trusted"));
+        # the host's model object
+        ref_model = new Model();
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_ref_model", True));
+        assertRegex("object of class 'Model'.*not frozen", p.callFunction("get_last_desc"));
+        assertFalse(SandboxManager::isSharedObject(ref_model));
+        # nothing was marked as shared: neither the tenant's model
+        assertFalse(SandboxManager::isSharedObject(kept[kept.size() - 1]));
+        # not strict: admitted, and the host's object is not frozen
+        assertEq("True", p.callFunction("publish_ref_model", False));
+        assertFalse(SandboxManager::isSharedObject(ref_model));
+        # strict: admitted once the host's object is frozen
+        SandboxManager::shareObject(ref_model);
+        assertEq("True", p.callFunction("publish_ref_model", True));
+
+        # another tenant's model object, created detached in its own sandbox
+        Program other = tenant(manager("trusted"));
+        ref_model = other.callFunction("make_detached_model");
+        assertFalse(SandboxManager::isSharedObject(ref_model));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("publish_ref_model", True));
+        assertRegex("object of class 'Model'.*not frozen", p.callFunction("get_last_desc"));
+        assertFalse(SandboxManager::isSharedObject(ref_model));
+        assertEq("True", p.callFunction("publish_ref_model", False));
+        assertFalse(SandboxManager::isSharedObject(ref_model));
+        delete ref_model;
+    }
+
+    #! SandboxManager::checkPublishedObjects()
+    checkTest() {
+        {
+            Model m();
+            Holder h();
+            m.v = h;
+            SandboxManager::shareObject(m);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m); }));
+            assertRegex("object of class 'Holder'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects(m); }));
+            # nothing was marked
+            assertFalse(SandboxManager::isSharedObject(h));
+            assertFalse(SandboxManager::isRegisteredObject(h));
+            SandboxManager::shareObject(h);
+            SandboxManager::checkPublishedObjects(m);
+        }
+        {
+            # the root must be frozen too
+            Model m();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m); }));
+            assertFalse(SandboxManager::isSharedObject(m));
+            assertFalse(SandboxManager::isRegisteredObject(m));
+        }
+        {
+            # several values in a list or a hash, nested
+            Model m();
+            SandboxManager::shareObject(m);
+            Holder h();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::checkPublishedObjects({"a": (m, {"b": h})});
+            }));
+            SandboxManager::checkPublishedObjects({"a": (m, {"b": 1})});
+            SandboxManager::checkPublishedObjects(NOTHING);
+            SandboxManager::checkPublishedObjects((1, "x", {"y": 2}));
+        }
+    }
+
+    #! the contents of a Queue and the object that a callback of the host is bound to are not part of the value
+    checkBoundaryTest() {
+        {
+            # a Queue is an object: it must be frozen; its contents are channel data
+            Queue q();
+            q.push(new Holder());
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(q); }));
+            SandboxManager::shareObject(q);
+            SandboxManager::checkPublishedObjects(q);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(new Holder(), (), True);
+            }));
+            SandboxManager::freezePublishedObjects(q, (), True);
+        }
+        {
+            # the host's callback: its bound object is the host's own state
+            Holder h();
+            code c = \h.get();
+            SandboxManager::checkPublishedObjects(c);
+            SandboxManager::freezePublishedObjects(c, ("Model",), True);
+            assertFalse(SandboxManager::isSharedObject(h));
+        }
+    }
+
+    #! an object below the root that passed the check of a published value before is a leaf of the walk (qore#8992)
+    /** An object that is only frozen (shared without being vouched for, as a registry that freezes a value only to
+        check it shares it) is walked, its members at every access level: freezing it checked nothing that it holds.
+        Once a whole check accepted it, it is a leaf of the next check; a refused check records nothing, so a retry
+        walks the value again
+    */
+    checkedLeafTest() {
+        # a shared object with internals that are not frozen: a Mutex and an object of an unselected class
+        Holder inner();
+        Mutex lock();
+        Holder shared_holder();
+        shared_holder.v = {"lock": lock, "inner": inner};
+        SandboxManager::shareObject(shared_holder, False);
+        {
+            # frozen but never checked: walked, so its internals refuse the check and a strict publication
+            Model m();
+            m.v = shared_holder;
+            SandboxManager::shareObject(m);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m); }));
+            assertRegex("object of class '(Holder|Mutex)'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects(m); }));
+            assertEq("SANDBOX-REGISTRATION-ERROR",
+                err(sub () { SandboxManager::checkPublishedObjects({"a": (m, shared_holder)}); }));
+            Model m2();
+            m2.v = shared_holder;
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m2, ("Model",), True);
+            }));
+            # the refused publication marked nothing
+            assertFalse(SandboxManager::isSharedObject(m2));
+            assertFalse(SandboxManager::isSharedObject(inner));
+            assertFalse(SandboxManager::isSharedObject(lock));
+            # a refused check records nothing: the same object is walked, and refused, again
+            Model m3();
+            m3.v = shared_holder;
+            SandboxManager::shareObject(m3);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m3); }));
+            # accepted once what it holds is frozen
+            SandboxManager::shareObject(inner);
+            SandboxManager::shareObject(lock);
+            SandboxManager::checkPublishedObjects(m);
+            SandboxManager::checkPublishedObjects(m3);
+        }
+        {
+            # checked now: a leaf of the next check, which reads nothing that it holds; the root of a value is still
+            # walked.  A member that host code (which shared objects do not restrict) adds after the check makes the
+            # marks of the checks invalid: the next check walks the object again, and refuses the value (qore#8992)
+            shared_holder.v.later = new Holder();
+            Model m4();
+            m4.v = shared_holder;
+            SandboxManager::shareObject(m4);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m4); }));
+            assertEq("SANDBOX-REGISTRATION-ERROR",
+                err(sub () { SandboxManager::checkPublishedObjects(shared_holder); }));
+            remove shared_holder.v.later;
+            SandboxManager::checkPublishedObjects(shared_holder);
+            SandboxManager::checkPublishedObjects(m4);
+        }
+        {
+            # a strict publication that succeeded records its reach as checked
+            Holder sh();
+            sh.v = new Holder();
+            SandboxManager::shareObject(sh.v, False);
+            SandboxManager::shareObject(sh, False);
+            Model m5();
+            m5.v = sh;
+            SandboxManager::freezePublishedObjects(m5, ("Model",), True);
+            assertTrue(SandboxManager::isSharedObject(m5));
+            # the object that sh holds holds one that is not frozen from now on: the change makes the marks of the
+            # strict publication invalid, so that every check that reaches it refuses the value (qore#8992)
+            sh.v.v = new Holder();
+            Model m6();
+            m6.v = sh;
+            SandboxManager::shareObject(m6);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m6); }));
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(sh); }));
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(sh.v); }));
+            # a non-strict publication records nothing
+            Holder sh2();
+            sh2.v = new Holder();
+            SandboxManager::shareObject(sh2, False);
+            Model m7();
+            m7.v = sh2;
+            SandboxManager::freezePublishedObjects(m7, ("Model",));
+            Model m8();
+            m8.v = sh2;
+            SandboxManager::shareObject(m8);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m8); }));
+        }
+        {
+            # an object that is not frozen is no leaf: it is refused itself
+            Holder open();
+            open.v = new Holder();
+            SandboxManager::shareObject(open.v);
+            Model m9();
+            m9.v = open;
+            SandboxManager::shareObject(m9);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(m9); }));
+            assertRegex("object of class 'Holder'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects(m9); }));
+            # a selected object below the root, which the publication freezes, is walked: what it holds that is not
+            # frozen refuses the publication
+            Model m10();
+            Model m11();
+            m10.v = m11;
+            m11.v = new Holder();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+                SandboxManager::freezePublishedObjects(m10, ("Model",), True);
+            }));
+            assertFalse(SandboxManager::isSharedObject(m10));
+            assertFalse(SandboxManager::isSharedObject(m11));
+        }
+    }
+
+    #! a change of what a checked object reaches makes the marks of the checks invalid (qore#8992)
+    /** Each kind of change that can add an object that is not frozen to a value that a check accepted: a member
+        write, a merge, a write through a weak reference to a member's hash (taken after the check, or before it, or
+        taken from an expression), the assignment of a variable that a closure captured, a member initializer that
+        runs after an earlier one shared and checked the object, the assignment of a variable that a reference in the
+        value designates, and the build of a LazySharedValue's value in its private data.  After each, a check that
+        reaches the object below the root of its value walks it again and refuses the value
+    */
+    markInvalidationTest() {
+        # a member write
+        {
+            Holder h();
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            h.v = new Holder();
+            assertRegex("object of class 'Holder'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+            remove h.v;
+            SandboxManager::checkPublishedObjects({"e": h});
+        }
+        # a merge of a hash into the object
+        {
+            Holder h();
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            h += {"v": new Holder()};
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # a weak reference to a member's hash taken after the check: the write through it changes the hash in place
+        {
+            Holder h();
+            hash<auto> hv = {};
+            hv.a = 1;
+            h.v = hv;
+            remove hv;
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            hash<auto> w := h.v;
+            w.b = new Holder();
+            assertTrue(h.v.b instanceof Holder);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # a weak reference that exists when the check runs: the check marks nothing
+        {
+            Holder h();
+            hash<auto> hv = {};
+            hv.a = 1;
+            h.v = hv;
+            remove hv;
+            SandboxManager::shareObject(h, False);
+            hash<auto> w := h.v;
+            SandboxManager::checkPublishedObjects({"e": h});
+            w.b = new Holder();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # a variable that a closure captured: the closure's object is not marked, so that the next check reads it
+        {
+            Holder frozen();
+            SandboxManager::shareObject(frozen);
+            auto cap = frozen;
+            Holder h();
+            h.v = auto sub () { return cap; };
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            cap = new Holder();
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # a member initializer after an earlier one shared the object and checked it
+        {
+            InitShared o();
+            assertEq("checked", o.a);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": o}); }));
+        }
+        # a weak reference taken from an expression to a hash that a member holds and that an earlier weak reference
+        # pinned: no lvalue of the member is bound, so only the weak holder raises the generation (qore#8992)
+        {
+            Holder h();
+            hash<auto> hv = {};
+            hv.a = 1;
+            h.v = hv;
+            remove hv;
+            # pins the member's hash; the weak reference is released at the end of the block, so the hash is not
+            # weakly designated when the check runs (the check may mark)
+            {
+                hash<auto> w0 := h.v;
+                assertEq(1, w0.a);
+            }
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            # Holder::get() returns the member's hash: the weak reference designates it (it is pinned), not a copy
+            hash<auto> w := h.get();
+            w.b = new Holder();
+            # precondition: the write went into the member's own hash
+            assertTrue(h.v.b instanceof Holder);
+            # head: the weak holder raised the generation, so h is walked and its new Holder refuses the value;
+            # MB3: h keeps a valid mark, is a leaf, and the check passes ("OK")
+            assertRegex("object of class 'Holder'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # a reference that a member's list holds: the variable that it designates can be assigned later, which raises
+        # no generation, so the check that followed it marks nothing (qore#8992)
+        {
+            Holder frozen();
+            SandboxManager::shareObject(frozen);
+            auto t = frozen;
+            list<auto> rl = ();
+            push rl, \t;
+            Holder h();
+            h.v = rl;
+            remove rl;
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            t = new Holder();
+            # head: h is walked, the reference followed, and the new Holder refuses the value; MT4: h keeps its mark,
+            # is a leaf, and the check passes ("OK")
+            assertRegex("object of class 'Holder'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # the private data of a builtin class, which its methods change (a LazySharedValue that is built after the
+        # check): no generation is raised, so the check that read it marks nothing (qore#8992)
+        {
+            LazySharedValue l(\lazy_holder());
+            assertTrue(l.isProcessShared());
+            assertTrue(SandboxManager::isSharedObject(l));
+            # not built: the visitor gives the builder only, which passes
+            SandboxManager::checkPublishedObjects({"e": l});
+            Holder built = l.get();
+            assertTrue(l.isBuilt());
+            assertFalse(SandboxManager::isSharedObject(built));
+            # head: l is walked, its visitor gives the Holder, which is not frozen; MT5: l keeps its mark, is a leaf,
+            # and the check passes ("OK")
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": l}); }));
+        }
+    }
+
+    #! a change between a check's read of an object and its marks (qore#8992)
+    /** The debug hook writes a member that is not frozen into the object after the check read its members: the check
+        passes (it read the frozen value before), but the change makes its marks invalid, so that the next check walks
+        the object and refuses the value
+    */
+    markWindowTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the registration checks are only available in debug builds");
+        }
+        Holder s();
+        s.v = new Holder();
+        SandboxManager::shareObject(s.v);
+        SandboxManager::shareObject(s, False);
+        bool done;
+        set_check_hook(sub (object o) {
+            if (!done && o == s) {
+                done = True;
+                s.v = new Holder();
+            }
+        });
+        on_exit set_check_hook();
+        SandboxManager::checkPublishedObjects({"e": s});
+        set_check_hook();
+        assertTrue(done);
+        assertRegex("object of class 'Holder'.*not frozen",
+            errDesc(sub () { SandboxManager::checkPublishedObjects({"e": s}); }));
+    }
+
+    #! an object that is shared after the check read its members, and changed before it was shared (qore#8992)
+    /** The change raises no publication generation (the object was not shared then): the check that read the object
+        before must not mark it, so that the next check walks it and refuses what the change added
+    */
+    sharedAfterReadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the registration checks are only available in debug builds");
+        }
+        Holder s();
+        bool done;
+        set_check_hook(sub (object o) {
+            if (!done && o == s) {
+                done = True;
+                # not shared yet: no generation is raised
+                s.v = new Holder();
+                SandboxManager::shareObject(s, False);
+            }
+        });
+        on_exit set_check_hook();
+        # passes: s was read with no member, and it is shared (frozen) when the walk ends
+        SandboxManager::checkPublishedObjects({"e": s});
+        set_check_hook();
+        assertTrue(done);
+        assertTrue(SandboxManager::isSharedObject(s));
+        assertFalse(SandboxManager::isSharedObject(s.v));
+        # head: s carries no mark, is walked and refused; MT1: s was marked, is a leaf, and the check passes ("OK")
+        assertRegex("object of class 'Holder'.*not frozen",
+            errDesc(sub () { SandboxManager::checkPublishedObjects({"e": s}); }));
+    }
+
+    #! a governed tenant writes an object that a check accepted (qore#8992)
+    /** Code that a sandbox governs may change a shared object that is not registered; its change makes the marks
+        invalid, of the host's checks and of its own: the next check of either kind walks the object and refuses the
+        model that it stored, which the tenant's code did not freeze
+    */
+    governedWriteTest() {
+        Program p = tenant(manager("trusted"));
+        # the host's check
+        {
+            Holder h();
+            SandboxManager::shareObject(h, False);
+            SandboxManager::checkPublishedObjects({"e": h});
+            assertEq("\"OK\"", p.callFunction("write_member", h));
+            assertTrue(h.v instanceof Model);
+            assertFalse(SandboxManager::isSharedObject(h.v));
+            assertRegex("object of class 'Model'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+        # the tenant's check
+        {
+            Holder h();
+            SandboxManager::shareObject(h, False);
+            assertEq("\"OK\"", p.callFunction("check_value", {"e": h}));
+            assertEq("\"OK\"", p.callFunction("write_member", h));
+            assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_value", {"e": h}));
+            assertRegex("object of class 'Model'.*not frozen", p.callFunction("get_last_desc"));
+            assertRegex("object of class 'Model'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": h}); }));
+        }
+    }
+
+    #! an object that a class shares in code that a governed tenant runs is not vouched for (qore#8992)
+    /** The vouch makes the check of code that no sandbox governs skip the members that the class declares: code that a
+        sandbox governs, which the host's check does not trust, records none, also when it calls host class code that
+        shares an object that the host created; the host's check then reads the member, and refuses the object that is
+        not frozen.  An object of the tenant's own class is refused for its sandbox origin already
+    */
+    governedVouchTest() {
+        Program p = tenant(manager("trusted"));
+        foreach bool detached in ((False, True)) {
+            Holder open();
+            object o = p.callFunction("make_vouched", open, detached);
+            assertTrue(SandboxManager::isSharedObject(o));
+            # the tenant's own Vouched class: created directly, the object records the provenance of the tenant;
+            # created detached, it is of a class that sandboxed code declared; either refuses it on its own, so the
+            # vouch is checked with host class code below
+            assertRegex(detached
+                    ? "class 'Vouched' that runs the code of a sandboxed Program"
+                    : "class 'Vouched' that records the provenance",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": o}); }),
+                sprintf("detached: %y", detached));
+        }
+        # host class code that the governed tenant calls shares an object that the host created: no provenance, and no
+        # vouch, so the host's check reads its member and refuses it until the member is frozen
+        SharingCache cache();
+        SandboxManager::shareObject(cache);
+        host_shared = cache;
+        on_exit remove host_shared;
+        SharingCache tc();
+        tc.v = new Holder();
+        p.callFunction("share_given_in_host_scope", tc);
+        assertTrue(SandboxManager::isSharedObject(tc));
+        assertRegex("object of class 'Holder'.*not frozen",
+            errDesc(sub () { SandboxManager::checkPublishedObjects({"e": tc}); }));
+        SandboxManager::shareObject(tc.v);
+        SandboxManager::checkPublishedObjects({"e": tc});
+        # the host's own creation vouches for the member (as vouchedTest())
+        Vouched hv(new Holder());
+        SandboxManager::checkPublishedObjects({"e": hv});
+    }
+
+    #! a vouched member that code of another class writes is no longer vouched for (qore#8992)
+    /** The vouching class's own code keeps the vouch for what it stores (the vouch covers its member for the object's
+        life); a write of the member by code that runs in no class of the object, or in another class, drops it, so that
+        the next check of host code reads the member
+    */
+    vouchDropTest() {
+        # written by code that runs in no class (a function), by code of another class (this test class), and merged
+        # by code of another class (no single member known: every other class's vouch is dropped)
+        hash<string, code> writers = {
+            "function": sub (VouchedOwn o) { write_vouched_member(o, new Holder()); },
+            "other class": sub (VouchedOwn o) { o.v = new Holder(); },
+            "merge": sub (VouchedOwn o) { o += {"v": new Holder()}; },
+        };
+        foreach hash<auto> i in (writers.pairIterator()) {
+            VouchedOwn o();
+            # written by the class's own method: still vouched for
+            o.set(new Holder());
+            SandboxManager::checkPublishedObjects({"e": o});
+            i.value(o);
+            assertRegex("object of class 'Holder'.*not frozen",
+                errDesc(sub () { SandboxManager::checkPublishedObjects({"e": o}); }), i.key);
+            # the vouch is not restored by a later write of the class's own code
+            o.set(new Holder());
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"e": o}); }),
+                i.key);
+            o.set(NOTHING);
+            SandboxManager::checkPublishedObjects({"e": o});
+        }
+    }
+
+    #! two checks of published values that share an object: one that runs while the other is still walking (qore#8992)
+    /** The second check runs in the debug hook of the first, after the first read the members of the shared object
+        and before it ended: it walks the object (the first check has not passed yet, so the object is no leaf).  The
+        first check is then refused by a part of its own value: it records nothing, so a later check walks its root
+        part again, while the shared object, which the second check accepted, is a leaf
+    */
+    concurrentCheckTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the registration checks are only available in debug builds");
+        }
+        # frozen only, not vouched for: walked until a check accepted them
+        Holder s();
+        s.v = new Holder();
+        SandboxManager::shareObject(s.v);
+        SandboxManager::shareObject(s, False);
+        Model w1();
+        w1.v = s;
+        SandboxManager::shareObject(w1, False);
+        Holder bad();
+        Model w2();
+        w2.v = s;
+        SandboxManager::shareObject(w2, False);
+
+        list<object> walked2;
+        bool nested;
+        *string nested_err;
+        set_check_hook(sub (object o) {
+            if (nested || o != s) {
+                if (nested) {
+                    push walked2, o;
+                }
+                return;
+            }
+            nested = True;
+            on_exit nested = False;
+            try {
+                SandboxManager::checkPublishedObjects((w2,));
+            } catch (hash<ExceptionInfo> ex) {
+                nested_err = ex.err;
+            }
+        });
+        on_exit set_check_hook();
+        # the first check reaches s (through w1) before bad, which refuses it
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects((w1, bad)); }));
+        assertNothing(nested_err);
+        # the nested check walked s: the first check had not passed when it ran
+        assertTrue((select walked2, $1 == s).size() > 0, "the nested check reads the members of s");
+
+        # the second check passed: s is a leaf now, while w1, which only the refused check reached, is walked
+        list<object> walked3;
+        set_check_hook(sub (object o) { push walked3, o; });
+        Model w3();
+        w3.v = (w1,);
+        SandboxManager::shareObject(w3, False);
+        SandboxManager::checkPublishedObjects((w3,));
+        set_check_hook();
+        assertTrue((select walked3, $1 == w1).size() > 0, "a refused check records nothing");
+        assertEq(0, (select walked3, $1 == s).size(), "an object that passed a check is a leaf");
+    }
+
+    #! a strict publication whose value is changed after its walks and before its shared marks are set (qore#8992)
+    /** The reach of a strict publication is walked again after the objects of the selected classes were marked as
+        shared: an object that is not frozen, which code added to a selected object after the walks before the marks
+        read its members, refuses the publication then (code 12); the selected objects stay shared, and the refused
+        check records nothing, so a later check walks the object again.  The debug hook changes the object at its last
+        visit before the marks: the number of visits is counted first with a publication of the same shape
+    */
+    changedWhilePublishedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the registration checks are only available in debug builds");
+        }
+        # the visits of a selected object in a strict publication that passes: the walks before the marks, then the
+        # walk after them
+        int visits = 0;
+        Model cal();
+        set_check_hook(sub (object o) {
+            if (o == cal) {
+                ++visits;
+            }
+        });
+        on_exit set_check_hook();
+        SandboxManager::freezePublishedObjects({"m": cal}, ("Model",), True);
+        assertTrue(SandboxManager::isSharedObject(cal));
+        assertGt(1, visits, "the selected object is walked before and after its mark");
+
+        Model m();
+        int seen = 0;
+        set_check_hook(sub (object o) {
+            if (o == m && ++seen == visits - 1) {
+                # after the last walk before the marks read the members of m
+                m.v = new Holder();
+            }
+        });
+        hash<ExceptionInfo> ex;
+        try {
+            SandboxManager::freezePublishedObjects({"m": m}, ("Model",), True);
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+        set_check_hook();
+        assertEq("SANDBOX-REGISTRATION-ERROR", ex.err);
+        assertRegex("changed while it was published", ex.desc);
+        assertRegex("object of class 'Holder'", ex.desc);
+        assertEq(visits, seen, "the walk after the marks visits m");
+        # the selected object stays shared; the object that was added is not frozen
+        assertTrue(SandboxManager::isSharedObject(m));
+        assertFalse(SandboxManager::isSharedObject(m.v));
+
+        # the refused check recorded nothing: m is walked below the root of a later check, which refuses the object
+        list<object> walked;
+        set_check_hook(sub (object o) { push walked, o; });
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'",
+            \SandboxManager::checkPublishedObjects(), {"x": m});
+        SandboxManager::shareObject(m.v, False);
+        walked = ();
+        SandboxManager::checkPublishedObjects({"x": m});
+        set_check_hook();
+        assertTrue((select walked, $1 == m).size() > 0, "m passed no check before");
+    }
+
+    #! a strict publication whose walk after the shared marks finds an object that another thread holds locked
+    /** The debug hook takes the n-th try-lock of a publication as held by another thread, for every n until the
+        publication passes: a lock of the walks before the marks refuses it as busy, with nothing marked as shared; a
+        lock of the walk after the marks refuses it with SANDBOX-REGISTRATION-ERROR (code 13): the objects of the
+        selected classes stay shared, and the refused check records nothing, so a later check walks them again
+        (qore#8992)
+    */
+    busyAfterMarksTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks of the publications are only available in debug builds");
+        }
+        int before = 0;
+        int after = 0;
+        int n;
+        for (n = 1; n < 100; ++n) {
+            Model m();
+            Holder h();
+            SandboxManager::shareObject(h, False);
+            m.v = h;
+            call_function("dbg_publication_busy_next", n);
+            hash<ExceptionInfo> ex;
+            try {
+                SandboxManager::freezePublishedObjects({"m": m}, ("Model",), True);
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            call_function("dbg_publication_busy_next", 0);
+            if (!ex) {
+                # past the last try-lock: the publication passed
+                assertTrue(SandboxManager::isSharedObject(m), "shared once it passes");
+                break;
+            }
+            if (ex.err == "SANDBOX-REGISTRATION-BUSY") {
+                # a walk before the marks
+                assertEq(0, after, "every busy refusal comes before the refusals after the marks: " + n);
+                assertFalse(SandboxManager::isSharedObject(m), "busy before the marks: nothing shared: " + n);
+                ++before;
+                continue;
+            }
+            # the walk after the marks
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "refused after the marks: " + n);
+            assertRegex("stay marked as shared", ex.desc, "the message of a refusal after the marks: " + n);
+            assertRegex("whose members another thread holds locked", ex.desc, "the busy object: " + n);
+            assertTrue(SandboxManager::isSharedObject(m), "the selected object stays shared: " + n);
+            ++after;
+            # the refused check recorded nothing: a later check walks m below its root
+            list<object> walked;
+            set_check_hook(sub (object o) { push walked, o; });
+            on_exit set_check_hook();
+            SandboxManager::checkPublishedObjects({"x": m});
+            set_check_hook();
+            assertTrue((select walked, $1 == m).size() > 0, "a refused publication records nothing: " + n);
+        }
+        assertLt(100, n, "the publication passes once n is past its last try-lock");
+        assertGt(0, before, "try-locks of the walks before the marks");
+        assertGt(0, after, "try-locks of the walk after the marks");
+    }
+
+    #! the code of a class that shares its object vouches for the members that the class declares: the check of code
+    #! that no sandbox governs does not read them below the root of the value; the check of code that a sandbox governs
+    #! reads them (qore#8992)
+    /** Trusted code shares an object whose internals, which only the code of its class changes, are not frozen (a
+        REST document keeps a type-build lock and caches so); a value of the host that reaches it is accepted, while a
+        value of a tenant that reaches it is refused until what it holds is frozen and such a check accepted it.  The
+        vouch covers no member that a subclass declares, nor one that a base class declares, and code that runs in no
+        class of the object vouches for nothing
+    */
+    vouchedTest() {
+        Program p = tenant(manager("trusted"));
+        Mutex lock();
+        Holder inner();
+        Vouched shared({"lock": lock, "inner": inner});
+        host_shared = shared;
+        on_exit remove host_shared;
+        # the host's check stops at it below the root, and walks it as the root
+        SandboxManager::checkPublishedObjects({"entry": shared});
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects(shared); }));
+        # a publication of the host stops at it too
+        Model m();
+        m.v = shared;
+        SandboxManager::freezePublishedObjects(m, ("Model",), True);
+        assertTrue(SandboxManager::isSharedObject(m));
+        # the host's check marks nothing as checked for a tenant: the tenant's check walks it, also its private
+        # internals, and is refused by a lock or an object that is not frozen
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        assertRegex("object of class '(Holder|Mutex)'.*not frozen", p.callFunction("get_last_desc"));
+        # a refused check records nothing: refused again
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        SandboxManager::shareObject(inner);
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        assertRegex("object of class 'Mutex'.*not frozen", p.callFunction("get_last_desc"));
+        SandboxManager::shareObject(lock);
+        assertEq("\"OK\"", p.callFunction("check_host_shared"));
+        # host code of another class changes it: the change raises the publication generation (no mark is valid
+        # any more) and drops the vouch of Vouched, so the tenant's next check walks it again, below the root and
+        # as the root
+        shared.v.later = new Holder();
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        assertRegex("object of class 'Holder'.*not frozen", p.callFunction("get_last_desc"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared_root"));
+        remove shared.v.later;
+
+        # a logger that code outside its classes shared: that code vouches for nothing, so the host's check reads its
+        # appenders and layouts, which are not frozen, as the tenant's check does
+        Logger logger("vouched-test");
+        logger.addAppender(new LoggerAppenderNull("null"));
+        SandboxManager::shareObject(logger);
+        host_shared = logger;
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            err(sub () { SandboxManager::checkPublishedObjects({"entry": logger}); }));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        assertRegex("not frozen", p.callFunction("get_last_desc"));
+
+        # the member of a subclass is not covered by the vouch of its base class
+        Holder sub_inner();
+        VouchedSub vs({"inner": new Holder()}, sub_inner);
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"entry": vs}); }));
+        SandboxManager::shareObject(sub_inner);
+        SandboxManager::checkPublishedObjects({"entry": vs});
+
+        # the member of a base class, set from a value that the constructor was given, is not covered either
+        Holder given();
+        VouchedDerived vd(given);
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"entry": vd}); }));
+        SandboxManager::shareObject(given);
+        SandboxManager::checkPublishedObjects({"entry": vd});
+
+        # the private:internal member of a class that vouches is covered; that of the base class that it inherits with
+        # private:internal access, held in the storage of the vouching class in an object of a subclass, is not
+        hash<string, code> makers = {
+            "InternalMid": object sub (Holder given) { return new InternalMid(given, new Holder()); },
+            "InternalLeaf": object sub (Holder given) { return new InternalLeaf(given, new Holder()); },
+        };
+        foreach hash<auto> i in (makers.pairIterator()) {
+            Holder base_given();
+            object o = i.value(base_given);
+            assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () { SandboxManager::checkPublishedObjects({"entry": o}); }),
+                i.key);
+            SandboxManager::shareObject(base_given);
+            SandboxManager::checkPublishedObjects({"entry": o});
+        }
+
+        # code of a class that is not a class of the object vouches for nothing, also from a static method
+        Holder by_static();
+        by_static.v = new Holder();
+        UnrelatedSharer::share(by_static);
+        assertTrue(SandboxManager::isSharedObject(by_static));
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            err(sub () { SandboxManager::checkPublishedObjects({"entry": by_static}); }));
+        Holder by_method();
+        by_method.v = new Holder();
+        UnrelatedSharer us();
+        us.shareIt(by_method);
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            err(sub () { SandboxManager::checkPublishedObjects({"entry": by_method}); }));
+
+        # an object shared without the vouch is walked by the host's check too
+        Holder unvouched();
+        unvouched.v = new Holder();
+        SandboxManager::shareObject(unvouched, False);
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            err(sub () { SandboxManager::checkPublishedObjects({"entry": unvouched}); }));
+    }
+
+    #! a check that restricted code makes records nothing (qore#8992)
+    /** Restricted code can call the check, but what it accepted is no leaf of a later check, also not of its own: the
+        class code of a shared object that restricted code calls in an update scope could add to it what such a check
+        would refuse, after a check that the restricted code made
+    */
+    restrictedCheckTest() {
+        Program p = tenant(manager("restricted"));
+        Holder inner();
+        Holder shared();
+        shared.v = {"inner": inner};
+        SandboxManager::shareObject(inner);
+        SandboxManager::shareObject(shared, False);
+        host_shared = shared;
+        on_exit remove host_shared;
+        # every object that the value reaches is frozen: the restricted tenant's check passes
+        assertEq("\"OK\"", p.callFunction("check_host_shared"));
+        # the object gets one that is not frozen: the tenant's check recorded nothing, so the host's check and the
+        # tenant's own next check walk the shared object and refuse it
+        shared.v.later = new Holder();
+        assertEq("SANDBOX-REGISTRATION-ERROR",
+            err(sub () { SandboxManager::checkPublishedObjects({"entry": shared}); }));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        assertRegex("object of class 'Holder'.*not frozen", p.callFunction("get_last_desc"));
+        remove shared.v.later;
+
+        # the control: the members that the class of an object that its own code shared declares (stored by its own
+        # code) are not read by the host's check below the root
+        Vouched vouched({"inner": inner, "later": new Holder()});
+        SandboxManager::checkPublishedObjects({"entry": vouched});
+    }
+
+    #! a check of restricted code that starts at a generation that no other check opened records nothing (qore#8992)
+    restrictedCheckOpenGenTest() {
+        Program p = tenant(manager("restricted"));
+        Holder inner();
+        Holder shared();
+        shared.v = {"inner": inner};
+        SandboxManager::shareObject(inner);
+        SandboxManager::shareObject(shared, False);
+        host_shared = shared;
+        on_exit remove host_shared;
+        # a host check opens the current generation, and a change of a shared object raises it past it: no check has
+        # opened the new generation
+        Holder bump();
+        SandboxManager::shareObject(bump, False);
+        SandboxManager::checkPublishedObjects({"b": bump});
+        bump.v = 1;
+        # the restricted tenant's check passes; it must record nothing
+        assertEq("\"OK\"", p.callFunction("check_host_shared"));
+        # a change that raises no generation now (no check opened the current one)
+        shared.v.later = new Holder();
+        # head: shared is walked and refused; MB6: the restricted check's mark is valid, shared is a leaf ("OK")
+        assertRegex("object of class 'Holder'.*not frozen",
+            errDesc(sub () { SandboxManager::checkPublishedObjects({"entry": shared}); }));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_host_shared"));
+        assertRegex("object of class 'Holder'.*not frozen", p.callFunction("get_last_desc"));
+    }
+
+    #! an object that the class code of a shared object shares for restricted code is not vouched for (qore#8992)
+    /** The code of a shared object's class may share objects in an update scope also when restricted code called it,
+        but it then shares them for that code, which vouches for nothing: a check of the host that reaches such an
+        object reads all of its members, while the members of one that the same code shares for the host are not read
+    */
+    restrictedShareTest() {
+        Program p = tenant(manager("restricted"));
+        SharingCache cache();
+        SandboxManager::shareObject(cache);
+        host_shared = cache;
+        on_exit remove host_shared;
+        # the control: shared for the host, the members of the object are vouched for, and not read below the root of
+        # the host's check
+        SharingCache own = cache.shareNew();
+        assertTrue(SandboxManager::isSharedObject(own));
+        assertFalse(SandboxManager::isSharedObject(own.v));
+        SandboxManager::checkPublishedObjects({"entry": own});
+        # shared by the same code for the restricted tenant: the host's check reads its members, and refuses them
+        SharingCache h = p.callFunction("share_in_host_scope");
+        assertTrue(SandboxManager::isSharedObject(h));
+        assertFalse(SandboxManager::isSharedObject(h.v));
+        # it was created in the restricted call: the host cannot publish it, also once what it holds is frozen
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "records the provenance of a sandbox",
+            \SandboxManager::checkPublishedObjects(), {"entry": h});
+        SandboxManager::shareObject(h.v);
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "records the provenance of a sandbox",
+            \SandboxManager::checkPublishedObjects(), {"entry": h});
+
+        # an object that the host created, shared by the same code: for the host, its members are vouched for
+        SharingCache hc();
+        hc.v = new Holder();
+        cache.shareGiven(hc);
+        assertTrue(SandboxManager::isSharedObject(hc));
+        assertFalse(SandboxManager::isSharedObject(hc.v));
+        SandboxManager::checkPublishedObjects({"entry": hc});
+        # for the restricted tenant, nothing is vouched for: the host's check reads its members, and refuses them
+        SharingCache tc();
+        tc.v = new Holder();
+        p.callFunction("share_given_in_host_scope", tc);
+        assertTrue(SandboxManager::isSharedObject(tc));
+        assertFalse(SandboxManager::isSharedObject(tc.v));
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "object of class 'Holder'.*not frozen",
+            \SandboxManager::checkPublishedObjects(), {"entry": tc});
+        # once what it holds is frozen, it passes
+        SandboxManager::shareObject(tc.v);
+        SandboxManager::checkPublishedObjects({"entry": tc});
+    }
+
+    #! the check of a value made by code that a trusted (governed) sandbox governs
+    checkGovernedTest() {
+        Program p = tenant(manager("trusted"));
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("check_published", False));
+        # run() returns the result formatted with %y
+        assertEq("\"OK\"", p.callFunction("check_published", True));
+    }
+
+    #! the strict argument is a bool, and checkPublishedObjects() takes any value
+    argTest() {
+        # the strict argument is optional, and of type bool
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () {
+            call_static_method("SandboxManager", "freezePublishedObjects", new Model(), ("Model",), "x");
+        });
+        assertEq("SANDBOX-REGISTRATION-ERROR", err(sub () {
+            call_static_method("SandboxManager", "checkPublishedObjects", new Model());
+        }));
+    }
+
+    #! returns a new manager for \a mode
+    private static SandboxManager manager(string mode) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (mode == "trusted") {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        return sm;
+    }
+
+    #! returns a new tenant Program with the host's functions and \a sm
+    private static Program tenant(SandboxManager sm) {
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_value", "host_model", "keep", "get_host_holder", "get_ref_model",
+                "get_host_shared")) {
+            p.importFunction(f);
+        }
+        p.importClass("Model");
+        p.importClass("Holder");
+        p.importClass("Vouched");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! returns the error code and description of a call, or "OK"
+    private static string errDesc(code c) {
+        try {
+            c();
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! returns the error code of a call, or "OK"
+    private static string err(code c) {
+        try {
+            c();
+            return "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}

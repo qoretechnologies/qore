@@ -3099,7 +3099,10 @@ public class PathComponent inherits Qore::Serializable {
 
     #! creates the object
     constructor(hash<auto> oh, string pfx, OpenApi3Schema openapi3) {
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
         self.pfx = pfx;
         name = "/";
         foreach hash<auto> h in (oh.pairIterator()) {
@@ -3119,7 +3122,10 @@ public class PathComponent inherits Qore::Serializable {
         @param oh the Path Item Object of the path being added
     */
     private constructor(string full_path, list<auto> l, int offset, hash<auto> oh) {
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
         # the prefix is the path to this component; the path being added can continue past it
         list<auto> l0 = l;
         splice l0, offset;
@@ -3129,7 +3135,10 @@ public class PathComponent inherits Qore::Serializable {
 
     #! A copy is shared only if code that no sandbox governs makes it, as for the objects of a schema (qore#8934)
     copy() {
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
     }
 
     #! A deserialized component is shared only if code that no sandbox governs deserializes it, as for the objects of a schema (qore#8934)
@@ -3137,7 +3146,10 @@ public class PathComponent inherits Qore::Serializable {
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
-        AbstractObjectBase::markShared(self);
+        # shared by the code of this class, which vouches only for the members that this class declares (qore#8992)
+        if (SandboxManager::createsSharedObjects()) {
+            SandboxManager::shareObject(self);
+        }
     }
 
     #! Splits a URI path into its segments

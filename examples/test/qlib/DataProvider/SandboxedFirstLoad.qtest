@@ -74,6 +74,12 @@ public class Type inherits HashDataType {
     constructor() : HashDataType(\"TrustedInitType\") {
     }
 
+    #! the type is registered process-wide, so the lock that it holds is shared with it (qore#8992)
+    private shareHeldValues() {
+        HashDataType::shareHeldValues();
+        SandboxManager::shareObject(m, False);
+    }
+
     #! takes a lock, which an interrupted sandbox refuses
     string probe() {
         AutoLock al(m);

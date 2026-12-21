@@ -596,7 +596,13 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         Regex re(pattern);
         # a type that is a shared object caches what it compiles from itself in an update scope (qore#6843)
         if (SandboxManager::isSharedObject(self)) {
-            SandboxManager::updateSharedObject(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
+            # the Regex is shared with the type: a registry that publishes the type refuses one that reaches an
+            # object that is not frozen (qore#8992); the code of the type's class may share objects in its update
+            # scope
+            SandboxManager::updateSharedObject(self, sub () {
+                SandboxManager::shareObject(re, False);
+                pattern_cache = {"src": pattern, "re": re};
+            });
         } else {
             Priv::write_unshared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
         }
@@ -1248,6 +1254,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @param value the value to set
 
         @throw TYPE-OPTION-ERROR invalid option or invalid option type
+        @throw SANDBOX-REGISTRATION-ERROR the type is a shared object, and its options reach an object that is not
+        frozen after the change; the options are restored (see changeOptions())
+
+        @since DataProvider 3.28 a type that is a shared object shares the immutable values of its options (see
+        shareHeldValues()) and refuses options that reach an object that is not frozen
     */
     setOption(string opt, auto value) {
         checkChange("options");
@@ -1275,16 +1286,36 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 "(%s)", getName(), supported{opt}.type, opt, value.type(), value_desc);
         }
 
-        setOptionIntern(opt, value);
+        # a type that is not shared is changed without building the closure of changeOptions() (qore#8992)
+        if (!SandboxManager::isSharedObject(self)) {
+            setOptionIntern(opt, value);
+            return;
+        }
+        changeOptions(sub () { setOptionIntern(opt, value); }, value);
     }
 
     #! sets options on the type
     /** @param options the options to set; unsupported options are ignored
 
         @throw TYPE-OPTION-ERROR invalid option type
+        @throw SANDBOX-REGISTRATION-ERROR the type is a shared object, and its options reach an object that is not
+        frozen after the change; the options are restored (see changeOptions())
+
+        @since DataProvider 3.28 a type that is a shared object shares the immutable values of its options (see
+        shareHeldValues()) and refuses options that reach an object that is not frozen
     */
     setOptions(hash<auto> options) {
         checkChange("options");
+        # a type that is not shared is changed without building the closure of changeOptions() (qore#8992)
+        if (!SandboxManager::isSharedObject(self)) {
+            setOptionsIntern(options);
+            return;
+        }
+        changeOptions(sub () { setOptionsIntern(options); }, options);
+    }
+
+    #! sets the options of setOptions()
+    private setOptionsIntern(hash<auto> options) {
         foreach hash<auto> i in (getSupportedOptions().pairIterator()) {
             if (exists (auto value = options{i.key})) {
                 string value_type = value.type();
@@ -1374,6 +1405,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             if (SandboxManager::isSharedObject(self)) {
                 # the process-wide type cache gets the type: every type and field that it holds, also one added
                 # before, must be a shared object (qore#7740)
+                # a type frozen where it could not share objects and marked later by a publication shares the immutable
+                # values that it holds now, or a registry would refuse it (qore#8992); marking is idempotent
+                if (can_share) {
+                    sharePatternRegex();
+                    shareHeldValues();
+                }
                 if (Priv::_freeze_requires_marking) {
                     Priv::check_held_shared(self);
                 }
@@ -1417,7 +1454,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # marked before the types and fields that it holds, so that a type that holds itself, directly or through
         # them, is not frozen again
         if (can_share) {
-            SandboxManager::shareObject(self);
+            # not vouched for: a registry that freezes the type checks what it holds then, also below its root
+            # (qore#8992)
+            SandboxManager::shareObject(self, False);
+            # the immutable values that it holds (a Type, a TypedHash, a TimeZone, the Regex of its pattern) are
+            # shared with it: every caller of a registry would share them, and a registry refuses a type that reaches
+            # an object that is not frozen (qore#8992)
+            sharePatternRegex();
+            shareHeldValues();
         }
         freezeImpl();
         # a type that is a shared object holds only shared objects: a type or field that sandboxed code created
@@ -1571,12 +1615,46 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @throw DATA-PROVIDER-REGISTRATION-DENIED this type is a shared object, and the type or field added, or a type
         or field that it holds, cannot be marked as one, as sandboxed code created it
+        @throw SANDBOX-REGISTRATION-ERROR this type is a shared object, and the type or field added reaches an object
+        that is not frozen (qore#8992)
     */
     private freezeHeld(object held) {
         if (SandboxManager::isSharedObject(self)) {
             Priv::freeze_for_shared(held);
+            # every caller of a registry that published this type would share what the type or field holds, also an
+            # object that is not a type or a field; a type or field that never passed such a check is walked, its
+            # members at every access level (qore#8992)
+            SandboxManager::checkPublishedObjects(held);
         } else {
             held.freeze();
+        }
+    }
+
+    #! Marks the immutable values that the type holds as shared; see freeze()
+    /** The base class method does nothing.  A type that holds an object that is not a type or a field (see getHeld())
+        in a member of its own, such as a \c Type, a \c TypedHash or a \c TimeZone, overrides it to share it with
+        \c checked @ref False (see @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"; the
+        default vouches for everything that the object holds, and an object of a subclass of such a class can hold
+        members of its own, which the check of the registry then does not walk), and calls the method of its base
+        class: a registry that publishes the type, such as the process-wide type cache, refuses a type that reaches an
+        object that is not frozen, as every caller of the registry would share it (qore#8992).  Called only by code that
+        may share objects, once the type itself is marked as a shared object; it must not change the type.
+
+        @since DataProvider 3.28
+    */
+    private shareHeldValues() {
+    }
+
+    #! Marks the compiled Regex of the type's pattern constraint, if any, as shared
+    /** As shareHeldValues() marks the values that a subclass holds; a Regex cannot be changed once it is created.
+        Called where shareHeldValues() is called, as overrides of that method need not call the method of this class
+        (qore#8992)
+    */
+    private:internal sharePatternRegex() {
+        *hash<auto> pc = pattern_cache;
+        if (pc.re) {
+            # without the vouch, as the other immutable values (shareHeldValues()): it holds nothing
+            SandboxManager::shareObject(pc.re, False);
         }
     }
 
@@ -2508,6 +2586,55 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
     }
 
+    #! Makes a change of the options of the type; a type that is a shared object shares or checks the values set
+    /** A type that is a shared object is shared by every caller of a registry that published it, such as the
+        process-wide type cache: the values given are checked before the change, so that no other caller can get an
+        object that is not frozen from the type meanwhile (the immutable builtin objects among them, a
+        @ref Qore::TimeZone "TimeZone", a @ref Qore::Regex "Regex", a @ref Qore::Type "Type" or a
+        \c TypedHash, are shared first); after the change, the immutable values that
+        the options hold are shared (see shareHeldValues()), and the change is refused, and the options restored, if
+        they reach an object that is not frozen (a value that the change converted), which every caller of the registry
+        would share (qore#8992)
+
+        @param change the code that changes the options
+        @param values the values that \a change sets
+
+        @throw SANDBOX-REGISTRATION-ERROR the type is a shared object, and the values given, or its options after the
+        change, reach an object that is not frozen (an object that the caller cannot share, or that no override of
+        shareHeldValues() shares); the options are not changed, or are restored
+
+        @since DataProvider 3.28
+    */
+    private changeOptions(code change, auto values) {
+        if (!SandboxManager::isSharedObject(self)) {
+            change();
+            return;
+        }
+        if (SandboxManager::canShareObjects()) {
+            Priv::share_immutable_values(values);
+        }
+        # refused before the change: no other caller of a registry that published the type can then get an object
+        # that is not frozen from it, also not before the options are restored (qore#8992)
+        SandboxManager::checkPublishedObjects((values,));
+        # the options member has no value until an option is set
+        *hash<auto> old_options = options;
+        try {
+            change();
+            if (SandboxManager::canShareObjects()) {
+                sharePatternRegex();
+                shareHeldValues();
+            }
+            SandboxManager::checkPublishedObjects(options);
+        } catch (hash<ExceptionInfo> ex) {
+            if (exists old_options) {
+                options = old_options;
+            } else {
+                remove options;
+            }
+            rethrow;
+        }
+    }
+
     #! sets the given option without any validation of the option
     private setOptionIntern(string opt, auto value) {
         options{opt} = value;
@@ -2726,6 +2853,32 @@ thread_local *bool _freeze_requires_marking;
 
 #! The types and fields that the check of the current freeze for a shared type has seen; see check_held_shared()
 thread_local *list<object> _freeze_checked;
+
+#! Shares the immutable builtin objects of a value that a type that is a shared object is given (qore#8992)
+/** A @ref Qore::TimeZone "TimeZone", a @ref Qore::Regex "Regex", a @ref Qore::Type "Type" and a
+    \c TypedHash cannot be changed once created: a shared type shares them when it holds
+    them (see AbstractDataProviderType::shareHeldValues()); those that \a value is, or that its lists and hashes hold,
+    are shared before the value is checked.  Any other object is left as it is, and refuses the value if it is not
+    frozen.  They are shared without being recorded as checked (SandboxManager::shareObject() with \c checked =
+    \c False): an object of a subclass of one of these classes can hold members of its own, which the check that
+    follows walks (qore#8992)
+*/
+sub share_immutable_values(auto value) {
+    switch (value.typeCode()) {
+        case NT_OBJECT:
+            if (value instanceof TimeZone || value instanceof Regex || value instanceof Type
+                || value instanceof TypedHash) {
+                SandboxManager::shareObject(value, False);
+            }
+            break;
+        case NT_LIST:
+            map share_immutable_values($1), value;
+            break;
+        case NT_HASH:
+            map share_immutable_values($1), value.iterator();
+            break;
+    }
+}
 
 #! Freezes a type or field that a shared type holds, or that the process-wide type cache gets
 /** The type or field, and every type and field that it holds, also one that was frozen before, must be a shared

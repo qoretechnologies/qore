@@ -86,6 +86,15 @@ DLLEXPORT bool qore_caller_can_share_objects();
     data check the caller with qore_check_shared_object_change() first.  The mark is permanent; only code that may
     share objects (qore_caller_can_share_objects()) can set it.
 
+    The code that shares the object vouches for the members that the builtin class whose method calls this function
+    declares, if it is a class of the object (not for those of a subclass that Qore code declares, nor for any when no
+    builtin method calls it): the checks of published values of code that no sandbox governs
+    (qore_check_published_objects()) do not read those members when they reach the object below the value that they
+    check, and read every member that a subclass or a base class declares (qore#8992).  A registry that shares a value
+    only to check it next uses
+    qore_share_object(QoreObject*, bool, ExceptionSink*) with \a checked false, so that a refused check leaves no
+    object that later checks stop at.
+
     @param obj the object to mark
     @param xsink raises \c SHARED-OBJECT-ERROR if \a obj is null or the calling code cannot share objects
 
@@ -94,6 +103,24 @@ DLLEXPORT bool qore_caller_can_share_objects();
     @since %Qore 3.0
 */
 DLLEXPORT int qore_share_object(QoreObject* obj, ExceptionSink* xsink);
+
+//! Marks an object as shared by every Program of the process, as qore_share_object(), vouching for it as asked
+/** As SandboxManager::shareObject() with its \c checked argument (qore#8992)
+
+    @param obj the object to mark
+    @param checked true: the checks of published values of code that no sandbox governs do not read the members that
+    the builtin class whose method calls this function declares, as with qore_share_object(); false: no member is
+    vouched for, and the object counts as checked only once a check that walked it has passed, as for a value that the
+    caller checks next with qore_check_published_objects() or qore_freeze_published_objects().  Code that a sandbox
+    governs, and restricted code, vouch for nothing; a write of a vouched member by the code of another class (or of
+    none) drops the vouch of the class that declares it
+    @param xsink raises \c SHARED-OBJECT-ERROR if \a obj is null or the calling code cannot share objects
+
+    @return 0 if the object is marked, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_share_object(QoreObject* obj, bool checked, ExceptionSink* xsink);
 
 //! Returns true if the object is marked as shared by every Program of the process
 /** As SandboxManager::isSharedObject()
@@ -467,5 +494,58 @@ DLLEXPORT int qore_freeze_published_objects(const QoreValue value, const QoreCla
 
 //! defined if qore_freeze_published_objects() is available
 #define QORE_HAVE_FREEZE_PUBLISHED_OBJECTS 1
+
+//! Publishes a value as qore_freeze_published_objects() does, strictly if \a strict is true (qore#8992)
+/** A strict publication is refused with \c SANDBOX-REGISTRATION-ERROR, before anything is marked as shared, if the
+    value reaches an object that the publication does not freeze (one of an unselected class, and, in a governed
+    publication, one of a selected class that the publishing sandbox did not create detached) and that is neither
+    frozen (marked as shared) nor a constant of the process: a published value is shared by the code of every
+    Program in the process, so an object that it reaches and that the publication does not freeze would be changeable
+    by restricted code for every other caller.  The C++ form of \c SandboxManager::freezePublishedObjects() with its
+    \c strict argument.
+
+    @param value the value to publish
+    @param classes the classes whose objects are frozen (see qore_freeze_published_objects())
+    @param count the number of classes
+    @param strict true for a strict publication
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the publication is refused, \c SANDBOX-REGISTRATION-BUSY
+    if a lock that another thread holds stopped it
+
+    @return 0 if the value was published, -1 if an exception was raised (nothing was marked as shared, unless the
+    walk of the value's reach that a strict publication makes again once its shared marks are set found an object
+    that is not frozen: the objects of the selected classes then stay shared)
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_freeze_published_objects(const QoreValue value, const QoreClass** classes, size_t count,
+        bool strict, ExceptionSink* xsink);
+
+//! Checks that every object that a published value reaches is frozen (qore#8992)
+/** The C++ form of \c SandboxManager::checkPublishedObjects(), for a registry that freezes the value that it
+    publishes itself (with qore_share_object(QoreObject*, bool, ExceptionSink*) and \a checked false, for example,
+    so that a refused value leaves no object that later checks stop at): the value is walked as a publication of the
+    calling code walks it before its first mark, with the same refusals and limits, and an object that the walk reaches
+    that is neither frozen (marked as shared) nor a constant of the process refuses it.  Waits for no lock.  An object
+    below the root that passed such a check before is a leaf of the walk while no change of a member of a shared object
+    and no weak reference to a list or a hash was made since (the change makes every record invalid), and one that is
+    frozen but never passed a
+    check is walked, its members at every access level; once the whole check has passed, every object that it visited
+    is recorded as checked, and a refused check records nothing.  An object that trusted code shared with a vouch
+    (qore_share_object(), \c SandboxManager::shareObject()) is read by the check of code that no sandbox governs
+    without the members that the vouching class declares, and by the check of code that a sandbox governs with all of
+    them.
+
+    @param value the value to check
+    @param xsink raises \c SANDBOX-REGISTRATION-ERROR if the value is refused, \c SANDBOX-REGISTRATION-BUSY if a lock
+    that another thread holds stopped the check
+
+    @return 0 if every object of the value is frozen, -1 if an exception was raised
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int qore_check_published_objects(const QoreValue value, ExceptionSink* xsink);
+
+//! defined if the strict form of qore_freeze_published_objects() and qore_check_published_objects() are available
+#define QORE_HAVE_STRICT_PUBLISHED_OBJECTS 1
 
 #endif

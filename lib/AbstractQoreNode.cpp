@@ -1301,6 +1301,12 @@ void qore_weak_holder(const AbstractQoreNode* n, int dt) {
         assert(n->getType() == NT_HASH);
         qore_hash_private::weakHolder(*static_cast<const QoreHashNode*>(n), dt);
     }
+    // a container that a weak reference designates can be changed in place, without a write of the members of the
+    // object that holds it: a check of a published value that reads it marks nothing, and the marks of the checks
+    // that ran are made invalid (qore#8992)
+    if (dt > 0) {
+        qore_publication_note_weak_holder();
+    }
     if (dt < 0) {
         assert(qore_weak_container_holders.load(std::memory_order_relaxed));
         qore_weak_container_holders.fetch_sub(1, std::memory_order_relaxed);

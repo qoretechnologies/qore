@@ -97,9 +97,10 @@ public class DataProviderTypeCache inherits Qore::Serializable {
             # (qore#6744)
             root.markShared();
             # DataProvider::getTypeCache() gives the cache to any caller: trusted code marks it as a shared object, so
-            # that restricted code cannot change, delete, copy or serialize it (qore#8245)
+            # that restricted code cannot change, delete, copy or serialize it (qore#8245); the mark vouches for nothing
+            # that the cache holds, which is checked when it is stored, so it is not recorded as checked (qore#8992)
             if (SandboxManager::createsSharedObjects()) {
-                SandboxManager::shareObject(self);
+                SandboxManager::shareObject(self, False);
             }
         }
     }

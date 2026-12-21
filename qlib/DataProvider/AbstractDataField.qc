@@ -492,7 +492,9 @@ public class AbstractDataField inherits Qore::Serializable {
         # where it could not be marked is marked, with its type, when code that may share objects freezes it again
         # (qore#7735)
         if (can_share) {
-            SandboxManager::shareObject(self);
+            # not vouched for: a registry that freezes the field checks what it holds then, also below its root
+            # (qore#8992)
+            SandboxManager::shareObject(self, False);
         }
         AbstractDataProviderType type = getType();
         type.freeze();
@@ -572,6 +574,23 @@ public class AbstractDataField inherits Qore::Serializable {
         }
     }
 
+    #! Refuses a value that a field that is a shared object would hold, if it reaches an object that is not frozen
+    /** A field that is a shared object is held by a type that a registry, such as the process-wide type cache,
+        publishes: every caller of the registry would share an object that the value reaches (qore#8992).  Called
+        before the change, which a refusal therefore leaves undone.
+
+        @throw SANDBOX-REGISTRATION-ERROR the field is a shared object, and the value reaches an object that is not
+        frozen
+
+        @since DataProvider 3.28
+    */
+    private checkSharedValue(auto value) {
+        if (SandboxManager::isSharedObject(self)) {
+            # a list, so that a value that is an object is below the root of the check and a leaf if it passed one
+            SandboxManager::checkPublishedObjects((value,));
+        }
+    }
+
     #! sets the given option on the field's type
     /** @param opt the option to set
         @param value the value to set
@@ -606,6 +625,9 @@ public class AbstractDataField inherits Qore::Serializable {
         @return this field
         @throw TYPE-VALUE-ERROR an allowed value cannot be converted to the field's type, or a string allowed value
         contains a NUL character, which cannot be a key of the set of allowed values
+        @throw SANDBOX-REGISTRATION-ERROR the field is a shared object (held by a type that a registry such as the
+        process-wide type cache publishes), and the value that it would hold reaches an object that is not frozen; the
+        field is not changed (DataProvider 3.28, qore#8992)
         @note A refused list leaves the previous allowed values unchanged.
     */
     AbstractDataField setAllowedValues(list<auto> allowed_values, *bool allowed_values_creatable) {
@@ -629,6 +651,7 @@ public class AbstractDataField inherits Qore::Serializable {
         if (!allowed_values_creatable) {
             DataProviderAllowedValueKeys::check(resolved);
         }
+        checkSharedValue(resolved);
         self.allowed_values = resolved;
         if (allowed_values_creatable) {
             self.allowed_values_creatable = True;
@@ -648,6 +671,10 @@ public class AbstractDataField inherits Qore::Serializable {
         @note Failed conversion leaves the previous choices and membership rules unchanged.
         @par Example
         A currency list with choices <tt>(&quot;EUR&quot;</tt>, "USD") accepts <tt>(&quot;EUR&quot;</tt>, "EUR") and rejects <tt>(&quot;GBP&quot;,)</tt>.
+
+        @throw SANDBOX-REGISTRATION-ERROR the field is a shared object (held by a type that a registry such as the
+        process-wide type cache publishes), and the value that it would hold reaches an object that is not frozen; the
+        field is not changed (DataProvider 3.28, qore#8992)
     */
     AbstractDataField setElementAllowedValues(list<auto> element_allowed_values,
             *bool element_allowed_values_creatable) {
@@ -685,6 +712,7 @@ public class AbstractDataField inherits Qore::Serializable {
                 membership = map {$1.value: True}, resolved;
             }
         }
+        checkSharedValue(resolved);
         self.element_allowed_values = resolved;
         self.element_allowed_values_creatable = element_allowed_values_creatable ?? False;
         if (membership) {
@@ -696,10 +724,17 @@ public class AbstractDataField inherits Qore::Serializable {
     }
 
     #! sets the default value for the field
+    /** @throw SANDBOX-REGISTRATION-ERROR the field is a shared object (held by a type that a registry such as the
+        process-wide type cache publishes), and the value that it would hold reaches an object that is not frozen; the
+        field is not changed (DataProvider 3.28, qore#8992)
+    */
     AbstractDataField setDefaultValue(auto default_value) {
         checkChange();
         # check that the value can be assigned to the type
-        self.default_value = getType().acceptsValue(default_value);
+        auto value = getType().acceptsValue(default_value);
+        # the value that is stored is checked: the type can convert the value (qore#8992)
+        checkSharedValue(value);
+        self.default_value = value;
         return self;
     }
 
@@ -713,18 +748,25 @@ public class AbstractDataField inherits Qore::Serializable {
 
         @return the field
 
+        @throw SANDBOX-REGISTRATION-ERROR the field is a shared object (held by a type that a registry such as the
+        process-wide type cache publishes), and the value that it would hold reaches an object that is not frozen; the
+        field is not changed (DataProvider 3.28, qore#8992)
+
         @since DataProvider 3.11
     */
     AbstractDataField setRemoteDefaultValue(auto value) {
         checkChange();
-        remove remote_default_value;
+        auto converted;
         if (exists value) {
             try {
-                remote_default_value = getType().acceptsValue(value);
+                converted = getType().acceptsValue(value);
             } catch (hash<ExceptionInfo> ex) {
                 # a documented default that the field cannot have is not shown
             }
         }
+        # the value that is stored is checked, before the field is changed (qore#8992)
+        checkSharedValue(converted);
+        remote_default_value = converted;
         return self;
     }
 
@@ -987,15 +1029,25 @@ public class AbstractDataField inherits Qore::Serializable {
     }
 
     #! Sets custom attributes
+    /** @throw SANDBOX-REGISTRATION-ERROR the field is a shared object (held by a type that a registry such as the
+        process-wide type cache publishes), and the value that it would hold reaches an object that is not frozen; the
+        field is not changed (DataProvider 3.28, qore#8992)
+    */
     AbstractDataField setAttributes(hash<auto> attr) {
         checkChange();
+        checkSharedValue(attr);
         self.attr += attr;
         return self;
     }
 
     #! Replaces all custom attributes
+    /** @throw SANDBOX-REGISTRATION-ERROR the field is a shared object (held by a type that a registry such as the
+        process-wide type cache publishes), and the value that it would hold reaches an object that is not frozen; the
+        field is not changed (DataProvider 3.28, qore#8992)
+    */
     replaceAttributes(*hash<auto> attr) {
         checkChange();
+        checkSharedValue(attr);
         remove self.attr;
         if (attr) {
             self.attr += attr;

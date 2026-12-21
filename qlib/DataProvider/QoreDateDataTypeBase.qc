@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore QoreDateDataTypeBase class definition
 
-/** QoreDateDataTypeBase.qc Copyright 2019 - 2024 Qore Technologies, s.r.o.
+/** QoreDateDataTypeBase.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -66,6 +66,20 @@ public class QoreDateDataTypeBase inherits QoreDataType {
         # set the input timezone option unconditionally
         if (!options."date.input_timezone") {
             self.options."date.input_timezone" = TimeZone::get();
+        }
+    }
+
+    #! Marks the time zones of the options and the Qore type that the type holds as shared; see
+    #! AbstractDataProviderType::shareHeldValues()
+    /** @since DataProvider 3.28
+    */
+    private shareHeldValues() {
+        QoreDataType::shareHeldValues();
+        # immutable values, which every caller of a registry of the type gets with it (qore#8992)
+        foreach string opt in (("date.input_timezone", "date.output_timezone")) {
+            if (options{opt} instanceof TimeZone) {
+                SandboxManager::shareObject(options{opt}, False);
+            }
         }
     }
 
